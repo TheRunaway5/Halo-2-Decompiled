@@ -4,6 +4,7 @@
 #include "physics/runtime/native_tu15_raw_allocator_abi.hpp"
 #include "physics/runtime/native_tu15_pool_allocator_abi.hpp"
 #include "physics/runtime/native_tu15_main_heap_allocate_abi.hpp"
+#include "physics/runtime/native_tu15_main_heap_statistics_abi.hpp"
 #include "platform/native_tu15_tick_conversion.hpp"
 #include "physics/runtime/native_tu15_physical_epoch_abi.hpp"
 #include "physics/runtime/native_tu15_bsp_surface_2d.hpp"
@@ -20,6 +21,10 @@ namespace halo2::native_allocator_owner_detail {
 inline constexpr std::array<std::uint32_t,10> owner_entries{0x232aa0u,0x232ac0u,0x2e1030u,
     0x233250u,0x233420u,0x232ad0u,0x232c80u,0x232d00u,0x232d20u,0x232d30u};
 inline constexpr std::array<std::uint32_t,3> tick_conversion_entries{0x22a5c0u,0x32ae70u,0x32acd0u};
+inline constexpr std::array<std::uint32_t,3> heap_statistics_entries{
+    native_main_heap_statistics_detail::fixed_heap_statistics,
+    native_main_heap_statistics_detail::default_heap_statistics,
+    native_main_heap_statistics_detail::secondary_heap_statistics};
 inline constexpr std::array<std::uint32_t,3> physical_epoch_entries{0x12f040u,0x12f0c0u,0x13fd10u};
 inline constexpr std::array<std::uint32_t,1> bsp_surface_2d_entries{0x2a0230u};
 inline constexpr std::array<std::uint32_t,1> bsp_polygon_entries{0x1e6e80u};
@@ -27,9 +32,15 @@ inline constexpr std::array<std::uint32_t,1> datum_delete_entries{0x16e8a0u};
 inline constexpr std::array<std::uint32_t,1> stack_probe_entries{0x32a660u};
 inline constexpr std::array<std::uint32_t,2> resource_busy_entries{0x12fcb0u,0x4057f0u};
 inline constexpr std::array<std::uint32_t,1> prediction_copy_entries{0xadcd0u};
-struct Activity {std::map<std::uint32_t,std::uint64_t> entries,tick_entries,epoch_entries,bsp_entries,bsp_polygon_entries,delete_entries,probe_entries,resource_entries,prediction_entries;std::uint64_t crt_import_tails{};};
+struct Activity {std::map<std::uint32_t,std::uint64_t> entries,tick_entries,heap_statistics_entries,epoch_entries,bsp_entries,bsp_polygon_entries,delete_entries,probe_entries,resource_entries,prediction_entries;std::uint64_t crt_import_tails{};};
 inline Activity &activity(){thread_local Activity value;return value;}
 template<class State,class Call> bool dispatch(State &s,std::uint32_t target,Call call) {
+    if (std::find(heap_statistics_entries.begin(), heap_statistics_entries.end(), target) !=
+        heap_statistics_entries.end()) {
+        const auto accepted = native_main_heap_statistics_detail::run(s, target);
+        if (accepted) ++activity().heap_statistics_entries[target];
+        return accepted;
+    }
     // Imported CPU leaves share the authenticated actual-owner fallback, but
     // retain their own admission and reference controls, independent of heaps.
     if(std::find(prediction_copy_entries.begin(),prediction_copy_entries.end(),target)!=prediction_copy_entries.end()) {
@@ -95,20 +106,10 @@ template<class State,class Call> bool dispatch(State &s,std::uint32_t target,Cal
     case 0x232d00u:return native_main_heap_allocation_detail::allocate_sized(s,child);
     case 0x232d20u:return native_main_heap_detail::release(s,child);
     case 0x232d30u:return native_main_heap_allocation_detail::probe_gap(s);
-    case 0x232aa0u:{
-        at(0x232aa0u);g[2]=physics_step_detail::r(s.memory,g[4]+8u,4);
-        at(0x232aa4u);g[0]=physics_step_detail::r(s.memory,g[1],4);
-        s.push(0x232aa6u,g[2]);at(0x232aa7u);g[2]=physics_step_detail::r(s.memory,g[4]+8u,4);
-        s.push(0x232aabu,g[2]);s.push(0x232aacu,1u);
-        at(0x232aaeu);const auto owner=physics_step_detail::r(s.memory,g[0]+8u,4);
-        s.push(0x232aaeu,0x232ab1u);call(s,owner,0x232aaeu,false);
-        s.pop();g[4]+=8u;at(0x232ab1u);return true;
-    }
-    case 0x232ac0u:{
-        at(0x232ac0u);g[0]=physics_step_detail::r(s.memory,g[1],4);
-        at(0x232ac2u);const auto owner=physics_step_detail::r(s.memory,g[0]+12u,4);
-        call(s,owner,0x232ac2u,true);return true;
-    }
+    case native_main_heap_detail::raw_allocate_entry:
+        native_main_heap_detail::allocate_raw(s,call);return true;
+    case native_main_heap_detail::raw_release_entry:
+        native_main_heap_detail::release_raw(s,call);return true;
     case 0x2e1030u:
         // Original JMP1CB560 enters the CRT import. It neither supplies an
         // allocator result nor translates that import to a host free.

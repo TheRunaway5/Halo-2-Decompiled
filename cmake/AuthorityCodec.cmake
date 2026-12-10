@@ -290,4 +290,7 @@ if(BUILD_TESTING)
         "/home/eric/.local/share/halo2-native/imports/halo2-dlc-927a4b262a57/Halo 2 DLC/content/u5English/default.xbe"
         "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map")
     set_tests_properties(source_authority_codec_tu15 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+    add_test(NAME native_replication_semaphore_world_tu15 COMMAND source_authority_codec_tests
+        "${HALO2_TU15_GAMEPLAY_XBE}" "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map" --replication-semaphores)
+    set_tests_properties(native_replication_semaphore_world_tu15 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endif()

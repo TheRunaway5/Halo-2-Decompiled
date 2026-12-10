@@ -176,6 +176,14 @@ def authenticate(source, *, transitional=False):
         raise ValueError('Foreign, incomplete or misplaced BCB70 overlay')
     context = tuple(exact_match(re.compile(pattern,re.M|re.S),source)[0] for pattern in query.CONTEXT)
     children = tuple(complete_body(source,entry) for entry in ('10fb70','10de40','bc8f0','c9070'))
+    bridge_10fb70 = (
+        '    // BEGIN native frame misc 10fb70\n'
+        '    if(halo2::native_object_function_override_query_detail::bridge('
+        's,[](auto &v){native_frame_misc_reference_10fb70(v);}))return;\n'
+        '    // END native frame misc 10fb70\n'
+    )
+    if literal and children[0].startswith('static void run_10fb70(WorldState &s) {\n' + bridge_10fb70):
+        children = (children[0].replace(bridge_10fb70, '', 1),) + children[1:]
     pins = tuple(digest(value) for value in (body,*context,*children))
     identities = []
     for name, measured in PINS.items():
@@ -217,6 +225,10 @@ def remove_object_function_scalar(source):
 
 
 def installed_entries(source):
+    if ('native_tu15_object_function_evaluate_source_owner.hpp' in source or
+            'native_object_function_evaluate_owner_detail' in source):
+        evaluator = load_sibling('native_object_function_evaluate_replacements')
+        source = evaluator.earlier_prepared_view(source)
     found = authenticate(source)
     if found is None or not found[3]:
         raise ValueError('Missing exact installed BCB70 overlay')

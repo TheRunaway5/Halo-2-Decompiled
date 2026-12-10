@@ -4,15 +4,15 @@
 #include <bit>
 
 namespace halo2::detail {
-// Semantic private cursor for the actual flags5 area-query profile. It keeps
-// the initialized order/squad identity, while every next() resolves the fresh
-// retained squad, selected list and scenario operands required by20D2D0.
+// Semantic cursor for the flags 5 and 7 area-query profiles. Every next()
+// resolves the current squad, selected list and scenario operands of 20D2D0.
 class CampaignAuthoredAreaIteratorTu15 {
     static constexpr std::uint16_t none=0xffffu;
     const SourcePhysicsContactMemory &memory_;
     std::uint16_t squad_,zone_=none,index_=none;
     std::uint32_t order_{};
     bool mode_;
+    std::uint16_t order_kinds_;
 
     std::uint32_t read(std::uint32_t address,unsigned width=4)const {
         std::array<std::byte,4> bytes{};
@@ -52,7 +52,7 @@ class CampaignAuthoredAreaIteratorTu15 {
             ++index_;
             if(signed_word(index_)>=count(length_at))index_=none;
             const auto kind=read(entry,1);
-            if((5u&(1u<<(kind&31u)))!=0) {
+            if((order_kinds_&(1u<<(kind&31u)))!=0) {
                 const auto zone=word(entry+4u);
                 if(signed_word(zone)>=0) {
                     const auto scenario=read(0x4ecc20u);
@@ -89,7 +89,8 @@ class CampaignAuthoredAreaIteratorTu15 {
     }
 public:
     CampaignAuthoredAreaIteratorTu15(const SourcePhysicsContactMemory &memory,
-        std::uint16_t squad,bool mode):memory_(memory),squad_(squad),mode_(mode) {
+        std::uint16_t squad,bool mode,std::uint16_t order_kinds=5u):
+        memory_(memory),squad_(squad),mode_(mode),order_kinds_(order_kinds) {
         if(squad_==none)return;
         const auto initial_pool=read(0x52be7cu);
         const auto initial_rows=read(initial_pool+0x44u);

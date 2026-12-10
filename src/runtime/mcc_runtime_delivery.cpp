@@ -157,7 +157,9 @@ MccRuntimeCacheDelivery MccRuntimeCacheDelivery::plan_impl(const Cache& cache,st
     // Index size is independent of relocation. Reserve it before BSP resources
     // and main metadata, preserving the existing original-ABI order.
     const auto index_size=32+cache.tag_groups().size()*12+tags.size()*16;
-    std::uint64_t cursor=aligned(std::uint64_t(base)+index_size,16);
+    // 1252E0's sector read can write past the logical index. Own that padding
+    // before the first BSP resource and keep all embedded offsets aligned.
+    std::uint64_t cursor=aligned(std::uint64_t(base)+index_size,512);
     const auto capacity=std::uint64_t(base)+available;
     const auto allocate=[&](std::size_t bytes,std::uint32_t source=0) {
         // Embedded Havok SIMD fields retain their offset within the authored
@@ -201,7 +203,10 @@ MccRuntimeCacheDelivery MccRuntimeCacheDelivery::plan_impl(const Cache& cache,st
         result.mapping=mapping;result.index=std::uint32_t(n);result.file_offset=source.file_offset;
         result.bsp=bsp->datum;result.lightmap=lightmap_handle.value;
         std::copy(row.begin(),row.end(),result.mapping_bytes.begin());
-        result.region={allocate(source_bytes.size(),source.memory_address),{source_bytes.begin(),source_bytes.end()}};
+        // The blocking cache reader owns a full sector transfer. Relocations
+        // still describe only the authored bytes within that reservation.
+        result.region={allocate(aligned(source_bytes.size(),512),source.memory_address),
+            {source_bytes.begin(),source_bytes.end()}};
         for(const auto* tag:{bsp,lightmap})if(tag) {
             if(!bsp_tags.insert(tag->datum).second)throw FormatError("Canonical MCC BSP allocation has multiple resource owners");
             if(!tag->address || !tag->size || tag->address<source.memory_address ||
@@ -212,6 +217,8 @@ MccRuntimeCacheDelivery MccRuntimeCacheDelivery::plan_impl(const Cache& cache,st
         word(result.region.bytes,12,0x73627370u);
         out.bsps_.push_back(std::move(result));
     }
+    cursor=aligned(cursor,512);
+    if(cursor>capacity)throw FormatError("Canonical MCC metadata alignment exceeds its explicit reservation");
     out.metadata_.address=address(cursor);
     struct Copy {const Tag* tag;std::size_t offset;bool retained=false;};std::vector<Copy> copies;
     for(const auto& tag:cache.tags())if(!tag.handle().is_null() && tag.address && tag.size && !bsp_tags.contains(tag.datum)) {
@@ -424,7 +431,8 @@ MccRuntimeCacheDelivery MccRuntimeCacheDelivery::plan_impl(const Cache& cache,st
             [&](auto at,auto n){return cache.read_tag_bytes(at,n);},
             [&](TagHandle h){return cache.mcc_sound_gestalt_owner(h).handle();},
             [&](auto at,auto n){return translate_sorted_source(out.relocations_,at,n);}};
-        sound=stage_mcc_original_sound_runtime_delivery_tu15(source,sound,*original,std::uint32_t(available-consumed));
+        sound=stage_mcc_original_sound_runtime_delivery_tu15(source,sound,*original,
+            std::uint32_t(available-consumed),cache.source_runtime_cache_bytes().size());
     }
     struct SoundCommit {std::size_t offset;const MccSoundRuntimePatch* patch;};
     std::vector<SoundCommit> sound_commits;

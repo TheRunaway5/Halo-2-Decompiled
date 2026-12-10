@@ -14,9 +14,11 @@
 #include "halo2/source_script_sound_admission_tu15.hpp"
 #include "halo2/source_script_sound_clock_native64_tu15.hpp"
 #include "halo2/source_scripted_sound_point_tu15.hpp"
+#include "halo2/original_data.hpp"
 #include "halo2/campaign_audio_timeline.hpp"
 #include "halo2/campaign_capture_boundary.hpp"
 #include "halo2/cinematic_camera_interpolation.hpp"
+#include "halo2/cinematic_earth_matte.hpp"
 #include "halo2/cinematic_letterbox.hpp"
 #include "halo2/source_unit_speech_tu15.hpp"
 #include "halo2/physics_live_world_tu15.hpp"
@@ -55,6 +57,7 @@
 #include "halo2/native_weapon_hud.hpp"
 #include "halo2/native_parallel.hpp"
 #include "halo2/campaign_source_runtime.hpp"
+#include "halo2/native_campaign_bsp_request_tu15.hpp"
 #include "halo2/source_campaign_model.hpp"
 #include "halo2/source_machine_scene.hpp"
 #include "halo2/source_campaign_machine_view.hpp"
@@ -1234,6 +1237,9 @@ int main(int argc, char **argv) {
       bind_campaign_render_lifetime(result,selected);
       return result;
     };
+    const auto* council_banshee=cache.scenario()=="scenarios\\solo\\00a_introduction\\00a_introduction"?
+        cache.query_tag({.group=halo2::tag_groups::vehicle,
+            .name="objects\\vehicles\\banshee\\banshee",.require_address=true}):nullptr;
     std::optional<halo2::CampaignTextContent> campaign_text_content;
     const auto bind_cinematic_text=[&] {
       if(!simulation)return;
@@ -1904,6 +1910,7 @@ int main(int argc, char **argv) {
     const auto initial_bsp=bsp;
     const auto initial_spawn=spawns.empty()?halo2::Spawn{}:spawns.front();
     bool restart_level{};
+    std::optional<std::uint16_t> rejected_campaign_bsp;
     std::unique_ptr<halo2::GamePauseMenu> pause_menu;
     const auto objective_strings=play && simulation?halo2::load_campaign_pause_objectives(cache,map):halo2::UiStrings{};
     const auto prepare_pause=[&] {
@@ -2067,6 +2074,9 @@ int main(int argc, char **argv) {
     const auto rumble_tables=cache.shader_function_tables();
     halo2::NativeInteractionHold pad_pickup_hold,pad_dual_hold;
     halo2::ControllerInput pad_previous,pad_pending;
+    const auto reset_pad_input=[&] {
+      pad_previous={};pad_pending={};pad_pickup_hold={};pad_dual_hold={};
+    };
     std::int16_t campaign_view_zoom=-1;
     std::uint32_t campaign_zoom_reset{};
     halo2::UnitScopeCameraProducer campaign_scope_producer;
@@ -2316,7 +2326,8 @@ int main(int argc, char **argv) {
                     <<" voice="<<std::to_string(cue.voice)<<" pitch_range="<<std::to_string(cue.pitch_range)
                     <<" permutation="<<std::to_string(cue.permutation)
                     <<" source_pitch_bits="<<std::to_string(cue.source_pitch_bits)
-                    <<" packet_frames="<<std::to_string(cue.frames)<<" bsp="<<simulation->bsp()<<'\n';
+                    <<" packet_frames="<<std::to_string(cue.frames)<<" bsp="<<simulation->bsp()
+                    <<" pcm_rate="<<cue.pcm_sample_rate<<'\n';
               // Owned script impulses are unit speech. Loop tracks and
               // details (Ambient) and the World's own sound requests (foley,
               // footsteps, devices) keep their object as owner.
@@ -2623,6 +2634,8 @@ int main(int argc, char **argv) {
           if(world)world->write_source_call_input(auxiliary,std::as_bytes(std::span(&scripted_audio_random,1)));
         };
         std::optional<halo2::MultiplayerAudio::Voice> voice;
+        bool world_emitter=sound.action==halo2::SoundEvent::Impulse;
+        bool retained_emitter=false;
         try {
           if(simulation->campaign_source()) {
             const auto due=scripted_audio_timeline.live_frame(simulation->ticks(),scripted_audio->presentation_frames());
@@ -2631,9 +2644,24 @@ int main(int argc, char **argv) {
                 std::optional<halo2::MultiplayerAudioEffect>(halo2::MultiplayerAudioEffect{sound.effect_collection,sound.effect_row}):
                 std::nullopt;
             if(prepared) {
-              const auto position=sound.action==halo2::SoundEvent::Impulse?std::optional(sound.position):std::nullopt;
+              const auto position=world_emitter?std::optional(sound.position):std::nullopt;
+              std::optional<halo2::SourceAttachedSoundLocationTu15> source_attachment;
+              if(effect && world && world_emitter) {
+                const auto original=cache.original_data();
+                if(!original || !original->sound_object_request_constants)
+                  throw halo2::FormatError("Attached script sound needs its source location operands");
+                source_attachment=halo2::source_scripted_sound_location_tu15(*world,sound.datum,sound.owner,
+                    sound.gain,*original->sound_object_request_constants);
+                if(!source_attachment) {
+                  scripted_audio->cancel_prepared_script_impulse(*prepared);
+                  return;
+                }
+                world_emitter=(std::to_integer<unsigned>(source_attachment->location[3])&15u)==1u;
+                if(reference_campaign_ambient_lane)source_attachment->marker.reset();
+                retained_emitter=source_attachment->marker.has_value();
+              }
               voice=scripted_audio->play_prepared_script_impulse(*prepared,*script_sound_world,
-                  sound.gain,halo2::MultiplayerAudioKind::Impulse,sound.owner,0,position,due,{},effect);
+                  sound.gain,halo2::MultiplayerAudioKind::Impulse,sound.owner,0,position,due,{},effect,source_attachment);
             } else voice=sound.action==halo2::SoundEvent::Impulse?
                 scripted_audio->schedule_impulse_at(sound.datum,sound.position,due,sound.gain,halo2::MultiplayerAudioKind::Impulse,sound.owner,effect):
                 scripted_audio->schedule_impulse(sound.datum,due,sound.gain,halo2::MultiplayerAudioKind::Impulse,sound.owner,0,{},effect);
@@ -2647,7 +2675,7 @@ int main(int argc, char **argv) {
         }
         publish_random();
         if(voice) {
-          if(sound.action==halo2::SoundEvent::Impulse && simulation->campaign_source())
+          if(world_emitter && !retained_emitter && simulation->campaign_source())
             scripted_emitters.emplace(*voice,sound.owner);
           if(!prepared) {
             auto &voices=impulses[sound.datum];
@@ -2960,7 +2988,12 @@ int main(int argc, char **argv) {
             (event.type==SDL_KEYDOWN && event.key.keysym.sym==SDLK_ESCAPE) ||
             (event.type==SDL_CONTROLLERBUTTONDOWN && event.cbutton.button==SDL_CONTROLLER_BUTTON_START)))
           join_campaign_draw();
-        if(pause_menu && pause_menu->event(event)) {gameplay_keyboard.release();continue;}
+        if(pause_menu && pause_menu->event(event)) {
+          gameplay_keyboard.release();
+          // Opening and closing the pause menu can share an SDL event batch.
+          if(pause_menu->visible())reset_pad_input();
+          continue;
+        }
         gameplay_keyboard.handle_event(event);
         if (event.type == SDL_MOUSEBUTTONDOWN &&
             event.button.button == SDL_BUTTON_LEFT)
@@ -2999,6 +3032,7 @@ int main(int argc, char **argv) {
                 SDL_JoystickInstanceID(
                     SDL_GameControllerGetJoystick(controller.get()))) {
           controller.reset();
+          reset_pad_input();
           open_controller();prompt_devices.bind(0,controller.get());
         }
       }
@@ -3074,15 +3108,20 @@ int main(int argc, char **argv) {
       if(menu_capture)gameplay_keyboard.release();
       const auto host_snapshot=gameplay_keyboard.snapshot(camera.yaw,camera.pitch);
       const bool host_seated=simulation && simulation->player().source_parent!=halo2::null_datum;
+      const bool source_controls=simulation && simulation->campaign_source();
       const auto host_input=host_seated?host_snapshot.gameplay_controls(false,true,false):host_snapshot.controls;
       if(audio) {audio->paused(game_paused);audio->master_volume(float(desktop->display_settings.volume)/10.f);}
       auto pad_input=menu_capture?halo2::ControllerInput{}:halo2::controller_input(halo2::sample_controller(controller.get()),desktop->controller_settings);
       if(host_seated)pad_input.crouch|=pad_input.secondary;
       const auto pad_now=SDL_GetTicks();
-      if(menu_capture){pad_pickup_hold={};pad_dual_hold={};pad_previous={};pad_pending={};}
-      pad_pickup_hold.set(pad_input.pickup,pad_now);pad_dual_hold.set(pad_input.dual_wield,pad_now);
+      if(menu_capture)reset_pad_input();
+      pad_pickup_hold.set(pad_input.pickup,pad_now,!source_controls);
+      pad_dual_hold.set(pad_input.dual_wield,pad_now,!source_controls);
       const auto pad_pickup=pad_pickup_hold.sample(pad_now),pad_dual=pad_dual_hold.sample(pad_now);
-      pad_pending.switch_weapon|=pad_input.switch_weapon&&!pad_previous.switch_weapon;
+      // TU1.5 18981C..18986D requests a weapon cycle on Y release.
+      pad_pending.switch_weapon|=source_controls?
+          !pad_input.switch_weapon&&pad_previous.switch_weapon:
+          pad_input.switch_weapon&&!pad_previous.switch_weapon;
       pad_pending.grenade|=pad_input.grenade&&!pad_previous.grenade;
       pad_pending.flashlight|=pad_input.flashlight&&!pad_previous.flashlight;
       pad_pending.melee|=pad_input.melee&&!pad_previous.melee;
@@ -3134,14 +3173,18 @@ int main(int argc, char **argv) {
         };
         int steps_due=frame_time.ticks;
         int completed_ticks=0;
+        // X goes through the TU1.5 interaction request. 1522E0 decides
+        // whether an unconsumed press becomes a reload request.
+        const bool reload=host_input.reload || (!source_controls && pad_input.reload);
+        const bool fire=pad_input.fire || (SDL_GetRelativeMouseMode() && host_input.fire);
         halo2::Controls input{forward,
                               right,
                               camera.yaw,
                               camera.pitch,
                               bool(!menu_capture && (host_input.jump||pad_input.jump)),
                               bool(!menu_capture && (host_input.crouch||pad_input.crouch)),
-                              bool(!menu_capture && SDL_GetRelativeMouseMode() && (host_input.fire||pad_input.fire)),
-                              bool(!menu_capture && (host_input.reload||pad_input.reload))};
+                              bool(!menu_capture && fire),
+                              bool(!menu_capture && reload)};
         input.pickup=host_input.pickup||pad_pickup.first;input.dual_wield=host_input.dual_wield||pad_dual.first;
         input.pickup_milliseconds=std::max(host_input.pickup_milliseconds,pad_pickup.second);input.dual_wield_milliseconds=std::max(host_input.dual_wield_milliseconds,pad_dual.second);
         input.switch_weapon=host_input.switch_weapon||pad_input.switch_weapon;input.grenade=host_input.grenade||pad_input.grenade;
@@ -3206,6 +3249,12 @@ int main(int argc, char **argv) {
           try {
             simulation->step(
                 play ? input : halo2::Controls{0, 0, camera.yaw, camera.pitch});
+          } catch(const halo2::CampaignBspResourceRejectedTu15 &rejected) {
+            if(!cache.is_mcc() || reference_capture || campaign_live_input_limit || bsp_replay)throw;
+            join_campaign_draw();
+            rejected_campaign_bsp=rejected.target();
+            running=false;
+            return;
           } catch (...) {
             std::cerr << simulation->status() << '\n';
             for(const auto &fault:simulation->scripts().diagnostics())
@@ -3263,6 +3312,14 @@ int main(int argc, char **argv) {
             input.jump=!menu_capture && (next_host.jump||pad_input.jump);
           }
           pad_pending={};pad_pickup_hold.consume();pad_dual_hold.consume();
+          if(source_controls && !campaign_live_input_limit) {
+            if(pad_pickup.first && !pad_pickup_hold.down) {
+              input.pickup=host_input.pickup;input.pickup_milliseconds=host_input.pickup_milliseconds;
+            }
+            if(pad_dual.first && !pad_dual_hold.down) {
+              input.dual_wield=host_input.dual_wield;input.dual_wield_milliseconds=host_input.dual_wield_milliseconds;
+            }
+          }
           input.switch_weapon=input.grenade=input.melee=input.flashlight=input.switch_grenade=false;
           if (observed_restores != simulation->checkpoint_restores()) {
             observed_restores = simulation->checkpoint_restores();
@@ -3272,6 +3329,7 @@ int main(int argc, char **argv) {
             campaign_view_zoom=simulation->player().source_zoom.current;
             campaign_zoom_reset=simulation->player().zoom_reset_serial;
             campaign_scope_producer={};
+            if(weapon_hud)weapon_hud->reset_unit_lifetime();
             reset_campaign_camera();
           }
           presentation_paired=simulation->ticks()==prior_tick+1 && simulation->bsp_revision()==prior_bsp &&
@@ -3280,9 +3338,10 @@ int main(int argc, char **argv) {
           else {scene_interpolation.reset(simulation->ticks(),simulation->scene().objects());cinematic_render_interpolation.clear();previous_actors.clear();previous_projectiles.clear();if(source_weapon_models)source_weapon_models->reset();}
           skip_requested = false;
         },[&] {
-          return capture_pending() || (presentation_deadline &&
+          return rejected_campaign_bsp || capture_pending() || (presentation_deadline &&
               (simulation->bsp_revision()!=observed_bsp_revision || Clock::now()>=*presentation_deadline));
         });
+        if(rejected_campaign_bsp)return false;
         if(!game_paused) {
           if(running && !restart_level && yielded_for_presentation)
             capture_carry.defer(frame_time,completed_ticks,steps_due);
@@ -3586,7 +3645,13 @@ int main(int argc, char **argv) {
                 if(reported_campaign_loop_gaps.insert(key).second)std::cerr<<key<<'\n';
               }
             campaign_loop_requests.clear();
-            scripted_audio->object_loop_frame(elapsed);
+            const auto original=cache.original_data();
+            scripted_audio->object_loop_frame(elapsed,[&](auto sound,auto owner,auto marker,auto where) {
+              if(!original || !original->sound_object_request_constants)
+                throw halo2::FormatError("Attached script sound needs its source location operands");
+              return halo2::source_update_scripted_sound_location_tu15(world,sound,owner,marker,where,
+                  *original->sound_object_request_constants);
+            });
             // 221A70/221E30: obstruction and occlusion through the structure.
             const halo2::SourceSoundObstructionWorldTu15 structure{
                 [&world](std::uint32_t address,std::size_t size){return world.memory().view(address,size);},
@@ -3739,6 +3804,12 @@ int main(int argc, char **argv) {
       };
       std::vector<halo2::SourceModelTransparentDraw> campaign_transparent_models;
       std::vector<halo2::SourceHologramGroupDraw> campaign_hologram_groups;
+      std::size_t hologram_point_casters_removed{};
+      const auto hologram_owns=[&](std::uint32_t owner) {
+        return std::ranges::any_of(campaign_hologram_groups,[&](const auto &group) {
+          return std::ranges::find(group.owners,owner)!=group.owners.end();
+        });
+      };
       unsigned campaign_weapon_gpu_draws{};
       const bool pstencil_campaign=renderer->display_settings().graphics_mode==halo2::pstencil::GraphicsMode::pStencil;
       const bool path_tracing_campaign=renderer->display_settings().graphics_mode==halo2::pstencil::GraphicsMode::PathTracing;
@@ -3766,8 +3837,9 @@ int main(int argc, char **argv) {
       float character_distance_scale{};
       float character_time{};
       int character_width{},character_height{};
-      const auto add_pstencil_campaign_shadow=[&](std::uint32_t owner,std::span<const halo2::Vertex> vertices) {
-        if(!pstencil_campaign || !simulation || !simulation->campaign_source() || diagnostic)return;
+      const auto add_pstencil_campaign_shadow=[&](std::uint32_t owner,std::span<const halo2::Vertex> vertices,
+          bool cinematic_sun_override=false) {
+        if(!pstencil_campaign || !simulation || !simulation->campaign_source() || diagnostic || hologram_owns(owner))return;
         auto& objects=simulation->campaign_source()->objects();
         // Layer 6 admits bipeds/vehicles. Reject other families before the
         // sun visibility/bounds queries as well as at caster publication.
@@ -3779,7 +3851,7 @@ int main(int argc, char **argv) {
                 character_sky_lighting,sphere.center):std::nullopt;
         pstencil_campaign_shadows.add(objects.tu15_world(),owner,metric,vertices,sun,
             sun?halo2::pstencil::sun_shadow_extrusion(*character_surface_lighting,*sun,sphere.center,vertices):
-                halo2::pstencil::sun_shadow_far_distance);
+                halo2::pstencil::sun_shadow_far_distance,cinematic_sun_override);
       };
       halo2::SourceCameraAngles angles;
       halo2::SourceFrustumProjectionInput projection;
@@ -4163,11 +4235,6 @@ int main(int argc, char **argv) {
         }
         out.insert(out.end(), vertices.begin(), vertices.end());
       };
-      const auto hologram_owns=[&](std::uint32_t owner) {
-        return std::ranges::any_of(campaign_hologram_groups,[&](const auto &group) {
-          return std::ranges::find(group.owners,owner)!=group.owners.end();
-        });
-      };
       std::set<std::uint32_t> reference_traced_model_owners;
       if (simulation) {
         const float fraction=render_fraction(presentation_paired,1.f);
@@ -4258,7 +4325,24 @@ int main(int argc, char **argv) {
           if(animation && !animation->loop)object_time=std::min(object_time,float(animation->clip->frame_count-1)*halo2::tick_seconds);
           const auto root=scene_interpolation.sample(object,hologram_owns(object.handle)?1.f:fraction);
           const bool cinematic_lit=cinematic && cinematic->lit_objects.contains(object.handle);
-          if((cinematic_lit || (cinematic && visual->second.source_forward_only) || visual->second.source_lit_scene) && !diagnostic) {
+          const auto pre_lighting_cinematic_biped=[&] {
+            const auto& model=visual->second.source_cinematic_model;
+            if(!pstencil_campaign || !simulation->presentation().cinematic || !source_frame ||
+                !cinematic || cinematic_lit || placement.type!=0 || !model)
+              return false;
+            // A camera cut can precede its dormant lighting script. Submit
+            // the already collected biped with ordinary lighting so projected
+            // receivers and ordinary depth use the same sections and pose.
+            bool ordinary=false;
+            for(const auto &draw:source_frame->base_draws)if(draw.object==object.handle) {
+              if(hologram_owns(object.handle) && draw.override_slot!=255)continue;
+              if(!model->admits_ordinary_draw(draw))return false;
+              ordinary=true;
+            }
+            return ordinary;
+          }();
+          if((cinematic_lit || pre_lighting_cinematic_biped ||
+              (cinematic && visual->second.source_forward_only) || visual->second.source_lit_scene) && !diagnostic) {
             const auto &v=visual->second;
             if((!v.cinematic_shaders && !v.source_cinematic_model) || !character_shader_view || !v.cinematic_bounds || !v.cinematic_colors)
               throw halo2::FormatError("Live cinematic lighting has no resident model shader owner: "+v.cinematic_failure);
@@ -4275,7 +4359,7 @@ int main(int argc, char **argv) {
                 auto &history=cinematic_render_interpolation[object.handle];history.capture_render(simulation->ticks(),*nodes);
                 auto pose=history.sample_render(v.source_cinematic_model->hierarchy(),hologram_owns(object.handle)?1.f:fraction,{},v.source_cinematic_model->scale_resets());
                 std::vector<halo2::SourceCampaignModel::DrawReference> ordinary;
-                const bool source_scene_lighting=v.source_lit_scene && !cinematic_lit;
+                const bool source_scene_lighting=(v.source_lit_scene || pre_lighting_cinematic_biped) && !cinematic_lit;
                 if(source_scene_lighting || hologram_owns(object.handle) || v.source_cinematic_model->section_materials()) {
                   for(const auto &draw:source_frame->base_draws)if(draw.object==object.handle) {
                     // The group consumes its override units separately. Its
@@ -4349,8 +4433,14 @@ int main(int argc, char **argv) {
                   },[&](std::uint32_t builtin){return native_scene_object_function(vitality,builtin);},
                   true,object_function_builtins).value;
             };
-            add_pstencil_campaign_shadow(object.handle,vertices);
+            const bool exterior_banshee=cinematic_lit && council_banshee && placement.definition==council_banshee->datum &&
+                placement.name>=0 && content->object_names.at(unsigned(placement.name)).name.starts_with("banshee_");
+            add_pstencil_campaign_shadow(object.handle,vertices,exterior_banshee);
             if(source_frame && v.source_forward_only && !vertices.empty()) {
+              if(character_camera_constants &&
+                 v.model.name=="objects\\cinematics\\matte_paintings\\earth_space\\earth_space")
+                halo2::extend_cinematic_earth_matte(vertices,std::span{character_camera_constants->world}.first<4>(),
+                    unsigned(character_width),unsigned(character_height));
               const auto &first=vertices.front();
               if(first.source_section<=511 && first.source_part<=255 &&
                  std::ranges::all_of(vertices,[&](const auto &vertex) {
@@ -4751,7 +4841,9 @@ int main(int argc, char **argv) {
             SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS);
       }
       pause_draw={};
-      if(weapon_hud && play && simulation && !game_paused && effects.hud>0) {
+      // TU1.5 13BE7B excludes the scripted director before testing HUD gain.
+      if(weapon_hud && play && simulation && !game_paused && effects.hud>0 &&
+          (!campaign || !simulation->presentation().scripted)) {
         int w{},h{};SDL_Vulkan_GetDrawableSize(window,&w,&h);
         const auto hud_player=campaign_hud_snapshot?*campaign_hud_snapshot:
             halo2::native_weapon_hud_player(simulation->player(),*content);
@@ -5010,6 +5102,14 @@ int main(int argc, char **argv) {
         if(pstencil_campaign_lighting) {
           view.raw_effect_lights=pstencil_campaign_lighting->draws;
           if(pstencil_campaign) {
+            // This body's layer-21 group draws after the shadow composites.
+            // Its point volumes must not darken the scene copy behind it.
+            if(!campaign_hologram_groups.empty())
+              hologram_point_casters_removed=std::erase_if(pstencil_campaign_lighting->casters,[&](const auto &caster) {
+                const auto &owner=caster.source.owner();
+                return owner.kind==halo2::MenuWorldSourceOwnerKind::dynamic_object &&
+                    owner.generation && hologram_owns(*owner.generation);
+              });
             view.pstencil_point_casters=pstencil_campaign_lighting->casters;
             view.pstencil_native_point_casters=true;
           }
@@ -5075,6 +5175,12 @@ int main(int argc, char **argv) {
           if(comma)out<<',';comma=true;out<<"{\"object\":"<<owner.object<<",\"sample_owner\":"<<owner.sample_owner
               <<",\"triangles\":"<<owner.triangles<<",\"incident\":["<<owner.incident.x<<','<<owner.incident.y<<','<<owner.incident.z<<"]}";
         }out<<']';
+        if(!campaign_hologram_groups.empty()) {
+          auto groups=nlohmann::json::array();
+          for(const auto &group:campaign_hologram_groups)groups.push_back(group.owners);
+          out<<",\"hologram_owners\":"<<groups
+             <<",\"hologram_point_casters_removed\":"<<hologram_point_casters_removed;
+        }
         if(simulation) {
           const auto crossfade=simulation->cinematic_crossfade_frame();
           out<<",\"crossfade_capture\":"<<crossfade.capture
@@ -5387,6 +5493,22 @@ int main(int argc, char **argv) {
       // An overlapped draw starts once the source scene prefix has finished:
       // the next tick must not run inside it.
       if(campaign_deferred_draw)campaign_deferred_draw();
+    }
+    if(rejected_campaign_bsp) {
+      // 191D90 creates a fresh mode-3 main menu after unloading the
+      // active game. Leave this map scope before the frontend loads it.
+      if(controller)SDL_GameControllerRumble(controller.get(),0,0,0);
+      std::cerr<<"Campaign BSP "<<*rejected_campaign_bsp<<" could not be loaded. Returning to the main menu.\n";
+      frontend.maps=cache.shared_directory();
+      frontend.entry=halo2::FrontendOptions::Entry::initial;
+      frontend.postgame_report.reset();
+      frontend.session.reset();
+      frontend.skip_intro=true;
+      multiplayer_options.menu_audio_update={};
+      prepared_mcc_cache_root.reset();
+      active_workshop_mission.reset();
+      bsp=0;menu=true;campaign=false;play=false;
+      continue;
     }
     std::cout << "Rendered " << frames << " frames\n";
     std::cerr << "Campaign render overlap draws=" << campaign_overlapped_draws

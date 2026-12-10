@@ -9,7 +9,7 @@ INCLUDE = '#include "physics/vehicles/native_tu15_vehicle_contact_output_20f6e0.
 ENTRY = '20ade0'
 END = '20b000'
 LABEL = f'L{ENTRY}:'
-STAGE = re.compile(r'^L20ade0:[\s\S]*?(?=^[^\n]*instruction(?:_literal)?\(0x20aff4u\))', re.M)
+STAGE = re.compile(r'^L20ade0:[\s\S]*?(?=^L20aff4:)', re.M)
 RAW_PIN = 'faa574e9fb3ae88132ff567282c7bfba6fba6187aa1de9b38238a999317b2f84'
 PREPARED_PIN = '9616ce7461115e1a36e551cfd871b214a5358c9749bf33e783e00490b255c717'
 

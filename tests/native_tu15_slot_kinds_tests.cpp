@@ -4,7 +4,7 @@
 // There are no children. Fixtures author objects whose tags count no,
 // one or many slots of every kind (kind 2 with and without the tag flag);
 // one region removed injects a fault.
-// Modes: <cases> [census|verify]. Prints a JSON summary with branch coverage.
+// Modes: <cases> [census|verify|full-observation].
 #include "native_tu15_frame_misc_harness.hpp"
 #include "physics/runtime/native_tu15_slot_kinds.hpp"
 using namespace frame_misc_harness;
@@ -54,6 +54,10 @@ Case author(std::mt19937 &rng,unsigned n) {
     return c;
 }
 bool native(WorldState &s){return kinds::bridge(s,[](auto &v){original::native_frame_misc_reference_106230(v);});}
+bool native_with_observation(WorldState &s) {
+    kinds::run_native<false>(s);
+    return true;
+}
 void reference(WorldState &s){original::run_106230(s);}
 }
 int main(int argc,char **argv)try {
@@ -62,9 +66,16 @@ int main(int argc,char **argv)try {
     set_mode(mode,"HALO2_VERIFY_SLOT_KINDS");
     std::mt19937 rng(0x106230u+(census_mode?1u:0u)+(mode=="verify"?2u:0u));
     Totals t;
-    for(unsigned n=0;n<cases;++n)
-        if(!compare(n,author(rng,n),native,reference,t))return 1;
-    if(!census_mode)check_refusals(author(rng,1),native);
+    std::set<std::uint32_t> visited;
+    for(unsigned n=0;n<cases;++n) {
+        auto c=author(rng,n);
+        if(mode=="full-observation") {
+            if(!compare_instruction_interruptions(n,c,native_with_observation,reference,t,visited))return 1;
+        } else if(!compare(n,c,native,reference,t))return 1;
+    }
+    if(mode=="full-observation") {
+        if(cases>=120 && visited.size()!=38)throw std::runtime_error("Incomplete slot-kind instruction coverage");
+    } else if(!census_mode)check_refusals(author(rng,1),native);
     report(cases,t,kinds::coverage().load(),unsigned(kinds::branch_count),mode);
     return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}

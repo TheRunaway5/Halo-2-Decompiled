@@ -31,6 +31,7 @@ layout(location = 9) flat out vec4 vtxPos0;
 layout(location = 10) flat out vec4 vtxPos1;
 layout(location = 11) flat out vec4 vtxPos2;
 layout(location = 12) flat out float triMZ;
+layout(location = 13) out float packedBspDepth;
 void emit_original_vertex(int index, mat4 triangle) {
     gl_Position = gl_in[index].gl_Position;
     gl_PointSize = gl_in[index].gl_PointSize;
@@ -47,6 +48,7 @@ void emit_original_vertex(int index, mat4 triangle) {
     vtxPos1 = triangle[1];
     vtxPos2 = triangle[2];
     triMZ = world_depth_finite_slope(triangle);
+    packedBspDepth = v_vtxPos1[index].w;
     EmitVertex();
 }
 void main() {

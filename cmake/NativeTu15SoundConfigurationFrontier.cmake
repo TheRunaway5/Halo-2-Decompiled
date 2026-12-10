@@ -1,6 +1,5 @@
-# Cold startup executes the exact disabled IEN store against the actual native
-# EventPort gate, then retains the next unowned configuration instruction.
-# This never completes initializer45 or advertises full D8/global readiness.
+# Cold World startup owns the real disabled EventPort configuration.
+target_sources(halo2_systems PRIVATE src/audio/runtime/source_runtime_sound_configuration.cpp)
 if(BUILD_TESTING)
     foreach(target native_tu15_network_link_tests native_tu15_graphics_startup_tests)
         target_sources(${target} PRIVATE

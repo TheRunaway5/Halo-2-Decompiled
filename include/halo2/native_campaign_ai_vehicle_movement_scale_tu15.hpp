@@ -12,4 +12,9 @@ class SourceRuntimeMemory;
 bool native_campaign_ai_vehicle_movement_scale_tu15_try(SourceRuntimeMemory &,
     const SourcePhysicsContactRuntimeCall &, SourcePhysicsWorldRuntimeAbi &,
     const SourcePhysicsContactRecordObserver & = {});
+
+// 2A6058 uses the perpendicular branch of the same 202130 owner. It reads
+// the live unit and actor and returns to 2A605D with the original RET 1C ABI.
+bool native_campaign_ai_flying_movement_scale_tu15_try(SourcePhysicsContactMemory &,
+    SourcePhysicsWorldRuntimeAbi &, const SourcePhysicsContactRecordObserver & = {});
 } // namespace halo2

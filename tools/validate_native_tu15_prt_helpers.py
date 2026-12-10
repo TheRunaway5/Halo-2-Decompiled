@@ -89,9 +89,18 @@ def physical_original(image, rows, scratch, *, entries=None, regions=None, trace
         if return_x87:raise ValueError('FP-neutral prefix preservation cannot qualify a returned-ST0 owner')
         topology='if(finished){check(fp.cwd==entry_fp.cwd&&((fp.swd^entry_fp.swd)&0x3800u)==0&&fp.ftw==entry_fp.ftw,"Original path start changed live x87 topology");'
         qualification='{"live_x87_unchanged",finished}'
+        if topology not in observer_text:
+            modern=('if(finished) {\n'
+                    '   if(sampled_pose)check(depth==0 && executed.contains(0x1e5c06u),"Original static-pose return did not execute EMMS with empty x87 inputs");\n'
+                    '   const auto top=sampled_pose?0u:(entry_fp.swd&0x3800u);\n'
+                    '   check(fp.cwd==entry_fp.cwd&&(fp.swd&0x3800u)==top&&fp.ftw==entry_fp.ftw,"Original path start changed live x87 topology");')
+            opening='if(finished) {'
+            topology=modern
+        else:
+            opening='if(finished){'
         if observer_text.count(topology)!=1 or observer_text.count(qualification)!=1:
             raise ValueError('Physical PRT FP-neutral prefix boundary changed')
-        observer_text=observer_text.replace(topology,topology.replace('if(finished){','{',1))
+        observer_text=observer_text.replace(topology,topology.replace(opening,'{',1))
         observer_text=observer_text.replace(qualification,'{"live_x87_unchanged",true},{"prefix_x87_preservation_checked",!finished}')
     if trace_calls is not None:
         marker = 'J observed{{"entry",pc},{"arguments",args}};'

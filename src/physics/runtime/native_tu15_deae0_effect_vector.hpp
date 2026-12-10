@@ -1,0 +1,99 @@
+#pragma once
+
+#include "physics/runtime/physics_world_runtime_internal.hpp"
+#include <cstdlib>
+
+namespace halo2::native_deae0_effect_vector {
+using physics_world_runtime_detail::WorldState;
+constexpr std::uint32_t continuation = 0xdec38u;
+struct Resume { std::uint32_t pc; };
+
+class EffectVector {
+    WorldState &state;
+    decltype(WorldState::gp) &gp = state.gp;
+    const WorldState::InstructionCursor *cursor = state.live_instruction_cursor();
+    std::uint32_t *position = cursor ? cursor->position : nullptr;
+    bool provider_returned = false;
+
+    void at(std::uint32_t pc) {
+        if (provider_returned && !quiet())
+            throw Resume{pc};
+        provider_returned = false;
+        if (position)
+            *position = pc;
+    }
+
+    std::uint32_t read(std::uint32_t pc, std::uint32_t address) {
+        at(pc);
+        const auto value = physics_step_detail::r(state.memory, address);
+        provider_returned = true;
+        return value;
+    }
+
+    void publish(std::uint32_t pc, unsigned offset, unsigned width, std::uint32_t value) {
+        at(pc);
+        physics_step_detail::w(state.memory, state.observe, pc, gp[4] + offset, width, value);
+        provider_returned = true;
+    }
+
+public:
+    explicit EffectVector(WorldState &s) : state(s) {}
+
+    bool quiet() const {
+        if (!state.services.instruction)
+            return !cursor && !state.observe;
+        return cursor && state.live_instruction_cursor() == cursor && position == cursor->position &&
+            WorldState::has_literal_service_sites(*cursor) && (!state.observe || cursor->observation_only_stores) &&
+            !(cursor->first_trace && *cursor->first_trace) && !(cursor->second_trace && *cursor->second_trace);
+    }
+
+    std::uint32_t execute() {
+        gp[6] = read(0xdebddu, gp[4] + 0x14u);
+        gp[2] = read(0xdebe1u, gp[6] + 0xbcu);
+        at(0xdebe7u);
+        gp[2] = state.flags.right(gp[2], 11u, 4, false);
+        at(0xdebeau);
+        state.set(2, state.flags.logic(gp[2] & 1u, 1), 1, 0);
+        publish(0xdebedu, 0x13u, 1, state.reg(2, 1, 0));
+        at(0xdebf1u);
+        if (state.flags.zf) {
+            at(0xdec15u);
+            gp[1] = gp[3] + 0x168u;
+            gp[2] = read(0xdec1bu, gp[1]);
+            gp[0] = read(0xdec1du, gp[1] + 4u);
+            gp[1] = read(0xdec20u, gp[1] + 8u);
+            publish(0xdec23u, 0x80u, 4, gp[2]);
+            publish(0xdec2au, 0x84u, 4, gp[0]);
+            publish(0xdec31u, 0x88u, 4, gp[1]);
+        } else {
+            at(0xdebf3u);
+            gp[0] = gp[3] + 0x70u;
+            gp[1] = read(0xdebf6u, gp[0]);
+            gp[2] = read(0xdebf8u, gp[0] + 4u);
+            gp[0] = read(0xdebfbu, gp[0] + 8u);
+            publish(0xdebfeu, 0x80u, 4, gp[1]);
+            publish(0xdec05u, 0x84u, 4, gp[2]);
+            publish(0xdec0cu, 0x88u, 4, gp[0]);
+            at(0xdec13u);
+        }
+        return continuation;
+    }
+};
+
+inline std::uint32_t run(WorldState &state) {
+    static const bool reference = [] {
+        const auto *value = std::getenv("HALO2_REFERENCE_DEAE0_EFFECT_VECTOR");
+        return value && *value;
+    }();
+    if (reference || state.image != SourcePhysicsContactImage::TitleUpdate15 || state.active_mmx)
+        return 0;
+    EffectVector source(state);
+    if (!source.quiet())
+        return 0;
+    try {
+        return source.execute();
+    } catch (Resume next) {
+        return next.pc;
+    }
+}
+} // namespace halo2::native_deae0_effect_vector

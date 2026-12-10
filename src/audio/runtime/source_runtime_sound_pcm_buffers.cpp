@@ -19,14 +19,15 @@ SourceRuntimeSoundPcmBuffers::SourceRuntimeSoundPcmBuffers(SourceRuntimeMemory& 
 }
 SourceRuntimeSoundPcmBuffers::~SourceRuntimeSoundPcmBuffers(){if(std::this_thread::get_id()!=thread_)std::terminate();retire();}
 void SourceRuntimeSoundPcmBuffers::require_thread()const{if(std::this_thread::get_id()!=thread_)throw std::runtime_error("Native PCM buffer binding requires its creating owner thread");}
-void SourceRuntimeSoundPcmBuffers::require_live()const{
+void SourceRuntimeSoundPcmBuffers::require_live(const StereoDescriptorLease* stereo)const{
     require_thread();if(retired_||fault_||!dma_||!ep_||!pages_||!channels_||control_.generation()!=generation_||!generation_||dma_->device_id()!=device_)
         throw std::runtime_error("Native PCM buffer binding lost its actual owner/reset generation");
     control_.require_bank(memory_);pages_->require_control(memory_,control_);channels_->require_control(memory_,control_);
     const auto ep=ep_->diagnostics();const auto pages=pages_->diagnostics();const auto channels=channels_->diagnostics();
-    if(ep.retired||ep.faulted||ep.output_device!=device_||ep.callback_leases||ep.active_copies||pages.faulted||
+    if(ep.retired||ep.faulted||ep.output_device!=device_||(!stereo&&(ep.callback_leases||ep.active_copies))||pages.faulted||
         pages.generation!=generation_||pages.output_device!=device_||pages.controller!=controller_||channels.faulted)
         throw std::runtime_error("Native PCM source binding requires its quiescent actual EP/page/endpoint resources");
+    if(stereo)stereo->require(*ep_,ep.layout.rings[0].native);
     const auto rows=dma_->allocations();if(rows.size()!=16)throw std::invalid_argument("Native PCM binding requires sixteen genuine DMA allocations");
     for(const auto& row:rows)if(memory_.native_address(row.source,row.capacity)!=row.native||
         word(memory_,row.source_descriptor)!=row.source||word(memory_,row.source_descriptor+4)!=row.physical||word(memory_,row.source_descriptor+8)!=row.requested)
@@ -86,9 +87,13 @@ bool SourceRuntimeSoundPcmBuffers::try_bind(const SourcePhysicsContactRuntimeCal
     }
     return true;
 }
-const SourceRuntimeSoundPcmBuffers::Binding& SourceRuntimeSoundPcmBuffers::resolve(Kind kind)const{
-    require_live();const auto at=bindings_.find(kind);if(at==bindings_.end())throw std::invalid_argument("Native PCM source buffer is not bound");
+const SourceRuntimeSoundPcmBuffers::Binding& SourceRuntimeSoundPcmBuffers::resolve(Kind kind,const StereoDescriptorLease* stereo)const{
+    require_live(stereo);const auto at=bindings_.find(kind);if(at==bindings_.end())throw std::invalid_argument("Native PCM source buffer is not bound");
     const auto& binding=at->second;
+    if(stereo){
+        if(kind!=Kind::Analog)throw std::invalid_argument("Stereo FIFO lease applies to the analog descriptor only");
+        stereo->require(*ep_,binding.native_buffer);
+    }
     if(memory_.native_address(binding.channel,0x30)!=binding.native_channel||word(memory_,controller_+(kind==Kind::Analog?0:4))!=binding.channel||
         memory_.native_address(binding.descriptor_source,0x100)!=binding.native_descriptors||
         memory_.native_address(binding.buffer_source,binding.bytes)!=binding.native_buffer||
@@ -103,7 +108,20 @@ const SourceRuntimeSoundPcmBuffers::Binding& SourceRuntimeSoundPcmBuffers::resol
         throw std::runtime_error("Native PCM source buffer escaped its paused prerequisite endpoint");
     return binding;
 }
-SourceRuntimeSoundPcmBuffers::View SourceRuntimeSoundPcmBuffers::buffer(Kind kind)const{const auto& binding=resolve(kind);return {binding,memory_.view(binding.buffer_source,binding.bytes)};}
+SourceRuntimeSoundPcmBuffers::View SourceRuntimeSoundPcmBuffers::buffer(Kind kind)const{
+    return buffer(kind,nullptr);
+}
+SourceRuntimeSoundPcmBuffers::View SourceRuntimeSoundPcmBuffers::buffer(Kind kind,const StereoDescriptorLease* stereo)const{
+    const auto& binding=resolve(kind,stereo);
+    return {binding,memory_.view(binding.buffer_source,binding.bytes)};
+}
+std::shared_ptr<SourceRuntimeSoundPcmBuffers::StereoDescriptorLease>
+SourceRuntimeSoundPcmBuffers::claim_analog_stereo_descriptor()const{
+    require_thread();
+    const auto at=bindings_.find(Kind::Analog);
+    if(!ep_||at==bindings_.end())throw std::runtime_error("Native analog PCM descriptor is unavailable");
+    return ep_->try_claim_stereo_descriptor(at->second.native_buffer);
+}
 SourceRuntimeSoundPcmBuffers::State SourceRuntimeSoundPcmBuffers::diagnostics()const{require_thread();std::vector<Binding> rows;for(const auto& [kind,row]:bindings_){(void)kind;rows.push_back(row);}return {std::move(rows),generation_,retired_,fault_,false,false};}
 void SourceRuntimeSoundPcmBuffers::retire(Kind kind){
     require_thread();const auto at=bindings_.find(kind);if(at==bindings_.end())return;

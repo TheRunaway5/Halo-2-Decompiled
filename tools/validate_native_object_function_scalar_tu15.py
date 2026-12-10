@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import native_object_function_scalar_replacements as binding
+import native_object_function_evaluate_replacements as evaluator
 import native_object_function_query_replacements as query
 import native_object_type_query_replacements as type_query
 from specialize_native_operands import specialize
@@ -311,6 +312,7 @@ def main():
         raw=(ROOT/PRIMARY).read_text(); prepared,receipt=specialize(raw)
         assert binding.installed_entries(raw)==binding.installed_entries(prepared)==['bcb70']
         assert receipt['native_object_function_scalar_entries']==['bcb70']
+        prepared=evaluator.earlier_prepared_view(prepared)
         report['source_spelling_pins']={'raw':extract(raw,False,scratch),'prepared':extract(prepared,True,scratch)}
         binary=scratch/'bcb70'; output=scratch/'result.json'
         flags=['-fsanitize=address,undefined','-fno-omit-frame-pointer'] if args.sanitizers else []

@@ -39,6 +39,12 @@ void native_campaign_ai_publication_tu15(SourcePhysicsContactMemory &,
 // ESI the actor, EDI the lease, AL the search result) and finish with its
 // RET 8: isolated component qualification alongside the actual native
 // query and route caller paths.
+// 1D4200 enters the static root sample with EBX the matrix destination and
+// the original manager, handle, time and render definition on the stack.
+// 1FF60A resumes 1FE350's mode-6 mismatched-link branch with EBP the actor
+// row and ESP the live 1FE350 frame. It consumes the original animation result,
+// evaluates the link transition and returns through 1FFEF9.
+// 1FF36F enters the same route before it resolves and publishes the link.
 void native_campaign_ai_publication_call_tu15(SourcePhysicsContactMemory &,std::uint32_t entry,
     SourcePhysicsWorldRuntimeAbi &abi,const NativeCampaignAiPerformServicesTu15 & = {},
     const SourcePhysicsContactRecordObserver & = {});

@@ -11,6 +11,7 @@
 // HALO2_REFERENCE_POINT_LOCATION=1 restores the translated body.
 // HALO2_VERIFY_POINT_LOCATION=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "halo2/source_physics_store_observers_tu15.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_point_location_systems.hpp"
 
@@ -96,7 +97,8 @@ template<class State,class Leaf> struct PointLocation : Port<State> {
 template<class State,class Reference,class Leaf> bool bridge(State &s,Reference reference,Leaf leaf) {
     if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
     std::uint32_t *cursor;
-    if(!native_object_tick_detail::admitted(s,0x11e600u,0x11e655u,cursor,reference_mode()))return false;
+    if(!native_object_tick_detail::admitted(s,0x11e600u,0x11e655u,cursor,reference_mode(),
+        source_physics_store_observer_is_read_only_tu15(s.observe)))return false;
     native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return PointLocation<State,Leaf>(v,c,t,leaf);});
     return true;

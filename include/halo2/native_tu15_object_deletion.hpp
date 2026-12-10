@@ -12,7 +12,6 @@ struct NativeTu15ObjectDeletionServices {
     std::function<void(std::uint32_t actor,std::uint32_t flags,NativeTu15PhysicsFrameFp&)> actor_flags; //B7E50
     std::function<void(std::uint32_t datum,std::uint32_t packet,NativeTu15PhysicsFrameFp&)> release_player_state; //1F5620
     std::function<void(std::uint32_t,NativeTu15PhysicsFrameFp&)> release_player_control; //E3E20(datum,1)
-    std::function<void(std::uint32_t,NativeTu15PhysicsFrameFp&)> unregister_actor; //B7F00
     std::function<void(std::uint32_t datum,std::uint32_t owner,NativeTu15PhysicsFrameFp&)> actor_notification; //10DF30 dynamic owner
 };
 struct NativeTu15ObjectDeletionStats {
@@ -34,6 +33,9 @@ void native_tu15_update_object_delete_schedule(SourcePhysicsContactMemory&,std::
     NativeTu15ObjectDeletionStats* = nullptr); //BD980
 void native_tu15_clear_object_references(SourcePhysicsContactMemory&,std::uint32_t datum,
     const SourcePhysicsContactRecordObserver& = {},NativeTu15ObjectDeletionStats* = nullptr); //10FD90
+bool native_tu15_query_replication_block_size(SourcePhysicsContactMemory&,std::uint32_t pool,
+    std::uint32_t data,std::uint32_t descriptor_result,std::uint32_t search_state,std::uint32_t result_address,
+    const SourcePhysicsContactRecordObserver& = {},NativeTu15ObjectDeletionStats* = nullptr); //337950
 // ActualBA570. Every remaining child is an explicit typed owner, never a
 // virtual register adapter, replayed result or original-execution fallback.
 void native_tu15_delete_object(SourcePhysicsContactMemory&,std::uint32_t datum,

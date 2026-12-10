@@ -27,6 +27,13 @@ unsigned digit(char c){
     if(c>='0'&&c<='9')return unsigned(c-'0');if(c>='a'&&c<='f')return unsigned(c-'a')+10;
     throw FormatError("Prepared sound hex record is not canonical");
 }
+std::vector<std::byte> hex_bytes(const Json& value,std::size_t size) {
+    const auto raw=value.get_ref<const std::string&>();
+    require(raw.size()==size*2,"Prepared sound hex extent differs from its owner");
+    std::vector<std::byte> result(size);
+    for(std::size_t n=0;n<size;++n)result[n]=std::byte((digit(raw[n*2])<<4)|digit(raw[n*2+1]));
+    return result;
+}
 template<std::size_t N>std::array<std::byte,N> fixed(const Json& value) {
     const auto raw=value.get<std::string>();require(raw.size()==N*2,"Prepared sound literal record has another stride");
     std::array<std::byte,N> result;
@@ -42,6 +49,38 @@ TagHandle datum(const Json& value){
     const auto text=value.get<std::string>();require(text.size()==8,"Prepared original tag identity has another width");
     std::uint32_t result{};for(char c:text)result=(result<<4)|digit(c);
     require(result!=0xffffffffu,"Prepared original tag identity is NONE");return {result};
+}
+PreparedOriginalSoundBank::SpeechExtraInfo speech_extra_info(const Json& info,TagHandle gestalt) {
+    PreparedOriginalSoundBank::SpeechExtraInfo result;
+    result.literal=fixed<44>(info.at("literal_hex"));
+    const Bytes row(result.literal);
+    const auto size=row.u32(12),resources=row.u32(20);
+    require(row.u32(0)==0&&row.u32(4)==0&&row.u32(16)==16&&row.u32(24)==2&&
+        size>=44&&size<=128*1024&&resources==size-28&&row.u32(32)==gestalt.value&&
+        row.u32(36)==0x0100fff8u&&row.u32(40)==0xffffffffu,
+        "Prepared original speech has a foreign resource block or geometry state");
+    const auto& descriptors=info.at("descriptors_hex");
+    require(descriptors.is_array()&&descriptors.size()==2,"Prepared original speech descriptors are incomplete");
+    for(unsigned i=0;i<2;++i)result.descriptors[i]=fixed<16>(descriptors[i]);
+    const Bytes data(result.descriptors[0]),curves(result.descriptors[1]);
+    const auto data_offset=data.u32(12),data_size=data.u32(8),curve_offset=curves.u32(12);
+    const auto curve_bytes=curves.u32(8);
+    require(result.descriptors[0][0]==std::byte{1}&&data.u16(4)==0&&data.u16(6)==0xffffu&&data_size&&
+        result.descriptors[1][0]==std::byte{0}&&curves.u16(4)==8&&curves.u16(6)==16&&curve_bytes&&curve_bytes%16u==0&&
+        data_offset<=resources&&data_size<=resources-data_offset&&
+        curve_offset<=resources&&curve_bytes<=resources-curve_offset&&data_offset+data_size<=curve_offset,
+        "Prepared original speech has invalid curve or byte descriptors");
+    result.block=hex_bytes(info.at("block_hex"),size);
+    const Bytes block(result.block);
+    require(block.u32(0)==0x626c6b68u&&block.u32(4)==resources&&block.u32(size-4)==0x626c6b66u&&
+        block.u32(8)==data_size&&block.u32(12)==0&&block.u32(16)==curve_bytes/16u&&block.u32(20)==0,
+        "Prepared original speech has an invalid resource header or section");
+    const Bytes table(block.slice(24u+curve_offset,curve_bytes));
+    for(unsigned at=0;at<curve_bytes;at+=8u) {
+        const auto offset=table.u32(at),count=table.u32(at+4u);
+        require(offset<=data_size&&count<=data_size-offset,"Prepared original speech curve escapes its data owner");
+    }
+    return result;
 }
 }
 std::shared_ptr<const PreparedOriginalSoundBank> PreparedOriginalSoundBank::load(
@@ -83,8 +122,14 @@ std::shared_ptr<const PreparedOriginalSoundBank> PreparedOriginalSoundBank::load
     require(contract.at("codec")==Json::array({rate,encoding,compression}),"Prepared sound literal/normalized codec differs");
     const auto pitch_count=std::to_integer<unsigned>(m.sound[10]);
     require(pitch_count>0&&sound.u16(6)<0x8000u&&sound.u16(8)<0x8000u&&
-            std::to_integer<unsigned>(m.sound[11])<0x80u&&m.sound[13]==std::byte{0xff}&&sound.u16(14)==0xffff,
-            "Prepared sound lacks a required pitch/playback/scale/custom/extra-info owner");
+            std::to_integer<unsigned>(m.sound[11])<0x80u&&m.sound[13]==std::byte{0xff},
+            "Prepared sound lacks a required pitch/playback/scale/custom owner");
+    const auto extra=sound.u16(14);
+    if(extra!=0xffffu) {
+        require(v3&&m.origin&&extra<0x8000u&&contract.contains("speech_extra_info"),
+            "Prepared sound lacks its original extra-info owner");
+        m.speech_extra_info=speech_extra_info(contract.at("speech_extra_info"),m.origin->gestalt);
+    } else require(!contract.contains("speech_extra_info"),"Prepared sound invented an extra-info owner");
     require(v3||(pitch_count==1&&m.sound[12]==std::byte{0xff}),"Legacy prepared sound requires one pitch and no promotion owner");
     const auto& ranges=contract.at("pitch_ranges");
     require(ranges.is_array()&&ranges.size()==pitch_count,"Prepared sound pitch count differs from its literal root");
@@ -123,6 +168,12 @@ std::shared_ptr<const PreparedOriginalSoundBank> PreparedOriginalSoundBank::load
             if(v3){meta.import_name_id=word(p.at("import_name_id"));require(*meta.import_name_id==word(a.at("import_name_id")),"Prepared sound import-name identity differs");}
             if(!meta.name.empty()||!v3||meta.import_name_id!=0u)name(meta.name);
             const Bytes literal(meta.literal);
+            if(m.speech_extra_info) {
+                // 18F847 reads this index as a signed byte before selecting a curve row.
+                const auto selector=std::to_integer<unsigned>(meta.literal[5]);
+                const Bytes curves(m.speech_extra_info->descriptors[1]);
+                require(selector<0x80u&&selector<curves.u32(8)/16u,"Prepared original speech selects a missing curve");
+            }
             require(literal.u16(0)<0x8000u&&literal.u16(12)<0x8000u,"Prepared sound has an invalid signed permutation index");
             require(word(p.at("ordinal"))==n&&word(a.at("ordinal"))==n&&a.at("name")==meta.name&&
                     literal.u32(8)==word(p.at("original_sample_size"))&&

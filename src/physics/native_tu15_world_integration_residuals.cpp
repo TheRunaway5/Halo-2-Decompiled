@@ -32,6 +32,7 @@
 #include "halo2/native_tu15_phantom_callback_agent.hpp"
 #include "halo2/native_tu15_contact_manager_cleanup.hpp"
 #include "halo2/native_tu15_base_lock.hpp"
+#include "halo2/native_tu15_lazy_heap.hpp"
 #include "halo2/native_tu15_contact_manager_input_observer.hpp"
 #include "halo2/native_tu15_contact_point_input_observer.hpp"
 #include "halo2/native_tu15_contact_point_binding.hpp"
@@ -102,14 +103,14 @@ public:
     :m(memory),x87_depth(depth),end(scratch_end),arena_storage(arena),pair_storage(pair),
      pair_deletion_scope(scope),observe(observer),stats(activity),call(std::move(invoke)) {
     agent_children.allocation=arena_storage;
-    manager_cleanup.collector.allocation=arena_storage;
+    manager_cleanup.collector.allocation=pair_storage;
     manager_cleanup.collector.destroy_body=[this](auto body,auto owner,auto disposing,auto&){
       if(stats)++stats->native_contact_manager_service_residuals;
       const std::array args{disposing};call(owner.identity,args,body.identity,4);
     };
-    manager_cleanup.collector.release_base_lock=[this](auto object,auto flags,auto&){
+    manager_cleanup.collector.release_base_lock=[this](auto object,auto flags,auto& context){
       if(flags)throw std::runtime_error("Native TU1.5 contact cleanup requires the original base-lock release flag");
-      native_tu15_release_unregistered_base_lock(m,object,observe);
+      native_tu15_release_base_lock(m,object,context,observe);
       if(stats)++stats->native_contact_manager_base_lock_releases;
     };
     manager_cleanup.update_world=[this](auto current_world,auto result,auto collector,auto&){
@@ -179,8 +180,8 @@ public:
       if(owner.identity==0x3232b0u){
         native_tu15_observe_contact_manager_cleanup_input(m,{object,disposing,context,x87_depth});
         const auto collector=object+0x10u;
-        // Admission is limited to source-qualified borrowed/native-pool owned array profiles.
-        // Unsupported branches remain visible refusals before native stores.
+        // Known owned arrays may release to either the pool or main heap.
+        // Keep the capacity and current-world entry checks before teardown.
         const auto native_owned_header=[&](std::uint32_t offset,std::uint32_t stride){
           const auto capacity=word(m,collector+offset);
           return (capacity&0x80000000u)!=0||
@@ -190,8 +191,7 @@ public:
         // its source phase. No pointer, capacity or allocator outcome is cached.
         const auto supported=word(m,object+0xa4u)==0&&
           native_owned_header(0x98u,28u)&&native_owned_header(0x3cu,32u)&&
-          native_owned_header(0x28u,1u)&&
-          (!(word(m,collector+4u,2)&0x8000u)||!native_tu15_base_lock_registered(m,collector));
+          native_owned_header(0x28u,1u);
         if(!supported){if(stats)++stats->native_contact_manager_cleanup_refusals;
           throw std::runtime_error("Native TU1.5 contact manager cleanup requires a qualified storage/current-world profile");}
         const std::array bodies{word(m,collector+0xcu),word(m,collector+0x10u)};
@@ -535,7 +535,7 @@ void native_tu15_step_physics_world_with_residuals(SourcePhysicsContactMemory&m,
     if(stats){++stats->native_pair_consumer_pool_releases;++stats->native_array_pool_releases;}
   };
   pair_heap.default_heap=[&](auto&)->std::uint32_t{
-    unqualified_pair_service("Native TU1.5 pair storage requires qualified lazy default heap149930");return 0;
+    return native_tu15_require_published_default_heap(m);
   };
   NativeTu15ArrayGrowthServices pair_storage;
   pair_storage.allocate=[&](const auto&request,auto&context)->std::uint32_t{

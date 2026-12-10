@@ -9,9 +9,12 @@ struct NativeInteractionHold {
   bool down{}, pending{};
   std::uint32_t began{};
   std::uint16_t released_milliseconds{};
-  void set(bool value,std::uint32_t now) {
+  void set(bool value,std::uint32_t now,bool retain_sampled_hold_on_release=true) {
     if(value && !down) {began=now;pending=true;released_milliseconds=0;}
-    if(!value && down) {
+    // The source pad collector reports zero after release. Carry a completed
+    // tap only if no command has consumed its press, unless the caller needs
+    // the completed duration for its own input delivery.
+    if(!value && down && (pending || retain_sampled_hold_on_release)) {
       released_milliseconds=std::uint16_t(std::min(now-began,65535u));
       pending=true;
     }

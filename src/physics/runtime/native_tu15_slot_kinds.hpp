@@ -34,25 +34,34 @@ struct VerifySummary : native_object_tick_detail::Tally {
 };
 inline VerifySummary &summary(){static VerifySummary value;return value;}
 enum Branch : unsigned {no_slots, active_kind, conditional_kind, other_kind, branch_count};
-template<class State> struct Kinds : Port<State> {
+template<class State,bool PublishInstructions=false,bool LiteralCallbacks=true>
+struct Kinds : Port<State,PublishInstructions,LiteralCallbacks> {
     using Access=logic::slot_kinds::Access;
     bool walked{};
-    Kinds(State &s,std::uint32_t *c,Trace<State> *t):Port<State>(s,c,t,{}){}
+    Kinds(State &s,std::uint32_t *c,Trace<State> *t)
+        : Port<State,PublishInstructions,LiteralCallbacks>(s,c,t,{}){}
+    void observe_instruction(std::uint32_t pc) {
+        if constexpr(PublishInstructions)this->at(pc);
+    }
     std::uint32_t instruction(Access a,std::uint32_t) {
         auto &gp=this->gp;
         using enum Access;
         switch(a) {
         case object_table:return 0x106230u;
         case object_datums:return 0x106236u;
-        case object_address:gp[eax]=this->flags.logic(gp[eax]&0xffffu,4)*3u;return 0x106241u;  // AND; LEA EAX,[EAX+EAX*2]
+        case object_address:
+            observe_instruction(0x106239u);gp[eax]=this->flags.logic(gp[eax]&0xffffu,4);
+            observe_instruction(0x10623eu);gp[eax]*=3u;
+            return 0x106241u;
         case object_tag:return 0x106245u;
         case instances:return 0x106247u;
-        // AND EAX,FFFF; SHL EAX,4; PUSH EDI.
-        case tag:gp[eax]=this->flags.shift(this->flags.logic(gp[eax]&0xffffu,4),logic::instance_shift,4);this->push(0x106255u,gp[edi]);
+        case tag:
+            observe_instruction(0x10624du);gp[eax]=this->flags.logic(gp[eax]&0xffffu,4);
+            observe_instruction(0x106252u);gp[eax]=this->flags.shift(gp[eax],logic::instance_shift,4);
+            this->push(0x106255u,gp[edi]);
             return 0x106256u;
         case count:return 0x10625au;
-        // (PUSH ESI; LEA ESI,[ECX+20C] the first time.)
-        case kind:if(!walked){walked=true;this->push(0x106266u,gp[esi]);gp[esi]=gp[ecx]+logic::slots;}return 0x106270u;
+        case kind:return 0x106270u;
         case conditional:return 0x10628bu;
         }
         return 0;
@@ -65,37 +74,69 @@ template<class State> struct Kinds : Port<State> {
         case object_datums:case instances:gp[edx]=v;break;
         case object_tag:gp[eax]=v;break;
         case tag:gp[edi]=v;break;
-        // XOR AL,AL; TEST EDX,EDX.
-        case count:gp[edx]=v;set_low_byte(gp[eax],this->flags.logic(0u,1));this->test32(v);
-            if(std::int32_t(v)<=0)this->reached(Branch::no_slots);
-            break;
-        // MOV CL; CMP CL,3/7/5/6/2.
-        case kind: {
-            set_low_byte(gp[ecx],v);
-            static constexpr std::uint32_t order[]{3u,7u,5u,6u,2u};
-            for(const auto k:order){this->flags.minus(v&0xffu,k,1);if((v&0xffu)==k)break;}
-            this->reached(logic::always_active(v&0xffu)?Branch::active_kind:(v&0xffu)==logic::conditional_kind?Branch::conditional_kind:
-                          Branch::other_kind);
-            break;
-        }
+        case count:gp[edx]=v;break;
+        case kind:set_low_byte(gp[ecx],v);break;
         case conditional:this->flags.minus(v&0xffffu,0u,2);break;
         }
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
-    // (MOV AL,1;) ADD ESI,C; DEC EDX.
-    void slot(std::uint32_t,bool active) {
+    bool has_slots() {
+        observe_instruction(0x106260u);set_low_byte(this->gp[eax],this->flags.logic(0u,1));
+        observe_instruction(0x106262u);this->test32(this->gp[edx]);
+        observe_instruction(0x106264u);
+        const bool positive=!this->flags.zf && this->flags.sf==this->flags.of;
+        if(!positive)this->reached(Branch::no_slots);
+        return positive;
+    }
+    void walking() {
         auto &gp=this->gp;
-        if(active)set_low_byte(gp[eax],1u);
-        gp[esi]=this->flags.plus(gp[esi],logic::slot_size,4);gp[edx]=this->flags.increment(gp[edx],4,true);
+        this->push(0x106266u,gp[esi]);
+        observe_instruction(0x106267u);gp[esi]=gp[ecx]+logic::slots;
+        observe_instruction(0x10626du); // LEA ECX,[ECX]
+        walked=true;
+    }
+    std::uint32_t slot_address()const{return this->gp[esi];}
+    bool active_kind(std::uint32_t value) {
+        static constexpr std::uint32_t sites[]{0x106272u,0x106277u,0x10627cu,0x106281u};
+        static_assert(std::size(sites)==std::size(logic::active_kinds));
+        for(unsigned n=0;n<std::size(sites);++n) {
+            observe_instruction(sites[n]);this->flags.minus(value,logic::active_kinds[n],1);
+            observe_instruction(sites[n]+3u);
+            if(this->flags.zf){this->reached(Branch::active_kind);return true;}
+        }
+        return false;
+    }
+    bool conditional_kind(std::uint32_t value) {
+        observe_instruction(0x106286u);this->flags.minus(value,logic::conditional_kind,1);
+        observe_instruction(0x106289u);
+        this->reached(this->flags.zf ? Branch::conditional_kind : Branch::other_kind);
+        return this->flags.zf;
+    }
+    bool has_conditional_flag() {
+        observe_instruction(0x106293u);
+        return !this->flags.zf;
+    }
+    void activate() {
+        observe_instruction(0x106295u);set_low_byte(this->gp[eax],1u);
+    }
+    bool next_slot() {
+        auto &gp=this->gp;
+        observe_instruction(0x106297u);gp[esi]=this->flags.plus(gp[esi],logic::slot_size,4);
+        observe_instruction(0x10629au);gp[edx]=this->flags.increment(gp[edx],4,true);
+        observe_instruction(0x10629bu);
+        return !this->flags.zf;
     }
     void run() {
         auto &gp=this->gp;
         Memory<Kinds> memory{*this};
-        (void)logic::slot_kinds::any(memory,*this,gp[eax]);
+        logic::slot_kinds::any(memory,*this,gp[eax]);
         if(walked)gp[esi]=this->pop(0x10629du);
         gp[edi]=this->pop(0x10629eu);this->ret(0x10629fu,0);this->publish(0x10629fu);
     }
 };
+template<bool LiteralCallbacks=true,class State> void run_native(State &s) {
+    Kinds<State,true,LiteralCallbacks>{s,nullptr,nullptr}.run();
+}
 template<class State,class Reference> bool bridge(State &s,Reference reference) {
     if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
     std::uint32_t *cursor;

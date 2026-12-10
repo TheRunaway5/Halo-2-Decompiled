@@ -42,6 +42,7 @@ namespace halo2 {
 class SourceDynamicObjectScene;
 class MultiplayerSnapshotOrigin;
 struct EffectPresentationObservation;
+struct SourceObjectiveQuadTu15;
 struct SourceLiveShadowRootTu15;
 struct SourceLiveModelBaseDrawTu15;
 struct SourceShadowRawPlanStats;
@@ -1044,6 +1045,8 @@ struct MultiplayerOptions {
   std::function<void(const SourceMultiplayerEventTu15&,std::span<const std::uint32_t>)> objective_audio_observer;
   std::function<void(unsigned,std::uint32_t,std::span<const Vertex>)> objective_goal_draw_observer;
   std::function<void(unsigned,std::uint32_t,std::span<const Vertex>)> objective_waypoint_draw_observer;
+  // Authored waypoint quads after the viewport's material and vertex conversion.
+  std::function<void(unsigned,std::uint32_t,std::span<const SourceObjectiveQuadTu15>)> objective_waypoint_quad_observer;
   // Reached actual per-view HUD composition, after native geometry/GPU
   // initialization and before the scoreboard. Returns source-packed ARGB.
   std::function<std::optional<std::uint32_t>(unsigned)> session_view_black;

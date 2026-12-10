@@ -9,6 +9,7 @@
 #include "halo2/native_campaign_ai_path_distance_tu15.hpp"
 #include "halo2/native_campaign_ai_publication_tu15.hpp"
 #include "halo2/native_campaign_object_marker_request_tu15.hpp"
+#include "halo2/native_tu15_look_context.hpp"
 #include <array>
 #include <bit>
 #include <cstring>
@@ -168,7 +169,8 @@ std::uint32_t character_weapon(const SourcePhysicsContactMemory &memory,std::uin
 }
 // 1D2CF0 (EAX object, ESI out): the unit's 0x40000BD marker position, else a
 // parentless physics root's origin (BBF20), else the object's +30 origin.
-void object_aim_origin(SourcePhysicsContactMemory &memory,std::uint32_t object,std::uint32_t out,std::uint32_t entry_sp,
+// EAX keeps the child result for a physics root and the copied X word otherwise.
+std::uint32_t object_aim_origin(SourcePhysicsContactMemory &memory,std::uint32_t object,std::uint32_t out,std::uint32_t entry_sp,
     std::uint32_t saved_ebx,std::uint32_t saved_edi,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
     const auto objects=read(memory,0x4ecbd0u);
     const auto rows=read(memory,objects+0x44u);
@@ -182,15 +184,16 @@ void object_aim_origin(SourcePhysicsContactMemory &memory,std::uint32_t object,s
         const auto x=read(memory,record+0x60u),y=read(memory,record+0x64u),z=read(memory,record+0x68u);
         publish(memory,observe,0x1d2d43u,out,x,4);publish(memory,observe,0x1d2d46u,out+4u,y,4);
         publish(memory,observe,0x1d2d49u,out+8u,z,4);
-        return;
+        return x;
     }
     if(read(memory,body+0x14u)==0xffffffffu && read(memory,body+0xb4u)!=0xffffffffu) {
         push(memory,sp,0x1d2d6au);
-        throw NativeCampaignAiPerformRequiredOwnerTu15(0x1d2d65u,0xbbf20u);
+        return native_tu15_object_camera_origin(memory,object,out,fp,observe);
     }
     const auto x=read(memory,body+0x30u);publish(memory,observe,0x1d2d75u,out,x,4);
     const auto y=read(memory,body+0x34u);publish(memory,observe,0x1d2d7au,out+4u,y,4);
     const auto z=read(memory,body+0x38u);publish(memory,observe,0x1d2d81u,out+8u,z,4);
+    return x;
 }
 // Original 26B220 for the 1BBEE0 type-4 request ([esp+4] actor, [esp+8]
 // request; RET 8). Other request types use services.callee.
@@ -324,10 +327,10 @@ void candidate_preparation(SourcePhysicsContactMemory &memory,SourcePhysicsWorld
 }
 }
 
-void native_campaign_ai_object_aim_origin_tu15(SourcePhysicsContactMemory &memory,std::uint32_t object,
+std::uint32_t native_campaign_ai_object_aim_origin_tu15(SourcePhysicsContactMemory &memory,std::uint32_t object,
     std::uint32_t out,std::uint32_t stack,std::uint32_t saved_ebx,std::uint32_t saved_edi,
     NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
-    object_aim_origin(memory,object,out,stack,saved_ebx,saved_edi,fp,observe);
+    return object_aim_origin(memory,object,out,stack,saved_ebx,saved_edi,fp,observe);
 }
 
 namespace {

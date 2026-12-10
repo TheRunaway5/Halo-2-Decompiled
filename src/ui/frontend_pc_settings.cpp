@@ -34,6 +34,7 @@ bridge::VideoPanelFacts video_facts(const DisplaySettings &display, unsigned wid
       .crt_filter = display.crt_filter,
       .vertical_split = display.two_player_split != TwoPlayerSplit::Horizontal,
       .object_motion_blur = display.object_motion_blur,
+      .framerate_counter = display.framerate_counter,
       .ray_samples = display.path_tracing_samples,
       .bounce_depth = display.path_tracing_bounces,
   };
@@ -323,6 +324,55 @@ void MenuState::bind_pc_input(int binding) {
   save();
   ++revision;
 }
+bool MenuState::select_video_settings_tab(unsigned tab) {
+  if (!is_vista_settings(frame().screen, 256) || tab >= video_settings_tab_count)
+    return false;
+  if (frame().context != tab) {
+    // A tab changes the current page in place. Back still returns to Settings.
+    auto replacement = build_pc(frame().screen, tab);
+    replacement.instance = frame().instance;
+    replacement.pane_created_clock = frame().pane_created_clock;
+    stack_.back() = std::move(replacement);
+    ++revision;
+  }
+  return true;
+}
+
+bool MenuState::switch_video_settings_tab(int direction) {
+  if (!is_vista_settings(frame().screen, 256) || !direction)
+    return false;
+  const auto count = int(video_settings_tab_count);
+  return select_video_settings_tab(unsigned((int(frame().context % video_settings_tab_count) +
+      (direction < 0 ? -1 : 1) + count) % count));
+}
+
+bool MenuState::apply_pc_display_settings(const DisplaySettings &value) {
+  if (!pc_display_adapter_) {
+    unavailable("A live native renderer is required to apply this setting.");
+    return false;
+  }
+  if (const auto error = pc_display_adapter_(value); !error.empty()) {
+    unavailable(error);
+    return false;
+  }
+  pc_display_ = value;
+  save();
+  return true;
+}
+
+bool MenuState::adjust_sound_volume(unsigned volume) {
+  if (!is_vista_settings(frame().screen, 257) || volume > 10)
+    return false;
+  select(0);
+  if (pc_display_.volume != volume) {
+    auto value = pc_display_;
+    value.volume = volume;
+    if (apply_pc_display_settings(value))
+      ++revision;
+  }
+  return true;
+}
+
 void MenuState::accept_pc() {
   if (binding_action_ || frame().entries.empty())
     return;
@@ -398,13 +448,10 @@ void MenuState::accept_pc() {
     else if(e.value==1)value.two_player_split=value.two_player_split==TwoPlayerSplit::Horizontal?
         TwoPlayerSplit::Vertical:TwoPlayerSplit::Horizontal;
     else if(e.value==2)value.object_motion_blur=!value.object_motion_blur;
-    if(!pc_display_adapter_) { unavailable("A live native renderer is required to apply this setting."); return; }
-    if(const auto error=pc_display_adapter_(value);!error.empty()) {
-      unavailable(error);return;
-    }
-    pc_display_=value;
+    else if(e.value==3)value.framerate_counter=!value.framerate_counter;
+    if (!apply_pc_display_settings(value)) return;
     refresh_video_summary();
-    save();++revision;return;
+    ++revision;return;
   }
   if (id==272 || id==273 || id==274 || id==290 || id==285 ||
       (id==271 && f.context==video_graphics_mode_context) ||
@@ -429,16 +476,32 @@ void MenuState::accept_pc() {
     if(id==263)v.volume=e.value;
     if(id==242)v.subtitles=e.value;
     if(id==267)v.speakers=e.value;
-    if(id==276){const DisplaySettings defaults;v.internal_width=v.internal_height=0;v.upscaler=defaults.upscaler;v.upscaling_quality=defaults.upscaling_quality;v.brightness=defaults.brightness;v.gamma=defaults.gamma;v.detail=0;v.safe_area=false;v.field_of_view=defaults.field_of_view;v.vehicle_field_of_view=defaults.vehicle_field_of_view;v.crt_filter=defaults.crt_filter;v.object_motion_blur=defaults.object_motion_blur;v.two_player_split=defaults.two_player_split;v.graphics_mode=defaults.graphics_mode;v.path_tracing_samples=defaults.path_tracing_samples;v.path_tracing_bounces=defaults.path_tracing_bounces;}
+    if (id==276) {
+      const DisplaySettings defaults;
+      v.internal_width=v.internal_height=0;
+      v.upscaler=defaults.upscaler;
+      v.upscaling_quality=defaults.upscaling_quality;
+      v.brightness=defaults.brightness;
+      v.gamma=defaults.gamma;
+      v.detail=defaults.detail;
+      v.safe_area=defaults.safe_area;
+      v.field_of_view=defaults.field_of_view;
+      v.vehicle_field_of_view=defaults.vehicle_field_of_view;
+      v.crt_filter=defaults.crt_filter;
+      v.object_motion_blur=defaults.object_motion_blur;
+      v.framerate_counter=defaults.framerate_counter;
+      v.two_player_split=defaults.two_player_split;
+      v.graphics_mode=defaults.graphics_mode;
+      v.path_tracing_samples=defaults.path_tracing_samples;
+      v.path_tracing_bounces=defaults.path_tracing_bounces;
+    }
     if(id==268){v.volume=10;v.subtitles=0;v.speakers=4;}
     if(id==269) {
       const auto m=e.value<0?std::pair<unsigned,unsigned>{0,0}:pc_video_modes_.at(e.value);
       v.internal_width=m.first;v.internal_height=m.second;
     }
-    if(!pc_display_adapter_) { unavailable("A live native renderer is required to apply this setting."); return; }
-    const auto error=pc_display_adapter_(v);
-    if(!error.empty()){unavailable(error);return;}
-    pc_display_=v;save();back();refresh_video_summary();
+    if (!apply_pc_display_settings(v)) return;
+    back();refresh_video_summary();
     return;
   }
   if (id == 42 || id == 294 || id==44 || id==245) {

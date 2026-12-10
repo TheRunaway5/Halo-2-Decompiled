@@ -196,6 +196,10 @@ struct SdlSoundPlaybackPosition {
   // is absent until this branch actually consumes PCM (even zero-valued PCM).
   std::uint64_t publication_epoch{1};
   std::optional<std::uint64_t> first_resumed_device_frame;
+  // The most recent consumed sample in each clock, including a restored
+  // prefix until this voice consumes another sample.
+  std::optional<std::uint64_t> last_device_frame;
+  std::optional<std::uint64_t> last_presentation_frame;
 };
 
 class SdlSoundPlatform {

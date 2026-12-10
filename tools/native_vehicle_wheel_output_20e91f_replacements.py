@@ -10,7 +10,8 @@ ENTRY = '20a01f'
 END = '20a12c'
 NEXT_WHEEL = '209b14'
 LABEL = f'L{ENTRY}:'
-STAGE = re.compile(r'^L20a01f:[\s\S]*?(?=^[^\n]*instruction(?:_literal)?\(0x20a12cu\))', re.M)
+STAGE = re.compile(r'^L20a01f:[\s\S]*?(?:^L_wheel_output_20a12c:\n|'
+                   r'(?=^[^\n]*instruction(?:_literal)?\(0x20a12cu\)))', re.M)
 RAW_PIN = 'b2a45adc592847ae050ab0bacc18a7348eabbdf0ac53c53784b5608b6d63f796'
 PREPARED_PIN = 'e8e3ea01a5cb3a7d2c7f0d02cf047e1089cb0711d1f600c739af80ee2ab0d0d9'
 

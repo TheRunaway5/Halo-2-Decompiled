@@ -2,6 +2,10 @@
 // Generated static source address bindings; no original code or decoder.
 #include "halo2/physics_phantom_world_tu15.hpp"
 #include "halo2/physics_world_runtime.hpp"
+#include "physics/runtime/native_tu15_body_destruction_frame.hpp"
+#include "physics/runtime/native_tu15_lazy_heap_abi.hpp"
+#include "physics/runtime/native_tu15_main_heap_abi.hpp"
+#include "physics/runtime/native_tu15_raw_allocator_abi.hpp"
 #include "physics/runtime/physics_instruction_remap_tu15.hpp"
 #include "physics/vehicles/physics_vehicle_motion_math_internal.hpp"
 #include <algorithm>
@@ -52334,15 +52338,15 @@ struct Composition {
  const SourcePhysicsContactRuntimeServices &services;
  const SourcePhysicsContactRecordObserver &observe;
  void required(SourcePhysicsContactMemory &m,const SourcePhysicsContactRuntimeCall &call,SourcePhysicsContactRuntimeAbi &abi) {
-  if(find(new_entries,call.target)){native(m,call.target,abi);return;}
+  if(owns_native_entry(call.target) && native(m,call.target,abi))return;
   if(const auto p=find(vehicle_entries,call.target)){vehicle(m,p->value,abi);return;}
   if(const auto p=find(world_entries,call.target)){world(m,p->value,abi);return;}
   if(!services.required_owner)throw std::runtime_error("Required original contact runtime callee unavailable");
   services.required_owner(m,call,abi,observe);
  }
- template<std::size_t N> SourcePhysicsContactRuntimeServices bound(const std::array<Binding,N> &sites) {
+ template<std::size_t N> SourcePhysicsContactRuntimeServices bound(const std::array<Binding,N> &sites, bool selected = false) {
   auto result=services;
-  result.instruction=PhysicsInstructionRemapTu15{&services,sites};
+  if(!selected)result.instruction=PhysicsInstructionRemapTu15{&services,sites};
   result.required_owner=[&,bank=&sites](auto &m,const auto &call,auto &abi,const auto &){
    auto actual=call;actual.instruction=site(*bank,call.instruction);required(m,actual,abi);
   };
@@ -52352,10 +52356,17 @@ struct Composition {
   if(!observe)return {};
   return [&,bank=&sites](const auto &store){auto actual=store;actual.instruction=site(*bank,store.instruction);observe(actual);};
  }
- void native(SourcePhysicsContactMemory &m,std::uint32_t entry,SourcePhysicsContactRuntimeAbi &abi) {
+ static bool owns_native_entry(std::uint32_t entry) {
+  return native_tu15_body_destruction_frame::owns(entry)||find(new_entries,entry)||
+     entry==native_tu15_default_heap_entry||
+     entry==native_main_heap_detail::raw_allocate_entry||entry==native_main_heap_detail::raw_release_entry||
+     entry==native_raw_allocator_detail::allocation_entry||entry==native_raw_allocator_detail::tagged_allocation_entry;
+ }
+ bool native(SourcePhysicsContactMemory &m,std::uint32_t entry,SourcePhysicsContactRuntimeAbi &abi) {
   auto native_services=services;
   native_services.required_owner=[&](auto &memory,const auto &call,auto &state,const auto &){required(memory,call,state);};
   FpScope scope(fp);MathState s{m,observe,native_services,SourcePhysicsContactImage::TitleUpdate15};s.load(abi);
+  const auto child=[](auto &state,auto target,auto site,bool tail){state.required(site,target,tail);};
   try {switch(entry) {
 case 0x1d9ec0u:run_1d9ec0(s);break;
 case 0x1f3460u:run_1f3460(s);break;
@@ -52363,15 +52374,39 @@ case 0x22d460u:run_22d460(s);break;
 case 0x2816a0u:run_2816a0(s);break;
 case 0x282870u:run_282870(s);break;
 
-   default:throw std::runtime_error("Required TU1.5 phantom/world entry unavailable");
+   case native_raw_allocator_detail::allocation_entry:
+    if(!native_raw_allocator_detail::allocate(s,child))return false;
+    break;
+   case native_raw_allocator_detail::tagged_allocation_entry:
+    if(!native_raw_allocator_detail::allocate_tagged(s,child))return false;
+    break;
+   case native_main_heap_detail::raw_allocate_entry:
+    native_main_heap_detail::allocate_raw(s,child);break;
+   case native_tu15_default_heap_entry:
+    if(!native_lazy_heap_detail::run_initialized(s))return false;
+    break;
+   case native_main_heap_detail::raw_release_entry:
+    native_main_heap_detail::release_raw(s,child);break;
+   default:native_tu15_body_destruction_frame::run(s,entry);break;
   }}catch(...) {abi=s.save();fp={control_word(),_mm_getcsr()};throw;}
-  abi=s.save();fp={control_word(),_mm_getcsr()};
+  abi=s.save();fp={control_word(),_mm_getcsr()};return true;
  }
  void vehicle(SourcePhysicsContactMemory &m,std::uint32_t entry,SourcePhysicsContactRuntimeAbi &abi) {
   source_run_physics_phantom_force_tu15_runtime(m,entry,abi,fp,bound(vehicle_sites),observer(vehicle_sites));
  }
  void world(SourcePhysicsContactMemory &m,std::uint32_t entry,SourcePhysicsContactRuntimeAbi &abi) {
-  try {source_run_physics_world_runtime(m,entry,abi,SourcePhysicsContactImage::TitleUpdate15,fp,bound(world_sites),observer(world_sites));}
+  // Activation, array growth, motion snapshots and heap operations use native TU1.5 PCs.
+  // Required-owner call sites still use the World's canonical dispatch ABI.
+  try {
+   if(entry==0x3131c0u || entry==0x2df780u || entry==0x1d29a0u || entry==0x22e420u ||
+      entry==0x22e380u || entry==0x22e1d0u || entry==0x22e950u || entry==0x148a10u) {
+    source_run_physics_world_runtime_selected_observations(m,entry,abi,
+        SourcePhysicsContactImage::TitleUpdate15,fp,bound(world_sites,true),observe);
+   } else {
+    source_run_physics_world_runtime(m,entry,abi,
+        SourcePhysicsContactImage::TitleUpdate15,fp,bound(world_sites),observer(world_sites));
+   }
+  }
   catch(...) {if(abi.floating_point)fp=*abi.floating_point;throw;}
   if(abi.floating_point)fp=*abi.floating_point;
  }
@@ -52381,7 +52416,7 @@ void source_run_physics_phantom_world_tu15_runtime(SourcePhysicsContactMemory &m
  SourcePhysicsContactRuntimeAbi &abi,SourcePhysicsFactoryFloatingPoint &fp,
  const SourcePhysicsContactRuntimeServices &services,const SourcePhysicsContactRecordObserver &observe) {
  Composition composition{fp,services,observe};
- if(find(new_entries,entry)){composition.native(m,entry,abi);return;}
+ if(Composition::owns_native_entry(entry) && composition.native(m,entry,abi))return;
  if(const auto p=find(vehicle_entries,entry)){composition.vehicle(m,p->value,abi);return;}
  if(const auto p=find(world_entries,entry)){composition.world(m,p->value,abi);return;}
  throw std::runtime_error("Required TU1.5 phantom/world entry unavailable");

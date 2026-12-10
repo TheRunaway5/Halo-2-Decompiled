@@ -87,14 +87,16 @@ struct SourceRuntimeSoundAc97ChannelReset::CpuMemory final:SourcePhysicsContactM
         owner.require_thread();if(owner.fault_||owner.control_.generation()!=owner.generation_)
             throw std::runtime_error("Faulted or retired AC97 reset CPU view cannot read source data");
         if(p>=0xfec00000){const auto value=owner.cold_start_&&owner.pc_==0x38f0c7?owner.cold_start_->read_halted(p,unsigned(out.size())):owner.read_control(p,unsigned(out.size()));for(unsigned i=0;i<out.size();++i)out[i]=std::byte(value>>(8*i));return;}
-        owner.pages_->cpu_memory().read(p,out);
+        auto& source=owner.descriptor_control_?owner.pages_->descriptor_cpu_memory(p,out.size()):owner.pages_->cpu_memory();
+        source.read(p,out);
     }
     void write(std::uint32_t p,std::span<const std::byte> in)override{
         owner.require_thread();if(owner.fault_||owner.control_.generation()!=owner.generation_)
             throw std::runtime_error("Faulted or retired AC97 reset CPU view cannot write source data");
         if(owner.cold_start_&&owner.pc_==0x38f0f3){owner.cold_start_->write_run(p,in);return;}
         if(p>=0xfec00000){if(in.size()!=1&&in.size()!=4)throw std::invalid_argument("Unowned native AC97 control width");std::uint32_t value{};for(unsigned i=0;i<in.size();++i)value|=std::to_integer<unsigned>(in[i])<<(8*i);owner.write_control(p,unsigned(in.size()),value);return;}
-        owner.pages_->cpu_memory().write(p,in);
+        auto& source=owner.descriptor_control_?owner.pages_->descriptor_cpu_memory(p,in.size()):owner.pages_->cpu_memory();
+        source.write(p,in);
     }
 };
 SourceRuntimeSoundAc97ChannelReset::EndpointLease::EndpointLease(std::shared_ptr<Endpoint> endpoint,std::uint64_t generation)
@@ -244,7 +246,12 @@ void SourceRuntimeSoundAc97ChannelReset::write_control(std::uint32_t address,uns
 }
 void SourceRuntimeSoundAc97ChannelReset::run_cpu(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi& abi,
     SourcePhysicsFactoryFloatingPoint fp,const SourcePhysicsWorldRuntimeServices& services,const SourcePhysicsContactRecordObserver& observe){
-    require_live();if(running_)throw std::runtime_error("Native AC97 source reset CPU reentry is unsupported");running_=true;auto scoped=services;
+    run_cpu(entry,abi,fp,services,observe,cold_start_!=nullptr);
+}
+void SourceRuntimeSoundAc97ChannelReset::run_cpu(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi& abi,
+    SourcePhysicsFactoryFloatingPoint fp,const SourcePhysicsWorldRuntimeServices& services,const SourcePhysicsContactRecordObserver& observe,
+    bool descriptor_control){
+    require_live();if(running_)throw std::runtime_error("Native AC97 source reset CPU reentry is unsupported");auto scoped=services;
     scoped.instruction=[&](auto pc){pc_=pc;if(services.instruction)services.instruction(pc);};
     auto retire_body=[&](std::uint32_t target,auto& cpu,const auto& record){
         std::uint32_t channel{};
@@ -253,7 +260,7 @@ void SourceRuntimeSoundAc97ChannelReset::run_cpu(std::uint32_t entry,SourcePhysi
         if(channel)close_source_channel(channel);
     };
     scoped.required_owner=[&](auto&,const auto& call,auto& cpu,const auto& record){
-        if(pages_->try_exclusion(call,cpu))return;
+        if(pages_->try_exclusion(call,cpu,descriptor_control_))return;
         if(source_sound_ac97_retire_tu15_owns_entry(call.target)){retire_body(call.target,cpu,record);return;}
         if(source_sound_ac97_output_tu15_owns_entry(call.target)){source_run_sound_ac97_output_tu15(*cpu_memory_,call.target,cpu,fp,scoped,record);return;}
         if(source_sound_hardware_storage_tu15_owns_entry(call.target)){source_run_sound_hardware_storage_tu15(*cpu_memory_,call.target,cpu,fp,scoped,record);return;}
@@ -262,8 +269,9 @@ void SourceRuntimeSoundAc97ChannelReset::run_cpu(std::uint32_t entry,SourcePhysi
         if(services.required_owner){services.required_owner(memory_,call,cpu,record);return;}
         throw std::runtime_error("Unowned actual AC97 native platform resource remains required");
     };
-    try{if(source_sound_ac97_retire_tu15_owns_entry(entry))retire_body(entry,abi,observe);else source_run_sound_ac97_output_tu15(*cpu_memory_,entry,abi,fp,scoped,observe);running_=false;}
-    catch(...){running_=false;abort();throw;}
+    running_=true;descriptor_control_=descriptor_control;
+    try{if(source_sound_ac97_retire_tu15_owns_entry(entry))retire_body(entry,abi,observe);else source_run_sound_ac97_output_tu15(*cpu_memory_,entry,abi,fp,scoped,observe);running_=descriptor_control_=false;}
+    catch(...){running_=descriptor_control_=false;abort();throw;}
 }
 #include "audio/runtime/source_runtime_sound_codec_consumer.inc"
 #include "audio/runtime/source_runtime_sound_cold_analog_start.inc"

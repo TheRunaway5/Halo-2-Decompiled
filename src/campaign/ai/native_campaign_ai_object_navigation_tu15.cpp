@@ -4,6 +4,8 @@
 #include "halo2/native_campaign_ai_navigation_lookup_tu15.hpp"
 #include "halo2/native_campaign_ai_frame_geometry_tu15.hpp"
 #include "halo2/native_tu15_object_body_kernel.hpp"
+#include "native_campaign_ai_floor_probe_tu15.hpp"
+#include "native_campaign_ai_floor_world_ray_tu15.hpp"
 #include "native_campaign_ai_goal_port_tu15.hpp"
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
 #include <array>
@@ -228,9 +230,12 @@ void point(const Port &p, SourcePhysicsWorldRuntimeAbi &abi,
     abi.gp[1]=p.r32(abi.gp[7]+0x44u); abi.gp[2]=p.r32(abi.gp[1]+abi.gp[2]*4u+8u);
     abi.gp[1]=signed_byte(p.r8(abi.gp[2]+0xaau)); abi.gp[7]=none;
     const auto frame=abi.gp[4];
-    const auto finish=[&]{
+    const auto publish_sector=[&]{
         abi.gp[0]=p.r32(frame+0x84u);
         if (abi.gp[0]) p.w32(0x275e1bu,abi.gp[0],abi.gp[7]);
+    };
+    const auto finish=[&]{
+        publish_sector();
         abi.gp[7]=saved_edi; abi.gp[6]=saved_esi; abi.gp[5]=saved_ebp; abi.gp[4]=sp+12u;
     };
     const auto publish_point=[&](u32 return_pc) {
@@ -285,13 +290,35 @@ void point(const Port &p, SourcePhysicsWorldRuntimeAbi &abi,
     if (static_cast<i32>(abi.gp[1])>0) {
         abi.gp[1]=p.r32(abi.gp[0]+0xc8u);
         if (abi.gp[1]) {
-            abi.gp[2]+=0x30u; abi.gp[0]=p.r32(abi.gp[2]);
+            physics_contact_runtime_detail::Flags flags;
+            constexpr u32 arithmetic_flags=0x8d5u;
+            abi.gp[2]=flags.plus(abi.gp[2],0x30u,4);
+            abi.eflags=(abi.eflags&~arithmetic_flags)|flags.bits();
+            abi.gp[0]=p.r32(abi.gp[2]);
             abi.gp[1]=p.r32(abi.gp[2]+4u); abi.gp[2]=p.r32(abi.gp[2]+8u);
             p.w32(0x275d45u,frame+0x18u,abi.gp[0]); abi.gp[0]=frame+0x18u;
             p.w32(0x275d4du,frame+0x1cu,abi.gp[1]); p.w32(0x275d51u,frame+0x20u,abi.gp[2]);
             push(p.memory,abi,abi.gp[0]); abi.gp[0]=p.r32(0x474d10u);
             abi.gp[1]=abi.gp[4]+0x28u; abi.gp[2]=abi.gp[5];
             p.w16(0x275d61u,abi.gp[4]+0x4cu,none); push(p.memory,abi,0x275d6bu);
+#ifdef HALO2_NATIVE_GOAL_EVALUATION_X86
+            if (const auto ray=campaign_ai_floor_probe::bind_world_ray(p)) {
+                campaign_ai_floor_probe::call(p,abi,ray);
+                if (abi.gp[4]!=frame)
+                    throw std::runtime_error("Native object floor projection returned another stack");
+                abi.gp[7]=abi.gp[0];
+                publish_sector();
+                for (const auto reg : {7u, 6u, 5u}) {
+                    abi.gp[reg]=p.r32(abi.gp[4]);
+                    abi.gp[4]+=4u;
+                }
+                abi.gp[4]=flags.plus(abi.gp[4],0x74u,4);
+                abi.eflags=(abi.eflags&~arithmetic_flags)|flags.bits();
+                (void)p.r32(abi.gp[4]);
+                abi.gp[4]+=12u;
+                return;
+            }
+#endif
             throw NativeCampaignAiPerformRequiredOwnerTu15(0x275d66u,0x276e10u);
         }
     }

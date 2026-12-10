@@ -23,8 +23,20 @@ std::uint32_t squad_row(const Bank& bank,std::uint32_t index) {
 std::uint32_t actor_row(const Bank& bank,std::uint32_t index) {
   return bank.u32(bank.u32(actor_pool)+0x44u)+(index&0xffffu)*actor_stride;
 }
+std::uint32_t object_row_body(const Bank& bank,std::uint32_t object,std::uint32_t pool) {
+  return bank.u32(bank.u32(pool+0x44u)+(object&0xffffu)*12u+8u);
+}
 std::uint32_t object_row_body(const Bank& bank,std::uint32_t object) {
-  return bank.u32(bank.u32(bank.u32(0x4ecbd0u)+0x44u)+(object&0xffffu)*12u+8u);
+  return object_row_body(bank,object,bank.u32(0x4ecbd0u));
+}
+
+std::uint32_t first_swarm_unit(const Bank& bank,std::uint32_t swarm,std::uint32_t pool) {
+  return bank.u32(bank.u32(pool+0x44u)+(swarm&0xffffu)*0x34u+0x18u);
+}
+std::uint32_t next_swarm_unit(const Bank& bank,std::uint32_t body) {
+  if(bank.u32(body+0x134u))return none;
+  const auto extension=body+std::uint32_t(std::int32_t(std::int16_t(bank.u16(body+0x13au))));
+  return extension?bank.u32(extension+0xcu):none;
 }
 
 // 20D070/20D0D0: post-order walk of an encounter-group subtree, yielding the
@@ -236,6 +248,48 @@ std::uint16_t ai_combat_status(const Bank& bank,std::uint32_t reference) {
   return std::uint16_t(status);
 }
 
+// 2AEAE0 publishes the evaluated byte to the AI globals read by speech.
+void ai_dialogue_enable(Bank& bank,std::uint8_t enabled) {
+  bank.store8(bank.u32(ai_globals)+0x20u,enabled);
+}
+
+// 27CF10 updates the unit's damage-admission bit. For swarm actors it
+// follows the current unit chain and reads each link before writing the bit.
+void ai_cannot_die(Bank& bank,std::uint32_t reference,std::uint8_t enabled) {
+  ActorWalk actors(bank,reference);
+  auto row=actors.next();
+  if(!row)return;
+  const auto swarm_pool=bank.u32(0x510fa8u),object_pool=bank.u32(0x4ecbd0u);
+  const auto update=[&](std::uint32_t body) {
+    const auto flags=body+0x10bu;
+    const auto previous=bank.u8(flags);
+    bank.store8(flags,std::uint8_t(enabled?previous|0x40u:previous&0xbfu));
+  };
+  for(;row;row=actors.next()) {
+    const auto unit=bank.u32(row+0x18u);
+    if(unit!=none) {
+      update(object_row_body(bank,unit,object_pool));
+      continue;
+    }
+    const auto swarm=bank.u32(row+0x1cu);
+    if(swarm==none)continue;
+    for(auto member=first_swarm_unit(bank,swarm,swarm_pool);member!=none;) {
+      const auto body=object_row_body(bank,member,object_pool);
+      member=next_swarm_unit(bank,body);
+      update(body);
+    }
+  }
+}
+
+// 27F760 only changes the force-active flag of squad and group references.
+void ai_force_active(Bank& bank,std::uint32_t reference,std::uint8_t enabled) {
+  if(!ai_enabled(bank) || reference==none)return;
+  for_each_squad(bank,reference,false,[&](std::uint32_t row,std::uint32_t) {
+    const auto previous=bank.u8(row+3u);
+    bank.store8(row+3u,std::uint8_t(enabled?previous|2u:previous&0xfdu));
+  });
+}
+
 void ai_disposable(Bank& bank,std::uint32_t reference,std::uint8_t disposable) {
   if(reference==none)return;
   ActorWalk actors(bank,reference);
@@ -387,16 +441,10 @@ bool ai_vitality_pinned(const Bank& bank,std::uint32_t reference) {
     }
     const auto swarm=bank.u32(row+0x1cu);
     if(swarm==none)continue;
-    auto object=bank.u32(bank.u32(bank.u32(0x510fa8u)+0x44u)+(swarm&0xffffu)*0x34u+0x18u);
-    while(object!=none) {
+    for(auto object=first_swarm_unit(bank,swarm,bank.u32(0x510fa8u));object!=none;) {
       const auto body=object_row_body(bank,object);
-      auto next=none;
-      if(!bank.u32(body+0x134u)) {
-        const auto extension=body+std::uint32_t(std::int32_t(std::int16_t(bank.u16(body+0x13au))));
-        if(extension)next=bank.u32(extension+0xcu);
-      }
+      object=next_swarm_unit(bank,body);
       if(!pinned(body))return false;
-      object=next;
     }
   }
   return true;

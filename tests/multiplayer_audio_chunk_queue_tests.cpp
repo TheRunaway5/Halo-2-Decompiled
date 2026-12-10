@@ -3,6 +3,8 @@
 #include "halo2/mcc_sound_metadata_publication.hpp"
 #include "halo2/original_data.hpp"
 #include "halo2/prepared_original_sound_catalog_tu15.hpp"
+#include "halo2/source_geometry_resource.hpp"
+#include "halo2/source_runtime_resources.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -15,6 +17,54 @@ using J=nlohmann::json;
 void need(bool value,const char* message){if(!value)throw FormatError(message);}
 void same(const std::vector<float>& a,const std::vector<float>& b){need(a.size()==b.size(),"Chunk output extent differs");
  for(unsigned n=0;n<a.size();++n)need(std::bit_cast<std::uint32_t>(a[n])==std::bit_cast<std::uint32_t>(b[n]),"Chunk queue changed uninterrupted PCM bits");}
+
+J verify_speech_geometry(const Cache& cache,const SourceRuntimeResources& resources,
+    const OriginalSoundRuntimeBindingTu15& binding) {
+ const auto bank=resources.original_sound_owner()->bank();
+ const auto& speech=*binding.bank->metadata().speech_extra_info;
+ const auto table=bank->block(10);
+ const auto root=bank->bytes().subspan(bank->sound_root(binding.sound)-bank->address(),20);
+ const auto index=Bytes(root).u16(14);
+ need(index<table.count,"Original speech selects outside the combined extra-info table");
+ const auto address=table.address+index*44u;
+ auto metadata=std::vector<std::byte>(bank->bytes().begin(),bank->bytes().end());
+ const Bytes record(std::span<const std::byte>(metadata).subspan(address-bank->address(),44));
+ const auto offset=record.u32(8),size=record.u32(12);
+ const auto geometry_owner=cache.mcc_sound_gestalt_owner(binding.sound).handle();
+ need(offset>=cache.source_runtime_cache_bytes().size()&&(offset%512u)==0&&
+     record.u32(32)==geometry_owner.value&&record.u32(40)==0xffffffffu,
+     "Original speech geometry was not relocated to an unacquired native owner");
+ need(resources.load(offset,size)==speech.block,"Original speech full resource payload changed");
+ auto sector=resources.load(offset,(size+511u)&~511u);
+ need(std::ranges::equal(std::span(sector).first(size),speech.block)&&
+     std::ranges::all_of(std::span(sector).subspan(size),[](auto byte){return byte==std::byte{};}),
+     "Original speech rounded sector changed its retail payload or crossed into adjacent data");
+ bool bad_extent{};
+ try{(void)resources.load(offset,size-1);}catch(const FormatError&){bad_extent=true;}
+ need(bad_extent,"Original speech accepted a one-byte-short read");
+ constexpr std::uint32_t allocation=0x6d000000;
+ const auto access=[&](std::uint32_t address,std::size_t count)->std::span<std::byte>{
+    if(address>=allocation&&std::uint64_t(address)-allocation+count<=sector.size())
+       return std::span(sector).subspan(address-allocation,count);
+    need(address>=bank->address()&&std::uint64_t(address)-bank->address()+count<=metadata.size(),
+        "Original speech fixup escaped its owned resource and descriptors");
+    return std::span(metadata).subspan(address-bank->address(),count);
+ };
+ source_geometry_resource_publish(address+8,allocation,{.read=access,.write=access});
+ need(record.u32(0)==1&&record.u32(4)==allocation+8,"Native geometry fixup lost original speech section");
+ const Bytes section(access(record.u32(4),16));
+ const Bytes layout(speech.block);
+ const Bytes data_descriptor(speech.descriptors[0]),curve_descriptor(speech.descriptors[1]);
+ const auto data=layout.slice(24+data_descriptor.u32(12),data_descriptor.u32(8));
+ const auto curves=layout.slice(24+curve_descriptor.u32(12),curve_descriptor.u32(8));
+ const auto curve_count=curves.size()/curve_descriptor.u16(6);
+ need(section.u32(0)==data.size()&&section.u32(8)==curve_count&&
+     std::ranges::equal(access(section.u32(4),data.size()),data)&&
+     std::ranges::equal(access(section.u32(12),curves.size()),curves),
+     "Native resource fixup changed the original mouth or lip-sync curves");
+ return {{"name",binding.bank->metadata().name},{"extra_info_index",index},
+     {"resource_bytes",size},{"curve_bytes",data.size()},{"curve_count",curve_count},{"same_original_geometry",true}};
+}
 
 int original_reference(const std::filesystem::path& map,const std::filesystem::path& report_path) {
  constexpr auto sound=0xe8bb0746u;
@@ -152,12 +202,27 @@ int main(int argc,char**argv)try{
  auto cache=std::make_shared<const Cache>(argv[1]);const auto catalog=cache->original_sound_catalog();need(bool(catalog),"Require normal original catalog admission");
  const auto input=catalog->input(*cache);const auto metadata=MccSoundMetadataPublication::create(cache);
  J report{{"passed",false},{"cases",J::array()},{"scope","Real immutable original metadata, production MultiplayerAudio and manual SDL chunk consumption; no source voice admission, native World, Xbox device or wet feedback"}};
- unsigned cases{},restores{},backpressure{},selected{},expected{},cancellations{};
+ unsigned cases{},restores{},backpressure{},selected{},expected{},cancellations{},speech_permutations{};
+ if(std::ranges::any_of(input.bindings,[](const auto& binding){return bool(binding.bank->metadata().speech_extra_info);})){
+   const SourceRuntimeResources resources(*cache);
+   need(bool(resources.original_sound_owner()),"Prepared speech geometry lost its runtime resource owner");
+   report["speech_geometry"]=J::array();
+   for(const auto& binding:input.bindings)if(binding.bank->metadata().speech_extra_info)
+     report["speech_geometry"].push_back(verify_speech_geometry(*cache,resources,binding));
+ }
  for(const auto& binding:input.bindings)for(const auto& range:binding.bank->metadata().pitch_ranges)
   for(const auto& p:range.permutations)if(p.chunks.size()>1)++expected;
  for(const auto& binding:input.bindings){const auto& m=binding.bank->metadata();
   for(unsigned pitch=0;pitch<m.pitch_ranges.size();++pitch)for(unsigned p=0;p<m.pitch_ranges[pitch].permutations.size();++p){
-   const auto encoded=metadata.encoded(*cache,binding.sound,pitch,p);if(encoded.packet_chunks.size()<2)continue;
+   const auto encoded=metadata.encoded(*cache,binding.sound,pitch,p);
+   const auto multi_chunk=encoded.packet_chunks.size()>1;
+   if(!multi_chunk&&!m.speech_extra_info)continue;
+   if(m.speech_extra_info){
+     const auto& original=binding.bank->encoded(pitch,p);
+     need(encoded.data==original.data&&encoded.codec==1&&encoded.sample_rate==original.sample_rate&&encoded.channels==original.channels,
+         "Prepared campaign dialogue lost its original Xbox ADPCM");
+     ++speech_permutations;
+   }
    const auto decoded=decode_xbox_adpcm_native(encoded);need(decoded.chunk_boundaries.size()==encoded.packet_chunks.size(),"Missing decoder-owned boundaries");
    unsigned observed{};MultiplayerAudio audio(cache,0x5821b36du,{SdlSoundPlatformConfiguration::Delivery::Manual,256,{}},[&](const auto& event){
     need(event.sound==binding.sound.value&&event.pitch_range==pitch&&event.permutation==p&&event.frames==decoded.frames()&&
@@ -168,8 +233,11 @@ int main(int argc,char**argv)try{
    MultiplayerLoopPacketTu15 request{binding.sound.value,0xffffffffu,0,pitch,p,{float(center)+137.f,-3,1},{}};
    request.single_sound=true;
    const auto voice=audio.play_loop_packet(request);need(voice&&observed==1,"Selected multi-chunk sound was not delivered");
-   need(!audio.loop_packet_accepts_input(*voice),"Multi-chunk permutation occupied only one native packet slot");
-   need(!audio.queue_loop_packet(*voice,p)&&observed==1,"Full chunk queue consumed another controller selection");++backpressure;
+   if(multi_chunk){
+     need(!audio.loop_packet_accepts_input(*voice),"Multi-chunk permutation occupied only one native packet slot");
+     need(!audio.queue_loop_packet(*voice,p)&&observed==1,"Full chunk queue consumed another controller selection");
+     ++backpressure;
+   }
    const auto parameters=audio.voice_parameters(*voice);const auto data=std::make_shared<const std::vector<float>>(decoded.stereo);
    SdlSoundPlatform::Voice reference_voice{};
    const auto make_reference=[&]{auto device=std::make_unique<SdlSoundPlatform>(SdlSoundPlatformConfiguration{SdlSoundPlatformConfiguration::Delivery::Manual,256,{}});
@@ -177,7 +245,8 @@ int main(int argc,char**argv)try{
    need(parameters.native.has_value(),"Original authored voice lost its native pitch register");
    const auto rate=std::exp2(double(parameters.native->pitch)/4096.0);
    const auto normalized_frames=double(decoded.frames())*48000.0/decoded.rate;
-   const auto crossing=std::size_t(std::ceil(double(decoded.chunk_boundaries.front().end_frame)/rate))+17;
+   const auto middle=multi_chunk?decoded.chunk_boundaries.front().end_frame:decoded.frames()/2;
+   const auto crossing=std::size_t(std::ceil(double(middle)/rate))+17;
    need(crossing>137&&crossing<std::size_t(std::ceil(double(decoded.frames())/rate)),"Chunk control lacks its first-boundary witness");
    auto reference=make_reference();same(audio.render(137),reference->render(137));const auto checkpoint=audio.checkpoint();
    auto current=*voice;SdlSoundPlaybackPosition position{};unsigned blocks{};
@@ -193,7 +262,8 @@ int main(int argc,char**argv)try{
    need(audio.mixed_frames()==physical&&!audio.voice_active(*voice),"Chunk restore rewound output or revived a stale receipt");
    current=*target;reference=make_reference();(void)reference->render(137);blocks=0;finish();need(observed==1,"Chunk restore duplicated its permutation selection");
    need(std::abs(position.source_frames-normalized_frames)<.00001,"Chunk restore lost its unsubmitted remainder");
-   ++cases;++restores;selected+=observed;
+   if(multi_chunk)++cases;
+   ++restores;selected+=observed;
    unsigned canceled{};const auto cancel=audio.play_loop_packet(request,{},[&](const auto& completion){
     need(completion.status==SdlSoundCompletionStatus::Flushed,"Canceled chunk output reported an invented successful completion");++canceled;});
    need(cancel&&observed==2,"Cancellation did not own a real queued chunk voice");(void)audio.render(17);audio.stop();audio.update();
@@ -202,8 +272,10 @@ int main(int argc,char**argv)try{
    report["cases"].push_back({{"name",m.name},{"sound",binding.sound.value},{"pitch",pitch},{"permutation",p},{"chunks",encoded.packet_chunks.size()},{"pcm_frames",decoded.frames()},{"restored_suffix_verified",true},{"flushed_remainder_verified",true}});
   }
  }
- need(expected&&cases==expected&&restores==expected&&backpressure==expected&&selected==expected&&cancellations==expected,"Multi-chunk destruction context incomplete");
+ need((expected||speech_permutations)&&cases==expected&&backpressure==expected&&restores==selected&&
+     selected==cancellations&&selected==report["cases"].size(),"Original audio context incomplete");
  report.update({{"passed",true},{"multi_chunk_permutations",cases},{"expected_from_authenticated_metadata",expected},
-  {"playing_restore_cases",restores},{"backpressure_cases",backpressure},{"selected_permutations",selected},{"flush_cases",cancellations},{"original_context",catalog->original_context()}});
+  {"playing_restore_cases",restores},{"backpressure_cases",backpressure},{"selected_permutations",selected},{"flush_cases",cancellations},
+  {"speech_permutations",speech_permutations},{"original_context",catalog->original_context()}});
  std::ofstream(argv[2])<<report.dump(2)<<'\n';std::cout<<"PASS original multi-chunk output: permutations="<<cases<<" restored_suffixes="<<restores<<" backpressure="<<backpressure<<'\n';return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

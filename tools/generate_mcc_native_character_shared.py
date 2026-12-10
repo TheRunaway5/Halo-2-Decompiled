@@ -211,7 +211,9 @@ def generate(raw):
  'ui\\hud\\shaders\\ammo_meter',
  'ui\\hud\\shaders\\waypoint_icon_meter',
  'multiplayer\\hill\\hill',
- 'objects\\powerups\\over_shield\\shaders\\over_shield']):
+ 'objects\\powerups\\over_shield\\shaders\\over_shield',
+ 'ui\\hud\\shaders\\waypoint_arrow',
+ 'ui\\hud\\shaders\\waypoint_arrow_meter']):
         raise ValueError('Unreviewed finite shared character source census')
     canonical = lambda x: json.dumps(x, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
     for p in value['profiles']:

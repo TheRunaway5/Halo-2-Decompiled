@@ -194,11 +194,27 @@ def main():
     scratch=Path(os.environ['HALO2_TEST_SCRATCH']).resolve();a.output.mkdir(parents=True,exist_ok=True)
     project=scratch/'physics-frame-project';project.mkdir()
     frozen=project/'source';shutil.copytree(ROOT/'include',frozen/'include')
+    dependencies = (
+        'src/physics/native_tu15_object_publication.cpp',
+        'src/physics/native_tu15_activation_services.cpp',
+        'src/physics/native_tu15_memory_pressure.cpp',
+        'src/physics/native_tu15_contact_pressure.cpp',
+        'src/physics/native_tu15_dirty_island_objects.cpp',
+        'src/physics/native_tu15_component_state.cpp',
+    )
     sources=('src/physics/native_tu15_physics_frame.cpp','src/physics/native_tu15_physics_frame_residuals.cpp',
-             'tests/native_tu15_physics_frame_tests.cpp','src/physics/native_tu15_object_publication.cpp','src/physics/native_tu15_activation_services.cpp','src/physics/native_tu15_memory_pressure.cpp','src/physics/runtime/native_tu15_pool_pressure_metric.hpp','src/physics/native_tu15_contact_pressure.cpp')
+             'tests/native_tu15_physics_frame_tests.cpp','src/physics/runtime/native_tu15_pool_pressure_metric.hpp',
+             *dependencies)
     for name in sources:
         target=frozen/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,target)
-    tested=('include/halo2/native_tu15_physics_frame.hpp','include/halo2/native_tu15_physics_frame_residuals.hpp','include/halo2/native_tu15_object_publication.hpp','include/halo2/native_tu15_activation_services.hpp','include/halo2/native_tu15_memory_pressure.hpp','include/halo2/native_tu15_contact_pressure.hpp','include/halo2/native_tu15_contact_pressure_binding.hpp',*sources)
+    tested=(
+        'include/halo2/native_tu15_physics_frame.hpp','include/halo2/native_tu15_physics_frame_residuals.hpp',
+        'include/halo2/native_tu15_object_publication.hpp','include/halo2/native_tu15_activation_services.hpp',
+        'include/halo2/native_tu15_memory_pressure.hpp','include/halo2/native_tu15_contact_pressure.hpp',
+        'include/halo2/native_tu15_contact_pressure_binding.hpp','include/halo2/native_tu15_dirty_island_objects.hpp',
+        'include/halo2/native_tu15_component_state.hpp','include/halo2/detail/native_tu15_cache_reference_range.hpp',
+        *sources,
+    )
     source_hashes={name:sha(frozen/name)for name in tested}
     header_hashes={str(p.relative_to(frozen)):sha(p)for p in (frozen/'include').rglob('*')if p.is_file()}
     (a.output/'frozen-header-sha256.json').write_text(json.dumps(header_hashes,indent=2,sort_keys=True)+'\n')
@@ -218,13 +234,15 @@ print("Unchanged original rejected private native mutation:",r.stderr.strip())
 ''')
     # A small owned project avoids rebuilding unrelated game/runtime modules.
     # Compilation and CTest still use the repository's disposable CMake owner.
+    dependency_sources = '\n    '.join(f'"{frozen / name}"' for name in dependencies)
     (project/'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.20)
 project(native_physics_frame_validation LANGUAGES CXX)
 enable_testing()
-add_library(native_object_publication STATIC "{frozen}/src/physics/native_tu15_object_publication.cpp" "{frozen}/src/physics/native_tu15_activation_services.cpp" "{frozen}/src/physics/native_tu15_memory_pressure.cpp" "{frozen}/src/physics/native_tu15_contact_pressure.cpp")
-target_include_directories(native_object_publication PUBLIC "{frozen}/include")
-target_compile_features(native_object_publication PUBLIC cxx_std_20)
-target_compile_options(native_object_publication PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+add_library(native_physics_frame_dependencies STATIC
+    {dependency_sources})
+target_include_directories(native_physics_frame_dependencies PUBLIC "{frozen}/include")
+target_compile_features(native_physics_frame_dependencies PUBLIC cxx_std_20)
+target_compile_options(native_physics_frame_dependencies PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
 add_executable(native_tu15_physics_frame_tests "{frozen}/tests/native_tu15_physics_frame_tests.cpp" "{frozen}/src/physics/native_tu15_physics_frame.cpp" "{frozen}/src/physics/native_tu15_physics_frame_residuals.cpp")
 target_include_directories(native_tu15_physics_frame_tests PRIVATE "{frozen}/include")
 target_compile_features(native_tu15_physics_frame_tests PRIVATE cxx_std_20)
@@ -242,7 +260,7 @@ target_compile_options(native_tu15_physics_frame_read_mutation PRIVATE -fno-fast
 add_test(NAME native_physics_frame_original_read_mutation_rejected COMMAND "{sys.executable}" "{ROOT}/tools/run_test.py" -- "{sys.executable}" "{project}/assert_negative.py" $<TARGET_FILE:native_tu15_physics_frame_read_mutation> "{fixture_path}" "source read count differs")
 '''+'''
 foreach(target native_tu15_physics_frame_tests native_tu15_physics_frame_mutation native_tu15_physics_frame_read_mutation)
-    target_link_libraries(${target} PRIVATE native_object_publication)
+    target_link_libraries(${target} PRIVATE native_physics_frame_dependencies)
 endforeach()
 ''')
     command=[sys.executable,str(ROOT/'tools/run_tests.py'),'--source',str(project),'--scratch-root',str(scratch/'builds'),'--output',str(a.output/'cmake'),

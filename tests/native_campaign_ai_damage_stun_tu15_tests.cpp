@@ -5,6 +5,7 @@
 #include <map>
 #include <stdexcept>
 #include <vector>
+#include <xmmintrin.h>
 
 namespace {
 using namespace halo2;
@@ -127,13 +128,16 @@ void test_early_exits() {
     mem.put(stack, 0xcca59u);
     SourcePhysicsWorldRuntimeAbi abi{};
     abi.gp = {0xe5670002u, 0u, 0u, 0u, stack, 0u, 0u, 0u};
-    const SourcePhysicsFactoryFloatingPoint fp{0x027fu, 0x1f80u};
+    const auto host_mxcsr = _mm_getcsr();
+    const SourcePhysicsFactoryFloatingPoint fp{0x027fu, 0x5f80u};
     abi.floating_point = fp;
     SourcePhysicsWorldRuntimeServices services;
     check(native_campaign_ai_damage_stun_tu15_try_run(
-              mem, image, {0xcb8d4u, 0x1d20c0u, false}, abi, fp, services),
+              mem, image, {0xcca54u, 0x1d20c0u, false}, abi, fp, services),
         "1D20C0 refused disabled-AI call");
     check(abi.gp[4] == stack + 4u, "1D20C0 early exit stack mismatch");
+    check(abi.floating_point && abi.floating_point->mxcsr == fp.mxcsr, "1D20C0 lost source MXCSR");
+    check(_mm_getcsr() == host_mxcsr, "1D20C0 did not restore host MXCSR");
 }
 
 } // namespace

@@ -81,7 +81,9 @@ print("Unchanged original rejected world integration flag mutation:",r.stderr.st
     closure=re.findall(r'src/[^\s)]+\.cpp',production_cmake[closure_begin:closure_end])
     closure+=['src/rendering/world/native_tu15_camera_projection.cpp',
       'src/core/native_tu15_data_array_allocate.cpp','src/core/native_tu15_data_array_delete.cpp',
-      'src/core/native_tu15_data_array_iteration.cpp']
+      'src/core/native_tu15_data_array_iteration.cpp',
+      'src/physics/native_tu15_base_lock.cpp','src/physics/native_tu15_raw_allocator.cpp',
+      'src/physics/native_tu15_main_heap_release.cpp']
     target_begin=cmake.index('add_executable(native_tu15_world_residuals_tests ')
     target_end=cmake.index(')\n',target_begin)
     target=cmake[target_begin:target_end]

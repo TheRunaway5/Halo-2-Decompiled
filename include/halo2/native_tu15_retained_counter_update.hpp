@@ -3,6 +3,7 @@
 #include "halo2/native_tu15_retained_store_observer.hpp"
 
 #include <array>
+#include <optional>
 #include <stdexcept>
 
 namespace halo2 {
@@ -19,6 +20,13 @@ public:
     virtual ~NativeTu15RetainedCounterStorage() = default;
     virtual NativeTu15RetainedCounterUpdate adjust_counter(
         std::uint32_t address, unsigned width, std::uint32_t adjustment) = 0;
+
+    // An expected word selects compare-and-exchange. A failed comparison
+    // still performs the admitted source write transaction with the old word.
+    virtual NativeTu15RetainedCounterUpdate exchange_word(
+        std::uint32_t, std::uint32_t, std::optional<std::uint32_t>) {
+        throw std::runtime_error("Native retained word exchange requires checked storage");
+    }
 };
 
 inline NativeTu15RetainedCounterUpdate native_tu15_adjust_counter_value(
@@ -32,6 +40,25 @@ inline NativeTu15RetainedCounterUpdate native_tu15_adjust_counter_value(
     const auto written = old + adjustment;
     for (unsigned i = 0; i < width; ++i)
         result.written[i] = std::byte(written >> (8u * i));
+    return result;
+}
+
+inline std::uint32_t native_tu15_retained_word(
+    const std::array<std::byte, 4> &bytes) {
+    std::uint32_t value{};
+    for (unsigned index = 0; index < bytes.size(); ++index)
+        value |= std::to_integer<std::uint32_t>(bytes[index]) << (8u * index);
+    return value;
+}
+
+inline NativeTu15RetainedCounterUpdate native_tu15_exchange_retained_word_value(
+    const std::array<std::byte, 4> &before, std::uint32_t replacement,
+    std::optional<std::uint32_t> expected) {
+    if (expected && native_tu15_retained_word(before) != *expected)
+        return {before, before};
+    NativeTu15RetainedCounterUpdate result{before, {}};
+    for (unsigned index = 0; index < result.written.size(); ++index)
+        result.written[index] = std::byte(replacement >> (8u * index));
     return result;
 }
 

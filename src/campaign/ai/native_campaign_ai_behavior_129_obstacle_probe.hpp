@@ -1,21 +1,24 @@
 #pragma once
 #include "halo2/native_campaign_ai_route_traversal_tu15.hpp"
 #include "native_campaign_ai_behavior_129_direction_publication.hpp"
+#include "native_campaign_ai_floor_probe_tu15.hpp"
 #include "native_campaign_ai_goal_port_tu15.hpp"
+#include "native_campaign_ai_special_link_tu15.hpp"
+#include <utility>
 
 #ifdef HALO2_NATIVE_GOAL_EVALUATION_X86
 namespace halo2::behavior_129_direction {
 using namespace goal_tu15;
 constexpr u32 none = 0xffffffffu;
 
-// 1CA560 traces a direction in the actor's local navigation. The World
-// supplies the actual collision and floor queries at their original sites.
+// 1CA560 traces a direction in the actor's local navigation.
 class ObstacleProbe {
     Port p_;
     SourcePhysicsWorldRuntimeAbi &abi_;
     NativeTu15PhysicsFrameFp &fp_;
     Simd s_{fp_};
     const NativeCampaignAiPerformServicesTu15 &services_;
+    const NativeCampaignAiPerformCalleeTu15 floor_ray_;
     std::array<u32, 8> saved_;
     u32 frame_{}, actor_{}, direction_{}, request_{};
     std::array<u32,3> anchor_{};
@@ -41,6 +44,10 @@ class ObstacleProbe {
                 native_campaign_ai_route_traversal_call_tu15(p_.memory, entry, abi_, services_, p_.observe);
             else if (entry == 0x1fb770u)
                 native_campaign_ai_publish_probe_direction_tu15(p_.memory, abi_, fp_, p_.observe);
+            else if (site == 0x1ca7c7u && entry == 0x276e10u && floor_ray_)
+                campaign_ai_floor_probe::call(p_, abi_, floor_ray_);
+            else if (entry == 0x202970u && site == 0x1ca82fu)
+                campaign_ai_special_link::call(p_, abi_);
             else if (services_.behavior_direction_geometry)
                 services_.behavior_direction_geometry(site, entry, abi_);
             else
@@ -210,8 +217,10 @@ class ObstacleProbe {
 public:
     ObstacleProbe(SourcePhysicsContactMemory &memory, SourcePhysicsWorldRuntimeAbi &abi,
                   NativeTu15PhysicsFrameFp &fp, const NativeCampaignAiPerformServicesTu15 &services,
-                  const SourcePhysicsContactRecordObserver &observe)
-        : p_{memory, observe}, abi_(abi), fp_(fp), services_(services), saved_(abi.gp) {}
+                  const SourcePhysicsContactRecordObserver &observe,
+                  NativeCampaignAiPerformCalleeTu15 floor_ray = {})
+        : p_{memory, observe}, abi_(abi), fp_(fp), services_(services),
+          floor_ray_(std::move(floor_ray)), saved_(abi.gp) {}
 
     void run() {
         auto &g = abi_.gp;

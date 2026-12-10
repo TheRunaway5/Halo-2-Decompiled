@@ -338,6 +338,8 @@ std::vector<std::byte> SourceRuntimeResources::sound_cache(const SourceSoundCach
 std::vector<std::byte> SourceRuntimeResources::load(std::uint32_t encoded,std::uint32_t bytes) const {
     if(!bytes || bytes>128u*1024u*1024u)throw FormatError("Invalid original source resource size");
     const auto location=encoded>>30,offset=encoded&0x3fffffffu;
+    if(!location&&impl_->inputs->original_sound)
+        if(auto original=impl_->inputs->original_sound->bank()->read_speech_geometry(encoded,bytes))return std::move(*original);
     if(!location)for(const auto& resource:impl_->inputs->sound_geometry)if(encoded==resource.encoded_offset) {
         if(bytes!=resource.declared_bytes && bytes!=resource.sector.size())
             throw FormatError("MCC facial read differs from its exact owned payload/sector extent");

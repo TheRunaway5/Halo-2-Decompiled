@@ -24,6 +24,8 @@ public:
     virtual bool supports_chunk_queue(std::uint32_t sound,unsigned range,unsigned permutation){
         return single_chunk(sound,range,permutation);
     }
+    // The hardware storage format of every permutation in this range.
+    virtual std::uint32_t native_pcm_rate(std::uint32_t,unsigned){return 0;}
     virtual bool active(std::uint64_t)const=0;
     virtual std::uint64_t play(const MultiplayerLoopPacketTu15&)=0;
     virtual void parameters(std::uint64_t,const MultiplayerLoopPacketParametersTu15&,std::optional<Vec3>)=0;
@@ -66,6 +68,7 @@ struct SourceLoopPhasedTrackTu15 {
     SourceLoopTrackStateTu15 phase;
     float control{};
     std::uint32_t seed{},used{};
+    std::uint32_t native_pcm_rate{};
     std::vector<SourceLoopPhasedVoiceTu15> voices;
 };
 //222690 insertion and2217C0 unlink/primary replacement, over already-owned

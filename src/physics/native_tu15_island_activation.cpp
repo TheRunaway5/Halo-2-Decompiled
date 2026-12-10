@@ -1,5 +1,6 @@
 #include "halo2/native_tu15_island_activation.hpp"
 #include "halo2/native_tu15_retained_counter_update.hpp"
+#include "halo2/detail/native_tu15_cache_reference_range.hpp"
 #include <bit>
 #include <stdexcept>
 namespace halo2 {
@@ -38,10 +39,9 @@ void compact(Memory&m,std::uint32_t header,bool body,NativeTu15IslandActivationS
 }
 }
 bool native_tu15_reserved_body_reference(SourcePhysicsContactMemory&memory,NativeTu15PhysicsBody body){
-    const SourcePhysicsContactRecordObserver none;Memory m(memory,none);constexpr std::uint32_t first=0x80061000u;
+    constexpr auto first=native_tu15_cache_reference_range::original_base;
     if(less(body.identity,first))return false;
-    const auto enabled=m.word(0x556588u,1),bytes=m.word(0x5565acu);
-    const auto end=first+(enabled?bytes:0u);return !less(end,body.identity);
+    return native_tu15_cache_reference_range::contains_after_original_lower_bound(memory,body.identity);
 }
 void native_tu15_notify_island_activation(SourcePhysicsContactMemory&memory,NativeTu15PhysicsWorld world,
  NativeTu15PhysicsIsland island,NativeTu15PhysicsFrameFp&fp,const NativeTu15IslandActivationServices&s,

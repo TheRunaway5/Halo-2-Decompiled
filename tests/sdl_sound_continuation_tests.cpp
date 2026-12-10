@@ -118,7 +118,10 @@ void exact_restore(){
       std::thread foreign([&]{foreign_ready=p.ready(prepared,held);foreign_commit=p.commit(prepared,held);});foreign.join();
       need(!foreign_ready&&!foreign_commit,"Foreign noexcept preflight/publication accepted");
     }
-    need(p.rendered_frames()==physical&&!p.playback_position(restored.a).first_resumed_device_frame,"Commit invented physical resumed observation");
+    const auto prefix=p.playback_position(restored.a);
+    need(p.rendered_frames()==physical&&!prefix.first_resumed_device_frame&&
+        prefix.last_device_frame==4&&prefix.last_presentation_frame==4,
+        "Commit lost the historical sample or invented a resumed observation");
     need(!future_weak.expired(),"Consumed preparation dropped outgoing PCM too early");
     rejects([&]{p.parameters(s.a,parameters());});rejects([&]{p.acknowledge(*old_completion);});rejects([&]{p.acknowledge(*future_completion);});
     rejects([&]{p.create_voice(1,parameters());});rejects([&]{p.submit(s.a.id(),{pcm(),0,1,1});});
@@ -132,6 +135,9 @@ void exact_restore(){
   need(actual.a.source_frames==expected.a.source_frames&&actual.a.output_frames==expected.a.output_frames&&actual.a.first_device_frame==expected.a.first_device_frame&&actual.a.first_presentation_frame==expected.a.first_presentation_frame,"Saved observed prefix or fractional cursor differs");
   need(actual.b.source_frames==expected.b.source_frames&&actual.b.output_frames==expected.b.output_frames&&actual.b.first_presentation_frame==8,"Scheduled logical deadline differs");
   need(actual.a.first_resumed_device_frame==physical&&actual.b.first_resumed_device_frame==physical+3&&actual.b.first_device_frame==physical+3,"Resumed physical first frames were not actual consumption");
+  need(actual.a.last_device_frame==physical+4&&actual.b.last_device_frame==physical+4&&
+      actual.a.last_presentation_frame==9&&actual.b.last_presentation_frame==9,
+      "Resumed voices lost the actual last device or presentation sample");
   need(actual.elapsed==expected.elapsed&&actual.presentation==expected.presentation&&p.rendered_frames()==physical+10,"Logical suffix clocks differ");
   p.submit(restored.a,{pcm(),0,1,604});p.render(2);
   auto next=p.completion(restored.a);need(next&&next->value().submission==3,"Historical per-voice next_submission was not restored");p.acknowledge(*next);

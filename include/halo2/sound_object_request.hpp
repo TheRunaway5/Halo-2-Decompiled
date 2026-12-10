@@ -1,5 +1,7 @@
 #pragma once
 #include "halo2/fp_sound_request.hpp"
+#include "halo2/source_loop_sound_request_tu15.hpp"
+#include <optional>
 
 namespace halo2 {
 // Immutable original143CE0/18A800/BB0C0 inputs, imported from the selected
@@ -59,4 +61,12 @@ bool source_sound_object_request(std::uint32_t owner,std::uint32_t sound,
     std::span<const std::byte,40> marker,std::span<std::byte,48> location,
     const SoundObjectRequestConstants &,std::uint16_t source_fpcw,
     const SoundObjectRequestServices &,const SoundObjectRequestObserver & = {});
+
+// The attached 18CAC0 path consumes BAD60's local marker matrix. It passes
+// the resulting 18F1A0 location, including the caller and class fields, to
+// 223B20. All spatial reads come from the request's actual World owners.
+std::optional<SourceAttachedSoundLocationTu15> source_attached_sound_location_tu15(
+    std::uint32_t owner,std::uint32_t sound,std::span<const std::byte,0x70> marker,
+    float control,std::uint8_t playback_flags,const SoundObjectRequestConstants &,
+    std::uint16_t source_fpcw,const SoundObjectRequestServices &);
 } // namespace halo2

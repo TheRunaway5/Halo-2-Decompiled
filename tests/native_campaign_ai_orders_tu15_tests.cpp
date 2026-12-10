@@ -34,14 +34,28 @@ public:
   std::copy(input.begin(),input.end(),bank.begin()+p-base);
  }
 };
-void replay(const Json &c){
+void replay(const Json &c,bool from_reset){
  Memory m;for(const auto &w:c.at("writes"))m.seed(w[0],w[1]);
+ constexpr std::uint32_t stack=0x3001000u;
+ SourcePhysicsWorldRuntimeAbi abi{};
+ if(from_reset){
+  abi.gp[4]=stack;
+  m.seed(stack,0x1ec85au);m.seed(stack+4u,c.at("actor"));m.seed(stack+8u,c.at("target"));
+ }
  auto expected=m.bank;const auto before_globals=m.globals;
- if(!c.at("fault_at").is_null())m.fault=c.at("fault_at");
+ if(!c.at("fault_at").is_null())m.fault=c.at("fault_at").get<int>()+int(from_reset);
  _mm_setcsr(0x1f80u);bool failed=false;
- try{native_campaign_ai_order_script_assignment_tu15(m,c.at("actor"),c.at("target"));}catch(const std::exception &){failed=true;}
+ try{
+  if(from_reset)native_campaign_ai_order_reset_assignment_tu15(m,abi);
+  else native_campaign_ai_order_script_assignment_tu15(m,c.at("actor"),c.at("target"));
+ }catch(const std::exception &){failed=true;}
  const auto fp=_mm_getcsr();
  check(failed==(m.fault>=0),c.at("name").get<std::string>()+": assignment failed at a different boundary");
+ if(from_reset){
+  check(abi.gp[4]==stack+(failed?0u:12u),"Order assignment retired the wrong caller frame");
+  check(m.events.at(0).at(1)==stack&&m.events.at(0).at(2)==12,"Order assignment used a different caller frame");
+  m.events.erase(m.events.begin());
+ }
  check(m.events==c.at("events"),c.at("name").get<std::string>()+": ordered assignment events differ: "+m.events.dump());
  const auto completed=c.at("events").size()-(m.fault>=0?1u:0u);
  for(std::size_t i=0;i<completed;++i){const auto &e=c.at("events")[i];if(e[0]=="w"){const auto bytes=unhex(e[4]);std::copy(bytes.begin(),bytes.end(),expected.begin()+e[1].get<std::uint32_t>()-base);}}
@@ -55,6 +69,12 @@ int main(int argc,char **argv){try{
  check(fixture.at("original_xbe_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd","Wrong TU1.5 authority");
  check(fixture.at("instruction_patches").empty()&&fixture.at("supplied_dependency_returns").empty(),"Reference supplied an original dependency result");
  check(fixture.at("required_backend")=="physical-i386-complete-bank-fp+unicorn-ordered-source-events","Reference lacks physical retained-bank proof");
- for(const auto &c:fixture.at("cases"))replay(c);
+ for(const auto &c:fixture.at("cases")){replay(c,false);replay(c,true);}
+ Memory foreign;SourcePhysicsWorldRuntimeAbi abi{};abi.gp[4]=0x3001000u;
+ foreign.seed(abi.gp[4],0x1ec85bu);foreign.seed(abi.gp[4]+4u,0u);foreign.seed(abi.gp[4]+8u,0u);
+ bool refused=false;
+ try{native_campaign_ai_order_reset_assignment_tu15(foreign,abi);}
+ catch(const std::invalid_argument&){refused=true;}
+ check(refused&&foreign.events.size()==1&&abi.gp[4]==0x3001000u,"Foreign assignment frame reached the retained actor bank");
  std::cout<<"PASS "<<fixture.at("cases").size()<<" whole original actor/script reassignments and ordered source fault prefixes; complete bank/free-list/actor identity and unchanged FP\n";
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -18,6 +18,8 @@ from world_triangle_vertex import triangle_vertex_source
 SCHEMA = 'halo2-menu-world-vertex-source-v1'
 PORT_SCHEMA = 'halo2-native-menu-world-vertex-source-v2'
 ABI = 2
+PACKED_BSP_RECEIVER_PROGRAM = '2df9751767739328fdd67351568bf7437ac557fee7c5b74332c2d7a3de339a91'
+PACKED_BSP_RECEIVER_SPECIALIZATION = 5
 
 
 def sha(data):
@@ -59,7 +61,7 @@ def run(argv):
     return result.stdout + result.stderr
 
 
-def spirv_contract(data, semantics, abi=ABI, triangle=False):
+def spirv_contract(data, semantics, abi=ABI, triangle=False, packed_bsp_receiver=False):
     if len(data) < 20 or len(data) % 4:
         raise ValueError('compiled catalog SPIR-V has invalid extent')
     words = struct.unpack('<' + 'I' * (len(data) // 4), data)
@@ -93,6 +95,13 @@ def spirv_contract(data, semantics, abi=ABI, triangle=False):
             constants[args[1]] = args[2]
         elif op == 59 and len(args) >= 3:
             variables.append(args)
+    packed_depth_ids = {variable for (variable, decoration), value in decorations.items()
+                        if decoration == 1 and value == (PACKED_BSP_RECEIVER_SPECIALIZATION,)}
+    if packed_bsp_receiver:
+        if len(packed_depth_ids) != 1 or not any(op == 49 and args[1] in packed_depth_ids for op, args in instructions):
+            raise ValueError('packed BSP receiver specialization must default to false')
+    elif packed_depth_ids:
+        raise ValueError('raw vertex module unexpectedly admits packed BSP receiver depth')
     uniforms = [args for args in variables if args[2] == 2]
     if len(uniforms) != 1:
         raise ValueError('compiled catalog must have exactly one uniform block')
@@ -161,6 +170,19 @@ def spirv_contract(data, semantics, abi=ABI, triangle=False):
     elif storage:
         raise ValueError('ordinary vertex catalog gained storage buffers')
     return words
+
+
+def packed_bsp_receiver_source(source, shader_root):
+    main = 'void main() {\n'
+    output = '    v_vtxPos0=screen;v_vtxPos1=screen;v_vtxPos2=screen;v_triMZ=0.0;\n'
+    if source.count(main) != 1 or source.count(output) != 1 or '    vpInput[0]=v0;\n' not in source:
+        raise ValueError('packed BSP receiver requires its authenticated raw class0 source interface')
+    helper = (shader_root / 'pstencil/packed_bsp_receiver_depth.glsl').read_text()
+    return source.replace(main, helper+'\n'+main).replace(output, output+'''    if(packedBspReceiverDepth) {
+        gl_Position=packedBspReceiverClip(vpInput[0].xyz);
+        v_vtxPos1.w=dot(vec4(vpInput[0].xyz,1.0),vpConstant(3u));
+    }
+''')
 
 
 def array(name, type_name, values, literal):
@@ -248,11 +270,19 @@ def main():
             raise ValueError('catalog has duplicate literal program/declaration identity')
         seen.add(key)
         output = compiled / f'menu-world-vs-{index}.spv'
-        command = [compiler, '-V', '--target-env', 'vulkan1.3', '-S', 'vert', source_path, '-o', output]
+        packed_bsp_receiver = key == (0, PACKED_BSP_RECEIVER_PROGRAM, 340, (0, 3, 4, 5, 6))
+        ordinary_source = source_path
+        packed_receiver_record = {}
+        if packed_bsp_receiver:
+            packed_source = packed_bsp_receiver_source(source.decode(), args.shader_root).encode()
+            ordinary_source = compiled / f'menu-world-packed-bsp-{index}.vert'
+            ordinary_source.write_bytes(packed_source)
+            packed_receiver_record['packed_bsp_receiver_source_sha256'] = sha(packed_source)
+        command = [compiler, '-V', '--target-env', 'vulkan1.3', '-S', 'vert', ordinary_source, '-o', output]
         build_log = run(command)
         validate_log = run([validator, '--target-env', 'vulkan1.3', output])
         spirv = output.read_bytes()
-        words = spirv_contract(spirv, semantics, abi)
+        words = spirv_contract(spirv, semantics, abi, packed_bsp_receiver=packed_bsp_receiver)
         prefix = f'entry_{index}'
         header.append(array(prefix + '_semantics', 'std::uint16_t', semantics, str))
         header.append(array(prefix + '_spirv', 'std::uint32_t', words, lambda x: f'0x{x:08x}u'))
@@ -273,7 +303,9 @@ def main():
             triangle_record={'triangle_source_sha256':sha(triangle_text.encode()),'triangle_spirv_sha256':sha(triangle_spirv),
                 'triangle_spirv_bytes':len(triangle_spirv),'triangle_command':[str(x) for x in triangle_command],
                 'triangle_compiler_log':triangle_log,'triangle_validator_log':triangle_validate}
-        records.append({**entry, **triangle_record, 'abi': abi, 'source_sha256': sha(source), 'program_sha256': program_sha, 'program_bytes': program_bytes,
+        records.append({**entry, **triangle_record, **packed_receiver_record, 'abi': abi,
+                        'packed_bsp_receiver_depth': packed_bsp_receiver,
+                        'source_sha256': sha(source), 'program_sha256': program_sha, 'program_bytes': program_bytes,
                         'spirv_sha256': sha(spirv), 'spirv_bytes': len(spirv),
                         'spirv': str(output.resolve()), 'command': [str(x) for x in command],
                         'compiler_log': build_log, 'validator_log': validate_log})
@@ -283,7 +315,8 @@ def main():
         header.append(f'  {{{record["abi"]},{record["class_index"]},"{record["program_sha256"]}",{record["program_bytes"]},{p}_semantics,{p}_spirv,{p}_inputs,{p}_constants,'
                       f'"{record["source_sha256"]}","{record["spirv_sha256"]}"'
                       +(f',1,{p}_triangle_spirv,"{record["triangle_source_sha256"]}","{record["triangle_spirv_sha256"]}"' if args.triangle_vertices else ',0,{},"",""')+
-                      ',{{'+','.join(str(value)+'u' for value in record['consumed_input_components'])+'}},'+str(record['default_texture_w_mask'])+'u},')
+                      ',{{'+','.join(str(value)+'u' for value in record['consumed_input_components'])+'}},'+str(record['default_texture_w_mask'])+'u,'+
+                      str(record['packed_bsp_receiver_depth']).lower()+'},')
     header += ['}};', '} // namespace halo2::generated_menu_world_vertex_catalog', '']
     header_bytes = '\n'.join(header).encode()
     source_manifest = manifests[0][2]

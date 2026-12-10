@@ -114,7 +114,9 @@ MATERIALS = ['objects\\characters\\masterchief\\shaders\\masterchief',
  'ui\\hud\\shaders\\ammo_meter',
  'ui\\hud\\shaders\\waypoint_icon_meter',
  'multiplayer\\hill\\hill',
- 'objects\\powerups\\over_shield\\shaders\\over_shield']
+ 'objects\\powerups\\over_shield\\shaders\\over_shield',
+ 'ui\\hud\\shaders\\waypoint_arrow',
+ 'ui\\hud\\shaders\\waypoint_arrow_meter']
 
 # Exact H2EK named-role/default plans; independent source proof eb87ab88eb6c5dca44906c7bee9b78bf369b1cf3911932736df4cc221e73386f
 SEMANTIC_VECTOR_MATERIALS = {'objects\\characters\\elite\\fp_arms\\shaders\\elite_fp_armor': {'template': 'shaders\\shader_templates\\opaque\\tex_bump_env_four_change_color',
@@ -2306,7 +2308,7 @@ def generate(cache, shared_source=None):
     source.close()
     return {"schema": "H2_MCC_NATIVE_CHARACTER_SHARED_V1", "source_shared_sha256": SOURCE_SHARED,
         "source_library_canonical_sha256": SOURCE_LIBRARY,
-        "scope": "Ninety-five exact source-authenticated shared setups; source input/range namespaces, full curves and authored color roles retained; no programs imported",
+        "scope": "Ninety-seven exact source-authenticated shared setups; source input/range namespaces, full curves and authored color roles retained; no programs imported",
         "profiles": profiles}, {"schema": "H2_MCC_CHARACTER_SHARED_FIXTURE_V1", "cases": cases}
 
 def main():

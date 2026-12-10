@@ -949,10 +949,11 @@ if(s.services.instruction){s.services.instruction(0x100u);} return;
         self.assertTrue(proof['target_body_rebinding_proved'])
         self.assertFalse(proof['runtime_admission_proved'])
         self.assertFalse(proof['native_dependency_closure_proved'])
-        self.assertIn('all35 actual callbacks',proof['retained_fallback_scope'])
+        self.assertTrue(proof['native_entry_unconditional'])
+        self.assertIsNone(proof['retained_fallback_scope'])
         self.assertIn('src/gameplay/objects/native_tu15_object_body_raw_frame.hpp',proof['runtime_include_source_sha256'])
         body=vehicle.PATTERN.findall(text)[0]
-        changed=body.replace('0x4ecbd0u','0x4ecbd4u',1)
+        changed=body.replace(vehicle.CALL,vehicle.CALL+'\n    (void)s;',1)
         self.assertFalse(authenticated_prefixes(ROOT,path,text.replace(body,changed,1))['bcdf0']['authenticated'])
         changed=text.replace(' auto bound=services;',' auto &bound=services;',1)
         self.assertNotEqual(changed,text)

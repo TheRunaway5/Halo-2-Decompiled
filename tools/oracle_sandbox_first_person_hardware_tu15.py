@@ -23,9 +23,10 @@ def sha(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
-def execute(fixture, paired, directory, *, code_override=None, additional_original_code=(), include_reciprocal_estimates=False):
+def execute(fixture, paired, directory, *, code_override=None, additional_original_code=(),
+            include_reciprocal_estimates=False, xbe_path=None):
     latest = fixture['image'] == '1.5'
-    path = NEW_DEFAULT if latest else ROOT/'assets/multiplayer-map-pack/demos/update/Updates/default.xbe.03'
+    path = xbe_path or (NEW_DEFAULT if latest else ROOT/'assets/multiplayer-map-pack/demos/update/Updates/default.xbe.03')
     assert sha(path) == (NEW_PIN if latest else PIN)
     image, code = Xbe(path), code_override or _Code(Xbe(path), '.text')
     selected = {int(p, 16): q for key in ('address_map', 'instruction_map', 'entries')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Statically lower complete owned Complex4627 export301 for its TU1.5 caller.
+"""Bind native status conversion to the authenticated Complex4627 export301.
 
 The BIOS is modified; this is its exact immutable routine, not physical Xbox
 proof. No opcode fetch/decoder or original code execution is used at runtime.
@@ -11,9 +11,19 @@ PIN='9473f53e951680c531d3e341264567df38def483706d340f709d0c9e99ad1a26'
 REGS={r:(i,4) for i,r in enumerate(('eax','ecx','edx','ebx','esp','ebp','esi','edi'))}
 REGS.update({r:(i,2) for i,r in enumerate(('ax','cx','dx','bx','sp','bp','si','di'))})
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+def bind_native(text):
+ start=text.index('void run_status(WorldState &s) {')
+ end=text.index('void source_run_tu15_status_runtime',start)
+ text=text[:start]+'}\n'+text[end:]
+ return text.replace('statically translated.','native conversion binding.',1).replace(
+    '#include "halo2/source_tu15_status.hpp"\n',
+    '#include "halo2/source_tu15_status.hpp"\n#include "halo2/detail/native_tu15_status.hpp"\n',1).replace(
+    'try {run_status(s);}','try {native_tu15_status::convert(s);}',1)
+
 def main():
  ap=argparse.ArgumentParser(description=__doc__)
  for n in ('function','output','manifest'):ap.add_argument('--'+n,type=Path,required=True)
+ ap.add_argument('--translated-reference',action='store_true',help='Emit the pinned lowering for offline comparison')
  a=ap.parse_args();assert sha(a.function)==PIN
  dis=Cs(CS_ARCH_X86,CS_MODE_32);dis.detail=True;ins=list(dis.disasm(a.function.read_bytes(),0x80023653))
  assert sum(i.size for i in ins)==208 and ins[-1].mnemonic=='ret'
@@ -69,6 +79,7 @@ void source_run_tu15_status_runtime(SourcePhysicsContactMemory &m,
 }
 }
 '''
+ if not a.translated_reference:text=bind_native(text)
  a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(text)
  result=dict(schema=1,parity_target='English TU1.5 caller only',reference='owned modified Complex4627 kernel301',
   function_sha256=PIN,generator_sha256=sha(__file__),generated_sha256=sha(a.output),source_instructions=rows,

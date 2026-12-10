@@ -11,12 +11,14 @@ import re
 import struct
 import subprocess
 import sys
-from native_millisecond_clock_replacements import canonical_body,replace_millisecond_clock,PREFIX
+from native_millisecond_clock_replacements import canonical_body,replace_millisecond_clock
 from validate_native_tu15_prt_helpers import PIN,physical_original
 
 ROOT=Path(__file__).resolve().parents[1]
 REGIONS=((0x41b000,4096),(0x61000000,8192),(0x62000000,8192),(0x80000000,4096))
 SOURCE='src/physics/physics_live_support_tu15_generated.cpp'
+INPUT_SOURCE='src/input/source_input_startup_tu15_generated.cpp'
+def literal_body(body):return re.sub(r'selected\((0x[0-9a-f]+u),s.image\)',r'\1',body)
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -29,10 +31,18 @@ def main():
     if not args.xbe.is_file():print('SKIP missing original TU1.5 image');return 77
     if digest(args.xbe)!=PIN:raise ValueError('Original TU1.5 image pin differs')
     scratch=Path(os.environ['HALO2_TEST_SCRATCH']);source=(ROOT/SOURCE).read_text()
-    sources=(SOURCE,'src/input/source_input_startup_tu15_generated.cpp','src/gameplay/units/source_combat_action_tu15_generated.cpp');bodies=[];rejected=0
+    sources=(SOURCE,INPUT_SOURCE,'src/gameplay/units/source_combat_action_tu15_generated.cpp');bodies=[];rejected=0
     for source_name in sources:
         source=(ROOT/source_name).read_text()
-        body=re.search(r'static void run_33b590\(WorldState &s\) \{.*?\n\}',source,re.S)[0];original=canonical_body(body)
+        body=re.search(r'static void run_33b590\(WorldState &s\) \{.*?\n\}',source,re.S)[0]
+        if source_name==INPUT_SOURCE:
+            if body!='static void run_33b590(WorldState &s) {\n    native_millisecond_clock_detail::run_admitted(s);\n}':
+                raise ValueError('Native-only TU1.5 input clock binding drift')
+            if 'case 0x33b590u: run_33b590(state); return true;' not in source or 'SourcePhysicsContactImage::TitleUpdate15' not in source:
+                raise ValueError('Native-only TU1.5 input clock dispatch drift')
+            bodies.append((bodies[0][0],body))
+            continue
+        original=canonical_body(body)
         raw=source.replace(body,original,1);native=replace_millisecond_clock(raw)
         if args.require_binding and native!=source:raise ValueError('Production millisecond clock prefix missing: '+source_name)
         if replace_millisecond_clock(native)!=native:raise ValueError('Native binding is not idempotent')
@@ -52,8 +62,7 @@ def main():
                 except ValueError:rejected+=1
                 else:raise ValueError('Resource search accepted complete resolver drift')
         native_body=re.search(r'static void run_33b590\(WorldState &s\) \{.*?\n\}',native,re.S)[0]
-        literal=lambda text:re.sub(r'selected\((0x[0-9a-f]+u),s.image\)',r'\1',text)
-        bodies.append((literal(original),literal(native_body)))
+        bodies.append((literal_body(original),literal_body(native_body)))
     original=bodies[0][0]
     if any(body[0]!=original for body in bodies):raise ValueError('Compatible millisecond clock copies diverged after authenticated identity resolution')
     (scratch/'millisecond_clock_bodies.inc').write_text(''.join('namespace '+name+' {\n'+body[1]+'\n}\n'for name,body in zip(('primary','input','combat'),bodies,strict=True))+'namespace reference {\n'+original+'\n}\n')

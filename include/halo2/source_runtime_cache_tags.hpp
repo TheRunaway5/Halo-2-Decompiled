@@ -1,6 +1,8 @@
 #pragma once
 #include "halo2/source_runtime_memory.hpp"
 #include <array>
+#include <functional>
+#include <string_view>
 
 namespace halo2 {
 // Native cache I/O delivery. These are the cache's literal address ranges,
@@ -14,6 +16,33 @@ struct SourceRuntimeCacheTagImage {
   // Xbox v8 delivery retains header+1C; canonical imports compute their own
   // extent. This is never read from an unrelated donor-format header.
   std::uint32_t reservation_bytes{};
+};
+
+// File view of the prepared, relocated index and metadata. The two logical
+// sections are contiguous in the file. Their destinations can be separated
+// by BSP resources. The image must outlive this view and retain its bytes.
+class SourceRuntimePreparedCacheTagStream {
+public:
+  struct Section {
+    std::uint32_t offset, address, logical_bytes, transfer_bytes;
+  };
+
+  explicit SourceRuntimePreparedCacheTagStream(const SourceRuntimeCacheTagImage &);
+  const std::array<Section,2> &sections() const { return sections_; }
+  std::uint32_t logical_reservation() const { return logical_reservation_; }
+  std::uint32_t file_size() const { return file_size_; }
+  // Registry header for this prepared file view and its source map identity.
+  std::array<std::byte,0x800> registry_header(std::string_view normalized_path,
+      std::string_view map_name, std::string_view scenario_path, std::int16_t kind) const;
+  void read(SourceRuntimeMemory &, std::uint32_t offset, std::uint32_t destination,
+            std::uint32_t transfer_bytes) const;
+
+private:
+  friend class SourceRuntimePreparedCacheTagFile;
+  static constexpr std::uint32_t first_offset=0x800;
+  std::array<Section,2> sections_{};
+  std::array<std::span<const std::byte>,2> bytes_{};
+  std::uint32_t logical_reservation_{}, file_size_{};
 };
 // Synchronous native I/O view of the Cache owner's immutable bytes. The
 // Cache must outlive this view and remain immutable during delivery. This is
@@ -61,9 +90,16 @@ void source_bind_runtime_cache_bsp_1_1(SourceRuntimeMemory &,
 // and11EA1D..11EA69. Complete1255C0 retains BSP tag-table publication.
 void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &,
                                         const SourceRuntimeCacheTagImage &);
+enum class SourceRuntimePreparedCacheTagPublication { transferred, activated };
+using SourceRuntimePreparedCacheTagLoad=std::function<SourceRuntimePreparedCacheTagPublication(
+    const SourceRuntimePreparedCacheTagStream &, std::uint32_t admitted_base)>;
 void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &,
                                         const SourceRuntimeCacheTagImage &,
                                         SourceRuntimeNativeCacheRange);
+void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &,
+                                        const SourceRuntimeCacheTagImage &,
+                                        SourceRuntimeNativeCacheRange,
+                                        const SourceRuntimePreparedCacheTagLoad &);
 // Same admission, two whole-region copies, and five publication stores.
 // Borrowed source bytes must be independent of every destination/output span.
 void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &,
@@ -76,6 +112,12 @@ void source_deliver_runtime_cache_bsp_tu15(SourceRuntimeMemory &,
 void source_deliver_runtime_cache_bsp_tu15(SourceRuntimeMemory &,
                                          const SourceRuntimeCacheBspImage &,
                                          SourceRuntimeNativeCacheRange);
+using SourceRuntimePreparedCacheBspRead = std::function<bool()>;
+bool source_deliver_runtime_cache_bsp_tu15(SourceRuntimeMemory &,
+                                         const SourceRuntimeCacheBspImage &,
+                                         SourceRuntimeNativeCacheRange,
+                                         const SourceRuntimePreparedCacheBspRead &);
+enum class SourceRuntimeCacheBspBinding { initial, staged };
 void source_bind_runtime_cache_bsp_tu15(SourceRuntimeMemory &,
-                                      const SourceRuntimeCacheBspImage &);
+    const SourceRuntimeCacheBspImage &,SourceRuntimeCacheBspBinding = SourceRuntimeCacheBspBinding::initial);
 } // namespace halo2

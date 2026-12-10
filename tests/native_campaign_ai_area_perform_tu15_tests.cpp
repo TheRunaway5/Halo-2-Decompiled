@@ -51,6 +51,7 @@ struct Memory final:SourcePhysicsContactMemory {
     mutable std::vector<std::byte> scratch=std::vector<std::byte>(stack_end-stack_low);
     mutable Json reads=Json::array();
     std::string phase;unsigned ordinal{};mutable unsigned read_attempts{};unsigned write_attempts{};
+    std::uint32_t legacy_origin_stack{};
     bool recording{},raw_stores{};
     std::vector<SourcePhysicsContactRecordStore> stores;
     std::optional<decltype(banks)::iterator> locate(std::uint32_t address,std::size_t width)const {
@@ -72,18 +73,27 @@ struct Memory final:SourcePhysicsContactMemory {
     std::vector<std::uint32_t> implicit;
     void write(std::uint32_t address,std::span<const std::byte> values)override {
         const auto found=locate(address,values.size());
-        if(!found){std::copy(values.begin(),values.end(),scratch.begin()+(address-stack_low));return;}
-        const bool pushed=values.size()==4 && std::ranges::find(implicit,address)!=implicit.end();
-        if(!pushed && phase=="before_write" && write_attempts++==ordinal)throw Prefix{};
-        auto &bank=(*found)->second;const auto at=address-(*found)->first;
-        if(raw_stores && !pushed)stores.push_back({0,address,{bank.begin()+at,bank.begin()+at+values.size()},{values.begin(),values.end()}});
-        std::copy(values.begin(),values.end(),bank.begin()+at);
+        if(!found)std::copy(values.begin(),values.end(),scratch.begin()+(address-stack_low));
+        else {
+            const bool pushed=values.size()==4 && std::ranges::find(implicit,address)!=implicit.end();
+            if(!pushed && phase=="before_write" && write_attempts++==ordinal)throw Prefix{};
+            auto &bank=(*found)->second;const auto at=address-(*found)->first;
+            if(raw_stores && !pushed)stores.push_back({0,address,{bank.begin()+at,bank.begin()+at+values.size()},{values.begin(),values.end()}});
+            std::copy(values.begin(),values.end(),bank.begin()+at);
+        }
+        // The older fixtures stop at the original BBF20 call and carry no
+        // component bank. Keep their boundary in the test after its CALL push.
+        constexpr std::array origin_return{std::byte{0x6a},std::byte{0x2d},std::byte{0x1d},std::byte{0}};
+        if(address==legacy_origin_stack && std::ranges::equal(values,origin_return))
+            throw NativeCampaignAiPerformRequiredOwnerTu15(0x1d2d65u,0xbbf20u);
     }
     // Only explicit-operand stores are ordered events in the reference;
     // PUSH/CALL words reach the banks directly. Kernels use write() for both,
     // so ordered comparison uses observer events (which carry the PC).
     explicit Memory(const Json &row){
         for(const auto &bank:row.at("banks"))banks.emplace(bank.at("address"),before_bytes(bank));
+        if(row.value("stopped_at",stop_pc)==0xbbf20u && (row.at("entry")==0x1bbee0u || row.at("entry")==0x275e90u))
+            legacy_origin_stack=row.at("boundary_gp")[4];
         if(row.at("entry")==0x1bbee0u) {
             const auto sp=row.at("gp")[4].get<std::uint32_t>(),frame=((sp-4u)&~7u)-0x76cu-12u;
             implicit={sp-4u,frame+8u,frame+4u,frame};
@@ -126,9 +136,11 @@ int main(int argc,char **argv)try {
     check(fixture.at("image_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd" && fixture.at("backend")=="physical-unchanged-i386-offline","1BBEE0 original authority changed");
     check(fixture.at("instruction_patches").empty() && !fixture.at("supplied_original_outcomes").get<bool>(),"1BBEE0 reference supplied an outcome");
     check(fixture.at("bank_encoding")=="sparse-runs-v1","1BBEE0 fixture bank encoding changed");
+    const bool physics_origin_query=fixture.value("fixture_kind",std::string{})=="physics-origin-query-v1";
     std::size_t count{},completed{},refused{},prefixes{},reads{},stores{},register_checks{};
     for(const auto &row:fixture.at("cases")) {
         const auto name=row.at("name").get<std::string>();check(row.at("physical_verified").get<bool>(),name+": original unqualified");
+        if(physics_origin_query)check(row.at("entry")==0x275e90u,name+": wrong physics origin query entry");
         const auto fault=row.value("fault",Json::object());
         const auto stopped_at=row.value("stopped_at",stop_pc);
         for(const bool reading:std::array{false,true}) {
@@ -225,6 +237,7 @@ int main(int argc,char **argv)try {
                 check(!stop && !prefix && !refusal,name+": native did not complete");
                 const auto &gp=row.at("boundary_gp");
                 check((abi.gp[0]&255u)==(gp[0].get<std::uint32_t>()&255u),name+": AL result differs");
+                if(physics_origin_query)check(abi.gp[0]==gp[0].get<std::uint32_t>(),name+": physics origin EAX differs");
                 if((row.at("entry")==0x26ba30u || row.at("entry")==0x26a380u) && abi.gp[0]!=gp[0].get<std::uint32_t>()) {
                     std::ostringstream why;why<<name<<": 26BA30 count native="<<std::hex<<abi.gp[0]<<" original="<<gp[0].get<std::uint32_t>();
                     throw std::runtime_error(why.str());
@@ -297,7 +310,8 @@ int main(int argc,char **argv)try {
         if(!fault.empty())++prefixes;
         ++count;
     }
-    if(fixture.at("owners").size()==1 && fixture.at("owners").contains("0x1ed700"))
+    if(physics_origin_query)check(count && completed==count && !refused && !prefixes,"275E90 physics origin matrix incomplete");
+    else if(fixture.at("owners").size()==1 && fixture.at("owners").contains("0x1ed700"))
         check(count==374 && completed==32 && prefixes==342 && !refused,"1ED700 qualification matrix incomplete");
     else check(count && completed && refused && prefixes,"1BBEE0 qualification matrix incomplete");
     std::cout<<count<<" original AI-owner cases ("<<completed<<" complete, "<<refused<<" required-owner refusals, "<<prefixes

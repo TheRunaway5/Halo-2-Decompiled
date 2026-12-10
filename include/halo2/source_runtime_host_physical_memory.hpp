@@ -23,6 +23,24 @@ public:
   // staged ownership before unpublishing pages and their protection rows.
   void release(std::uint32_t address);
   void protect(std::uint32_t address, std::uint32_t bytes, std::uint32_t protection);
+  // Retain the actual host allocation containing the source byte range.
+  // Consumers must keep the published topology stable while using it.
+  class RetainedRange {
+  public:
+    bool matches(const SourceRuntimeMemory &,std::uint32_t source,std::uint32_t bytes) const noexcept;
+    std::uint32_t physical_address(std::uint32_t source) const;
+    void read(std::uint32_t physical,std::span<std::byte> output) const;
+  private:
+    friend class SourceRuntimeHostPhysicalMemory;
+    RetainedRange(const SourceRuntimeMemory &,std::uint32_t allocation,
+                  std::uint32_t source,std::uint32_t bytes,
+                  std::shared_ptr<SourceRuntimeMemoryBacking>);
+    const SourceRuntimeMemory *memory_;
+    std::shared_ptr<SourceRuntimeMemoryBacking> backing_;
+    std::uint32_t allocation_,source_,bytes_;
+    void validate() const;
+  };
+  RetainedRange retain_range(std::uint32_t source,std::uint32_t bytes) const;
   bool backs(const SourceRuntimeMemory &memory) const noexcept { return &memory_ == &memory; }
   struct AllocationCheckpoint {
     std::uint32_t base{},bytes{};

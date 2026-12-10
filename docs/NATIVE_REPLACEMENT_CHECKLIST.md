@@ -1209,6 +1209,27 @@ return and production/live qualification remain open. Physical `12FE00` and
 callback-list `12EF10` candidates are likewise unbound while their actual-child
 and exceptional/observer contracts are being completed.
 
+- [x] Qualify the CPU-owned parked branch of `149A14 → 404D10 → 149A19`
+  against the pinned TU1.5 D3D section using declared device inputs. GCC and
+  Clang pass 24 parked returns, two live-flush entry boundaries at `404D27`,
+  and 17 declared read/write fault prefixes in optimized and ASan/UBSan
+  modes. Each run matches 323 ordered reads, 234 ordered stores, three
+  write-time alias changes, GP registers, defined flags, XMM, FP controls and
+  status, and complete fixture banks. Both scratch owners were removed.
+  [Optimized proof](../build/test-results/native-404d10-d3d-submission-wait/physical-i386.json) ·
+  [Sanitizer proof](../build/test-results/native-404d10-d3d-submission-wait/physical-i386-sanitizers.json)
+- [x] Qualify the unparked CPU prefix through `404EC0` and its physical
+  `SFENCE`. Sixteen original/native cases agree at `404ECE`, the first PFB
+  access to `FD100410`, with 80 ordered CPU reads, 48 stack writes and matching
+  ABI and banks. Eight use authenticated original boot device bytes, and eight
+  set the alternate cursor flag as a declared input. The native continuation
+  requires the owning device for each register access.
+  [Optimized proof](../build/test-results/native-404d10-d3d-submission-wait/live-physical-i386.json) ·
+  [Sanitizer proof](../build/test-results/native-404d10-d3d-submission-wait/live-physical-i386-sanitizers.json)
+- [ ] Qualify the live D3D device through the PFB read, write and poll, push
+  submission, DMA PUT/GET and PGRAPH status. Include the cold heap's status
+  reads after `149A19` and the prepared-runtime gate.
+
 Bounded results: `build/test-results/native-remaining-kernels-20261108/bsp/`,
 `build/test-results/native-collision-matrix-leaves-20261108/`, and
 `build/test-results/native-prt-helpers-authenticated-20261108/`.

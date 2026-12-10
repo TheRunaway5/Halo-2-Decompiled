@@ -22,6 +22,18 @@ HOOK = ('\n    if(halo2::native_bitmap_residency_detail::bridge(s,[](auto &v,std
         '        }\n    }))return;\n')
 
 
+PEEK_BODY = re.compile(r'^static void run_12f800\(WorldState &s\) \{.*?^\}', re.M | re.S)
+PEEK_PIN = '4a5047fe37314de3d82a37afc9752e9c15da6e35e77ab8f7052457ca016162a8'
+PEEK_CHILDREN = (('12f851', '12f7c0', '12f856'), ('12f867', '12f470', '12f86c'))
+PEEK_HOOK = ('\n    if(halo2::native_bitmap_residency_detail::bridge_peek(s,'
+             '[](auto &v,std::uint32_t target,std::uint32_t,bool) {\n'
+             '        switch(target) {\n' +
+             ''.join(f'        case 0x{p}u: run_{p}(v); return;\n' for _, p, _ in PEEK_CHILDREN) +
+             '        default: throw std::logic_error("Unknown bitmap peek child");\n'
+             '        }\n'
+             '    }))return;\n')
+
+
 def digest(text):
     return sha256(text.encode()).hexdigest()
 
@@ -60,4 +72,18 @@ def install(canonical, output):
     prepared = BODY.search(output)
     if not prepared or digest(prepared[0]) != PREPARED or INCLUDE in output:
         raise ValueError('Prepared bitmap residency body changed')
-    return INCLUDE + output[:prepared.start()] + bound_body(prepared[0]) + output[prepared.end():], ['12f910']
+    output = INCLUDE + output[:prepared.start()] + bound_body(prepared[0]) + output[prepared.end():]
+    original_peek = PEEK_BODY.search(canonical)
+    if not original_peek or digest(original_peek[0]) != PEEK_PIN:
+        raise ValueError('Canonical bitmap peek body changed')
+    if canonical.count('case 0x12f800u:run_12f800(s);break;') != 1 or canonical.count('case 0x12f800u:run_12f800(s);return;') != 1:
+        raise ValueError('Bitmap peek dispatch changed')
+    for site, target, resume in PEEK_CHILDREN:
+        call = f's.push(0x{site}u,0x{resume}u);run_{target}(s);'
+        if original_peek[0].count(call) != 1 or canonical.count(f'static void run_{target}(WorldState &s) {{') != 1:
+            raise ValueError(f'Bitmap peek child {target} changed')
+    prepared_peek = PEEK_BODY.search(output)
+    if not prepared_peek:
+        raise ValueError('Prepared bitmap peek body missing')
+    opening = prepared_peek.start() + prepared_peek[0].index('{') + 1
+    return output[:opening] + PEEK_HOOK + output[opening:], ['12f910', '12f800']

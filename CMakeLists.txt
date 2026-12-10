@@ -1112,6 +1112,11 @@ target_sources(halo2_systems PRIVATE src/ui/frontend_directory.cpp)
 target_link_libraries(halo2_systems PUBLIC halo2_online_directory)
 add_library(halo2_online_matchmaking src/network/online_matchmaking.cpp src/network/online_match_session.cpp src/network/online_search_qos.cpp)
 include(cmake/OnlineProtocolRust.cmake)
+foreach(campaign_app_test tag_campaign_gameplay_tests campaign_bsp_menu_recovery_tests)
+    if(TARGET ${campaign_app_test})
+        halo2_bundle_eos(${campaign_app_test})
+    endif()
+endforeach()
 target_include_directories(halo2_discord_identity PRIVATE "${HALO2_ONLINE_BRIDGE_INCLUDE}" "${CMAKE_CURRENT_SOURCE_DIR}/rust/online_protocol_bridge")
 include(cmake/SecurityTransport.cmake)
 target_link_libraries(halo2_online_matchmaking PRIVATE halo2_online_protocol)
@@ -1796,6 +1801,7 @@ add_custom_command(OUTPUT ${MENU_WORLD_VERTEX_CATALOG_HEADER} ${MENU_WORLD_VERTE
     DEPENDS ${NATIVE_SHADER_SOURCE_DIR}/menu/sources.json ${native_menu_vertex_sources}
         shaders/pstencil/native-programs/sources.json ${pstencil_projected_vertex_sources}
         ${NATIVE_SHADER_SOURCE_DIR}/renderer-raw/sources.json ${renderer_raw_vertex_sources}
+        shaders/pstencil/packed_bsp_receiver_depth.glsl
         tools/compile_menu_world_vertex_catalog.py tools/world_triangle_vertex.py shaders/source_world_vertex_fetch.glsl shaders/world_depth_geometry.glsl ${GLSLANG_VALIDATOR} ${SPIRV_VALIDATOR}
     VERBATIM)
 add_custom_target(menu_world_vertex_catalog
@@ -4471,6 +4477,8 @@ if(BUILD_TESTING)
     add_test(NAME original_sound_object_request COMMAND sound_object_request_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/analysis/multiplayer/integration/sound-object-request-native/fixtures.tsv)
     set_tests_properties(original_sound_object_request PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME original_attached_script_sound_location
+        COMMAND sound_object_request_tests --attached-script)
     add_executable(sound_object_cache_binding_tests tests/sound_object_cache_binding_tests.cpp)
     target_link_libraries(sound_object_cache_binding_tests PRIVATE halo2_cache)
     add_test(NAME owned_sound_object_cache_binding COMMAND sound_object_cache_binding_tests
@@ -8232,9 +8240,14 @@ if(BUILD_TESTING)
     target_link_libraries(mcc_physics_tests PRIVATE halo2_cache)
     add_test(NAME native_mcc_physics COMMAND mcc_physics_tests)
     add_executable(mcc_runtime_delivery_tests tests/mcc_runtime_delivery_tests.cpp
-        src/runtime/source_runtime_cache_tags.cpp src/runtime/source_runtime_memory.cpp)
+        src/runtime/source_runtime_cache_tags.cpp src/runtime/source_runtime_cache_tags_tu15.cpp
+        src/runtime/source_runtime_memory.cpp)
     target_link_libraries(mcc_runtime_delivery_tests PRIVATE halo2_cache halo2_snapshot_storage)
     add_test(NAME mcc_runtime_delivery_contract COMMAND mcc_runtime_delivery_tests)
+    if(HALO2_MCC_MULTIPLAYER_ENGINE_MAP)
+        add_test(NAME mcc_runtime_delivery_prepared_map COMMAND mcc_runtime_delivery_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}")
+    endif()
     add_executable(mcc_normalized_pointer_tests tests/mcc_normalized_pointer_tests.cpp)
     target_link_libraries(mcc_normalized_pointer_tests PRIVATE halo2_cache)
     add_test(NAME mcc_normalized_pointer_graphs COMMAND mcc_normalized_pointer_tests)
@@ -11447,6 +11460,7 @@ target_sources(halo2_physics_world_runtime PRIVATE src/gameplay/objects/source_d
 include(cmake/VehicleBvAgentTu15.cmake)
 include(cmake/CampaignAiPlacementSettings.cmake)
 include(cmake/CampaignAiConditions.cmake)
+include(cmake/CampaignNativeAiSaveSafety.cmake)
 include(cmake/CampaignAiWorkingMask.cmake)
 include(cmake/CampaignAiChildDirectory.cmake)
 include(cmake/CampaignAiScalarDefaults.cmake)
@@ -12182,7 +12196,12 @@ include(cmake/OriginalPcrIntro.cmake)
 include(cmake/OriginalLoading.cmake)
 include(cmake/VistaPcrRounds.cmake)
 foreach(native_target halo2_systems halo2_physics_world_runtime halo2_shadow_array_swap_tu15
-        halo2_source_damage_delivery
+        halo2_source_damage_delivery halo2_source_direct_damage halo2_source_vitality
+        halo2_bink_memory_startup_tu15 halo2_cache_startup_tu15
+        halo2_clock_startup_tu15 halo2_level_handles_startup_tu15
+        halo2_state_context_startup_tu15 halo2_sound_configuration_cpu_tu15
+        halo2_workshop_titles_tu15 halo2_workshop_unit_controls_tu15
+        workshop_camera_start_tests
         halo2_physics_vehicle_runtime halo2_physics_vehicle_update halo2_physics_vehicle_motion
         halo2_physics_vehicle_motion_math halo2_physics_vehicle_environment_state
         halo2_physics_vehicle_contact_state halo2_physics_vehicle_constraint_cleanup)
@@ -12381,6 +12400,7 @@ include(cmake/CampaignNativeAiAreaCount.cmake)
 include(cmake/CampaignNativeAiBehaviorScore21.cmake)
 include(cmake/CampaignNativeAiBehaviorScore43.cmake)
 include(cmake/CampaignNativeAiBehaviorScore80.cmake)
+include(cmake/CampaignNativeAiBehaviorScore92.cmake)
 include(cmake/CampaignNativeAiBehaviorScore17.cmake)
 include(cmake/CampaignNativeAiBehaviorStart42.cmake)
 include(cmake/CampaignNativeAiBehavior45.cmake)

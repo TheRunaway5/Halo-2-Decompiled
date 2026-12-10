@@ -10,6 +10,7 @@
 // HALO2_VERIFY_ALIGNED_QUERY=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "halo2/source_physics_store_observers_tu15.hpp"
 #include "physics/runtime/native_tu15_aligned_query_systems.hpp"
 
 namespace halo2::native_aligned_query_detail {
@@ -78,6 +79,7 @@ template<class State,class SetUp,class Run> struct Adapter : Port<State> {
 };
 template<class State,class Reference,class SetUp,class Run> bool bridge(State &s,Reference reference,SetUp set_up,Run run) {
     return run_owner(s,0x2e9750u,0x2e9786u,reference_mode(),verify_mode(),coverage(),summary(),reference,
-        [&](State &v,std::uint32_t *c,Trace<State> *t){return Adapter<State,SetUp,Run>(v,c,t,set_up,run);});
+        [&](State &v,std::uint32_t *c,Trace<State> *t){return Adapter<State,SetUp,Run>(v,c,t,set_up,run);},
+        source_physics_store_observer_is_read_only_tu15(s.observe));
 }
 } // namespace halo2::native_aligned_query_detail

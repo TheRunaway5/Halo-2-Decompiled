@@ -1,7 +1,8 @@
 target_sources(halo2_cache PRIVATE src/audio/mcc_sound_effect_definitions.cpp)
 if(BUILD_TESTING)
     add_executable(mcc_sound_effect_definitions_tests tests/mcc_sound_effect_definitions_tests.cpp)
-    target_link_libraries(mcc_sound_effect_definitions_tests PRIVATE halo2_cache)
+    target_link_libraries(mcc_sound_effect_definitions_tests PRIVATE
+        halo2_cache halo2_mcc_mono_distortion_definition halo2_sound_platform)
     add_test(NAME mcc_sound_effect_definitions
         COMMAND mcc_sound_effect_definitions_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/assets/imported/mcc-zanzibar-restored-20261013

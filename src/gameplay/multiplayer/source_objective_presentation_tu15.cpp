@@ -15,6 +15,7 @@
 #include "halo2/gameplay_font_source.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "gameplay/multiplayer/source_objective_output_tu15_internal.hpp"
+#include "halo2/source_execution_inputs.hpp"
 #include <algorithm>
 #include <bit>
 #include <stdexcept>
@@ -137,7 +138,8 @@ SourceObjectivePresentationTu15 source_objective_presentation_tu15(
         std::ostringstream error;error<<"Objective presentation unresolved original helper "<<std::hex<<call.target;
         throw std::runtime_error(error.str());
     };
-    source_objective_output_tu15_detail::Scope outputs(output,memory.bind_fonts());
+    source_objective_output_tu15_detail::Scope outputs(output,memory.bind_fonts(),
+        source_waypoint_record_tu15_detail::write_ctf_ally_waypoint);
     for(const auto entry:{0x24aa90u,0x24acb0u}) {
         SourcePhysicsWorldRuntimeAbi abi{};abi.gp[1]=object;abi.gp[4]=stack;abi.eflags=2;abi.floating_point=fp;
         put(memory,stack,memory.base()+0xf000u);put(memory,stack+4u,entry==0x24aa90u?player:0u);
@@ -145,6 +147,15 @@ SourceObjectivePresentationTu15 source_objective_presentation_tu15(
         if(abi.gp[4]!=stack+8u)throw std::runtime_error("Objective presentation caller return extent differs");
     }
     return output;
+}
+
+bool source_objective_native_projector_available_tu15(const SourceRuntimeMemory& source) noexcept {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    return !std::getenv("HALO2_OBJECTIVE_TRACE_QUERY") && !source_execution_inputs(source);
+#else
+    (void)source;
+    return false;
+#endif
 }
 
 std::vector<SourceObjectiveQuadTu15> source_objective_waypoint_quads_tu15(
@@ -187,18 +198,83 @@ std::vector<SourceObjectiveQuadTu15> source_objective_waypoint_quads_tu15(
         memory.overlay(root+0x48,std::as_bytes(std::span(&rows_address,1)));rows_address+=row_bytes;
     }
     std::vector<SourceObjectiveQuadTu15> output;
+    const bool trace=std::getenv("HALO2_OBJECTIVE_TRACE_QUERY")!=nullptr;
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    std::uint32_t emblem_player=0xffffffffu;
+#endif
+    const bool native_projector=source_objective_native_projector_available_tu15(source);
     struct Outputs {
         decltype(source_objective_output_tu15_detail::quads) previous;
         std::uint32_t emblem;
-        Outputs(std::vector<SourceObjectiveQuadTu15>& q):previous(source_objective_output_tu15_detail::quads),
-            emblem(source_objective_output_tu15_detail::emblem_player) {
+        decltype(source_objective_output_tu15_detail::world_point) world;
+        decltype(source_objective_output_tu15_detail::view_transform) transform;
+        decltype(source_objective_output_tu15_detail::normalize_view_point) normalize;
+        decltype(source_objective_output_tu15_detail::occlusion_admission) admission;
+        decltype(source_objective_output_tu15_detail::view_point_projection) projection;
+        decltype(source_objective_output_tu15_detail::screen_geometry) geometry;
+        decltype(source_objective_output_tu15_detail::ellipse_clamp) clamp;
+        decltype(source_objective_output_tu15_detail::final_anchor) anchor;
+        decltype(source_objective_output_tu15_detail::arrow_draw) arrow;
+        decltype(source_objective_output_tu15_detail::icon_draw) icons;
+        decltype(source_objective_output_tu15_detail::meter_draw) meter;
+        decltype(source_objective_output_tu15_detail::visibility_ray) ray;
+        decltype(source_objective_output_tu15_detail::visibility_query) query;
+        Outputs(std::vector<SourceObjectiveQuadTu15>& q,const SourceObjectiveOcclusionTu15& visibility):
+            previous(source_objective_output_tu15_detail::quads),
+            emblem(source_objective_output_tu15_detail::emblem_player),
+            world(source_objective_output_tu15_detail::world_point),
+            transform(source_objective_output_tu15_detail::view_transform),
+            normalize(source_objective_output_tu15_detail::normalize_view_point),
+            admission(source_objective_output_tu15_detail::occlusion_admission),
+            projection(source_objective_output_tu15_detail::view_point_projection),
+            geometry(source_objective_output_tu15_detail::screen_geometry),
+            clamp(source_objective_output_tu15_detail::ellipse_clamp),
+            anchor(source_objective_output_tu15_detail::final_anchor),
+            arrow(source_objective_output_tu15_detail::arrow_draw),
+            icons(source_objective_output_tu15_detail::icon_draw),
+            meter(source_objective_output_tu15_detail::meter_draw),
+            ray(source_objective_output_tu15_detail::visibility_ray),
+            query(source_objective_output_tu15_detail::visibility_query) {
             source_objective_output_tu15_detail::quads=&q;
             source_objective_output_tu15_detail::emblem_player=0xffffffffu;
+            source_objective_output_tu15_detail::occlusion_admission=source_objective_requires_occlusion_tu15;
+            source_objective_output_tu15_detail::view_point_projection=source_objective_project_view_point_tu15;
+            source_objective_output_tu15_detail::screen_geometry=source_objective_waypoint_geometry_tu15;
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+            source_objective_output_tu15_detail::world_point=source_objective_waypoint_world_point_tu15;
+            source_objective_output_tu15_detail::view_transform=source_objective_waypoint_transform_point_tu15;
+            source_objective_output_tu15_detail::normalize_view_point=native_tu15_normalize_vector_30bd0_resident;
+            source_objective_output_tu15_detail::ellipse_clamp=source_objective_waypoint_clamp_tu15;
+            source_objective_output_tu15_detail::final_anchor=source_objective_waypoint_anchor_tu15;
+            source_objective_output_tu15_detail::arrow_draw=source_objective_waypoint_arrow_tu15;
+            source_objective_output_tu15_detail::icon_draw=source_objective_waypoint_icons_tu15;
+            source_objective_output_tu15_detail::meter_draw=source_objective_waypoint_meter_tu15;
+            source_objective_output_tu15_detail::visibility_ray=source_objective_waypoint_visibility_ray_tu15;
+#endif
+            source_objective_output_tu15_detail::visibility_query=&visibility;
         }
-        ~Outputs(){source_objective_output_tu15_detail::quads=previous;source_objective_output_tu15_detail::emblem_player=emblem;}
-    } outputs(output);
+        ~Outputs(){
+            source_objective_output_tu15_detail::quads=previous;
+            source_objective_output_tu15_detail::emblem_player=emblem;
+            source_objective_output_tu15_detail::world_point=world;
+            source_objective_output_tu15_detail::view_transform=transform;
+            source_objective_output_tu15_detail::normalize_view_point=normalize;
+            source_objective_output_tu15_detail::occlusion_admission=admission;
+            source_objective_output_tu15_detail::view_point_projection=projection;
+            source_objective_output_tu15_detail::screen_geometry=geometry;
+            source_objective_output_tu15_detail::ellipse_clamp=clamp;
+            source_objective_output_tu15_detail::final_anchor=anchor;
+            source_objective_output_tu15_detail::arrow_draw=arrow;
+            source_objective_output_tu15_detail::icon_draw=icons;
+            source_objective_output_tu15_detail::meter_draw=meter;
+            source_objective_output_tu15_detail::visibility_ray=ray;
+            source_objective_output_tu15_detail::visibility_query=query;
+        }
+    };
+    std::optional<Outputs> outputs;
+    if(!native_projector)outputs.emplace(output,occlusion);
     SourcePhysicsWorldRuntimeServices services;
-    if(std::getenv("HALO2_OBJECTIVE_TRACE_QUERY"))services.instruction=[&](auto pc){memory.last_instruction=pc;};
+    if(trace)services.instruction=[&](auto pc){memory.last_instruction=pc;};
     services.required_owner=[&](auto& m,const auto& call,auto& abi,const auto& observer) {
         if(call.target==0x16cea0u) {
             if(!occlusion)throw std::runtime_error("Objective waypoint requires its actual source collision owner");
@@ -235,6 +311,14 @@ std::vector<SourceObjectiveQuadTu15> source_objective_waypoint_quads_tu15(
             const float height=float(int((*metrics)[0])+int((*metrics)[1])+int((*metrics)[2]));
             put(memory,input+0x1c,std::bit_cast<std::uint32_t>(height));
         }
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+        if(native_projector) {
+            NativeTu15PhysicsFrameFp arithmetic{fp.x87_control_word,0,fp.mxcsr};
+            source_objective_project_waypoint_tu15(memory,input,memory.base()+0x3000u,view,occlusion,
+                arithmetic,output,emblem_player);
+            continue;
+        }
+#endif
         SourcePhysicsWorldRuntimeAbi abi{};abi.gp[4]=stack;abi.eflags=2;abi.floating_point=fp;
         put(memory,stack,memory.base()+0xf000u);put(memory,stack+4,input);
         source_run_multiplayer_engines_tu15(memory,0x25c4cfu,abi,fp,services);

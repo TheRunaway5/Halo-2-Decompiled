@@ -109,19 +109,19 @@ void source_run_physics_vehicle_constraint_cleanup_runtime(SourcePhysicsContactM
 }
 int main(int argc,char**argv)try{
     check(argc>=2,"Supply public Vehicle lookup corpus");std::ifstream file(argv[1]);const auto rows=J::parse(file);
-    bool forced{},controls_only{};for(int n=2;n<argc;++n){const std::string option=argv[n];if(option=="--reference")forced=true;else if(option=="--controls-only")controls_only=true;else throw std::runtime_error("Unknown Vehicle public proof option");}
+    bool controls_only{};for(int n=2;n<argc;++n){const std::string option=argv[n];if(option=="--controls-only")controls_only=true;else throw std::runtime_error("Unknown Vehicle public proof option");}
     unsigned comparisons{},normal{},packets{},callbacks{},prefixes{},native_entries{},fallbacks{},load_refusals{},opaque_mmx_cases{};std::set<std::uint32_t>sites;
     for(const auto&row:rows){if(controls_only&&row.at("id").get<unsigned>()!=0u)continue;const auto initial=seed(row);
         for(bool present:{false,true})for(bool observed:{false,true})for(bool callback:{false,true}){
             auto a=initial,b=initial;const auto expected=run(a,row,false,observed,callback,present),actual=run(b,row,true,observed,callback,present);equal(a,b,expected,actual,"normal");
             check(!expected.stopped&&expected.error.empty()&&actual.loaded,"Public normal lookup did not return");
-            check(actual.native==unsigned(!forced)&&actual.literal==unsigned(forced),"Public lookup did not use its exact candidate/ref route");
+            check(actual.native==1u&&actual.literal==0u&&expected.literal==1u,"Public lookup did not use its native entry and offline reference");
             ++comparisons;++normal;native_entries+=actual.native;fallbacks+=actual.literal;packets+=a.packets.size();callbacks+=a.callbacks.size();for(const auto&e:a.callbacks)sites.insert(e.at("pc").get<std::uint32_t>());
             if(row.at("id").get<unsigned>()%32u<4u)for(unsigned at=1;at<=a.io_count;++at)for(unsigned action=1;action<=15u;++action){
-                auto c=initial,d=initial;const auto x=run(c,row,false,observed,callback,present,at,action),y=run(d,row,true,observed,callback,present,at,action);equal(c,d,x,y,"provider");check(y.native==unsigned(!forced),"Provider case missed native entry");++comparisons;packets+=c.packets.size();callbacks+=c.callbacks.size();prefixes+=action==1u;
+                auto c=initial,d=initial;const auto x=run(c,row,false,observed,callback,present,at,action),y=run(d,row,true,observed,callback,present,at,action);equal(c,d,x,y,"provider");check(y.native==1u,"Provider case missed native entry");++comparisons;packets+=c.packets.size();callbacks+=c.callbacks.size();prefixes+=action==1u;
             }
             if(callback&&row.at("id").get<unsigned>()%32u==0u)for(unsigned at=1;at<=a.callback_count;++at)for(unsigned action=1;action<=15u;++action){
-                auto c=initial,d=initial;const auto x=run(c,row,false,observed,true,present,at,action,true),y=run(d,row,true,observed,true,present,at,action,true);equal(c,d,x,y,"callback");check(y.native==unsigned(!forced),"Callback case missed native entry");++comparisons;packets+=c.packets.size();callbacks+=c.callbacks.size();prefixes+=action==1u;
+                auto c=initial,d=initial;const auto x=run(c,row,false,observed,true,present,at,action,true),y=run(d,row,true,observed,true,present,at,action,true);equal(c,d,x,y,"callback");check(y.native==1u,"Callback case missed native entry");++comparisons;packets+=c.packets.size();callbacks+=c.callbacks.size();prefixes+=action==1u;
             }
         }
     }
@@ -134,7 +134,7 @@ int main(int argc,char**argv)try{
     for(unsigned mask:{0u,0x55u,0xffu})for(bool present:{false,true})for(bool observed:{false,true})for(bool callback:{false,true}){
         auto row=rows.front();row["opaque_mmx"]=mask;const auto initial=seed(row);auto a=initial,b=initial;
         const auto expected=run(a,row,false,observed,callback,present),actual=run(b,row,true,observed,callback,present);equal(a,b,expected,actual,"opaque MMX");
-        check(actual.loaded&&actual.error.empty()&&!actual.stopped&&actual.native==unsigned(!forced)&&actual.literal==unsigned(forced)&&actual.abi.at("mmx")==abi_packet(input(row,present)).at("mmx"),"Actual public opaque MMX owner was not preserved");
+        check(actual.loaded&&actual.error.empty()&&!actual.stopped&&actual.native==1u&&actual.literal==0u&&actual.abi.at("mmx")==abi_packet(input(row,present)).at("mmx"),"Actual public opaque MMX owner was not preserved");
         ++opaque_mmx_cases;++comparisons;
     }
     check((controls_only||sites.size()==35u)&&prefixes&&cleanup_calls==0u,"Public lookup coverage or childless ownership failed");

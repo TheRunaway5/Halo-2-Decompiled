@@ -89,8 +89,10 @@ void authored_deadlines(const std::vector<Cue> &cues,std::size_t chunk) {
     const auto position=device.playback_position(voices[i]);
     check(position.first_device_frame==cues[i].frame &&
           position.first_presentation_frame==cues[i].frame &&
+          position.last_device_frame==cues[i].frame+2 &&
+          position.last_presentation_frame==cues[i].frame+2 &&
           position.output_frames==3 && position.source_frames==3,
-          "Observed native consumption disagrees with the scheduled zero-valued first sample");
+          "Observed native consumption disagrees with the scheduled sample boundaries");
     starts.emplace(cues[i].sound,*position.first_presentation_frame);
   }
   if (starts.contains(0xea13089eu) && starts.contains(0xea12089du))
@@ -118,12 +120,18 @@ void pause_and_cancel() {
   check(device.render(4)==std::vector<float>(8,0),"Scheduled leading silence differs");
   auto position=device.playback_position(voice);
   check(position.first_device_frame==24 && position.first_presentation_frame==5 &&
+        position.last_device_frame==24 && position.last_presentation_frame==5 &&
         position.source_frames==1 && position.output_frames==1,
         "Paused deadline did not resume at its exact presentation sample");
   device.paused(true);device.render(11);device.paused(false);
   check(device.playback_position(voice).source_frames==1,"Pause consumed an active source sample");
   const auto output=device.render(2);
   check(output==std::vector<float>({.25f,.5f,.5f,.25f}),"Resume skipped or repeated source PCM");
+  device.render(17);
+  position=device.playback_position(voice);
+  check(position.last_device_frame==37 && position.last_presentation_frame==7 &&
+        position.source_frames==3 && position.output_frames==3,
+        "Pause or trailing silence moved the last consumed sample");
   close(device,voice);
 
   const auto first=device.create_voice_at(2,parameters(1,true),device.presentation_frames()+2);
@@ -146,7 +154,9 @@ void pause_and_cancel() {
   check(device.completion(canceled)->status==SdlSoundCompletionStatus::Flushed,
         "Cancel before deadline lost the native flushed completion");
   check(device.render(30)==std::vector<float>(60,0) &&
-        !device.playback_position(canceled).first_device_frame,
+        !device.playback_position(canceled).first_device_frame &&
+        !device.playback_position(canceled).last_device_frame &&
+        !device.playback_position(canceled).last_presentation_frame,
         "Canceled future voice reached output");
   close(device,canceled);
 }
@@ -168,6 +178,28 @@ void fractional_progress() {
   }
 }
 
+void packet_underrun() {
+  SdlSoundPlatform device(configuration());
+  const auto data=pcm({0,0,.25f,.5f,.5f,.25f});
+  const auto voice=device.create_voice(1,parameters());
+  device.submit(voice,{data,0,1,1});
+  device.render(5);
+  const auto first=device.playback_position(voice);
+  check(first.last_device_frame==0 && first.last_presentation_frame==0,
+        "Wait for a packet advanced the last consumed sample");
+  const auto completion=device.completion(voice);
+  check(completion.has_value(),"Consumed first packet has no completion");
+  device.acknowledge(voice,completion->submission);
+  device.submit(voice,{data,1,2,2});
+  device.render(4);
+  const auto resumed=device.playback_position(voice);
+  check(resumed.first_device_frame==0 && resumed.first_presentation_frame==0 &&
+        resumed.last_device_frame==6 && resumed.last_presentation_frame==6 &&
+        resumed.output_frames==3 && resumed.source_frames==3,
+        "Last consumed frame lost the gap between packets");
+  close(device,voice);
+}
+
 void actual_callback_deadline() {
   SdlSoundPlatform device(configuration(SdlSoundPlatformConfiguration::Delivery::DeviceCallback));
   device.paused(true);
@@ -181,8 +213,10 @@ void actual_callback_deadline() {
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   const auto position=device.playback_position(voice);
   check(device.completion(voice) && position.first_presentation_frame==due &&
+        position.last_presentation_frame==due+1 &&
+        position.first_device_frame && position.last_device_frame==*position.first_device_frame+1 &&
         position.source_frames==2 && position.output_frames==2,
-        "Real SDL callback did not consume the scheduled first PCM sample exactly");
+        "Real SDL callback did not consume both scheduled PCM samples exactly");
   close(device,voice);
 }
 #endif
@@ -195,7 +229,7 @@ int main(int argc,char **argv)try {
   const auto cues=argc==2?original_cues(argv[1]):std::vector<Cue>{{3,1},{17,2}};
   for (auto chunk:{127u,1024u,4096u})authored_deadlines(cues,chunk);
 #ifndef HALO2_TIMELINE_BASELINE
-  pause_and_cancel();fractional_progress();actual_callback_deadline();
+  pause_and_cancel();fractional_progress();packet_underrun();actual_callback_deadline();
 #endif
   std::cout<<"PASS "<<cues.size()<<" native sample deadlines; "
              "render partition independence, actual callback, pause, cancellation and source progress\n";

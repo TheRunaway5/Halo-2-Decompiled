@@ -5,13 +5,41 @@ target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/native_tu15_multip
 target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/native_tu15_multiplayer_branch_data.cpp)
 target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_multiplayer_engine_entity_tu15.cpp)
 target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_presentation_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_occlusion_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_view_point_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_geometry_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_clamp_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_placement_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_arrow_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_icons_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_meter_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_visibility_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_collision_provider_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_waypoint_projector_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_king_hill_waypoint_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_territory_waypoints_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_player_waypoint_tu15.cpp)
 target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/source_objective_goal_geometry_tu15.cpp)
 target_sources(halo2_systems PRIVATE src/ui/hud/objective_waypoints.cpp)
 target_sources(halo2_systems PRIVATE src/ui/hud/objective_waypoint_memory_tu15.cpp src/network/system_link_session.cpp)
 target_sources(halo2_systems PRIVATE src/ui/frontend_custom_variant_settings.cpp)
 if(NOT MSVC)
     set_source_files_properties(src/gameplay/multiplayer/source_objective_goal_geometry_tu15.cpp
+        src/gameplay/multiplayer/source_objective_view_point_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_geometry_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_clamp_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_placement_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_arrow_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_icons_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_meter_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_visibility_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_projector_tu15.cpp
+        src/gameplay/multiplayer/source_player_waypoint_tu15.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-frounding-math")
+else()
+    set_source_files_properties(src/gameplay/multiplayer/source_objective_view_point_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_geometry_tu15.cpp
+        PROPERTIES COMPILE_OPTIONS /fp:strict)
 endif()
 target_sources(halo2_systems PRIVATE src/audio/source_announcer_events_tu15.cpp src/audio/source_announcer_assets_tu15.cpp)
 if(MSVC)
@@ -25,6 +53,71 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(objective_waypoint_projector_tu15_tests tests/objective_waypoint_projector_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_projector_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_placement_tu15.cpp
+        src/gameplay/multiplayer/source_objective_occlusion_tu15.cpp
+        src/gameplay/multiplayer/source_objective_view_point_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_geometry_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_clamp_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_visibility_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_arrow_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_icons_tu15.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_meter_tu15.cpp
+        src/campaign/ai/native_campaign_ai_vector_math_tu15.cpp
+        src/rendering/models/native_tu15_render_object_ownership.cpp)
+    target_include_directories(objective_waypoint_projector_tu15_tests PRIVATE include src)
+    add_test(NAME native_objective_waypoint_projector_tu15 COMMAND objective_waypoint_projector_tu15_tests)
+    set_tests_properties(native_objective_waypoint_projector_tu15 PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(objective_waypoint_visibility_tu15_tests tests/objective_waypoint_visibility_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_visibility_tu15.cpp
+        src/rendering/models/native_tu15_render_object_ownership.cpp)
+    target_include_directories(objective_waypoint_visibility_tu15_tests PRIVATE include src)
+    add_test(NAME native_objective_waypoint_visibility_tu15 COMMAND objective_waypoint_visibility_tu15_tests)
+    set_tests_properties(native_objective_waypoint_visibility_tu15 PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(objective_waypoint_meter_tu15_tests tests/objective_waypoint_meter_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_meter_tu15.cpp)
+    target_include_directories(objective_waypoint_meter_tu15_tests PRIVATE include src)
+    add_test(NAME native_objective_waypoint_meter_tu15 COMMAND objective_waypoint_meter_tu15_tests)
+    set_tests_properties(native_objective_waypoint_meter_tu15 PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(objective_waypoint_icons_tu15_tests tests/objective_waypoint_icons_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_icons_tu15.cpp)
+    target_include_directories(objective_waypoint_icons_tu15_tests PRIVATE include src)
+    add_test(NAME native_objective_waypoint_icons_tu15 COMMAND objective_waypoint_icons_tu15_tests)
+    set_tests_properties(native_objective_waypoint_icons_tu15 PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(objective_waypoint_arrow_tu15_tests tests/objective_waypoint_arrow_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_arrow_tu15.cpp)
+    target_include_directories(objective_waypoint_arrow_tu15_tests PRIVATE include)
+    add_test(NAME native_objective_waypoint_arrow_tu15 COMMAND objective_waypoint_arrow_tu15_tests)
+    set_tests_properties(native_objective_waypoint_arrow_tu15 PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(objective_waypoint_placement_tu15_tests tests/objective_waypoint_placement_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_placement_tu15.cpp)
+    target_include_directories(objective_waypoint_placement_tu15_tests PRIVATE include src)
+    add_test(NAME native_objective_waypoint_placement_tu15 COMMAND objective_waypoint_placement_tu15_tests)
+    set_tests_properties(native_objective_waypoint_placement_tu15 PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(objective_waypoint_clamp_tu15_tests tests/objective_waypoint_clamp_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_clamp_tu15.cpp)
+    target_include_directories(objective_waypoint_clamp_tu15_tests PRIVATE include)
+    add_test(NAME native_objective_waypoint_clamp_tu15 COMMAND objective_waypoint_clamp_tu15_tests)
+    set_tests_properties(native_objective_waypoint_clamp_tu15 PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(objective_waypoint_geometry_tu15_tests tests/objective_waypoint_geometry_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_waypoint_geometry_tu15.cpp)
+    target_include_directories(objective_waypoint_geometry_tu15_tests PRIVATE include)
+    add_test(NAME native_objective_waypoint_geometry_tu15 COMMAND objective_waypoint_geometry_tu15_tests)
+    add_executable(objective_view_point_tu15_tests tests/objective_view_point_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_view_point_tu15.cpp)
+    target_include_directories(objective_view_point_tu15_tests PRIVATE include)
+    add_test(NAME native_objective_view_point_tu15 COMMAND objective_view_point_tu15_tests)
+    add_executable(objective_occlusion_tu15_tests tests/objective_occlusion_tu15_tests.cpp
+        src/gameplay/multiplayer/source_objective_occlusion_tu15.cpp)
+    target_include_directories(objective_occlusion_tu15_tests PRIVATE include)
+    add_test(NAME native_objective_occlusion_tu15 COMMAND objective_occlusion_tu15_tests)
+    add_executable(king_hill_waypoint_tu15_tests tests/king_hill_waypoint_tu15_tests.cpp
+        src/gameplay/multiplayer/source_king_hill_waypoint_tu15.cpp
+        src/gameplay/multiplayer/source_king_visual.cpp
+        src/campaign/ai/native_campaign_object_world_point_tu15.cpp)
+    target_include_directories(king_hill_waypoint_tu15_tests PRIVATE include)
+    add_test(NAME native_king_hill_waypoint_tu15 COMMAND king_hill_waypoint_tu15_tests)
     add_executable(cloth_shader_tu15_tests tests/cloth_shader_tu15_tests.cpp)
     target_include_directories(cloth_shader_tu15_tests PRIVATE include src ${HALO2_TEST_JSON_INCLUDE})
     add_test(NAME original_cloth_shader_tu15 COMMAND cloth_shader_tu15_tests
@@ -41,7 +134,12 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/objective_pc_variant_original.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json")
     if(HALO2_SANITIZERS AND NOT MSVC)
-        foreach(objective_test IN ITEMS objective_goal_geometry_tu15_tests objective_pc_variant_tests cloth_shader_tu15_tests)
+        foreach(objective_test IN ITEMS objective_waypoint_projector_tu15_tests objective_waypoint_visibility_tu15_tests
+                objective_waypoint_meter_tu15_tests objective_waypoint_icons_tu15_tests
+                objective_waypoint_arrow_tu15_tests objective_waypoint_placement_tu15_tests
+                objective_waypoint_clamp_tu15_tests objective_waypoint_geometry_tu15_tests objective_view_point_tu15_tests
+                objective_occlusion_tu15_tests king_hill_waypoint_tu15_tests
+                objective_goal_geometry_tu15_tests objective_pc_variant_tests cloth_shader_tu15_tests)
             target_compile_options(${objective_test} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
             target_link_options(${objective_test} PRIVATE -fsanitize=address,undefined)
         endforeach()
@@ -270,6 +368,71 @@ if(BUILD_TESTING)
     set_tests_properties(native_mcc_ctf_assault_rendered_consumers_tu15 PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 1800 RUN_SERIAL TRUE
         ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;SDL_AUDIODRIVER=dummy" FIXTURES_REQUIRED ctf_assault_original_sky)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND NOT MSVC)
+        add_test(NAME native_mcc_juggernaut_player_waypoints_rendered_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/juggernaut-player-waypoints-rendered.json" juggernaut)
+        set_tests_properties(native_mcc_juggernaut_player_waypoints_rendered_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_RENDER_PLAYERS=4;HALO2_OBJECTIVE_VARIANT=3 on 1;SDL_AUDIODRIVER=dummy")
+        add_test(NAME native_mcc_oddball_waypoints_rendered_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/oddball-waypoints-rendered.json" oddball)
+        set_tests_properties(native_mcc_oddball_waypoints_rendered_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_RENDER_PLAYERS=3;HALO2_OBJECTIVE_VARIANT=Team Ball;HALO2_OBJECTIVE_REQUIRE_ALLY_WAYPOINTS=1;SDL_AUDIODRIVER=dummy")
+        add_test(NAME native_mcc_team_slayer_player_waypoints_rendered_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/team-slayer-player-waypoints-rendered.json" slayer)
+        set_tests_properties(native_mcc_team_slayer_player_waypoints_rendered_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_RENDER_PLAYERS=3;HALO2_OBJECTIVE_VARIANT=Team Slayer;HALO2_OBJECTIVE_REQUIRE_ALLY_WAYPOINTS=1;SDL_AUDIODRIVER=dummy")
+        add_test(NAME native_mcc_ffa_slayer_player_waypoints_rendered_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/ffa-slayer-player-waypoints-rendered.json" slayer)
+        set_tests_properties(native_mcc_ffa_slayer_player_waypoints_rendered_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_RENDER_PLAYERS=3;HALO2_OBJECTIVE_VARIANT=Slayer;HALO2_OBJECTIVE_REQUIRE_ALLY_WAYPOINTS=1;SDL_AUDIODRIVER=dummy")
+        add_test(NAME native_mcc_king_waypoint_staging_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/king-waypoint-staging.json" king)
+        set_tests_properties(native_mcc_king_waypoint_staging_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_VARIANT=Team King;SDL_AUDIODRIVER=dummy")
+        add_test(NAME native_mcc_king_waypoint_rendered_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/king-waypoint-rendered.json" king)
+        set_tests_properties(native_mcc_king_waypoint_rendered_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_VARIANT=Team King;HALO2_OBJECTIVE_REQUIRE_KING_DELIVERY=1;SDL_AUDIODRIVER=dummy")
+        add_test(NAME native_mcc_king_player_waypoints_rendered_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/king-player-waypoints-rendered.json" king)
+        set_tests_properties(native_mcc_king_player_waypoints_rendered_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_RENDER_PLAYERS=3;HALO2_OBJECTIVE_VARIANT=Team King;HALO2_OBJECTIVE_REQUIRE_KING_DELIVERY=1;HALO2_OBJECTIVE_REQUIRE_ALLY_WAYPOINTS=1;SDL_AUDIODRIVER=dummy")
+        add_test(NAME native_mcc_territory_waypoints_rendered_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/territory-waypoints-rendered.json" territories)
+        set_tests_properties(native_mcc_territory_waypoints_rendered_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_VARIANT=3 Plots;SDL_AUDIODRIVER=dummy")
+        add_test(NAME native_mcc_territory_player_waypoints_rendered_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
+            "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/territory-player-waypoints-rendered.json" territories)
+        set_tests_properties(native_mcc_territory_player_waypoints_rendered_tu15 PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE FIXTURES_REQUIRED ctf_assault_original_sky
+            ENVIRONMENT "HALO2_OBJECTIVE_RENDER=1;HALO2_OBJECTIVE_RENDER_PLAYERS=3;HALO2_OBJECTIVE_VARIANT=3 Plots;HALO2_OBJECTIVE_REQUIRE_ALLY_WAYPOINTS=1;SDL_AUDIODRIVER=dummy")
+    endif()
     add_test(NAME native_mcc_ctf_assault_lobby_return_tu15 COMMAND ctf_assault_runtime_start_tu15_tests
         "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
@@ -416,6 +579,14 @@ if(BUILD_TESTING)
         add_executable(multiplayer_objective_flow_tu15_tests tests/multiplayer_objective_flow_tu15_tests.cpp)
         target_include_directories(multiplayer_objective_flow_tu15_tests PRIVATE ${HALO2_TEST_JSON_INCLUDE})
         target_link_libraries(multiplayer_objective_flow_tu15_tests PRIVATE halo2_systems)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND NOT MSVC)
+            add_test(NAME native_mcc_oddball_carried_waypoints_tu15 COMMAND multiplayer_objective_flow_tu15_tests
+                "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json"
+                "${CMAKE_CURRENT_BINARY_DIR}/oddball-carried-waypoints.json")
+            set_tests_properties(native_mcc_oddball_carried_waypoints_tu15 PROPERTIES
+                SKIP_RETURN_CODE 77 TIMEOUT 300 ENVIRONMENT "HALO2_OBJECTIVE_VARIANT=Team Ball;HALO2_ODDBALL_NATIVE_WAYPOINTS=1;SDL_AUDIODRIVER=dummy")
+        endif()
         foreach(kind IN ITEMS short touch)
             add_test(NAME native_mcc_ctf_assault_${kind}_returns_tu15 COMMAND multiplayer_objective_flow_tu15_tests
                 "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}"

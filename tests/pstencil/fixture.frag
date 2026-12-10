@@ -9,7 +9,7 @@ layout(location=2) flat in vec4 window1;
 layout(location=3) flat in vec4 window2;
 void main(){
     pixel=vec4(camera.color.rgb,1);
-    float depth=camera.color.w< -1.5?
+    float depth=camera.color.w< -1.5 && camera.rasterOffset.z==0.0?
         worldWDepth(gl_FragCoord.xy-camera.rasterOffset.xy,vec2(1),window0,window1,window2,0,0,0):sourceDepth;
-    gl_FragDepth=camera.color.w<0?worldD24Depth(clamp(depth,0.0,16777215.0)):gl_FragCoord.z;
+    gl_FragDepth=camera.color.w<0?worldD24Depth(clamp(depth+camera.rasterOffset.w,0.0,16777215.0)):gl_FragCoord.z;
 }

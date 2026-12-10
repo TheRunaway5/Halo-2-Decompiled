@@ -21,6 +21,58 @@ void lock(const NativeSynchronizationServices &services,std::uint32_t handle) {
 void unlock(const NativeSynchronizationServices &services,std::uint32_t handle) {
   require(!services.release_mutex(handle),"Native release failed");
 }
+
+void exercise_mutex_close() {
+  NativeSynchronization owner({0x43000000u,0x43000100ull,false,true});
+  const auto services=owner.services();
+  const auto mutex=services.create_mutex(true);
+  const auto semaphore=services.create_semaphore(0,1);
+  require(!mutex.error && !semaphore.error,"Unable to create retirement objects");
+  lock(services,mutex.handle);
+  const auto recursive=owner.close_idle_mutex(mutex.handle);
+  unlock(services,mutex.handle);
+  const auto held=owner.close_idle_mutex(mutex.handle);
+  unlock(services,mutex.handle);
+  require(recursive==std::errc::device_or_resource_busy && held==std::errc::device_or_resource_busy &&
+          owner.close_idle_mutex(semaphore.handle)==std::errc::operation_not_permitted &&
+          owner.close_semaphore(semaphore.handle)==std::errc::operation_not_permitted,
+          "Close admitted live ownership or changed semaphore policy");
+  require(!owner.close_idle_mutex(mutex.handle) && owner.object_count()==1 &&
+          owner.close_idle_mutex(mutex.handle)==std::errc::bad_file_descriptor &&
+          services.wait(mutex.handle,0).error==std::errc::bad_file_descriptor &&
+          services.release_mutex(mutex.handle)==std::errc::bad_file_descriptor,
+          "Retired mutex handle remained reachable");
+
+  // Race the close against acquiring a lease. Any winning acquisition is
+  // kept live through close, so the two operations cannot both succeed.
+  for(unsigned i=0;i<48;++i) {
+    const auto handle=services.create_mutex(false).handle;
+    require(handle==semaphore.handle+i+1,"Retired mutex alias was reused");
+    std::promise<void> start,closed;
+    const auto ready=start.get_future(),complete=closed.get_future();
+    auto waiter=std::async(std::launch::async,[&] {
+      ready.wait();
+      const auto result=services.wait(handle,0xffffffffu);
+      if(result.state==acquired) {
+        complete.wait();
+        unlock(services,handle);
+      }
+      return result;
+    });
+    start.set_value();
+    const auto close=owner.close_idle_mutex(handle);
+    closed.set_value();
+    const auto waited=waiter.get();
+    if(close==std::errc::device_or_resource_busy) {
+      require(waited.state==acquired && !waited.error && !owner.close_idle_mutex(handle),
+              "A leased mutex could not complete acquisition and retire afterward");
+    } else {
+      require(!close && waited.error==std::errc::bad_file_descriptor,
+              "A mutex was acquired after retirement");
+    }
+  }
+  require(owner.object_count()==1,"A close race leaked a native object");
+}
 }
 int main() {
   try {
@@ -88,8 +140,12 @@ int main() {
     unlock(limited_services,7);unavailable=false;
     try{(void)limited_services.create_mutex(true);}catch(const std::out_of_range &){unavailable=true;}
     require(unavailable&&limited.object_count()==1,"Missing alias space became a fake Source failure");
+    require(limited.close_idle_mutex(7)==std::errc::operation_not_permitted,
+            "Non-closeable owner retired a native mutex");
+    exercise_mutex_close();
     std::cout<<"nativeMutexes=2 boundedSemaphoreMaximum=150 concurrentProtectedWrites=800 "
-             <<"realPermitConsumptions=151 retainedServices=yes sourceNtStatusTlsThreadAndIo=separate\n";
+             <<"realPermitConsumptions=151 retainedServices=yes idleMutexCloseAndLeaseRace=yes "
+             <<"sourceNtStatusTlsThreadAndIo=separate\n";
     return 0;
   }catch(const std::exception &error) {
     std::cerr<<error.what()<<'\n';return 1;

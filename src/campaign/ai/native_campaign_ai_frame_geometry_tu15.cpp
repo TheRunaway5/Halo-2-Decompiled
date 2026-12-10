@@ -60,34 +60,46 @@ template<class Input,class Sink> void direction(const SourcePhysicsContactMemory
     zterm=mul(scalar(read(m,matrix+0x24)),z);yterm=mul(scalar(read(m,matrix+0x18)),y);const auto xbasis=scalar(read(m,matrix+0xc));
     sum=add(zterm,yterm);sum=add(sum,mul(xbasis,x));sink(2,word(sum),0x1451ee);
 }
-template<class Input,class Sink> void inverse(const SourcePhysicsContactMemory &m,
+template<bool Point,class Input,class Sink> void inverse(const SourcePhysicsContactMemory &m,
     std::uint32_t matrix,const Input &input,const Sink &sink) {
-    if(equal(scalar(read(m,matrix)),scalar(0))) {sink(0,0,0x1452df);sink(1,0,0x1452e3);sink(2,0,0x1452e8);return;}
+    if constexpr(Point) {
+        if(equal(scalar(read(m,matrix)),scalar(0))) {sink(0,0,0x1452df);sink(1,0,0x1452e3);sink(2,0,0x1452e8);return;}
+    }
     const auto scale=scalar(read(m,matrix)),one=scalar(read(m,0x46a0d0));
     auto x=scalar(input(0)),y=scalar(input(1)),z=scalar(input(2));
-    x=sub(x,scalar(read(m,matrix+0x28)));y=sub(y,scalar(read(m,matrix+0x2c)));z=sub(z,scalar(read(m,matrix+0x30)));
+    if constexpr(Point) {
+        x=sub(x,scalar(read(m,matrix+0x28)));y=sub(y,scalar(read(m,matrix+0x2c)));z=sub(z,scalar(read(m,matrix+0x30)));
+    }
     if(!equal(scale,one)){const auto reciprocal=divide(one,scale);x=mul(reciprocal,x);y=mul(reciprocal,y);z=mul(reciprocal,z);}
+    constexpr std::array sites=Point?std::array{0x145288u,0x1452afu,0x1452d7u}:std::array{0x145355u,0x14537cu,0x1453a4u};
     auto zterm=scalar(read(m,matrix+0xc)),yterm=scalar(read(m,matrix+8));zterm=mul(zterm,z);yterm=mul(yterm,y);
-    auto sum=add(zterm,yterm);sum=add(sum,mul(scalar(read(m,matrix+4)),x));sink(0,word(sum),0x145288);
+    auto sum=add(zterm,yterm);sum=add(sum,mul(scalar(read(m,matrix+4)),x));sink(0,word(sum),sites[0]);
     zterm=scalar(read(m,matrix+0x18));yterm=scalar(read(m,matrix+0x14));zterm=mul(zterm,z);yterm=mul(yterm,y);
-    sum=add(zterm,yterm);sum=add(sum,mul(scalar(read(m,matrix+0x10)),x));sink(1,word(sum),0x1452af);
+    sum=add(zterm,yterm);sum=add(sum,mul(scalar(read(m,matrix+0x10)),x));sink(1,word(sum),sites[1]);
     zterm=mul(scalar(read(m,matrix+0x24)),z);yterm=mul(scalar(read(m,matrix+0x20)),y);const auto xbasis=scalar(read(m,matrix+0x1c));
-    sum=add(zterm,yterm);sum=add(sum,mul(xbasis,x));sink(2,word(sum),0x1452d7);
+    sum=add(zterm,yterm);sum=add(sum,mul(xbasis,x));sink(2,word(sum),sites[2]);
 }
-template<class Input,class Sink> bool resolve(const SourcePhysicsContactMemory &memory,
-    std::uint16_t frame,const Input &input,bool invert,NativeTu15PhysicsFrameFp &fp,const Sink &sink) {
-    if(frame==0xffffu){copy(input,sink,invert?std::array<std::uint32_t,3>{0x218a2a,0x218a2f,0x218a35}:std::array<std::uint32_t,3>{0x21894b,0x218950,0x218956});return true;}
+enum class FrameGeometry { direction, inverse_point, inverse_direction };
+struct FrameCopies {std::array<std::uint32_t,3> no_frame,missing_object,missing_node;};
+constexpr std::array frame_copies{
+    FrameCopies{{0x21894b,0x218950,0x218956},{0x218934,0x218939,0x21893f},{0x21891c,0x218921,0x218928}},
+    FrameCopies{{0x218a2a,0x218a2f,0x218a35},{0x218a11,0x218a16,0x218a1e},{0x2189f8,0x2189fd,0x218a05}},
+    FrameCopies{{0x218b06,0x218b0b,0x218b11},{0x218aee,0x218af3,0x218afa},{0x218ad6,0x218adb,0x218ae2}}};
+template<FrameGeometry Geometry,class Input,class Sink> bool resolve(const SourcePhysicsContactMemory &memory,
+    std::uint16_t frame,const Input &input,NativeTu15PhysicsFrameFp &fp,const Sink &sink) {
+    constexpr auto sites=frame_copies[static_cast<unsigned>(Geometry)];
+    if(frame==0xffffu){copy(input,sink,sites.no_frame);return true;}
     const auto frames=read(memory,0x505e78),row=frames+std::uint32_t(std::int32_t(std::int16_t(frame)))*16u;
     const auto object=read(memory,row);
-    if(object==0xffffffffu){copy(input,sink,invert?std::array<std::uint32_t,3>{0x218a11,0x218a16,0x218a1e}:std::array<std::uint32_t,3>{0x218934,0x218939,0x21893f});return false;}
+    if(object==0xffffffffu){copy(input,sink,sites.missing_object);return false;}
     const auto pool=read(memory,0x4ecbd0),rows=read(memory,pool+0x44),body=read(memory,rows+(object&0xffffu)*12u+8);
     const auto node=std::int16_t(read(memory,row+6,2));
     if(node>=0){const auto bytes=std::uint32_t(std::int32_t(std::int16_t(read(memory,body+0x114,2))));
         const auto count=std::uint32_t((std::uint64_t(bytes)*0x4ec4ec4full)>>36u);
         if(std::uint32_t(node)<count){std::array<std::uint32_t,3> local{};
             const auto local_sink=[&](unsigned n,std::uint32_t value,std::uint32_t){local[n]=value;};
-            if(invert){const auto offset=std::int16_t(read(memory,body+0x116,2));const auto matrix=body+std::uint32_t(std::int32_t(offset))+std::uint32_t(node)*52u;
-                {SimdEnvironment environment(fp);inverse(memory,matrix,input,local_sink);}
+            if constexpr(Geometry!=FrameGeometry::direction){const auto offset=std::int16_t(read(memory,body+0x116,2));const auto matrix=body+std::uint32_t(std::int32_t(offset))+std::uint32_t(node)*52u;
+                {SimdEnvironment environment(fp);inverse<Geometry==FrameGeometry::inverse_point>(memory,matrix,input,local_sink);}
                 const auto variant=std::uint8_t(read(memory,row+0xb,1));const auto axis=std::int16_t(std::int8_t(read(memory,row+0xa,1)));
                 permutation(memory,[&](std::uint32_t n){if(n>=3)throw std::runtime_error("Native private inverse point selector outside XYZ");return local[n];},axis,variant,true,sink);
             }else{const auto variant=std::uint8_t(read(memory,row+0xb,1));const auto axis=std::int16_t(std::int8_t(read(memory,row+0xa,1)));
@@ -95,7 +107,7 @@ template<class Input,class Sink> bool resolve(const SourcePhysicsContactMemory &
                 const auto offset=std::int16_t(read(memory,body+0x116,2));const auto matrix=body+std::uint32_t(std::int32_t(offset))+std::uint32_t(node)*52u;
                 SimdEnvironment environment(fp);direction(memory,matrix,[&](unsigned n){return local[n];},sink);}
             return true;}}
-    copy(input,sink,invert?std::array<std::uint32_t,3>{0x2189f8,0x2189fd,0x218a05}:std::array<std::uint32_t,3>{0x21891c,0x218921,0x218928});return false;
+    copy(input,sink,sites.missing_node);return false;
 }
 #endif
 }
@@ -107,16 +119,19 @@ void native_campaign_ai_transform_direction_tu15(SourcePhysicsContactMemory &m,s
     SimdEnvironment environment(fp);direction(m,matrix,[&](unsigned n){return read(m,source+n*4u);},[&](unsigned n,std::uint32_t value,std::uint32_t site){publish(m,observe,site,destination+n*4u,value);});
 }
 void native_campaign_ai_inverse_point_tu15(SourcePhysicsContactMemory &m,std::uint32_t matrix,std::uint32_t source,std::uint32_t destination,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
-    SimdEnvironment environment(fp);inverse(m,matrix,[&](unsigned n){return read(m,source+n*4u);},[&](unsigned n,std::uint32_t value,std::uint32_t site){publish(m,observe,site,destination+n*4u,value);});
+    SimdEnvironment environment(fp);inverse<true>(m,matrix,[&](unsigned n){return read(m,source+n*4u);},[&](unsigned n,std::uint32_t value,std::uint32_t site){publish(m,observe,site,destination+n*4u,value);});
 }
 bool native_campaign_ai_resolve_direction_tu15(SourcePhysicsContactMemory &m,std::uint16_t frame,std::uint32_t source,std::uint32_t destination,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
-    return resolve(m,frame,[&](std::uint32_t n){return read(m,source+n*4u);},false,fp,[&](unsigned n,std::uint32_t value,std::uint32_t site){publish(m,observe,site,destination+n*4u,value);});
+    return resolve<FrameGeometry::direction>(m,frame,[&](std::uint32_t n){return read(m,source+n*4u);},fp,[&](unsigned n,std::uint32_t value,std::uint32_t site){publish(m,observe,site,destination+n*4u,value);});
 }
 bool native_campaign_ai_inverse_frame_point_tu15(SourcePhysicsContactMemory &m,std::uint16_t frame,std::uint32_t source,std::uint32_t destination,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
-    return resolve(m,frame,[&](std::uint32_t n){return read(m,source+n*4u);},true,fp,[&](unsigned n,std::uint32_t value,std::uint32_t site){publish(m,observe,site,destination+n*4u,value);});
+    return resolve<FrameGeometry::inverse_point>(m,frame,[&](std::uint32_t n){return read(m,source+n*4u);},fp,[&](unsigned n,std::uint32_t value,std::uint32_t site){publish(m,observe,site,destination+n*4u,value);});
+}
+bool native_campaign_ai_inverse_frame_direction_tu15(SourcePhysicsContactMemory &m,std::uint16_t frame,std::uint32_t source,std::uint32_t destination,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
+    return resolve<FrameGeometry::inverse_direction>(m,frame,[&](std::uint32_t n){return read(m,source+n*4u);},fp,[&](unsigned n,std::uint32_t value,std::uint32_t site){publish(m,observe,site,destination+n*4u,value);});
 }
 NativeCampaignAiFramePointValueTu15 native_campaign_ai_inverse_frame_point_value_tu15(const SourcePhysicsContactMemory &m,std::uint16_t frame,std::uint32_t source,NativeTu15PhysicsFrameFp &fp) {
-    NativeCampaignAiFramePointValueTu15 result{};result.resolved=resolve(m,frame,[&](std::uint32_t n){return read(m,source+n*4u);},true,fp,[&](unsigned n,std::uint32_t value,std::uint32_t){result.point[n]=value;});return result;
+    NativeCampaignAiFramePointValueTu15 result{};result.resolved=resolve<FrameGeometry::inverse_point>(m,frame,[&](std::uint32_t n){return read(m,source+n*4u);},fp,[&](unsigned n,std::uint32_t value,std::uint32_t){result.point[n]=value;});return result;
 }
 void native_campaign_ai_framed_difference_tu15(SourcePhysicsContactMemory &m,std::uint32_t first,std::uint32_t second,std::uint32_t destination,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
     const auto first_frame=read(m,first+0xc,2),second_frame=read(m,second+0xc,2);

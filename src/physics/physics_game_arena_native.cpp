@@ -2,8 +2,15 @@
 #include "physics/runtime/native_tu15_arena_schedule_policy.hpp"
 #include "physics/runtime/native_tu15_arena_publication.hpp"
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
+#include "campaign/native_campaign_cache_read_progress_tu15.hpp"
+#include "campaign/native_campaign_cache_request_queue_tu15.hpp"
+#include "physics/runtime/physics_world_runtime_internal.hpp"
+#include "platform/native_tu15_async_order.hpp"
 #include <exception>
 #include "halo2/physics_game_arena_native.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
+#include "halo2/native_campaign_checkpoint_write_progress_tu15.hpp"
+#include "halo2/native_campaign_checkpoint_write_request_tu15.hpp"
 #include "halo2/physics_physical_storage_runtime.hpp"
 #include "physics/physics_game_arena_call_frames.hpp"
 #include "halo2/native_threads.hpp"
@@ -63,6 +70,11 @@ void require(bool ok, const char *why) {
 }
 constexpr auto worker_stack_owner="actual host arena worker stack";
 constexpr std::uint32_t first_file=0xf4000001u;
+constexpr std::uint32_t checkpoint_slots=0x4ecc38u, checkpoint_record_size=0x40u,
+    checkpoint_queue_end=checkpoint_slots+150u*checkpoint_record_size;
+constexpr bool checkpoint_record(std::uint32_t node) {
+  return node>=checkpoint_slots && node<checkpoint_queue_end && (node-checkpoint_slots)%checkpoint_record_size==0;
+}
 std::span<const std::byte> saved_bytes(const SourceRuntimeMemory::Checkpoint &bank,
                                      std::uint32_t address,std::size_t bytes) {
   const auto at=std::upper_bound(bank.regions.begin(),bank.regions.end(),address,
@@ -156,6 +168,11 @@ struct SourcePhysicsGameArenaNative::Impl {
     NativeTu15RetainedCounterUpdate adjust_counter(std::uint32_t p, unsigned width, std::uint32_t delta) override {
       std::lock_guard lock(mutex); return bank.adjust_counter(p,width,delta);
     }
+    NativeTu15RetainedCounterUpdate exchange_word(
+        std::uint32_t p, std::uint32_t replacement, std::optional<std::uint32_t> expected) override {
+      std::lock_guard lock(mutex);
+      return bank.exchange_word(p,replacement,expected);
+    }
   } shared;
   const std::thread::id parent_executor=std::this_thread::get_id();
   SourcePhysicsGameArenaConfiguration config;
@@ -203,6 +220,8 @@ struct SourcePhysicsGameArenaNative::Impl {
   std::map<std::uint32_t,NativeFile> files;
   std::uint32_t next_file = first_file, worker = 0,worker_semaphore=0;
   std::uint32_t worker_stack = 0;
+  std::uint32_t checkpoint_node = 0;
+  std::optional<SourcePhysicsWorldRuntimeAbi> checkpoint_worker_frame;
   std::atomic<bool> stopped = false;
   std::atomic<bool> worker_joined=false;
   std::atomic<bool> stopped_at_idle=false;
@@ -489,6 +508,335 @@ struct SourcePhysicsGameArenaNative::Impl {
     default:return false;
     }
   }
+
+  template<class Action> decltype(auto) checkpoint_operation(Action action) {
+    require(parent_executor == std::this_thread::get_id(), "Native checkpoint queue requires its arena thread");
+    std::lock_guard operation(operation_gate);
+    require(!active_calls, "Native checkpoint queue cannot enter another arena operation");
+    ActiveCall active(*this);
+    std::lock_guard lock(shared.mutex);
+    require_retired_worker();
+    return action();
+  }
+
+  auto checkpoint_file(std::uint32_t handle) {
+    constexpr std::uint32_t slot_files = 0x50ebd0u;
+    const auto found = files.find(handle);
+    require(found != files.end() &&
+            ((found->second.name == "savegame0.bin" && handle == word(shared, slot_files)) ||
+             (found->second.name == "savegame1.bin" && handle == word(shared, slot_files + 4u))),
+            "Native checkpoint write file is absent from its arena slot");
+    return found;
+  }
+
+  void checkpoint_write_step(SourcePhysicsWorldRuntimeAbi &abi, CheckpointWriteStep step,
+      const SourcePhysicsContactRecordObserver &record) {
+    constexpr std::uint32_t current_job = 0x51db10u, write_callback = 0x1aabc0u, dispatcher_return = 0x12363cu;
+    constexpr std::uint32_t count_output = 0x50ebc4u;
+    constexpr std::uint32_t max_chunk = 0x40000u;
+    constexpr unsigned eax = 0, esp = 4, esi = 6;
+
+    require(step, "Native checkpoint write requires its worker owner");
+
+    const auto read = [&](std::uint32_t address) { return word(shared, address); };
+    const auto caller_sp = abi.gp[esp], node = abi.gp[esi];
+    require(checkpoint_record(node) && read(current_job) == node,
+            "Native checkpoint write lacks the current queue record");
+    const auto job = read(node + 4u), request = node + 8u;
+    require(job != UINT32_MAX && (job & 255u) == (node - checkpoint_slots) / checkpoint_record_size &&
+            read(node + 0x34u) == write_callback &&
+            caller_sp >= 40u && caller_sp <= UINT32_MAX - 8u && read(caller_sp) == dispatcher_return &&
+            read(caller_sp + 4u) == request,
+            "Native checkpoint write lost its dispatcher frame");
+    // 21BC00 queues the arena's persistent slots with a zero close flag.
+    require(read(request + 0x10u) == count_output && read(request + 0x18u) == 0,
+            "Native checkpoint write requires its persistent save request");
+    const auto handle = read(request);
+    const auto found = checkpoint_file(handle);
+#if defined(_WIN32)
+    require(::GetFileType(reinterpret_cast<HANDLE>(::_get_osfhandle(found->second.fd))) == FILE_TYPE_DISK,
+            "Native checkpoint write requires a regular save file");
+#elif defined(__linux__) || defined(__APPLE__)
+    struct stat status{};
+    if (::fstat(found->second.fd, &status))
+      throw std::system_error(errno, std::generic_category(), "Inspect native checkpoint file");
+    require(S_ISREG(status.st_mode), "Native checkpoint write requires a regular save file");
+#endif
+
+    const auto total = read(request + 8u), progress = read(request + 0x14u), position = read(request + 0x0cu);
+    require(progress <= total && position != UINT32_MAX && read(0x47b14cu) == max_chunk,
+            "Native checkpoint write violates its original chunk extent");
+    const auto length = std::min(total - progress, max_chunk);
+    const auto data_address = std::uint64_t(read(request + 4u)) + progress;
+    require(data_address <= UINT32_MAX && std::uint64_t(position) + length <= UINT32_MAX,
+            "Native checkpoint write extent escapes the source ABI");
+    if (length) (void)shared.bank.view(std::uint32_t(data_address), length);
+    shared.bank.validate_mutable_view(caller_sp - 40u, 48u);
+    shared.bank.validate_mutable_view(request + 0x0cu, 0x0cu);
+    shared.bank.validate_mutable_view(count_output, 4u);
+
+    enum class FilePhase { seek, write, finished };
+    auto phase = FilePhase::seek;
+    SourcePhysicsWorldRuntimeServices io;
+    io.required_owner = [&](auto &memory, const auto &call, auto &at, const auto &notify) {
+      const auto sp = at.gp[esp];
+      require(&memory == &shared && !call.tail && at.gp[esi] == request &&
+              (sp == caller_sp - 36u || sp == caller_sp - 40u) && read(sp + 4u) == handle,
+              "Native checkpoint file call lost its worker frame");
+      if (call.instruction == 0x1aabe3u && call.target == 0x2dc378u) {
+        const auto high = caller_sp + 4u;
+        require(phase == FilePhase::seek && sp == caller_sp - 36u && read(sp) == 0x1aabe8u &&
+                read(sp + 8u) == position && read(sp + 12u) == high && !read(high) && !read(sp + 16u),
+                "Native checkpoint seek differs from its absolute source frame");
+        if (!platform(call, at, {}))
+          throw std::logic_error("Native checkpoint seek owner is unavailable");
+        const bool sought = at.gp[eax] != UINT32_MAX;
+        phase = sought ? FilePhase::write : FilePhase::finished;
+        physics_step_detail::w(shared, notify, sought ? 0x2dc448u : 0x2dc469u, high, 4u,
+            sought ? 0u : UINT32_MAX);
+        return;
+      }
+      if (call.instruction == 0x1aac10u && call.target == 0x2dc21eu) {
+        const auto transferred = caller_sp - 4u;
+        require(phase == FilePhase::write && sp == caller_sp - 40u && read(sp) == 0x1aac15u &&
+                read(sp + 8u) == data_address && read(sp + 12u) == length && read(sp + 16u) == transferred &&
+                !read(sp + 20u), "Native checkpoint write differs from its synchronous source frame");
+        physics_step_detail::w(shared, notify, 0x2dc230u, transferred, 4u, 0u);
+        const auto bytes = length ? shared.bank.view(std::uint32_t(data_address), length) : std::span<const std::byte>{};
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
+        const std::byte empty{};
+        const auto *data = length ? bytes.data() : &empty;
+        std::int64_t written;
+        do {
+#if defined(_WIN32)
+          written = ::_write(found->second.fd, data, length);
+#else
+          written = ::write(found->second.fd, data, length);
+#endif
+        } while (written < 0 && errno == EINTR);
+        phase = FilePhase::finished;
+        if (written >= 0) {
+          require(std::uint64_t(written) <= length, "Native checkpoint write exceeded its requested extent");
+          physics_step_detail::w(shared, notify, 0x2dc2ccu, transferred, 4u, std::uint32_t(written));
+        }
+        // The worker consumes the retained count, including the zero from
+        // the failed synchronous WriteFile branch. Host errno stays local.
+        at.gp[eax] = std::uint32_t(written >= 0);
+        at.gp[esp] = sp + 24u;
+#else
+        throw std::runtime_error("Native checkpoint file writing unavailable");
+#endif
+        return;
+      }
+      throw std::runtime_error("Native checkpoint file call escaped its persistent-slot services");
+    };
+
+    step(shared, abi, config.floating_point, io, record, NativeCheckpointWriteProgressPhaseTu15::begin);
+    require(phase == FilePhase::finished && abi.gp[esp] == caller_sp + 8u && abi.gp[eax] <= 1u,
+            "Native checkpoint worker returned an invalid source frame");
+  }
+
+  using QueueState = physics_world_runtime_detail::WorldState;
+  static constexpr std::uint32_t queue_free = 0x4ef1b8u, queue_pending = 0x4ef1bcu;
+  static constexpr std::uint32_t checkpoint_completion = 0x50ebc0u, checkpoint_count = 0x50ebc4u;
+
+  struct CheckpointQueueServices {
+    Impl &arena;
+    std::uint32_t free_mutex, pending_mutex;
+    std::uint32_t acquired_mutex = 0;
+    bool consumed_permit = false;
+    bool submitted_permit = false;
+
+    ~CheckpointQueueServices() {
+      if (acquired_mutex && arena.sync.release_mutex(acquired_mutex)) std::terminate();
+      if (consumed_permit && arena.sync.release_semaphore(arena.worker_semaphore, 1).error) std::terminate();
+    }
+
+    void operator()(QueueState &state, std::uint32_t target, std::uint32_t site) {
+      auto &g = state.gp;
+      const auto sp = g[4];
+      const auto read = [&](std::uint32_t address) { return word(arena.shared, address); };
+      const auto continuation = site == 0x123639u ? 0x12363cu : site + 5u;
+      require(read(sp) == continuation, "Checkpoint queue service lost its original return word");
+      if (site == 0x123639u && target == 0x1aabc0u) {
+        auto abi = state.save();
+        arena.checkpoint_write_step(abi, native_campaign_checkpoint_write_progress_tu15, state.observe);
+        state.load(abi);
+        return;
+      }
+      if (site == 0x123392u && target == 0x1232c0u) {
+        require(!read(queue_pending) && native_raw_x87_detail::supported(state),
+                "Checkpoint request insertion requires its empty native queue");
+        // Reuse the original ordered insertion implementation. This lane
+        // has a single request, so the comparator must never be called.
+        auto compare = [](QueueState &) { throw std::logic_error("Checkpoint queue unexpectedly compared two jobs"); };
+        native_async_queue_abi_detail::Noop before;
+        native_raw_x87_detail::Scope scope(state);
+        native_async_queue_abi_detail::Insertion insert(state, target, compare, before, scope);
+        NativeAsyncInsertion request;
+        native_async_insert(insert, request);
+        return;
+      }
+
+      const auto handle = read(sp + 4u);
+      if (target == 0x2e0478u) {
+        const bool permit = site == 0x12360au;
+        const bool free_access = site == 0x12327bu || site == 0x12365du;
+        const bool pending_access = site == 0x12338cu || site == 0x123618u || site == 0x1233f8u;
+        require((permit || free_access || pending_access) && read(sp + 8u) == UINT32_MAX && !acquired_mutex &&
+                handle == (permit ? arena.worker_semaphore : free_access ? free_mutex : pending_mutex),
+                "Checkpoint queue wait differs from its original handle or frame");
+        // The bound lane has no competing thread. A missing permit or busy
+        // mutex is an ownership violation instead of an indefinite host wait.
+        const auto result = arena.sync.wait(handle, 0u);
+        require(result.state == NativeSynchronizationWaitState::Acquired && !result.error,
+                "Checkpoint queue lost its native semaphore permit or mutex");
+        if (permit) consumed_permit = true;
+        else acquired_mutex = handle;
+        g[0] = 0u;
+        g[4] += 12u;
+        return;
+      }
+      if (target == 0x2e0342u) {
+        const bool free_access = site == 0x1232a2u || site == 0x123677u;
+        const bool pending_access = site == 0x1233c9u || site == 0x12362au || site == 0x12341cu || site == 0x123442u;
+        require((free_access || pending_access) && handle == acquired_mutex &&
+                handle == (free_access ? free_mutex : pending_mutex), "Checkpoint queue mutex release differs");
+        if (const auto error = arena.sync.release_mutex(handle)) throw std::system_error(error);
+        acquired_mutex = 0;
+        g[0] = 1u;
+        g[4] += 8u;
+        return;
+      }
+      const auto previous = read(sp + 12u);
+      require(target == 0x2e02c4u && (site == 0x1233e4u || site == 0x123694u) &&
+              handle == arena.worker_semaphore && read(sp + 8u) == 1u && previous == sp + 0x14u &&
+              consumed_permit == (site == 0x123694u), "Checkpoint queue signal differs from its original frame");
+      const auto result = arena.sync.release_semaphore(handle, 1);
+      if (result.error) throw std::system_error(result.error);
+      require(result.previous_count && *result.previous_count == 0, "Checkpoint queue already held a worker permit");
+      submitted_permit = site == 0x1233e4u;
+      consumed_permit = false;
+      put(arena.shared, previous, std::uint32_t(*result.previous_count));
+      g[0] = 1u;
+      g[4] += 16u;
+    }
+  };
+
+  CheckpointQueueServices checkpoint_queue_services(bool pending) {
+    require(word(shared, 0x4ecc24u) == worker && word(shared, 0x4ecc30u) == worker_semaphore,
+            "Checkpoint queue is borrowed by another arena worker owner");
+    const auto free_mutex = word(shared, 0x4ecc28u), pending_mutex = word(shared, 0x4ecc2cu);
+    const auto topology = synchronization.checkpoint();
+    const auto owned = [&](std::uint32_t handle, NativeSynchronization::ObjectKind kind, int count) {
+      const auto entry = std::ranges::find(topology.objects, handle, &NativeSynchronization::ObjectCheckpoint::handle);
+      return entry != topology.objects.end() && entry->kind == kind && entry->count == count;
+    };
+    using Kind = NativeSynchronization::ObjectKind;
+    require(free_mutex != pending_mutex && topology.objects.size() == 3u && owned(free_mutex, Kind::Mutex, 0) &&
+            owned(pending_mutex, Kind::Mutex, 0) && owned(worker_semaphore, Kind::Semaphore, int(pending)),
+            "Checkpoint queue synchronization ownership differs");
+    return CheckpointQueueServices{*this, free_mutex, pending_mutex};
+  }
+
+  void submit_checkpoint_request(SourcePhysicsWorldRuntimeAbi &abi, const SourcePhysicsContactRecordObserver &record) {
+    const auto sp = abi.gp[4];
+    const auto read = [&](std::uint32_t address) { return word(shared, address); };
+    const auto node = read(queue_free);
+    require(!checkpoint_node && !read(queue_pending) && checkpoint_record(node) && read(node + 4u) == UINT32_MAX,
+            "Checkpoint queue cannot submit before the previous request retires");
+    auto platform_service = checkpoint_queue_services(false);
+    require(sp >= 0x5cu && sp <= UINT32_MAX - 32u && read(sp) == 0x21bca0u &&
+            abi.gp[0] == checkpoint_count && abi.gp[3] == checkpoint_completion && !(abi.eflags & 0x400u) &&
+            read(sp + 16u) == 0 && read(sp + 20u) == 0 && read(sp + 24u) == 8u &&
+            (read(sp + 28u) == 2u || read(sp + 28u) == 3u),
+            "Checkpoint queue submission differs from 21BC9B's owned save request");
+    static_cast<void>(checkpoint_file(read(sp + 4u)));
+    const auto length = read(sp + 12u);
+    if (length) (void)shared.bank.view(read(sp + 8u), length);
+    // The request has no file side effects until the first pass. Retain the
+    // complete producer mutation footprint so a rejected observation or
+    // platform service cannot leave a half-published queue record.
+    const auto preserve = [&](std::uint32_t address, std::size_t bytes) {
+      auto destination = shared.bank.mutable_view(address, bytes);
+      return std::pair{destination, std::vector<std::byte>(destination.begin(), destination.end())};
+    };
+    const std::array retained{preserve(sp - 0x5cu, 0x7cu), preserve(node, checkpoint_record_size),
+        preserve(checkpoint_completion, 8u), preserve(queue_free, 12u), preserve(0x4ecc34u, 4u)};
+    const auto initial_abi = abi;
+    SourcePhysicsWorldRuntimeServices queue;
+    queue.required_owner = [&](auto &memory, const auto &call, auto &at, const auto &notify) {
+      require(&memory == &shared && !call.tail, "Checkpoint producer lost its arena memory owner");
+      QueueState state{shared, notify, queue, SourcePhysicsContactImage::TitleUpdate15};
+      state.load(at);
+      auto dispatch = [&](QueueState &child, auto target, auto site) { platform_service(child, target, site); };
+      native_campaign_cache_request_queue_tu15::ReadRequestQueue records(state, dispatch);
+      if (call.instruction == 0x1aacd1u && call.target == 0x123270u && read(at.gp[4]) == 0x1aacd6u)
+        records.acquire_record();
+      else if (call.instruction == 0x1aacfbu && call.target == 0x123380u && read(at.gp[4]) == 0x1aad00u)
+        records.publish_record();
+      else throw std::runtime_error("Checkpoint producer escaped its native queue calls");
+      at = state.save();
+    };
+    try {
+      native_campaign_checkpoint_write_request_tu15(shared, abi, config.floating_point, queue, record);
+      require(platform_service.submitted_permit && abi.gp[4] == sp + 32u && read(queue_pending) == node &&
+              read(node + 4u) == abi.gp[0] && read(node + 0x34u) == 0x1aabc0u &&
+              read(node + 0x38u) == checkpoint_completion,
+              "Checkpoint producer did not publish its source ticket and callback");
+    } catch (...) {
+      if (platform_service.submitted_permit &&
+          sync.wait(worker_semaphore, 0u).state != NativeSynchronizationWaitState::Acquired) std::terminate();
+      for (const auto &[destination, before] : retained) std::ranges::copy(before, destination.begin());
+      abi = initial_abi;
+      throw;
+    }
+    checkpoint_node = node;
+  }
+
+  bool pump_checkpoint_request(const SourcePhysicsContactRecordObserver &record) {
+    if (!checkpoint_node) return false;
+    const auto node = checkpoint_node;
+    require(word(shared, queue_pending) == node && word(shared, node + 4u) != UINT32_MAX &&
+            word(shared, node + 0x34u) == 0x1aabc0u && word(shared, node + 0x38u) == checkpoint_completion &&
+            word(shared, node + 0x3cu) == 0, "Checkpoint pump lost its live write request");
+    auto platform_service = checkpoint_queue_services(true);
+    const bool first = !checkpoint_worker_frame;
+    SourcePhysicsWorldRuntimeAbi abi = checkpoint_worker_frame.value_or(SourcePhysicsWorldRuntimeAbi{});
+    const auto idle_sp = worker_stack + 0xd000u;
+    if (first) {
+      abi.gp[4] = idle_sp;
+      abi.eflags = 2u;
+      abi.floating_point = config.floating_point;
+    }
+    const SourcePhysicsWorldRuntimeServices quiet;
+    physics_step_detail::FpScope controls(abi.floating_point.value_or(config.floating_point));
+    std::exception_ptr observer_error;
+    SourcePhysicsContactRecordObserver observe;
+    if (record) observe = [&](const SourcePhysicsContactRecordStore &event) {
+      if (!observer_error) try { record(event); } catch (...) { observer_error = std::current_exception(); }
+    };
+    QueueState state{shared, observe, quiet, SourcePhysicsContactImage::TitleUpdate15};
+    state.load(abi);
+    auto dispatch = [&](QueueState &child, auto target, auto site) { platform_service(child, target, site); };
+    const auto join = native_campaign_cache_read_progress_tu15::ReadWorkerPass(state, dispatch).run(first);
+    require(state.gp[4] == idle_sp - 8u, "Checkpoint worker did not retain its original pass frame");
+    if (join == 0x123699u) {
+      require(word(shared, queue_pending) == node && !platform_service.consumed_permit,
+              "Checkpoint worker did not signal its genuine retry");
+      checkpoint_worker_frame = state.save();
+    } else {
+      require(join == 0x12367cu && !word(shared, queue_pending) && word(shared, queue_free) == node &&
+              word(shared, node + 4u) == UINT32_MAX, "Checkpoint worker did not recycle its genuine request");
+      platform_service.consumed_permit = false;
+      checkpoint_worker_frame.reset();
+      checkpoint_node = 0;
+    }
+    // I/O may already be visible to the host. Report observation failure
+    // only after the source pass has left a retry or terminal queue state.
+    if (observer_error) std::rethrow_exception(observer_error);
+    return true;
+  }
 };
 SourcePhysicsGameArenaNative::SourcePhysicsGameArenaNative(SourceRuntimeMemory &m,
     SourcePhysicsGameArenaConfiguration c,const SourcePhysicsWorldRuntimeServices &s,
@@ -525,10 +873,27 @@ void SourcePhysicsGameArenaNative::stop(){
   // any local resource callbacks; never hold the call gate while joining it.
   impl_->stopped=true;operation.unlock();impl_->stop();
 }
+void SourcePhysicsGameArenaNative::run_checkpoint_write_step(SourcePhysicsWorldRuntimeAbi &abi,
+    CheckpointWriteStep step, const SourcePhysicsContactRecordObserver &record) {
+  impl_->checkpoint_operation([&] { impl_->checkpoint_write_step(abi, step, record); });
+}
+void SourcePhysicsGameArenaNative::submit_checkpoint_write_request(SourcePhysicsWorldRuntimeAbi &abi,
+    const SourcePhysicsContactRecordObserver &record) {
+  impl_->checkpoint_operation([&] { impl_->submit_checkpoint_request(abi, record); });
+}
+bool SourcePhysicsGameArenaNative::pump_checkpoint_write_pass(const SourcePhysicsContactRecordObserver &record) {
+  return impl_->checkpoint_operation([&] { return impl_->pump_checkpoint_request(record); });
+}
 void SourcePhysicsGameArenaNative::protect_pages(std::uint32_t p,std::uint32_t n,std::uint32_t protection){
   Impl::ActiveCall operation(*impl_);
   std::lock_guard lock(impl_->shared.mutex);
   impl_->physical.protect(p,n,protection);
+}
+SourceRuntimeHostPhysicalMemory::RetainedRange SourcePhysicsGameArenaNative::retain_physical_range(
+    std::uint32_t address,std::uint32_t bytes) {
+  Impl::ActiveCall operation(*impl_);
+  std::lock_guard lock(impl_->shared.mutex);
+  return impl_->physical.retain_range(address,bytes);
 }
 std::uint32_t SourcePhysicsGameArenaNative::allocate_native_pages(SourcePhysicalAllocationRequest request){
   Impl::ActiveCall operation(*impl_);
@@ -539,6 +904,7 @@ SourcePhysicsGameArenaNative::OwnershipCheckpoint SourcePhysicsGameArenaNative::
   std::unique_lock operation(impl_->operation_gate,std::try_to_lock);
   require(operation.owns_lock() && !impl_->active_calls && !impl_->staging,"Arena checkpoint has active native callers or restore");
   std::lock_guard lock(impl_->shared.mutex);impl_->require_retired_worker();
+  require(!impl_->checkpoint_node,"Arena checkpoint has a pending save-file write");
   OwnershipCheckpoint saved{1,impl_->worker,impl_->worker_stack,impl_->worker_semaphore,impl_->next_file,
       impl_->scratch.cursor_checkpoint(),impl_->physical.ownership_checkpoint(),impl_->synchronization.checkpoint(),{}};
   for(const auto &[alias,file]:impl_->files) {
@@ -591,6 +957,7 @@ struct SourcePhysicsGameArenaNative::PreparedOwnership::Impl {
        bank_lock(target.shared.mutex,std::defer_lock),next_file(saved.next_file) {
     require(operation.owns_lock() && !target.active_calls && !target.staging,"Arena import has active native callers or restore");
     bank_lock.lock();target.require_retired_worker();
+    require(!target.checkpoint_node,"Arena import has a pending save-file write");
     require(saved.worker==target.worker && saved.worker_stack==target.worker_stack &&
             saved.worker_semaphore==target.worker_semaphore,"Arena import cannot rebind a different native worker namespace");
     barrier.emplace(target);

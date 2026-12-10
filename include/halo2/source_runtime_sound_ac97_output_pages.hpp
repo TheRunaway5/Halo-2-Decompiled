@@ -54,6 +54,13 @@ public:
     };
 private:
     friend class SourceRuntimeSoundAc97PageRelease;
+    friend class SourceRuntimeSoundAc97ChannelReset;
+    friend class SourceRuntimeSoundCodecEventPort;
+    // The bound start, interrupt and stop routines may use source memory and
+    // exclusion while EP0 is owned by the analog descriptor. Construction
+    // and page retirement retain their quiescent EP prerequisite.
+    SourcePhysicsContactMemory& descriptor_cpu_memory(std::uint32_t,std::size_t);
+    bool try_exclusion(const SourcePhysicsContactRuntimeCall&,SourcePhysicsWorldRuntimeAbi&,bool descriptor_control);
     // Only the authenticated physical-release adapter, after genuine native
     // stop/reset/detach. Original CPU still owns fields/statistics cleanup.
     void release_owned_page(const Allocation&);
@@ -72,7 +79,7 @@ private:
     unsigned source_level_{};
     bool fault_{};
     void require_thread()const;
-    void require_live()const;
+    void require_live(bool descriptor_control=false)const;
     unsigned validate_channel(std::uint32_t)const;
 };
 }

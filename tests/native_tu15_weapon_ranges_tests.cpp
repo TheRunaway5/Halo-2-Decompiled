@@ -97,6 +97,11 @@ bool native(WorldState &s) {
     return owner::bridge(s,[](auto &v){original::native_frame_misc_reference_1adc90(v);},[](auto &v){original::run_106160(v);},
         [](auto &v){original::run_1062a0(v);},[](auto &v,std::uint32_t target,std::uint32_t site){original::dispatch(v,target,site,false);});
 }
+bool native_with_observation(WorldState &s) {
+    owner::run_native<false>(s, original::run_106160, original::run_1062a0,
+        [](auto &v,std::uint32_t target,std::uint32_t site){original::dispatch(v,target,site,false);});
+    return true;
+}
 void reference(WorldState &s){original::run_1adc90(s);}
 }
 int main(int argc,char **argv)try {
@@ -105,11 +110,17 @@ int main(int argc,char **argv)try {
     set_mode(mode,"HALO2_VERIFY_WEAPON_RANGES");
     std::mt19937 rng(0x1adc90u+(census_mode?1u:0u)+(mode=="verify"?2u:0u));
     Totals t;
+    constexpr unsigned interrupted_cases=260;
+    std::set<std::uint32_t> visited;
     for(unsigned n=0;n<cases;++n) {
-        const auto c=author(rng,n);
-        if(!compare(n,c,native,reference,t))return 1;
+        auto c=author(rng,n);
+        if(mode=="full-observation") {
+            if(!compare_instruction_interruptions(n,c,native_with_observation,reference,t,visited,interrupted_cases))return 1;
+        } else if(!compare(n,c,native,reference,t))return 1;
     }
-    if(!census_mode)check_refusals(author(rng,1),native);
+    if(mode=="full-observation") {
+        if(cases>=interrupted_cases && visited.size()!=178)throw std::runtime_error("Incomplete weapon-ranges instruction coverage");
+    } else if(!census_mode)check_refusals(author(rng,1),native);
     report(cases,t,owner::coverage().load(),unsigned(owner::branch_count),mode);
     return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}

@@ -56,8 +56,7 @@ NativeWeaponHud::NativeWeaponHud(const Cache &cache,const LevelContent &content,
   if(!unit.unit_representation)throw FormatError("Campaign weapon HUD lacks its authored player representation");
   const auto handhelds=handheld_weapon_hud_bindings(cache,*unit.unit_representation);
   unit.action_messages.enabled=false;
-  std::erase_if(unit.widgets,[](const auto &w){return !(w.yes[0]&0x400u);});
-  binocular_=std::make_unique<MultiplayerHud>(std::move(unit),fonts,mesh,1,"",
+  unit_=std::make_unique<MultiplayerHud>(std::move(unit),fonts,mesh,1,"",
       cache.original_data()->hud_bitmap_geometry_constants,assets);
   for(const auto &weapon:handhelds) {
     const auto id=weapon.definition;
@@ -103,6 +102,9 @@ NativeWeaponHud::NativeWeaponHud(const Cache &cache,const LevelContent &content,
         cache.original_data()->hud_bitmap_geometry_constants,assets));
   }
 }
+void NativeWeaponHud::reset_unit_lifetime() noexcept {
+  unit_->reset_lifetimes();
+}
 std::vector<Vertex> NativeWeaponHud::frame(const Unit &unit,std::uint32_t tick,
     unsigned width,unsigned height,std::optional<Vec2> aim_anchor,std::optional<SourceHudAimCamera> target_camera) {
   return frame(native_weapon_hud_player(unit,content_),tick,width,height,aim_anchor,target_camera);
@@ -127,11 +129,12 @@ std::vector<Vertex> NativeWeaponHud::frame(const MultiplayerState::Player &playe
     if(player.secondary_weapon.datum!=null_datum)
       if(const auto found=secondary_.find(player.secondary_weapon.definition);found!=secondary_.end())append(*found->second);
   }
+  append(*unit_);
   if(player.source_vehicle_hud.ownership.parent_hud!=null_datum) {
     const auto found=parent_.find(player.source_vehicle_hud.ownership.parent_hud);
     if(found==parent_.end())throw FormatError("Campaign seat has no prepared authored HUD");
     append(*found->second);
   }
-  append(*binocular_);return result;
+  return result;
 }
 }

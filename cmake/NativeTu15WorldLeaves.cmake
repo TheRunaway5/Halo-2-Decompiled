@@ -16,6 +16,14 @@ if(BUILD_TESTING)
         --report "${CMAKE_CURRENT_BINARY_DIR}/native-tu15-world-leaves.json" --jobs 2)
     set_tests_properties(native_tu15_world_leaves PROPERTIES TIMEOUT 2400)
     if(EXISTS "${HALO2_TU15_GAMEPLAY_XBE}")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|i[3-6]86)$")
+            add_test(NAME native_tu15_bsp_collision_bounds
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/run_test.py" --
+                "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/validate_native_bsp_collision_bounds_tu15.py"
+                --xbe "${HALO2_TU15_GAMEPLAY_XBE}" --compiler "${CMAKE_CXX_COMPILER}"
+                --report "${CMAKE_CURRENT_BINARY_DIR}/native-tu15-bsp-collision-bounds.json")
+            set_tests_properties(native_tu15_bsp_collision_bounds PROPERTIES TIMEOUT 180)
+        endif()
         add_test(NAME native_tu15_soa_support_world
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/run_test.py" --
             "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/validate_native_soa_support_world_tu15.py"

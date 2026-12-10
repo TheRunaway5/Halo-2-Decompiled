@@ -30,6 +30,8 @@ constexpr std::array<std::uint32_t,18> mcc_default_filter{
     0x447a0000,0x44c80000,0,0,0x41500000,0x41500000,0,0};
 constexpr std::array<std::uint32_t,18> mcc_spatial_filter{
     2,0,0x44960000,0x44480000,0,0,0,0,0,0,0x447a0000,0x447a0000,0,0,0,0x41400000,0,0};
+constexpr std::array<std::uint32_t,18> mcc_covenant_spatial_placeholder{
+    2,0,0x44960000,0x44480000,0,0,0,0,0,0,0x447a0000,0x447a0000,0,0,0x41400000,0x41400000,0,0};
 
 constexpr std::array original_constants{
     0x3e800000u,0x42f00000u,0xc1f00000u,0x3f000000u,0x42a00000u,0xc1f00000u,0x3f000000u};
@@ -281,7 +283,8 @@ std::optional<MccSoundEffectDefinitions::ClassicRadioEffect> MccSoundEffectDefin
     const auto& authored=found->effects[row];
     const bool spatial=row==2 || row==10;
     const bool missing_instance=row==0 || row==8 || row==10;
-    const auto& mcc_filter=spatial?mcc_spatial_filter:row==0?mcc_default_filter:mcc_centered_filter;
+    const auto& mcc_filter=row==10?mcc_covenant_spatial_placeholder:
+        row==2?mcc_spatial_filter:row==0?mcc_default_filter:mcc_centered_filter;
     if(authored.name.text!=profile->name || authored.flags!=unsigned(spatial) ||
         !authored.mix.empty() || !authored.pitch_lfos.empty() || !authored.filter_lfos.empty() ||
         word(authored.raw,0x10) || word(authored.raw,0x14) || authored.filters.size()!=1 ||

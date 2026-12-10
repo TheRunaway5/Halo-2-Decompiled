@@ -43,18 +43,47 @@ if(const auto* cursor=s.immutable_cursor.cursor;
     native_required_owner_policy_detail::preserves_instruction_policy(s.services))
     s.required(0x1ec890u,selected(0x1ec7b0u,s.image),false);
 else run_1ec7b0(s);'''
+CAMOUFLAGE_CALL = ('if(s.services.instruction){s.services.instruction(0x1ec8acu);} '
+                   's.push(0x1ec8acu,selected(0x1ec8b1u,s.image));')
+CAMOUFLAGE_ROUTE = '''
+// The published World owns this call. 1EC8B1 reloads AL before using it.
+if(const auto* cursor=s.immutable_cursor.cursor;
+    cursor && s.image==SourcePhysicsContactImage::TitleUpdate15 &&
+    !s.active_mmx && !s.observe && !(s.other_flags&0x400u) && s.services.required_owner &&
+    !(cursor->first_trace && *cursor->first_trace) && !(cursor->second_trace && *cursor->second_trace) &&
+    native_required_owner_policy_detail::preserves_instruction_policy(s.services))
+    s.required(0x1ec8acu,selected(0x1eb590u,s.image),false);
+else run_1eb590(s);'''
+ORDER_SCRIPT_CALL = ('if(s.services.instruction){s.services.instruction(0x20b285u);} '
+                     's.push(0x20b285u,selected(0x20b28au,s.image));')
+ORDER_SCRIPT_ROUTE = '''
+// 20B28A consumes only retained state. Keep traced runs on the literal path.
+if(const auto* cursor=s.immutable_cursor.cursor;
+    cursor && s.image==SourcePhysicsContactImage::TitleUpdate15 &&
+    !s.active_mmx && !s.observe && s.services.required_owner &&
+    !(cursor->first_trace && *cursor->first_trace) && !(cursor->second_trace && *cursor->second_trace) &&
+    native_required_owner_policy_detail::preserves_instruction_policy(s.services))
+    s.required(0x20b285u,selected(0x29b450u,s.image),false);
+else run_29b450(s);'''
 
 
-def bind_combat_reset(source, image):
-    if image.read(0x1ec890, 5) != bytes.fromhex('e81bffffff'):
-        raise ValueError('Original 1EC890 combat-reset call changed')
-    call = COMBAT_RESET_CALL + 'run_1ec7b0(s);'
+def bind_order_reset_children(source, image):
+    calls = ((0x1ec890, 0x1ec7b0, COMBAT_RESET_CALL, COMBAT_RESET_ROUTE),
+             (0x1ec8ac, 0x1eb590, CAMOUFLAGE_CALL, CAMOUFLAGE_ROUTE),
+             (0x20b285, 0x29b450, ORDER_SCRIPT_CALL, ORDER_SCRIPT_ROUTE))
+    for site, target, prefix, route in calls:
+        original = b'\xe8' + (target - site - 5).to_bytes(4, 'little', signed=True)
+        if image.read(site, 5) != original:
+            raise ValueError(f'Original order-reset call changed at {site:06x}')
+        call = prefix + f'run_{target:x}(s);'
+        if source.count(call) != 1:
+            raise ValueError(f'Generated order-reset call changed at {site:06x}')
+        source = source.replace(call, prefix + route, 1)
     header = '#include "physics/runtime/physics_world_runtime_internal.hpp"\n'
-    if source.count(call) != 1 or source.count(header) != 1:
-        raise ValueError('Generated 1EC890 combat-reset owner changed')
+    if source.count(header) != 1:
+        raise ValueError('Generated order-reset owner lost its ABI header')
     return source.replace(header, header +
-        '#include "physics/runtime/native_tu15_required_owner_policy.hpp"\n', 1).replace(
-        call, COMBAT_RESET_CALL + COMBAT_RESET_ROUTE, 1)
+        '#include "physics/runtime/native_tu15_required_owner_policy.hpp"\n', 1)
 
 
 def admit_canonical_owners():
@@ -235,7 +264,7 @@ def main():
     }
     for before, after in replacements.items():
         text = text.replace(before, after)
-    args.output.write_text(bind_combat_reset(add_hooks(text), image))
+    args.output.write_text(bind_order_reset_children(add_hooks(text), image))
     report = json.loads(manifest.read_text())
     report.update(generated_cpp_sha256=sha(args.output), module_generator_sha256=sha(Path(__file__)),
         scope=__doc__, reused_existing_frame_helpers=list(SHARED_FRAME_HELPERS),

@@ -9,8 +9,9 @@ namespace halo2 {
 // paths. E2300's dynamic-sector check E04B0, cache reset E22C0 and salted
 // object validation share their actual caller frames. E20F0 collision refresh,
 // 202660 sector lookup and 2185E0 moving-frame lookup use their existing
-// navigation owners. F35D0 vehicle point requires a call owner, and
-// scenario projection 276E10 remains an explicit required owner.
+// navigation owners. F35D0 vehicle point requires its call owner.
+// Scenario projection 276E10 uses native collision on the retained World
+// bank. An unbound bank stops at that original call.
 void native_campaign_ai_object_navigation_call_tu15(SourcePhysicsContactMemory &,
     std::uint32_t entry, SourcePhysicsWorldRuntimeAbi &,
     const SourcePhysicsContactRecordObserver & = {},

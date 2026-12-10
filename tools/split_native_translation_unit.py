@@ -15,9 +15,26 @@ from pathlib import Path
 import re
 
 
-BODY = re.compile(
-    r'^static void (run_[0-9a-f]+)\(WorldState &s\) \{\n.*?'
-    r'^throw std::runtime_error\("Original solver fell outside authenticated CFG"\);\n}\n',
+BODY_HEADER = r'^static void (run_[0-9a-f]+)\(WorldState &s\) \{\n'
+BODY_START = re.compile(BODY_HEADER, re.M)
+BODY = re.compile(BODY_HEADER +
+    r'.*?^throw std::runtime_error\("Original solver fell outside authenticated CFG"\);\n}\n',
+    re.M | re.S)
+ACCOUNTED_NATIVE_WRAPPER_PROLOGUE = (
+    r'static ::halo2::execution_accounting::Counter halo2_execution_counter_8ef3'
+    r'\{&::halo2::execution_accounting::unit_[0-9a-f]{32},"[0-9a-f]+",0u,0u\};\n'
+    r'::halo2::execution_accounting::Scope halo2_execution_scope_8ef3'
+    r'\{halo2_execution_counter_8ef3,::halo2::execution_accounting::runtime_image\(s\)\};\n\n'
+)
+WEAPON_ACTIVITY_PROVIDER = (
+    r'    auto provider = \[\]\(WorldState &value, std::uint32_t target, std::uint32_t site\) \{\n'
+    r'        dispatch\(value, target, site, false\);\n'
+    r'    \};\n'
+    r'    halo2::native_tu15_weapon_player_activity::Activity\{s, provider\}\.'
+)
+NATIVE_WRAPPER = re.compile(
+    BODY_HEADER + rf'(?:{ACCOUNTED_NATIVE_WRAPPER_PROLOGUE})?'
+    rf'(?:    halo2::native_|{WEAPON_ACTIVITY_PROVIDER}).*?^}}\n',
     re.M | re.S)
 HELPER = re.compile(
     r'^(?=(?:long double|__m128|void|float|double|bool|unsigned|int|(?:\w+::)+\w+)'
@@ -86,7 +103,16 @@ def split(source, directory, count):
     if not 1 <= count <= 128:
         raise ValueError('Native translation partition count must be 1..128')
     text = source.read_text()
-    bodies = list(BODY.finditer(text))
+    starts = [match.start() for match in BODY_START.finditer(text)]
+    bodies = []
+    for start, end in zip(starts, starts[1:] + [len(text)]):
+        # The specializer may replace an entire emitted body with a native
+        # wrapper. Bound each match by the following definition so its
+        # recovered CFG sentinel cannot be attributed to this wrapper.
+        body = BODY.match(text, start, end) or NATIVE_WRAPPER.match(text, start, end)
+        if body is None:
+            raise ValueError('Unsupported native body boundary')
+        bodies.append(body)
     declarations = re.findall(r'^static void (run_[0-9a-f]+)\(WorldState &\);$', text, re.M)
     definitions = [match[1] for match in bodies]
     # C++ forward declarations need not follow definition order. Require a

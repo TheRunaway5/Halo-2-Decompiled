@@ -109,6 +109,142 @@ void run(halo2::SourcePhysicsContactImage image,std::uint32_t offset) {
     check(stores==8 && m.view(pointer,28)[1]==std::byte{0xa5} && m.view(pointer,28)[3]==std::byte{0xa5},
         "Initializer did not preserve untouched event bytes");
 }
+
+void descriptor_ranges(halo2::SourcePhysicsContactImage image) {
+    constexpr std::uint32_t heap=0x40000000, segment=heap+0x100, page=0x1000, range=0x35000000;
+    const auto imports=image==halo2::SourcePhysicsContactImage::MapPack11?0x417c30u:0x41b6d0u;
+    M m;
+    m.mount(imports,std::vector<std::byte>(8),M::Access::ReadWrite,"process descriptor import cells");
+    m.mount(0x2000000,std::vector<std::byte>(page),M::Access::ReadWrite,"process descriptor stack");
+    m.mount(heap,std::vector<std::byte>(page),M::Access::ReadWrite,"process descriptor heap records");
+    put(m,imports,0x800000c7u);
+    put(m,imports+4,0x800000b8u);
+    put(m,segment+24,heap);
+
+    halo2::SourceRuntimeHostVirtualMemory vm(m);
+    halo2::PhysicsPlatformLocks locks;
+    std::vector<halo2::SourceProcessHeapMemoryCall> allocations;
+    const auto call=[&](std::uint32_t entry,std::uint32_t start=0,std::uint32_t size=0) {
+        auto abi=frame();
+        const auto sp=abi.gp[4];
+        put(m,sp,0x30000000);
+        put(m,sp+4,segment);
+        put(m,sp+8,start);
+        put(m,sp+12,size);
+        halo2::source_run_process_heap_with_native_platform(m,entry,abi,image,{0x27f,0x1f80},{},vm,locks,{},
+            {},[&](const auto &allocation) { allocations.push_back(allocation); });
+        check(abi.gp[4]==sp+(entry==0x2d96e3u?8:16),"Descriptor caller stack cleanup changed");
+        return abi.gp[0];
+    };
+    const auto first=call(0x2d96e3u);
+    const auto base=word(m,heap+72);
+    check(base && first==base+16 && word(m,base+8)==page,"Initial descriptor reservation differs");
+    for(unsigned i=1;i<256;++i)
+        check(call(0x2d96e3u)==first+16*i,"Descriptor allocation order changed across page growth");
+    check(allocations.size()==3 && allocations[0].instruction==0x2d976fu &&
+        allocations[1].instruction==0x2d9789u && allocations[2].instruction==0x2d972du &&
+        allocations[2].request.base==base+page && allocations[2].request.bytes==page && word(m,base+8)==2*page,
+        "Process descriptor growth did not use the original host-backed calls");
+    rejects([&] { m.view(base+2*page,1); });
+
+    call(0x2d9824u,range,page);
+    call(0x2d9824u,range+2*page,page);
+    call(0x2d9824u,range+page,page);
+    const auto merged=word(m,segment+56);
+    check(merged && word(m,merged)==0 && word(m,merged+4)==range && word(m,merged+8)==3*page &&
+        word(m,segment+52)==1 && word(m,segment+28)==3*page && allocations.size()==3,
+        "Range insertion failed to bridge both adjacent ranges");
+}
+
+void segment_commit(halo2::SourcePhysicsContactImage image) {
+    constexpr std::uint32_t heap=0x40000000, descriptor=heap+0x800, page=0x1000;
+    const auto import=image==halo2::SourcePhysicsContactImage::MapPack11?0x417c34u:0x41b6d4u;
+    M m;
+    m.mount(import,std::vector<std::byte>(4),M::Access::ReadWrite,"segment allocation import cell");
+    m.mount(0x2000000,std::vector<std::byte>(page),M::Access::ReadWrite,"segment caller stack");
+    m.mount(heap,std::vector<std::byte>(page),M::Access::ReadWrite,"segment heap records");
+    put(m,import,0x800000b8u);
+    for(unsigned bucket=0;bucket<128;++bucket) {
+        const auto head=heap+0x180+8*bucket;
+        put(m,head,head);
+        put(m,head+4,head);
+    }
+    put(m,heap+0x4c,descriptor);
+
+    halo2::SourceRuntimeHostVirtualMemory vm(m);
+    halo2::PhysicsPlatformLocks locks;
+    const auto base=vm.allocate({0,0,3*page,0x2000,4}).base;
+    vm.allocate({base,0,page,0x1000,4});
+    std::vector<halo2::SourceProcessHeapMemoryCall> commits;
+    const auto install=[&](std::uint32_t segment,std::uint32_t end) {
+        auto abi=frame();
+        const auto sp=abi.gp[4];
+        const std::array words{0x30000000u,heap,segment,0u,1u,base,base+page,end};
+        for(unsigned i=0;i<words.size();++i) put(m,sp+4*i,words[i]);
+        halo2::source_run_process_heap_with_native_platform(m,0x2da2ebu,abi,image,{0x27f,0x1f80},{},vm,locks,{},
+            {},[&](const auto &commit) { commits.push_back(commit); });
+        check(abi.gp[4]==sp+32,"Segment caller stack cleanup changed");
+        return std::uint8_t(abi.gp[0]);
+    };
+    const auto segment=base+page-0x50;
+    check(!install(segment,base+page+0x10) && commits.empty(),"Segment exceeded the reservation threshold");
+    check(!install(segment-0x10,base+3*page) && commits.size()==1 && commits[0].request.bytes==0 &&
+        commits[0].result.status==0xc000000du && word(m,heap+0x60)==0,
+        "Segment accepted a zero-byte commitment or published a failed segment");
+    rejects([&] { m.view(base+page,1); });
+    check(install(segment,base+3*page)==1 && commits.size()==2 && commits[1].request.bytes==0x10 &&
+        commits[1].result.base==base+page && commits[1].result.bytes==page && word(m,heap+0x60)==segment,
+        "Segment did not install its first free block through the committed host page");
+    check(word(m,heap+0x30)==page/16 && word(m,segment+0x38)==descriptor &&
+        word(m,descriptor+4)==base+2*page && word(m,descriptor+8)==page,
+        "Segment counters or remaining uncommitted range changed");
+    rejects([&] { m.view(base+2*page,1); });
+}
+
+void caller_supplied_backing(halo2::SourcePhysicsContactImage image, bool already_committed) {
+    const bool later=image==halo2::SourcePhysicsContactImage::TitleUpdate15;
+    constexpr std::uint32_t page=0x1000;
+    const auto imports=later?0x41b6d0u:0x417c30u;
+    M m;
+    m.mount(imports,std::vector<std::byte>(20),M::Access::ReadWrite,"heap backing import cells");
+    m.mount(later?0x46e2c0u:0x469200u,std::vector<std::byte>(16),M::Access::ReadWrite,"heap defaults");
+    m.mount(later?0x56ee11u:0x566ef1u,std::vector<std::byte>(2),M::Access::ReadWrite,"heap startup flags");
+    m.mount(0x2000000,std::vector<std::byte>(page),M::Access::ReadWrite,"heap constructor stack");
+    auto abi=frame();
+    abi.gp[4]=0x2000800u;
+    abi.eflags&=~0x400u;
+    m.mount(abi.fs_base,std::vector<std::byte>(page),M::Access::ReadWrite,"heap exception chain");
+    put(m,abi.fs_base,0xffffffffu);
+    put(m,imports+4,0x800000b8u);
+    put(m,imports+16,0x800000d9u);
+
+    halo2::SourceRuntimeHostVirtualMemory vm(m);
+    halo2::PhysicsPlatformLocks locks;
+    const auto base=vm.allocate({0,0,3*page,0x2000,4}).base;
+    if(already_committed) vm.allocate({base,0,page,0x1000,4});
+    const auto sp=abi.gp[4];
+    const std::array words{0x30000000u,1u,base,3*page,page,0u,0u};
+    for(unsigned i=0;i<words.size();++i) put(m,sp+4*i,words[i]);
+    std::vector<std::uint32_t> trace;
+    halo2::SourcePhysicsContactRuntimeServices services;
+    services.instruction=[&](auto site) { trace.push_back(site); };
+    unsigned commits=0;
+    halo2::source_run_process_heap_with_native_platform(m,0x2da83au,abi,image,{0x27f,0x1f80},services,vm,locks,{},
+        {},[&](const auto &call) {
+            check(call.instruction==0x2daaaeu && call.request.base==base && call.request.bytes==page,
+                "Caller-supplied heap requested the wrong commitment");
+            ++commits;
+        });
+    check(abi.gp[0]==base && abi.gp[4]==sp+28 && word(m,abi.fs_base)==0xffffffffu &&
+        word(m,base+16)==0xeeffeeffu,"Caller-supplied heap did not return its actual backing");
+    check(commits==unsigned(!already_committed) && std::ranges::count(trace,0x2da9dfu)==1 &&
+        std::ranges::count(trace,0x2daa29u)==unsigned(already_committed),"Heap query and commitment order changed");
+    const auto hole=vm.query(base+page+16);
+    check(hole && hole->base==base+page && hole->reservation==base && hole->bytes==2*page &&
+        !hole->committed && !vm.query(base+3*page),"Caller-supplied reservation bounds changed");
+    rejects([&] { m.view(base+page,1); });
+}
+
 void shutdown(halo2::SourcePhysicsContactImage image) {
     const bool later=image==halo2::SourcePhysicsContactImage::TitleUpdate15;
     const auto record=later?0x46e2e8u:0x469228u;
@@ -211,9 +347,13 @@ int main() {
         for(const auto image: {halo2::SourcePhysicsContactImage::MapPack11,halo2::SourcePhysicsContactImage::TitleUpdate15})
         {
             for(const auto offset: {0x610u,0xc1cu}) run(image,offset);
+            descriptor_ranges(image);
+            segment_commit(image);
+            caller_supplied_backing(image,false);
+            caller_supplied_backing(image,true);
             shutdown(image);
             startup_records(image,true);startup_records(image,false);
         }
-        std::cout << "Both authenticated images: retained reserve/commit/initializer/shutdown ABI, rejected frames, bank ownership and untouched bytes match\n";
+        std::cout << "Both authenticated images passed heap queries and backing, descriptor growth, segment commitment, range merging, initializer and shutdown checks\n";
     } catch(const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

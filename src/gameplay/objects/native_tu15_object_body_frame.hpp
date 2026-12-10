@@ -3,12 +3,12 @@
 #include "physics/runtime/native_tu15_mopp_ray_caller_frame.hpp"
 #include "physics/runtime/native_tu15_host_fp_io.hpp"
 
-#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 namespace halo2::native_object_body_detail {
 struct HostIo{template<class Function>void operator()(Function&&function)const{
     native_host_fp_io_detail::preserve(std::forward<Function>(function));
 }};
 struct Noop{template<class State>void operator()(State&,std::uint32_t)const{}};
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 enum class Publication{architectural,source_provider};
 // Observe the physical integer instruction's unspecified arithmetic flags too.
 // GP and all non-arithmetic flags remain in the caller's software ABI file.
@@ -77,5 +77,5 @@ template<class State,class Before=Noop>std::uint32_t run_private(State&s,Before 
 template<class State,class Before=Noop>std::uint32_t run_source_provider(State&s,Before before={}){
     Frame<State,Before,Publication::source_provider>view{s,before};return lookup(view);
 }
-} // namespace halo2::native_object_body_detail
 #endif
+} // namespace halo2::native_object_body_detail

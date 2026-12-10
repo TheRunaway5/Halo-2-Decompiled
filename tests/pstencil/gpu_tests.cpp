@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 
 #ifndef HALO2_PSTENCIL_FIXTURE_SHADER_DIR
@@ -70,8 +71,11 @@ struct Fixture {
     std::vector<pstencil::ShadowVertex> scene;std::vector<Vec3> points;
     std::vector<std::array<std::uint16_t,3>> faces;
     unsigned captured_geometry{};
+    bool interpolated_receiver_depth{};
+    float receiver_depth_offset{};
     struct Push {glm::mat4 matrix;glm::vec4 color,viewport,raster_offset;};
-    Fixture(GPU& g,VkExtent2D extent,unsigned captured=0):gpu(g),size(extent),captured_geometry(captured) {
+    Fixture(GPU& g,VkExtent2D extent,unsigned captured=0,
+        const std::optional<std::array<Vec3,3>>& receiver_triangle={}):gpu(g),size(extent),captured_geometry(captured) {
         color=target(VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,VK_IMAGE_ASPECT_COLOR_BIT);
         depth=target(VK_FORMAT_D24_UNORM_S8_UINT,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT);
         make_pass();
@@ -94,6 +98,7 @@ struct Fixture {
                 {-216.3207550048828f,-150.84397888183594f,23.148845672607422f},
                 {-216.3152313232422f,-150.84744262695312f,23.13818359375f},
                 {-216.3319091796875f,-150.84317016601562f,23.153352737426758f}};
+            if(receiver_triangle)points.assign(receiver_triangle->begin(),receiver_triangle->end());
         } else for(const auto p:std::array<Vec3,6>{{{-5,-5,0},{5,-5,0},{5,5,0},{-5,-5,0},{5,5,0},{-5,5,0}}})scene.push_back({p,0});
         for(const auto& face:faces)for(auto index:face)scene.push_back({points[index],0});
         vertices=buffer(scene.size()*sizeof(pstencil::ShadowVertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
@@ -155,7 +160,11 @@ struct Fixture {
             std::array<Vec3,2>{{{-215.60494995117188f,-148.60107421875f,21.80544090270996f},{2,-2,3}}}:
             std::array<Vec3,2>{{{-2,-2,3},{2,-2,3}}};std::array<std::vector<pstencil::ShadowVertex>,2> volumes;
         std::vector<pstencil::VolumeBatch> batches;
-        for(unsigned i=0;i<lights;++i){pstencil::append_volume(volumes[i],points,faces,positions[i],stipple);batches.push_back({volumes[i]});}
+        for(unsigned i=0;i<lights;++i) {
+            const auto near_cap_depth=interpolated_receiver_depth?pstencil::NearCapDepth::Interpolated:pstencil::NearCapDepth::Ordered;
+            pstencil::append_volume(volumes[i],points,faces,positions[i],stipple,near_cap_depth);
+            batches.push_back({volumes[i]});
+        }
         stencil->prepare(batches);gpu.begin();
         const VkViewport viewport{origin.x+jitter.x,origin.y+jitter.y,float(size.width),float(size.height),0,1};const VkRect2D full{{0,0},size},clip{{0,0},{split?size.width/2:size.width,size.height}};
         const VkClearValue clears[]{ {.color={{.05f,.05f,.05f,1}}},{.depthStencil={1,1}} };
@@ -166,7 +175,7 @@ struct Fixture {
         auto projected=source_camera && !captured_geometry?matrix*(16777215.f/1024.f):matrix;
         if(source_camera && !captured_geometry)for(unsigned column=0;column<4;++column)projected[column][1]*=-1;
         const float depth_control=(wdepth?-1.f:1.f)*(captured_geometry?float(2+captured_geometry):source_camera?2.f:1.f);
-        const glm::vec4 raster_offset{jitter.x,jitter.y,0,0};
+        const glm::vec4 raster_offset{jitter.x,jitter.y,interpolated_receiver_depth?1.f:0.f,receiver_depth_offset};
         const Push ambient{projected,{.2f,.2f,.2f,depth_control},surface,raster_offset};vkCmdPushConstants(gpu.command,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(ambient),&ambient);vkCmdDraw(gpu.command,unsigned(scene.size()),1,0,0);
         const auto camera_for=[&](unsigned i) {
             pstencil::VolumeCamera camera{};std::memcpy(camera.matrix.data(),&matrix,64);
@@ -263,9 +272,19 @@ void ppm(const std::filesystem::path& path,VkExtent2D size,const std::vector<uns
     std::ofstream f(path,std::ios::binary);f<<"P6\n"<<size.width<<' '<<size.height<<"\n255\n";
     for(std::size_t i=0;i<std::size_t(size.width)*size.height;++i)f.write(reinterpret_cast<const char*>(bytes.data()+i*4),3);
 }
+void check_internal_volume_walls() {
+    const std::array<Vec3,4> points{{{0,0,0},{1,0,0},{1,1,0},{0,1,0}}};
+    const std::array<std::array<std::uint16_t,3>,2> triangles{{{0,1,2},{0,2,3}}};
+    std::vector<pstencil::ShadowVertex> volume;
+    pstencil::append_volume(volume,points,triangles,{0,0,3});
+    require(volume.size()==36,"Adjacent light-facing triangles must not rasterize their two internal walls");
+    pstencil::append_sun_volume(volume,points,triangles,{0,0,1});
+    require(volume.size()==72,"Directional shadow must append both caps and only the boundary walls");
+}
 }
 int main(int argc,char** argv){try {
     require(argc==2,"provide a new GPU evidence directory");const std::filesystem::path output=argv[1];require(!std::filesystem::exists(output),"evidence directory already exists");std::filesystem::create_directories(output);
+    check_internal_volume_walls();
     GPU gpu;unsigned cases{};std::ofstream report(output/"measurements.tsv");report<<"case\tw_depth\tshadow_pixels\tdepth_stencil_changed_bytes\toriginal_restore_changed_bytes\n";
     {
         // Captured c0..3 are rows. Keep their exact float values, including
@@ -325,6 +344,39 @@ int main(int argc,char** argv){try {
         }
         }
         require(!total_false_shadows,"actual campaign near-cap falsely self-shadows during camera motion or raster jitter");
+
+        // Ordinary campaign models still interpolate the vertex dot(c3).
+        // The captured collar reproduces a false stencil shadow if its cap
+        // independently reconstructs ordered W from the quantized triangle.
+        const VkExtent2D size{1920,1080};
+        Fixture fixture(gpu,size,1);
+        fixture.interpolated_receiver_depth=true;
+        for(int step=-4;step<=4;++step) {
+            const float offset=float(step)*.000125f;
+            const auto moving=source*glm::translate(glm::mat4(1),glm::vec3(offset,offset*.5f,-offset*.25f));
+            const auto original=fixture.capture(moving,false,false,1,true,false,true,16,{.25f,-.375f});
+            const auto shadowed=fixture.capture(moving,true,false,1,true,false,true,16,{.25f,-.375f});
+            require(shadowed==original,"model near cap disagreed with its ordinary interpolated W-depth receiver");
+        }
+        // Model the one-code separation observed in the council capture.
+        // A camera-facing plane pins the unrounded W to 32768.5 throughout
+        // the triangle, isolating the quantized comparison from W gradients.
+        const std::array<Vec3,3> plane{{{-217,-151,20},{-215,-151,20},{-216,-149,20}}};
+        const auto camera=glm::perspective(glm::radians(55.f),float(size.width)/size.height,.015625f,1024.f)*
+            glm::lookAt(glm::vec3(-216,-150,24),glm::vec3(-216,-150,20),glm::vec3(0,1,0))*8192.125f;
+        Fixture quantized(gpu,size,1,plane);
+        quantized.receiver_depth_offset=1.f;
+        for(const bool interpolated:{true,false}) {
+            quantized.interpolated_receiver_depth=interpolated;
+            const auto receiver=quantized.capture(camera,false,false,1,true,false,true);
+            const auto shadowed=quantized.capture(camera,true,false,1,true,false,true);
+            unsigned lit{};
+            for(std::size_t pixel=0;pixel<std::size_t(size.width)*size.height;++pixel)lit+=receiver[pixel*4]>50;
+            require(lit>100,"adjacent receiver depth fixture has no lit surface");
+            require(shadowed==receiver,interpolated?
+                "coincident model near cap falsely shadows an adjacent receiver depth code":
+                "coincident ordered near cap falsely shadows an adjacent receiver depth code");
+        }
     }
     for(const auto size:{VkExtent2D{320,240},VkExtent2D{255,191},VkExtent2D{320,240}}) {
         Fixture fixture(gpu,size);

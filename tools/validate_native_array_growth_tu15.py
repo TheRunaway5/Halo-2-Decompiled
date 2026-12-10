@@ -41,12 +41,15 @@ def reference_inputs(image):
     for p in (0x45f4cc,0x4638b8):banks[p]=image.read(p,24)
     proof=dict(archive_sha256=sha(ARCHIVE),capture_sha256=hashlib.sha256(capture_raw).hexdigest(),members={name:manifest[MEMBER+name] for name in selected},initial_pool=0x10076040,mode=2,allocator=0x486080,allocator_vtable=0x45f4cc,pool_vtable=0x4638b8,allocation_outcomes_supplied=False)
     return banks,proof
-def metadata(image,banks,implicit_stack=False):
-    code=_Code(image,'.text');sites=[];counts=[];listings={};gp={name:i for i,name in enumerate(('eax','ecx','edx','ebx','esp','ebp','esi','edi'))}
-    for owner in OWNERS:
-        body=complete_body(code,owner);counts.append(len(body.code));lines=[]
-        for pc in sorted(body.code):
-            ins=code.at(pc);lines.append(f'{pc:x} {ins.bytes.hex()} {ins.mnemonic} {ins.op_str}\n');operands=[]
+def metadata(image,banks,implicit_stack=False,*,owner_sites=None):
+    if owner_sites is None:
+        code=_Code(image,'.text')
+        owner_sites={owner:[code.at(pc) for pc in sorted(complete_body(code,owner).code)] for owner in OWNERS}
+    sites=[];counts=[];listings={};gp={name:i for i,name in enumerate(('eax','ecx','edx','ebx','esp','ebp','esi','edi'))}
+    for owner,instructions in owner_sites.items():
+        counts.append(len(instructions));lines=[]
+        for ins in instructions:
+            pc=ins.address;lines.append(f'{pc:x} {ins.bytes.hex()} {ins.mnemonic} {ins.op_str}\n');operands=[]
             # Prefetch is an advisory cache hint, not a required Memory
             # read; its address must not create a data-access/fault event.
             if ins.mnemonic!='lea'and not ins.mnemonic.startswith('prefetch'):
@@ -93,7 +96,9 @@ def cases(quick):
         add('refill_new_small_page',0x233250,[512,0x12],drain_class=512,fill_small_page=True)
         add('real_pool_page_exhaustion',0x233250,[8192,0x12],drain_class=8192,exhaust_pages=True)
     return rows
-def original(image,banks,all_cases,scratch):
+def original(image,banks,all_cases,scratch,*,source_metadata=None):
+    if source_metadata is None:
+        source_metadata=metadata
     if any('prepare_datum_pool'in case or'prepare_datum_pools'in case for case in all_cases):
         size,pin=DATUM_PREPARATION_IMAGE;assert hashlib.sha256(image.read(0x16e6a0,size)).hexdigest()==pin
     owned=scratch/'original';owned.mkdir();observer=owned/'observer';subprocess.run(['c++','-std=c++20','-O2',str(ROOT/'tools/observe_native_array_growth_tu15.cpp'),'-o',str(observer)],check=True,capture_output=True)
@@ -102,7 +107,7 @@ def original(image,banks,all_cases,scratch):
         raw=image.section_bytes(section);flat[section.va-0x10000:section.va-0x10000+len(raw)]=raw
     for p,raw in banks.items():
         if 0x10000<=p and p+len(raw)<=0x800000:flat[p-0x10000:p-0x10000+len(raw)]=raw
-    (owned/'image.bin').write_bytes(flat);m,source=metadata(image,{**banks,UI:bytes(0x10000)},any(c.get('full_abi')for c in all_cases));fixture=scratch/'fixture';fixture.mkdir();(fixture/'banks').mkdir()
+    (owned/'image.bin').write_bytes(flat);m,source=source_metadata(image,{**banks,UI:bytes(0x10000)},any(c.get('full_abi')for c in all_cases));fixture=scratch/'fixture';fixture.mkdir();(fixture/'banks').mkdir()
     def persist(raw):
         target=fixture/'banks'/(hashlib.sha256(raw).hexdigest()+'.bin')
         if not target.exists():target.write_bytes(raw)

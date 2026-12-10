@@ -2486,6 +2486,1293 @@ had zero hits in the sampled workloads.
 [Cleanup proof](../../build/test-results/native-103d68-death-cycle-motion-cleanup/physical-i386-parity.json)
 [Motion links proof](../../build/test-results/native-103ed4-death-cycle-motion-link/physical-i386-parity.json)
 
+The December 2 build binds all 1,441 original `1030F0` sites across
+15 stages. Four same-binary multiplayer pairs removed all 749,937
+translated statements from the activity-qualified baseline across
+3,544 calls. The frames, inputs, and unaffected accounting rows matched.
+Both Armory roles counted zero `1030F0` executions. The frame-hash
+gate initially failed before the runner saved the current hashes. A
+separate replay then matched the current native, current reference, and
+untouched donor frames and gameplay traces. The measured reference and
+native builds matched all 59 other accounting rows. The current frame
+and gameplay trace differ from the frozen November capture, so the
+historical gate remains open.
+[Current static audit](../../build/test-results/native-1030f0-full-owner/static-coverage-preflight-20261202.json)
+[Replay results](../../build/test-results/native-1030f0-full-owner/paired-full-runtime.json)
+[Accepted current-donor Armory control](../../build/test-results/native-1030f0-full-owner/armory-current-donor-accepted.json)
+
+### Vehicle contact response and observer cleanup (2026-12-02)
+
+Vehicle motion now binds six more native stages in `209A50`.
+The alternate tangent, slip-speed and surface coefficients, slip
+weights, force-query preparation, descriptor selection, and return
+frame stages cover 250 original sites. Unchanged i386 and pinned
+rollback tests passed for every scope, including injected provider
+faults and trace resumption. The combined current-donor replay retired
+178,713 statements across 1,020 calls in four-player Zanzibar and
+Coagulation. The frames, inputs, unaffected accounting rows, and all
+remaining per-address counts matched. The two workloads retain 19,642
+translated statements in `209A50`. The first replay attempt stopped
+at an obsolete accounting field. The corrected parser uses the live
+report schema and verified both pairs.
+[Alternate tangent proof](../../build/test-results/native-vehicle-alternate-tangent-20f09a-20261202/gcc-and-physical-i386.json)
+[Surface proof](../../build/test-results/native-20f187-vehicle-contact-surface/clang.json)
+[Slip-weight proof](../../build/test-results/native-20f209-vehicle-contact-weight/clang.json)
+[Force-query proof](../../build/test-results/native-20f631-vehicle-contact-force/qualification.json)
+[Descriptor proof](../../build/test-results/native-20f900-vehicle-contact-select/qualification.json)
+[Return-frame proof](../../build/test-results/native-20fb5b-vehicle-motion-return/clang.json)
+[Vehicle replay evidence](../../build/test-results/native-20f187-vehicle-contact-surface/paired-six-vehicle-runtime.json)
+
+The high-slip impulse continuation at `20F2D7` adds 51 further native
+sites, preserving the two original axis routes and the shared `20F3FC`
+join. All 48 original i386 cases matched, including 432 ordered stores.
+Neither vehicle workload reached this continuation.
+[High-slip proof](../../build/test-results/native-20f2d7-vehicle-slip-impulse/clang.json)
+
+Seven wheel child calls now use the native stack handoff before dispatching
+the genuine targets. The adjacent two-site wheel reload also runs natively.
+Both build profiles matched unchanged i386 across 184 cases each,
+including 56 child entries and 120 injected faults. These nine sites
+account for 7,426 of the 19,642 outstanding translated statements in the
+accepted pair. The ordinary and accounted engine aliases both compiled.
+[Physical parity](../../build/test-results/native-vehicle-explicit-calls-20261202/physical-parity.json)
+[Active alias](../../build/test-results/native-vehicle-explicit-calls-20261202/active-alias.json)
+
+The `20F9A0` descriptor filter and advances cover 63 original sites.
+Unchanged i386 matched 60 cases, all eight tested entry-to-continuation
+pairs, and 94 ordered stores. Its exact scope accounts for 9,427
+translated statements in the accepted Coagulation sample. The adjacent
+`20FB4C` match call adds another 134. Its native handoff writes the
+original `20FB51` return before dispatching `230EB0`, and its stack
+write and child entry matched 48 original i386 cases.
+[Filter and match-call parity](../../build/test-results/native-20f9a0-vehicle-contact-filter/qualification.json)
+
+Five sites at `20F8F4` prepare the release arguments, call the original
+`20FCB0` child, and continue at `20F900`. Unchanged i386 matched 112
+fixtures, including 16 genuine child returns and 96 interrupted stack
+or observer prefixes. The five sites account for 2,655 translated
+statements in the accepted Zanzibar sample.
+[Release-call parity](../../build/test-results/native-vehicle-contact-release-call-20f8f4/physical-and-focused.json)
+
+The final composed replay removed all 19,642 remaining sampled
+`209A50` statements across 1,020 calls. Zanzibar dropped from 7,117 to
+zero and Coagulation dropped from 12,525 to zero. Both same-binary
+pairs matched the prior frame and replay hashes, all peer accounting
+rows, and the prior full per-address histogram before native
+admission. Instructions outside these sampled paths remain to be
+verified.
+[Final vehicle replay](../../build/test-results/native-20f187-vehicle-contact-surface/paired-complete-sampled-vehicle-runtime.json)
+
+Both copies of `17E320` now run natively across all 104 parent sites.
+The original i386 comparison covered five genuine child targets and
+nine hardware faults. The bound aliases match the tested source and
+have zero translated parent executions in the quiet fixtures. Live
+accounting for this routine is pending.
+[Observer cleanup proof](../../build/test-results/native-effect-observer-cleanup-17e320/physical-proof.json)
+
+Observer unlink `17A4A0` now bypasses translation in the death-cycle
+unit. All 68 original sites matched unchanged i386, including 16
+physical fault cases and 44 genuine child calls. All 55 quiet native
+fixtures executed without translated parent statements. Live accounting
+for this routine is pending.
+[Observer unlink proof](../../build/test-results/native-effect-observer-unlink-17a4a0/physical-proof.json)
+
+The live-support copy of curve sampler `17F8A0` covers all 60 original
+sites, preserves the real `37DC0A` child, and recorded zero translated
+parent statements in 197 quiet fixtures. The paired runtime removed
+all 723,064 translated statements across 14,184 calls in four
+multiplayer workloads and Armory. The 14,176 original remainder
+calls, frame hashes, replay inputs, and Armory trace matched.
+[Curve sampler proof](../../build/test-results/native-live-support-curve-17f8a0/physical-proof.json)
+[Curve sampler replay](../../build/test-results/native-live-support-curve-17f8a0/paired-runtime.json)
+
+Projectile update `FDEB0` now runs the timer and arming phase
+`FDF59–FE017` natively. The comparison against unchanged TU1.5 i386
+covered all 48 sites in 129 cases, including 39 faults and 360
+ordered stores. GCC Release and Clang ASan/UBSan matched native,
+rollback, and mid-phase trace activation. The four-map baseline for
+the full owner was 1,135,263 translated statements across 2,905 calls.
+The registered shard compiled with and without scoped `FDEB0` counters.
+The rest of the projectile owner and live accounting for this phase
+remain open.
+[Projectile timer proof](../../build/test-results/native-fdf59-projectile-timer/physical-parity.json)
+[Registered projectile shard](../../build/test-results/native-fdf59-projectile-timer/active-alias.json)
+
+The projectile prologue, initial effect cleanup, and collision admission
+add 70 native sites to `FDEB0`. Unchanged i386 matched the prologue and
+collision admission in 162 cases with 34 provider faults and both
+collision entries. For the initial effect stage, 34 cases covered the
+13 sites and all four original call edges. The nonempty-effect route
+was compared through entry to the real `16E8A0` child. That child's
+body is outside this comparison.
+Together with the earlier timer stage, the four native stages removed
+223,234 translated statements across 2,905 calls in the frozen
+multiplayer cohort. All 118 selected sites reached zero. The runs kept
+33,157 original child calls and returns, matching frames and inputs,
+and matching counts at every other site. The sampled `FDEB0`
+remainder is 912,029 translated statements.
+[Prologue and collision admission](../../build/test-results/native-fdeb0-projectile-boundaries/registered-boundaries-physical-parity.json)
+[Initial-effect qualification](../../build/test-results/native-fdeb0-projectile-boundaries/physical-effects-parity.json)
+[Composed ordinary and accounted shards](../../build/test-results/native-fdeb0-projectile-boundaries/active-composed-alias.json)
+[Four-map projectile replay](../../build/test-results/native-fdeb0-projectile-boundaries/projectile-paired-runtime.json)
+
+Projectile post-collision state routing at `FEFD2` and both `RET 8`
+exits at `FF048` and `FF0ED` are active across 18 original sites.
+The physical comparison covered 39 cases and 12 genuine memory
+faults. Both ordinary and accounted shards compiled with the original
+projectile observer scope and the earlier native stages. The prior
+engine replay counted 22,743 translated executions in these new spans.
+The four paired workloads retired all 22,743, leaving 889,286 across
+the same 2,905 calls. Of those calls, 349 returned with zero translated
+`FDEB0` instructions. Each pair matched frames, input, every unaffected
+PC and all 33,157 original child calls and returns.
+[State routing and return proof](../../build/test-results/native-projectile-post-collision-fefd2/physical-proof.json)
+[Registered composition](../../build/test-results/native-projectile-post-collision-fefd2/active-composed-alias.json)
+[Paired state routing and return replay](../../build/test-results/native-projectile-post-collision-fefd2/paired-runtime.json)
+
+Full Live Support accounting accepts 33 generated native wrappers,
+including `8F2A0`, using the exact specialization output and owner
+registrations. The wrapper rows carry their emitted hashes and no
+invented canonical body hashes. The accounted alias passed all 32
+partitions, with 2,317 function rows and 195,315 literal sites in the
+manifest for the composed opening stages. The later state-route,
+return, material, and vector-rotation composition also passed all 32
+partitions, with 195,262 literal sites. The current composition with
+the query loop, travel distance, and contact endpoint passed all 32
+partitions with 2,317 function rows and 194,371 literal sites.
+[Opening-stage accounting](../../build/test-results/native-live-support-accounting-admission/current-accounting-composed-projectile.json)
+[Full accounting with vector rotation](../../build/test-results/native-live-support-accounting-admission/current-accounting-with-rotation.json)
+[Full accounting with both vector stages](../../build/test-results/native-live-support-accounting-admission/current-accounting-with-collision-vector-retry.json)
+[Full accounting with the query, travel, and endpoint stages](../../build/test-results/native-live-support-accounting-admission/current-accounting-with-query-travel-endpoint.json)
+
+The authored projectile material lookup at `1024C0` now admits the
+exact prepared body with grouped register pops and retains the common
+partition footer. The active native lookup independently matched all
+53 original instruction sites in 49 i386 cases, including 30 read
+faults, eight write prefixes, and 11 hierarchy or response outcomes.
+[Material lookup fault and ABI comparison](../../build/test-results/native-1024c0-projectile-material-audit/physical-faults-final.json)
+
+The cold vehicle descriptor gate at `20F9B5–20F9F7` adds 21 native
+sites with two original entry points and the four-argument
+`20F9F8 → 22E390` call boundary. The original i386 comparison
+covered 64 cases and the adjoining contact-filter CTest passed.
+Neither map in the accepted pair exercised these sites.
+[Cold vehicle descriptor proof](../../build/test-results/native-20f9b5-vehicle-descriptor-query/qualification.json)
+
+The following 33-site descriptor result stage at `20F9FD–20FA7D`
+preserves candidate comparisons and the x87 duration conversion before
+the genuine `20FA7F → 22FEA0` call. Original i386 matched 80 cases,
+including 32 write prefixes and 14 cases with the original `FISTP`
+rounding-direction bit set. The previous maps also had zero hits here.
+[Cold vehicle result proof](../../build/test-results/native-20f9fd-vehicle-descriptor-result/qualification.json)
+
+The descriptor count update at `20FA84–20FA8D` preserves the
+committed `DEC16` flags and the separate `CMP16` reread. Unchanged
+i386 matched 80 cases, including both branches and faults before the
+decrement read, before and after the write, and during the reread.
+All three configured descriptor CTests passed. The previous maps
+did not visit this stage.
+[Cold vehicle decrement proof](../../build/test-results/native-20fa84-vehicle-descriptor-decrement/qualification.json)
+
+The native calls at `20F9F8` and `20FA7F` complete the 59-site
+vehicle descriptor interval through `20FA93`. The original callees
+at `22E390` and `22FEA0` retain their 16-byte and 12-byte argument
+cleanup. Original i386 matched 48 handoff cases through child return
+and fault boundaries. Both production shards compiled and all five
+configured CTests passed. The sampled maps had zero hits across the
+interval.
+[Call handoff and CTest proof](../../build/test-results/native-vehicle-descriptor-call-handoffs/qualification.json)
+[Descriptor range coverage](../../build/test-results/native-vehicle-descriptor-call-handoffs/descriptor-range-coverage.json)
+
+The next projectile collision vector phase at `FE09A–FE124` accounts
+for 104,200 translated statements in the four native replay roles.
+The unchanged i386 fixture exercised all 40 sites over 116 cases,
+with 584 x87 snapshots and exact faults around both float spills.
+The new native stage passed the original rows and 2,248 intentional
+trace reopenings in each compiler profile. Both ordinary and
+accounted production shards compiled.
+[Original vector reference](../../build/test-results/native-fe09a-projectile-vector/hardware-reference.json)
+[Native collision vector qualification](../../build/test-results/native-fe09a-projectile-vector/qualification.json)
+[Registered collision vector shards](../../build/test-results/native-fe09a-projectile-vector/active-composition.json)
+
+The 103-site projectile vector rotation at `FECD3–FEEED` accounts
+for another 106,605 in the preceding four native replay roles. The
+registered native stage matched all 103 original sites, both vector
+updates, 333 ordered stores across 84 cases, and 48 fault boundaries
+under varied SSE rounding and denormal modes. GCC Release and Clang
+ASan/UBSan matched native, rollback, and mid-stage trace activation.
+[Original rotation reference](../../build/test-results/native-fecd3-projectile-vector-rotation/hardware-reference.json)
+[Native rotation qualification](../../build/test-results/native-fecd3-projectile-vector-rotation/physical-parity.json)
+[Registered rotation shards](../../build/test-results/native-fecd3-projectile-vector-rotation/active-composed-alias.json)
+
+The combined vector replay preflight authenticated both active scopes,
+the earlier seven native stages, all 1,054 original `FDEB0` sites,
+and all 39 original direct child edges. The paired runtime removed
+210,805 translated executions across the same 2,905 calls, leaving
+678,481. All 143 selected sites reached zero. The frames, inputs,
+33,157 original child calls and returns, and all 911 other PC counts
+matched.
+[Combined vector replay preflight](../../build/test-results/native-fe09a-projectile-vector/combined-vector-runtime-preflight.json)
+[Combined vector replay](../../build/test-results/native-fe09a-projectile-vector/combined-vector-paired-runtime.json)
+
+The `FEA40–FEA77` collision query loop moves 17 original sites into
+the native caller. The four iterations retain the direct
+`FEA65 → 18C5B0 → FEA6A` child edge and original stack effects.
+Unchanged i386 matched 58 cases, including 72 real child returns,
+15 provider faults, and the independent post-call hit store. The last
+accepted four-map replay recorded 100,480 translated executions in
+this range.
+[Query loop qualification](../../build/test-results/native-fea40-projectile-query-loop/physical-parity.json)
+[Registered query loop shards](../../build/test-results/native-fea40-projectile-query-loop/active-composed-alias.json)
+
+The 39-site `FE997–FEA3B` travel-distance stage retains the real
+`FEA13 → 24570 → FEA18` call and the child's x87 return. Original
+i386 matched 405 cases with 230 genuine child entries, 41 original
+fault prefixes, and 7,281 trace reopenings. Both production shards
+compiled. The preceding paired workload recorded 99,525 translated
+executions at these sites across 2,605 entries.
+[Travel-distance qualification](../../build/test-results/native-fe997-projectile-travel-distance/qualification.json)
+[Registered travel-distance shards](../../build/test-results/native-fe997-projectile-travel-distance/active-composition.json)
+
+The paired travel-distance and query-loop replay retired all 200,005
+translated executions at its 56 selected sites. `FDEB0` fell from
+678,481 to 478,476 across the same 2,905 updates. The four pairs matched
+frames, inputs, all 33,157 original calls and returns, and the counts
+at all 998 outside sites. The residual census locates the translated
+executions at 318 original PCs in the sampled workloads.
+[Paired travel and query replay](../../build/test-results/native-fea40-projectile-query-loop/combined-query-travel-paired-runtime.json)
+[Remaining projectile instruction ranges](../../build/test-results/native-fea40-projectile-query-loop/remaining-projectile-pc-ranges.json)
+
+The `FE7D9–FE828` contact endpoint and routing stage covers all 16
+original sites and all three exits. The original i386 comparison
+matched 74 cases, including 38 fault cases and 141 ordered stores.
+Both ordinary and accounted production shards compiled. The last
+accepted pair counted 41,680 translated executions in this span.
+[Contact endpoint qualification](../../build/test-results/native-fe7d9-projectile-contact-endpoint/physical-parity.json)
+[Registered contact endpoint shards](../../build/test-results/native-fe7d9-projectile-contact-endpoint/active-composed-alias.json)
+
+The `FE4EB–FE582` motion gate and `FE585–FE65F` motion preparation
+cover 34 and 37 original sites. The gate matched 104 original i386
+cases, including all three exits and 68 fault cases. The preparation
+matched 132 cases with 96 fault cases and 531 ordered stores. Both
+stages compiled in ordinary and accounted production shards. The
+accepted four-map baseline recorded 58,909 and 58,090 translated
+executions in these spans, respectively.
+[Motion gate i386 qualification](../../build/test-results/native-fe4eb-projectile-contact-motion-gate/physical-parity.json)
+[Motion preparation i386 qualification](../../build/test-results/native-fe585-projectile-contact-motion/physical-parity.json)
+[Motion gate production shards](../../build/test-results/native-fe4eb-projectile-contact-motion-gate/active-composed-alias.json)
+[Motion preparation production shards](../../build/test-results/native-fe585-projectile-contact-motion/active-composed-alias.json)
+[Full accounting with the motion stages](../../build/test-results/native-live-support-accounting-admission/current-accounting-with-contact-motion.json)
+
+The nine-site `FE82E–FE84F` contact ray request preserves the
+original argument and return-address stores and the genuine
+`FE848 → 101030 → FE84D` call. Physical i386 matched 20 authentic
+child entries and independently matched both original post-call
+routes. The 65 cases include 21 fault boundaries and 87 ordered
+stores. Both ordinary and accounted shards compiled. The four-map
+baseline recorded 23,445 translated executions at these sites.
+[Contact ray i386 qualification](../../build/test-results/native-fe82e-projectile-contact-ray/physical-parity.json)
+[Registered contact ray shards](../../build/test-results/native-fe82e-projectile-contact-ray/active-composed-alias.json)
+
+The 15-site `FE665–FE6A1` contact-length stage retains the unchanged
+`FE665 → 24570 → FE66A` call, its x87 result, and both original early
+branches. Unchanged i386 matched 688 cases with 686 child entries,
+1,365 ordered stores, and 12 exact access fault prefixes. Both ordinary
+and accounted production shards compiled. The earlier replay counted
+15,700 translated executions and 1,570 genuine calls at the site.
+[Contact-length qualification](../../build/test-results/native-fe665-projectile-contact-length/qualification.json)
+[Registered contact-length shards](../../build/test-results/native-fe665-projectile-contact-length/active-composition.json)
+
+The paired contact replay retired 197,824 translated executions at
+all 111 selected sites. Across 2,905 `FDEB0` updates the total fell
+from 478,476 to 280,652. The four pairs matched the prior frames and
+inputs, all 33,157 child entries and returns, and all 943 outside
+instruction counters. The original `FE665 → 24570` and
+`FE848 → 101030` edges matched in both modes.
+[Paired contact replay](../../build/test-results/native-fe7d9-projectile-contact-endpoint/contact-with-ray-paired-runtime.json)
+[Remaining instruction ranges](../../build/test-results/native-fe7d9-projectile-contact-endpoint/remaining-after-contact-pc-ranges.json)
+
+The six-site cold `FE6A3–FE6C0` length limit keeps the genuine
+`FFA30` call. Its original-i386 comparison matched 98 cases with
+45 child entries and 42 fault boundaries. The nine-site `FFA30`
+state update separately matched 90 original cases, including 26
+fault cases, both signed comparison outcomes and the original
+return-stack read. Both stages passed production shard checks.
+[Length-limit i386 qualification](../../build/test-results/native-fe6a3-projectile-length-limit/physical-parity.json)
+[State-update i386 qualification](../../build/test-results/native-ffa30-projectile-state/physical-parity.json)
+[Length-limit production shards](../../build/test-results/native-fe6a3-projectile-length-limit/active-composed-alias.json)
+[State-update production shards](../../build/test-results/native-ffa30-projectile-state/active-composed-alias.json)
+
+The `FE6C5–FE722` motion-input stage preserves all three original
+entry points, the backward branch from `FE712` to `FE6C8`, and the
+same-address reads and stores when the incoming vector aliases the
+stack. Original i386 matched 132 cases with 96 fault boundaries and
+344 ordered stores. Both production shards compiled. The preceding
+paired replay counted 35,330 translated executions in the span.
+[Motion-input qualification](../../build/test-results/native-fe6c5-projectile-motion-inputs/physical-parity.json)
+[Registered motion-input shards](../../build/test-results/native-fe6c5-projectile-motion-inputs/active-composed-alias.json)
+
+The `FEEF3–FEF7C` response frame covers 39 original sites and six
+genuine call edges. The unchanged-i386 comparison matched 283 cases
+including all six child entry frames, both threshold outcomes, 31
+fault prefixes, and 684 late trace reopenings per compiler. The exact
+ordinary and counted production shards compiled. The four-map
+baseline counted 98,697 translated executions across these sites.
+[Response-frame qualification](../../build/test-results/native-feef3-projectile-response-frame/qualification.json)
+[Registered response-frame shards](../../build/test-results/native-feef3-projectile-response-frame/active-composition.json)
+[Full accounting with the contact and response stages](../../build/test-results/native-live-support-accounting-admission/current-accounting-with-contact-and-response.json)
+
+The `FEF81–FEFCC` contact notification and collision-loop decision
+preserve two original child calls. Physical i386 matched 183 cases,
+including 90 genuine `102410` returns, 33 genuine `17EA60` returns,
+15 original parent faults, and 371 ordered stores. Both production
+shards compiled.
+[Contact notification qualification](../../build/test-results/native-fef81-projectile-contact-notification/qualification.json)
+[Contact notification production shards](../../build/test-results/native-fef81-projectile-contact-notification/active-composition.json)
+
+The paired response, motion-input, and notification replay retired
+155,660 translated executions at all 86 selected sites. `FDEB0`
+fell from 280,652 to 124,992 across 2,905 updates. Every frame and
+input hash, all 33,157 child entries and returns, and all 968 outside
+counters matched. The three stages retired 98,697, 35,330, and
+21,633 executions, respectively.
+[Paired response replay](../../build/test-results/native-feef3-projectile-response-frame/response-with-motion-inputs-contact-notification-paired-runtime.json)
+
+The 32-site `FE726–FE7B9` fraction stage matched 810 original cases
+with 291 genuine `FFA30` entries and 22 fault boundaries. The six
+remaining sites at `FE7BB` and `FE7D1` matched 79 original cases,
+43 genuine child entries, and 11 fault boundaries. Both production
+shards compiled with the native `FFA30` owner in place.
+[Contact fraction qualification](../../build/test-results/native-fe726-projectile-contact-fraction/qualification.json)
+[Contact terminal qualification](../../build/test-results/native-fe7bb-projectile-contact-fraction-terminal/qualification.json)
+[Combined production shards](../../build/test-results/native-fe726-projectile-contact-fraction/active-composition.json)
+
+The `FE8EE–FE967` hit response covers 34 original sites with three
+child call edges. Original i386 matched 146 cases, including genuine
+disabled-capture returns from `1D2CA0` and `1D2940`, the `FFA60`
+entry frame, and 42 fault boundaries. Both production shards
+compiled. The latest replay counted 18,700 translated executions at
+these sites.
+[Hit-response qualification](../../build/test-results/native-fe8ee-projectile-hit-response/qualification.json)
+[Hit-response production shards](../../build/test-results/native-fe8ee-projectile-hit-response/active-composition.json)
+
+The nine-site `FE969–FE991` result stage preserves three original
+entries and the genuine `FFA30` call. The physical comparison
+matched 123 cases with 56 original child entries, 63 fault boundaries,
+and 153 ordered stores. The 19-site `FEA79–FEAB8` response-vector
+gate matched 56 cases including all three lane checks, both exits,
+and 20 read faults. Both stages compiled in ordinary and accounted
+production shards. Their measured baselines were 10,275 and 7,815
+translated executions respectively.
+[Contact-result qualification](../../build/test-results/native-fe969-projectile-contact-result/physical-parity.json)
+[Contact-result production shards](../../build/test-results/native-fe969-projectile-contact-result/active-composed-alias.json)
+[Response-vector gate qualification](../../build/test-results/native-fea79-projectile-response-vector-gate/physical-parity.json)
+[Response-vector gate production shards](../../build/test-results/native-fea79-projectile-response-vector-gate/active-composed-alias.json)
+
+The `FE855–FE8E8` hit-fraction stage now retires instruction callbacks
+on the ordinary native path and resumes the original literal trace
+at the next original site when a provider enables tracing. It
+matched 113 physical i386 cases with 77 fault boundaries and 311
+ordered stores. The authored-flight validator also matched 21 cases,
+including 12 captured entries. The short `FE4E1`, `FE4E5`, and
+`FECC6` routes matched 48 cases and 12 read faults. Their respective
+four-map baselines were 14,746 and 10,420 translated executions.
+[Quiet hit-fraction i386 qualification](../../build/test-results/native-fe855-projectile-quiet-collision-step/physical-parity.json)
+[Authored-flight compatibility](../../build/test-results/native-fe855-projectile-quiet-collision-step/authored-compatibility.json)
+[Short route qualification](../../build/test-results/native-projectile-contact-routes/physical-parity.json)
+[Combined ordinary and accounted shards](../../build/test-results/native-projectile-contact-routes/active-composed-alias.json)
+
+The eight-site `FEABE–FEADA` vector setup retains the original
+`30BD0` normalization entry and the return to `FEADF`. Original
+i386 matched 69 caller cases, including 36 complete child-entry
+frames and 33 fault boundaries. Both production shards compiled.
+The sampled replays did not reach these sites.
+[Vector-setup qualification](../../build/test-results/native-feabe-projectile-deflection-vector/physical-parity.json)
+[Vector-setup production shards](../../build/test-results/native-feabe-projectile-deflection-vector/active-composed-alias.json)
+
+The final paired projectile replay retired all 124,992 remaining
+translated executions across its 191 selected sites. All 2,905
+`FDEB0` updates in four workloads returned without executing a
+translated instruction in the owner. The pairs matched rendered
+frames, inputs, the 33,157 original child entries and returns, and
+all 863 unaffected instruction counters. The five replay batches
+reported here reduced the same sampled total from 889,286 to zero.
+[Final four-workload replay](../../build/test-results/native-fdeb0-projectile-residual-routes/residual-fe4e1-fe855-ff0c6-ff055-fefea-ff0e7-paired-runtime.json)
+
+The final source audit covers all 1,054 original `FDEB0` instruction
+sites. It combines the 723 sites held or selected in the paired
+replay with 331 additional cold sites qualified against unchanged
+i386. Both ordinary and accounted production shards compiled with
+the entire set registered. The accounted whole Live Support unit
+also passed all 32 partitions after teaching the splitter to accept
+the exact two-line counter prologue emitted for native wrappers.
+[Complete projectile owner composition](../../build/test-results/native-fdeb0-projectile-residual-routes/complete-projectile-owner-composition.json)
+[Whole Live Support accounting and partition proof](../../build/test-results/native-live-support-accounting-admission/frozen-accounting-native-wrapper-partition.json)
+[Configured partition linkage regression](../../build/test-results/native-accounted-wrapper-partition-cmake/report.json)
+
+The splitter also accepts the exact provider declaration emitted
+by Weapon Activity wrappers in both ordinary and accounted modes.
+The configured linkage test passed, and the frozen full Live
+Support run generated all 32 accounted partitions.
+[Provider-wrapper regression](../../build/test-results/native-activity-provider-wrapper-partition-cmake/report.json)
+[Live Support provider-wrapper accounting](../../build/test-results/native-live-support-accounting-admission/frozen-accounting-activity-provider.json)
+
+### Unit-effect frame and vector selection
+
+The original `DEAE0–DEB8B` setup covers 42 sites up to the genuine
+`DEB8B → BBE00 → DEB90` handoff. Original i386 matched 96 cases,
+including 48 child entries, 12 complete original child returns,
+36 parent fault boundaries, and 854 ordered stores. Both production
+shards compiled with the native successor stages in place.
+[Frame-setup qualification](../../build/test-results/native-deae0-unit-effect-frame-setup/qualification.json)
+[Frame-setup production shards](../../build/test-results/native-deae0-unit-effect-frame-setup/active-composition.json)
+
+`DEB90–DEBD9` covers the original two sources for the first vector.
+Both sources preserve the three ordered stores at the original stack
+addresses. The original-i386 comparison matched 88 cases, 52 fault
+boundaries, and 144 ordered stores. Both ordinary and accounted
+production shards compiled, with the untouched `DEAE0` reference
+sites still available for instruction traces.
+[Vector-source qualification](../../build/test-results/native-deb90-response-vector-source/physical-parity.json)
+[Vector-source production shards](../../build/test-results/native-deb90-response-vector-source/active-composed-alias.json)
+
+`DEBDD–DEC31` retains the original byte flag and both sources for
+the second vector. The unchanged-i386 comparison matched 88 cases,
+52 fault boundaries, and 220 ordered stores, including aliased
+source and destination vectors. The ordinary and accounted shards
+compiled with the preceding native vector source.
+[Effect-vector qualification](../../build/test-results/native-debdd-deae0-effect-vector/physical-parity.json)
+[Combined effect-vector production shards](../../build/test-results/native-debdd-deae0-effect-vector/active-composed-alias.json)
+
+The paired engine replay of the first 83 sites reduced
+`DEAE0` from 909,910 to 620,910 translated executions across
+four multiplayer workloads and Armory. All 4,250 calls and
+20,990 child returns matched, along with the frames, inputs,
+Armory trace, and all 581 other instruction counters.
+[Five-workload replay](../../build/test-results/native-deae0-whole-engine/opening-vectors-effect-vector-runtime.json)
+[Remaining instruction census](../../build/test-results/native-deae0-whole-engine/remaining-stage-census.json)
+
+The next replay held those 83 sites native in both modes and
+converted another 173 sites. Its reference mode reproduced the
+previous native counts exactly. The new native mode retired all
+620,910 remaining translated executions in the five workloads.
+All 4,250 calls returned without entering the translated body.
+Frames, inputs, the Armory trace, 20,990 genuine child calls and
+returns, and every instruction counter outside the selection matched.
+[Final five-workload replay](../../build/test-results/native-deae0-whole-engine/remaining-hot-runtime.json)
+
+Current production source has qualified native bindings for all
+664 original `DEAE0` parent sites. The audit includes the 256 sites
+held or selected in the two replay batches and 408 additional cold
+sites qualified against unchanged i386. The parent retains the
+original calls into its separate child owners.
+[Current static site inventory](../../build/test-results/native-deae0-whole-engine/current-static-census.json)
+
+`DEC38–DEC4C` preserves both effect-mode branches, the original
+zeroed SIMD register, and the frame read on the early branch. It
+matched 47 original i386 cases including 11 read fault boundaries.
+Both production shards compiled with all three neighboring stages.
+[Effect-mode qualification](../../build/test-results/native-dec38-deae0-effect-mode/physical-parity.json)
+[Effect-mode production shards](../../build/test-results/native-dec38-deae0-effect-mode/active-composed-alias.json)
+
+`DEC51–DECB6` preserves three bypasses and the genuine
+`DEC88 → E1FB0 → DEC8D` handoff. Unchanged i386 matched 191
+cases, including 48 complete original child returns and 15
+fault boundaries. Both production shards compiled.
+[Effect-weight qualification](../../build/test-results/native-dec51-deae0-effect-weight/qualification.json)
+[Effect-weight production shards](../../build/test-results/native-dec51-deae0-effect-weight/active-composition.json)
+
+`DECB8–DECCF` preserves both original entries, the byte flag
+store, and the branch to `DED37` or `DECD1`. The unchanged-i386
+comparison matched 50 cases, including 14 fault boundaries and
+40 ordered stores. Both production shards compiled.
+[Effect-flag qualification](../../build/test-results/native-decb8-deae0-effect-flag/physical-parity.json)
+[Effect-flag production shards](../../build/test-results/native-decb8-deae0-effect-flag/active-composed-alias.json)
+
+`DECD1–DED31` preserves the original difficulty lookup,
+division flags, and x87 result store. Unchanged i386 matched
+212 cases, including 112 complete `1F1950` returns and 20
+fault boundaries. Both production shards compiled. This route
+had zero visits in the five-workload replay.
+[Difficulty-weight qualification](../../build/test-results/native-decd1-deae0-difficulty-weight/qualification.json)
+[Difficulty-weight production shards](../../build/test-results/native-decd1-deae0-difficulty-weight/active-composition.json)
+
+`DED37–DED72` preserves the attachment-source choices, the two
+bypasses, and the original stores. Unchanged i386 matched all 17
+sites across 106 cases with 42 fault boundaries and 106 ordered
+stores. Trace resumed at the next original instruction after both
+read and write callbacks. Both production shards compiled.
+[Attachment-source qualification](../../build/test-results/native-ded37-deae0-attachment-source/physical-parity.json)
+[Attachment-source production shards](../../build/test-results/native-ded37-deae0-attachment-source/active-composed-alias.json)
+
+`DED79–DEDA4` preserves the constant branch and scalar blend
+around the original `DED80 → D3750 → DED85` call. The i386
+comparison matched 116 cases with 96 actual child returns,
+24 fault boundaries, and 198 ordered stores. Both production
+shards compiled.
+[Effect-blend qualification](../../build/test-results/native-ded79-deae0-effect-blend/physical-parity.json)
+[Effect-blend production shards](../../build/test-results/native-ded79-deae0-effect-blend/active-composed-alias.json)
+
+`DEDAD–DEE71` prepares the arguments for the original call at
+`DEE73`. It preserves all 12 stack pushes and the material
+branches, including aliases in argument reads. Unchanged i386
+matched 194 cases with 146 fault boundaries and 2,113 ordered
+stores. Trace resumed after read, write, and push providers. Both
+production shards compiled.
+[Effect-arguments qualification](../../build/test-results/native-dedad-deae0-effect-arguments/physical-parity.json)
+[Effect-arguments production shards](../../build/test-results/native-dedad-deae0-effect-arguments/active-composed-alias.json)
+
+`DEE78–DEEC3` preserves all nine stack pushes before the
+original `DEEC5 → 1EDE60 → DEECA` call. Unchanged i386
+matched 165 cases with 130 fault boundaries and 840 ordered
+stores. Both production shards compiled.
+[Response-arguments qualification](../../build/test-results/native-dee78-deae0-response-arguments/physical-parity.json)
+[Response-arguments production shards](../../build/test-results/native-dee78-deae0-response-arguments/active-composed-alias.json)
+
+The native return-word stores at `DEE73` and `DEEC5` preserve
+the genuine calls to `E65A0` and `1EDE60`. Unchanged i386
+matched 96 caller cases, including 32 complete child returns
+and 32 stack fault boundaries. Both production shards compiled.
+[Response-call qualification](../../build/test-results/native-deae0-response-calls/physical-parity.json)
+[Response-call production shards](../../build/test-results/native-deae0-response-calls/active-composed-alias.json)
+
+`DEECA–DEECE` reads the original selector and uses the
+authenticated six-entry jump table, which has five distinct
+destinations. Unchanged i386 matched 72 cases, including 24
+fault boundaries across the two reads. Both production
+shards compiled.
+[Jump-table qualification](../../build/test-results/native-deeca-deae0-effect-dispatch/physical-parity.json)
+[Jump-table production shards](../../build/test-results/native-deeca-deae0-effect-dispatch/active-composed-alias.json)
+
+`DEED5–DEF2D` retains the scalar division, flag result, four
+stack pushes, and the original argument state at the `DEF2F`
+call boundary. Unchanged i386 matched 168 cases with 72 fault
+boundaries. Both production shards compiled.
+[Dispatch-arguments qualification](../../build/test-results/native-deed5-deae0-effect-dispatch-arguments/physical-parity.json)
+[Dispatch-arguments production shards](../../build/test-results/native-deed5-deae0-effect-dispatch-arguments/active-composed-alias.json)
+
+`DEF2F–DEF3E` preserves the genuine `1EE3D0` call and the
+parent's `RET 8`. The physical test matched 49 cases, including
+28 complete child returns and eight complete parent returns.
+The sealed-cursor test matched both same-page grouped POPs and
+cross-page scalar restores. Both production shards compiled.
+[Final return qualification](../../build/test-results/native-def2f-deae0-effect-return/physical-parity.json)
+[Grouped restore qualification](../../build/test-results/native-def2f-deae0-effect-return/grouped-parity.json)
+[Final return production shards](../../build/test-results/native-def2f-deae0-effect-return/active-composed-alias.json)
+
+`DEF41–DEF6E` and `DEF71–DEF97` preserve their separate
+jump-table entries, the genuine calls to `1EE610` and
+`1EEA50`, and the original returns. Their unchanged-i386
+comparisons matched 65 and 104 cases respectively. Both
+production shards compiled for each branch. These branches
+had zero visits in the five-workload replay.
+[Linked return qualification](../../build/test-results/native-def41-deae0-linked-effect-return/qualification.json)
+[Linked return production shards](../../build/test-results/native-def41-deae0-linked-effect-return/active-composition.json)
+[Flagged return qualification](../../build/test-results/native-def71-deae0-flagged-effect-return/qualification.json)
+[Flagged return production shards](../../build/test-results/native-def71-deae0-flagged-effect-return/active-composed-alias.json)
+
+`DEF9A–DEFEE` preserves the eight original stores in the
+extended effect frame, including reads that alias earlier stores.
+`DEFF4–DF01C` retains the original object-root call and both
+outgoing branches. Unchanged i386 matched 144 and 96 cases
+respectively, including 84 genuine `BCFB0` child calls.
+Both production shards compiled with these cold stages.
+[Extended frame qualification](../../build/test-results/native-def9a-deae0-extended-effect-frame/physical-parity.json)
+[Extended frame production shards](../../build/test-results/native-def9a-deae0-extended-effect-frame/active-composed-alias.json)
+[Object-root qualification](../../build/test-results/native-deff4-deae0-root-lookup/physical-parity.json)
+[Object-root production shards](../../build/test-results/native-deff4-deae0-root-lookup/active-composed-alias.json)
+
+`DF022–DF038` preserves the original `BBE00` and `BC200`
+calls and their return addresses. The original-i386 comparison
+matched 78 cases, including 18 complete two-child return chains
+and 24 stack fault boundaries. The following `DF03D–DF056`
+block matched 136 cases, including aliased stack arguments and
+72 read and write fault boundaries. Both production shards
+compiled with these stages.
+[Original-velocity qualification](../../build/test-results/native-df022-deae0-origin-velocity/qualification.json)
+[Original-velocity production shards](../../build/test-results/native-df022-deae0-origin-velocity/active-composed-alias.json)
+[Contact-arguments qualification](../../build/test-results/native-df03d-deae0-contact-arguments/physical-parity.json)
+[Contact-arguments production shards](../../build/test-results/native-df03d-deae0-contact-arguments/active-composed-alias.json)
+
+`DF05C–DF063` preserves the original `1864E0` call and
+both exits from its result test. Unchanged i386 matched
+80 cases, including 40 complete child returns, 16 stack
+fault boundaries, and separate original fixtures for both
+result values. Both production shards compiled.
+[Contact-result qualification](../../build/test-results/native-df05c-deae0-contact-result/physical-parity.json)
+[Contact-result production shards](../../build/test-results/native-df05c-deae0-contact-result/active-composed-alias.json)
+
+`DF065–DF07E` preserves the three original stack arguments
+and their order before the call at `DF07F`. Unchanged i386
+matched 128 cases, including overlapping stack reads and 64
+fault boundaries. Both production shards compiled.
+[Distance-arguments qualification](../../build/test-results/native-df065-deae0-distance-arguments/physical-parity.json)
+[Distance-arguments production shards](../../build/test-results/native-df065-deae0-distance-arguments/active-composed-alias.json)
+
+The `DF07F` call preserves the `E82A0` entry and `DF084` return
+address. Unchanged i386 reached the genuine child entry in 32
+cases and matched eight call-stack fault boundaries. Separate
+original-hardware cases exercised both `E82A0` return instructions.
+[Effect-distance call qualification](../../build/test-results/native-df07f-deae0-effect-distance-call/qualification.json)
+[Effect-distance call production shards](../../build/test-results/native-df07f-deae0-effect-distance-call/active-composition.json)
+
+The `E82A0–E82BA` Combat Action prologue has native bindings for
+12 original sites. Unchanged i386 matched 72 complete prologue
+cases and 108 stack-write fault cases. Nine further original runs
+reached the genuine `E82BC → E1B40` entry and preserved its
+`E82C1` return address. Both production variants compiled.
+[Combat Action opening qualification](../../build/test-results/native-e82a0-combat-action-opening/qualification.json)
+[Combat Action opening production composition](../../build/test-results/native-e82a0-combat-action-opening/active-composition.json)
+
+`E82C1–E8393` adds 48 native sites for descriptor lookup, the original
+`BBE00` and `E3310` calls, and attachment coordinates. Physical TU1.5
+matched 104 complete passages, 64 genuine child returns, and 117
+fault cases. Both production variants compiled. The opening and this
+block account for 60 of 397 sites in `E82A0`.
+[Combat Action attachment qualification](../../build/test-results/native-e82c1-combat-action-effect-attachment/qualification.json)
+[Combat Action attachment production composition](../../build/test-results/native-e82c1-combat-action-effect-attachment/active-composition.json)
+
+The linked witness exercised all 48 attachment sites in four
+`E82A0` activations up to the original `11FA50` entry. The same
+binary counted 198 translated parent statements in rollback and eight
+in native mode, retiring 190 executions at the selected sites. The
+paired Zanzibar and Armory workloads matched their captures and
+recorded zero entries for this owner.
+[Combat Action linked accounting](../../build/test-results/native-e82c1-combat-action-effect-attachment-linked/paired-runtime.json)
+
+`E8397–E83AB` adds nine native sites while preserving the original
+`11FA50` and `E18D0` call targets and their return addresses.
+Physical TU1.5 matched 32 returns from each child, 64 nested
+`B1720` returns, and 84 ordered fault cases. Both production
+variants compiled.
+[Combat Action orientation qualification](../../build/test-results/native-e8397-combat-action-attachment-orientation/qualification.json)
+[Combat Action orientation production composition](../../build/test-results/native-e8397-combat-action-attachment-orientation/active-composition.json)
+
+`E83B0–E83E4` adds the ten-site vector delta between the original
+calls to `E18D0` and `30BD0`. Physical TU1.5 matched
+40 complete passages and 12 ordered fault cases, covering rounding
+controls, subnormals, and NaN operand order. Both production variants
+compiled. The native blocks cover 79 of 397 `E82A0` sites.
+[Combat Action delta qualification](../../build/test-results/native-e83b0-combat-action-effect-delta/qualification.json)
+[Combat Action delta production composition](../../build/test-results/native-e83b0-combat-action-effect-delta/active-composition.json)
+
+`E83EA–E8445` adds 23 native sites for the original normalization
+call, the bypass to `E85F6`, and preparation of the first ray call.
+Physical TU1.5 covered 96 paths, including 20 bypasses, 36 complete
+normalization returns, and eight additional original ray entries.
+[First-ray setup qualification](../../build/test-results/native-e83ea-combat-action-first-ray/qualification.json)
+[First-ray setup production composition](../../build/test-results/native-e83ea-combat-action-first-ray/active-composition.json)
+
+`E844B–E84C6` adds the 24-site first ray call and result block.
+Physical TU1.5 matched the six ray arguments and five complete
+child returns, including one hit and four misses. The two result
+paths rejoin at `E84CA`. The ordinary and accounted variants
+compiled. These bindings cover 126 of the 397 original `E82A0` sites.
+[First-ray result qualification](../../build/test-results/native-e844b-combat-action-first-ray-result/qualification.json)
+[First-ray result production composition](../../build/test-results/native-e844b-combat-action-first-ray-result/active-composition.json)
+
+`E84CA–E84E9` adds 12 native sites for the second ray call and
+its result branch. Physical TU1.5 completed 60 original second-ray
+returns, including 12 hits and 48 misses, plus five complete
+first-and-second-ray chains. The 60 injected faults include 18
+inside the original child. With this block, `E82A0` has 138 native
+sites and 259 remaining translated sites.
+[Second-ray qualification](../../build/test-results/native-e84ca-combat-action-second-ray/qualification.json)
+[Second-ray production composition](../../build/test-results/native-e84ca-combat-action-second-ray/active-composition.json)
+
+`E84EF–E85F2` adds the 53 sites that resolve the second ray and
+rejoin at `E85F6`. Both compilers matched 187 supported quiet
+comparisons, including five actual original post-ray handoffs and
+62 fault boundaries. Four unmasked FP controls exercised the
+existing refusal before owner entry. The compiled production aliases
+bring `E82A0` to 191 of 397 native sites.
+[Second-ray result qualification](../../build/test-results/native-e84ef-combat-action-second-ray-result/qualification.json)
+[Second-ray result production composition](../../build/test-results/native-e84ef-combat-action-second-ray-result/active-composition.json)
+
+`E85F6–E8650` covers the effect selector and the branch that uses
+`E1B40`. Physical TU1.5 completed 95 routes, including 41 genuine
+child returns, and exercised 76 ordered fault boundaries. The other
+branch, `E8652–E86B0`, preserves the original `1864E0` contact query
+and the `BBE00` object-point fallback. Physical TU1.5 completed 16
+miss chains through both children and 48 separate comparisons from
+the nonzero result branch at `E867D`. Those 48 tests start at the
+branch with a supplied result byte. The 54 fault comparisons include
+the original pushes, calls, and result stores.
+[Selector qualification](../../build/test-results/native-e85f6-combat-action-effect-selector/qualification.json)
+[Alternate contact qualification](../../build/test-results/native-e8652-combat-action-alternate-contact/qualification.json)
+
+`E86B3–E8784` preserves the vector projection, normalization, and
+x87 spill. Physical TU1.5 covered all 52 sites in 72 complete routes
+and 44 fault cases. `E8787–E87F9` publishes the result in original
+order, including 24 early returns and 72 genuine orientation calls
+that returned at `E87FE`. The comparison covered 73 additional fault
+cases and aliasing between the source and destination vectors.
+Ordinary and accounted production aliases compiled with these
+stages and the native opening call at `E82BC`.
+[Direction qualification](../../build/test-results/native-e86b3-combat-action-ray-direction/qualification.json)
+[Result publication qualification](../../build/test-results/native-e8787-combat-action-result-publication/qualification.json)
+[Combat Action production composition](../../build/test-results/native-e82a0-combat-action-current/active-composition.json)
+
+`E87FE–E88F5` covers the 68-site orientation tail. It keeps the
+original `11FA50` return edge, both angle stores, and the original
+`RET 12`. Physical TU1.5 matched 64 completed returns and 44 ordered
+fault cases. Thirteen inputs placed the first angle store over a later
+operand. The exact ordinary and accounted production aliases now
+bind all 397 sites in the parent `E82A0` routine.
+[Orientation tail qualification](../../build/test-results/native-e87fe-combat-action-orientation-tail/qualification.json)
+
+One accounted x86-64 engine linked the active parent and contact-query
+child into the pinned donor. Its native and rollback runs each completed
+ten original public-entry fixtures. Those fixtures covered four short
+returns, four long orientation returns, and two genuine `1864E0` miss
+chains through `BBE00`. Both modes matched the original returned GP,
+EFLAGS, x87 and XMM state, persistent bank bytes, and the order of 74
+external child calls. Across 280 visited parent sites, rollback executed
+1,941 translated statements and the native parent executed zero. The
+public fixtures took the original ray bypass. The two ray calls have
+their separate physical comparisons above.
+[Public-entry replay and runtime accounting](../../build/test-results/native-e82a0-combat-action-current/paired-runtime.json)
+
+A separate physical fixture reached both ray calls from the public
+`E82A0` entry and returned normally in four cases. The first ray
+returned a miss at `E8450` and the second returned a hit at `E84E7`
+in each case. The fixture uses the original attachment correction and
+the authored BSP from the earlier ray tests.
+[Physical public-entry two-ray replay](../../build/test-results/native-e82a0-public-entry-two-rays/preflight.json)
+
+The expanded linked x86-64 comparison includes those four ray cases.
+Both modes matched all 14 complete original returns, their persistent
+memory and returned CPU state, and the order of 114 external calls.
+Across 366 original parent sites, the rollback executed 3,271
+translated statements and the native parent executed zero.
+[Expanded public-entry runtime accounting](../../build/test-results/native-e82a0-combat-action-current/paired-runtime-with-rays.json)
+
+Twenty-four additional physical position and facing cases completed
+both original calls. Nine reached a first-ray miss and second-ray
+hit, four reached a first-ray hit and second-ray miss, and eleven
+missed both rays.
+[Position sweep](../../build/test-results/native-e82a0-public-entry-two-rays/sweep-preflight.json)
+[Reversed-axis sweep](../../build/test-results/native-e82a0-public-entry-two-rays/reversed-axis-preflight.json)
+
+In the `1864E0` contact-query child, admission, contact-data setup, and
+the shared epilogue now bind 50 sites. The physical comparison matched
+97 cases, including eight calls from the original `E8678` instruction.
+The result scan at `18663D–1866C4` adds 38 sites and matched 130 cases,
+including 42 faults and overlapping outputs. The initial production
+composition binds 88 of 184 sites in this child. The Havok path that
+produces a genuine positive contact is still open.
+[Contact-query qualification](../../build/test-results/native-1864e0-combat-action-contact-query/physical-parity.json)
+[Result-scan qualification](../../build/test-results/native-18663d-combat-action-contact-selection/physical-parity.json)
+[Contact-query production composition](../../build/test-results/native-1864e0-combat-action-contact-query/active-composition.json)
+
+The fraction initialization and signed-count split at `18657D`, plus
+the floating-point control restoration at `186744`, add 19 sites.
+The comparison matched 63 physical cases and 117 genuine CRT child
+returns. The native `186578 → 1CE080 → 18657D` call then adds one site.
+Its 46 physical cases cover the original entry and return packet,
+including rejected, inaccessible, and split stack writes. The current
+shape-pair setup adds 39 sites and covers both genuine loop reentries,
+46 original shape-type calls and returns, and the input to the indexed
+call at `186636`. The indexed call now preserves the provider's table
+read, the return-word store, and the dynamic target. Physical TU1.5
+completed eight genuine calls through the default `31D400` child after
+the original table initialization. The production composition binds
+148 of 184 sites at this checkpoint. The 36 later sites form the
+positive-contact loop. This indexed-call fixture covers the default
+agent.
+[Contact-control qualification](../../build/test-results/native-18657d-combat-action-contact-controls/physical-parity.json)
+[Mask-call qualification](../../build/test-results/native-186578-combat-action-mask-call/physical-parity.json)
+[Shape-pair qualification](../../build/test-results/native-1865a3-combat-action-shape-dispatch/physical-parity.json)
+[Indexed agent-call qualification](../../build/test-results/native-186636-combat-action-agent-call/physical-parity.json)
+[Indexed agent-call production composition](../../build/test-results/native-186636-combat-action-agent-call/active-composition.json)
+
+The last 36 sites, `1866C6–18673E`, release owned contact storage and
+advance the two shape loops. Physical TU1.5 matched 48 continuations
+and 134 ordered faults, including two buffers allocated and released
+by the original Havok pool. Both compilers matched the original
+registers, flags, floating-point state and observed stores. The exact
+ordinary and accounted Combat Action sources now bind 184 of 184
+sites in the parent routine. A separate original registration fixture
+completed the reverse transformed-sphere agent, published its
+closest-point record, and reached the parent `RET 12` with all three
+tested separations.
+[Pair cleanup qualification](../../build/test-results/native-1866c6-combat-action-pair-cleanup/physical-parity.json)
+[Complete contact-query production composition](../../build/test-results/native-1866c6-combat-action-pair-cleanup/active-composition.json)
+[Registered sphere returns on original i386](../../build/test-results/native-186636-combat-action-agent-call/original-registered-contact-returns.json)
+
+One disposable linked engine replayed all four original contact-query
+returns in each mode, covering three registered reverse-sphere contacts
+and one default-agent miss. Both modes matched the original return
+registers, FP state, persistent bytes and typed contact records. The
+parent completed with zero translated statements in native mode and
+667 in rollback. The replay reached 175 of the parent's 184 sites.
+[Linked contact-query accounting](../../build/test-results/native-1866c6-combat-action-pair-cleanup/paired-runtime.json)
+
+The `1CE080` FP exception-mask wrapper now binds all 11 sites. It
+preserves the original cdecl call to `32B3D6` and the ordered `STMXCSR`
+store, read, mask update and reload. Both compiler profiles matched 32
+complete original calls and 45 ordered fault boundaries across the
+engine's admitted FP control states. The native wrapper executed zero
+translated statements across those cases, down from 568 in rollback.
+The ordinary and accounted Combat Action sources both compile.
+[FP mask qualification](../../build/test-results/native-1ce080-combat-action-fp-mask/physical-parity.json)
+[FP mask production composition](../../build/test-results/native-1ce080-combat-action-fp-mask/active-composition.json)
+
+The `E8900` Combat Action predicate binds all 47 sites and preserves
+the calls at `E81A8`, `E81F0`, and `E81FD`. Physical TU1.5 exercised
+both outcomes of all nine conditional branches, 304 complete cases,
+18 read faults, and 12 returns from those three call sites.
+[Predicate qualification](../../build/test-results/native-e8900-combat-action-predicate/qualification.json)
+[Predicate production composition](../../build/test-results/native-e8900-combat-action-predicate/active-composition.json)
+
+The `E8110` melee admission and result routine now binds all 126 sites.
+The physical cases cover both accepted actor paths, all six genuine
+local calls to `E82A0` and `E8900`, and all three original `RET 8` sites.
+Ordinary and accounted Combat Action compile with all three stages active.
+A single linked engine replayed 16 original public entries in each mode.
+Each mode matched the original state and completed 24 `E82A0` and 24
+`E8900` calls. The native path ran zero translated `E8110` statements
+across 107 visited parent sites, down from 920 in rollback.
+[Melee admission qualification](../../build/test-results/native-e8110-combat-action-melee-admission/qualification.json)
+[Melee child-call qualification](../../build/test-results/native-e8187-combat-action-melee-queries/qualification.json)
+[Melee result production composition](../../build/test-results/native-e8202-combat-action-melee-result/active-composition.json)
+[Linked melee accounting](../../build/test-results/native-e8110-combat-action-linked/paired-runtime.json)
+
+The World bitmap scan and early return bind 29 sites in the original
+`230F60` routine, registered as `22C660`. Physical TU1.5 matched 18
+early returns, 15 row-loop handoffs, and 20 ordered faults. The next
+24-site phase looks up the object row, validates the handle, and
+calculates the XYZ displacement. It covered all 11 read-fault sites
+and the genuine null-pointer fault at `230FE4`. The final 12-site
+stage preserves the indexed table read, both distance branches, and
+the bitmap-loop reentry. It matched real table faults and complete
+original `RET 4` calls. The exact ordinary and recursively accounted
+compositions now bind all 65 sites for TU1.5. A same-binary Zanzibar
+four-player replay completed 2,375 calls in each mode and produced
+identical frame hashes. The native routine executed zero translated
+statements, down from 518,745 in rollback. The disposable build used
+the exact owner compiled at `-O1` over the pinned engine donor.
+[World bitmap scan qualification](../../build/test-results/native-230f60-world-object-bitmap-scan/qualification.json)
+[World row-vector qualification](../../build/test-results/native-230fa7-world-object-row-vector/qualification.json)
+[World distance qualification](../../build/test-results/native-231004-world-object-distance/qualification.json)
+[World object-scan production composition](../../build/test-results/native-231004-world-object-distance/active-composition.json)
+[Zanzibar runtime accounting](../../build/test-results/native-230f60-world-object-paired/paired-runtime.json)
+
+The World closest-point routine `30D350`, registered as `309860`,
+now binds all 45 sites. The physical comparison covered three
+`RET 12` paths, five genuine `MOVAPS` alignment faults and 43
+ordered read and write faults. A same-binary four-player Zanzibar
+replay completed 15,487 calls per mode with identical inputs and
+final frame hashes. Native execution ran zero translated statements
+in this routine, down from 350,206 in rollback.
+[Closest-point physical qualification](../../build/test-results/native-30d350-gsk-closest-points/qualification.json)
+[Closest-point production composition](../../build/test-results/native-30d350-gsk-closest-points/active-composition.json)
+[Closest-point Zanzibar runtime accounting](../../build/test-results/native-30d350-gsk-closest-points/paired-runtime.json)
+
+World `2E4F30`, registered as `2E1430`, now binds all 23 sites. The
+physical comparison covered 108 complete calls, both outcomes of the
+genuine child, and 35 ordered faults. The paired stock Zanzibar replay
+completed 19,920 calls and 79 calls to `3038C0` in each mode with identical
+captured frames and inputs. Native execution ran zero translated
+statements in the parent, down from 259,434 in rollback.
+[Dispatch-flag qualification](../../build/test-results/native-2e4f30-gsk-dispatch-flag/qualification.json)
+[Dispatch-flag production composition](../../build/test-results/native-2e4f30-gsk-dispatch-flag/active-composition.json)
+[Dispatch-flag Zanzibar runtime accounting](../../build/test-results/native-2e4f30-gsk-dispatch-flag/paired-runtime.json)
+
+Vehicle Update `B9770`, registered as `B8630`, binds all 47 sites. It
+preserves the ordered three-word position and orientation copies, their
+aliasing behavior, and the notification through real `B7E50`. The physical
+comparison matched 96 complete calls, 18 genuine notification returns, and
+41 ordered read and write faults. Both production aliases compile.
+The paired stock Zanzibar replay matched the pinned inputs and final frame
+in both modes. Each mode completed 7,168 calls. The native routine ran zero
+translated statements, down from 298,352 in rollback.
+[Vehicle pose qualification](../../build/test-results/native-b9770-vehicle-pose-update/qualification.json)
+[Vehicle pose production composition](../../build/test-results/native-b9770-vehicle-pose-update/active-composition.json)
+[Vehicle pose Zanzibar runtime accounting](../../build/test-results/native-b9770-vehicle-pose-update/paired-runtime.json)
+
+The World copy of shape-key compaction `1F6FA0`, registered as `1F26B0`,
+now binds all 35 sites. It keeps the original shape-filter call to
+`1F76A0` and shifts rejected keys out in their original order. The
+physical cases covered empty, all-kept, all-rejected, and mixed arrays,
+including 36 complete calls, 112 filter returns, and 21 ordered faults.
+Both ordinary and accounted World sources compile with the active binding.
+The paired stock Zanzibar replay matched the pinned inputs and final frame.
+Both modes completed 5,824 parent calls and 22,590 genuine `1F76A0` calls.
+The native parent ran zero translated statements, down from 262,798 in
+rollback.
+[Shape-key compaction qualification](../../build/test-results/native-1f6fa0-world-shape-key-compaction/qualification.json)
+[Shape-key compaction production composition](../../build/test-results/native-1f6fa0-world-shape-key-compaction/active-composition.json)
+[Shape-key compaction Zanzibar runtime accounting](../../build/test-results/native-1f6fa0-world-shape-key-compaction/paired-runtime.json)
+
+`DF084–DF0C7` preserves the original distance comparison and
+both paths into the store at `DF0C1`. The physical test covered
+258 cases, 78 fault boundaries, all four x87 rounding modes,
+and the committed pop observed after the single-precision spill.
+`DF0CC–DF12B` then preserves the original attachment and tag
+lookups up to the genuine call at `DF12F`. Both stages passed
+ordinary and accounted production compilation.
+[Effect-distance qualification](../../build/test-results/native-df084-deae0-effect-distance/qualification.json)
+[Effect-distance production shards](../../build/test-results/native-df084-deae0-effect-distance/active-composed-alias.json)
+[Attachment-lookup qualification](../../build/test-results/native-df0cc-deae0-attachment-lookup/physical-parity.json)
+[Attachment-lookup production shards](../../build/test-results/native-df0cc-deae0-attachment-lookup/active-composed-alias.json)
+
+`DF12F–DF149` preserves the two original calls, their return addresses
+and both paths to `DF151`. Unchanged i386 matched 134 cases, including
+24 complete child chains, 62 fault cases and 454 ordered stores.
+Both production shards compiled with the eight-site block bound.
+[Attachment-scalar qualification](../../build/test-results/native-df12f-deae0-attachment-scalar/qualification.json)
+[Attachment-scalar production shards](../../build/test-results/native-df12f-deae0-attachment-scalar/active-composed-alias.json)
+
+`DF151–DF1C9` publishes the attachment record and rejoins at the
+genuine `DF1CD → 11FA50` call. Unchanged i386 matched 64 complete
+cases and 27 fault cases. Both production shards compiled with all
+25 sites bound.
+[Attachment-record qualification](../../build/test-results/native-df151-deae0-attachment-record/qualification.json)
+[Attachment-record production shards](../../build/test-results/native-df151-deae0-attachment-record/active-composition.json)
+
+`DF1CD–DF1E1` keeps the `11FA50` and `E18D0` child calls and
+their original stack contracts. Unchanged i386 completed 16 returns
+from each direct child and 32 nested `B1720` returns on the short
+route. The comparison covered 56 fault cases, and both production
+shards compiled to object code.
+[Attachment-call qualification](../../build/test-results/native-df1cd-deae0-attachment-orientation/qualification.json)
+[Attachment-call production shards](../../build/test-results/native-df1cd-deae0-attachment-orientation/active-composition.json)
+
+`DF1E6–DF21A` publishes all three position deltas in the original
+order. Unchanged i386 matched 40 complete cases and 72 fault cases.
+The ordinary and accounted Live Support shards compiled to object code.
+[Attachment-delta qualification](../../build/test-results/native-df1e6-deae0-attachment-delta/qualification.json)
+[Attachment-delta production shards](../../build/test-results/native-df1e6-deae0-attachment-delta/active-composition.json)
+
+`DF220–DF22C` preserves the original normalization call and both
+successors. Unchanged i386 matched 36 genuine normalization returns
+and three fault cases. The `DF232–DF27F` path then prepares all six
+arguments for the first ray query. Unchanged i386 matched 72 complete
+cases and 88 fault cases. Both production shards compiled with these
+stages bound. Ray traversal dispatches through the existing
+`16C620` owner.
+[Direction-gate qualification](../../build/test-results/native-df220-deae0-effect-direction-gate/qualification.json)
+[Direction-gate production shards](../../build/test-results/native-df220-deae0-effect-direction-gate/active-composed-alias.json)
+[Ray-arguments qualification](../../build/test-results/native-df232-deae0-ray-arguments/qualification.json)
+[Ray-arguments production shards](../../build/test-results/native-df232-deae0-ray-arguments/active-composition.json)
+
+`DF28A–DF300` covers the original hit projection and miss vector
+copy from the first ray query. Unchanged i386 matched 96 complete
+cases and 23 fault cases. The following `DF304–DF31A` stage prepares
+all six arguments for the second query. Unchanged i386 matched 56
+complete cases and 84 fault cases, including the six stack stores
+across page boundaries.
+[First-ray result qualification](../../build/test-results/native-df28a-deae0-ray-first-result/qualification.json)
+[First-ray result production shards](../../build/test-results/native-df28a-deae0-ray-first-result/active-composed-alias.json)
+[Second-ray arguments qualification](../../build/test-results/native-df304-deae0-followup-ray-arguments/qualification.json)
+[Second-ray arguments production shards](../../build/test-results/native-df304-deae0-followup-ray-arguments/active-composition.json)
+
+`DF324–DF429` covers a miss, a hit rejected by the original
+projection comparison and a hit that adjusts the position. Unchanged
+i386 matched 96 complete cases and 31 fault cases. Both production
+shards compiled with the 53-site block bound.
+[Second-ray result qualification](../../build/test-results/native-df324-deae0-ray-second-result/qualification.json)
+[Second-ray result production shards](../../build/test-results/native-df324-deae0-ray-second-result/active-composed-alias.json)
+
+The `DF285` and `DF31F` call sites preserve the original entry into
+`16C620` and both return addresses. Native and rollback tests
+matched 16 original child entries and 64 stack-write fault cases,
+including 32 unmapped or split-page accesses. Both ordinary and
+accounted production shards compiled, including the existing
+partly native `16C620` body.
+[Ray-call qualification](../../build/test-results/native-df285-df31f-deae0-ray-calls/physical-parity.json)
+[Ray-call production shards](../../build/test-results/native-df285-df31f-deae0-ray-calls/active-composed-alias.json)
+
+`16C908–16CA8D` makes the observed ray's optional cluster-model test and
+hit publication native. Physical TU1.5 exercised all 102 sites, including
+the three plane-test successors, the x87 spill and comparison, the fraction
+rejections, and the plane publication in both orientations. The two
+qualifications cover 116 complete passages and 69 ordered fault cases.
+Ordinary and accounting-enabled production shards passed compilation checks.
+[Cluster plane qualification](../../build/test-results/native-16c908-collision-ray-cluster-plane/qualification.json)
+[Cluster hit qualification](../../build/test-results/native-16c9b8-collision-ray-cluster-hit/qualification.json)
+[Cluster model production composition](../../build/test-results/native-16c908-collision-ray-cluster-plane/active-composed-alias.json)
+
+The paired Live Support replay matched frames, inputs, and the campaign
+trace across 25,006 `16C620` calls in Zanzibar at one and four players,
+Coagulation and Burial Mounds at four players, and the Armory.
+Every sampled call returned through the previously native whole-ray
+bridge. The two cluster-model stages had zero visits in this replay.
+[Paired collision-ray replay](../../build/test-results/native-16c908-collision-ray-cluster-plane/paired-live.json)
+
+The rejection, publication, and no-structure entries at `16CA98`,
+`16CAA7`, and `16CAB3` now reach the native object query. Physical
+TU1.5 matched 64 complete passages and four rejected reads across the
+new entries and the existing no-model entry. Both production variants
+compiled.
+[Cluster-object entry qualification](../../build/test-results/native-16ca98-collision-ray-cluster-object-entry/qualification.json)
+[Cluster-object entry production composition](../../build/test-results/native-16ca98-collision-ray-cluster-object-entry/active-composed-alias.json)
+
+`16CBB7–16CC1A` adds the 33-site observed object-shape path in Live
+Support. The physical fixture covered every site and both exits, with
+56 normal cases, 36 fault cases, and original returns from `16C370`
+and `BA9E0`. Ordinary and recursively accounted production shards
+compiled.
+[Object-shape qualification](../../build/test-results/native-16cbb7-collision-ray-object-shape/qualification.json)
+[Object-shape production composition](../../build/test-results/native-16cbb7-collision-ray-object-shape/active-composition.json)
+
+`16CDB4–16CE94` makes the final clearance adjustment and `RET 24`
+native. Physical TU1.5 exercised all 61 sites, both clearance repeat
+edges, and the original `11E600` and `14CDB0` calls. The native and
+rollback paths matched across 60 returns and 48 faults. The fixture
+counted 4,970 translated statements in rollback and zero in native mode.
+The parent and both children compiled in ordinary and accounted
+production shards.
+[Clearance qualification and accounting](../../build/test-results/native-16cdb4-collision-ray-clearance/physical-parity.json)
+[Clearance production composition](../../build/test-results/native-16cdb4-collision-ray-clearance/active-composed-alias.json)
+
+The cleanup joins at `16CC53` and `16CC58` add the final three
+addresses needed for static Live Support coverage. Physical TU1.5
+matched 48 normal exits and 24 fault cases, with 96 translated
+statements in rollback and zero in the native fixture. The combined
+Live Support audit found native code naming all 560 original PCs and
+an explicit retained branch for an unsupported x87 state. The AI
+Frame ray is a separate production owner with its own required-call
+dispatch and needs an independent fallback conversion.
+[Cleanup qualification](../../build/test-results/native-16cc53-collision-ray-cluster-cleanup/physical-parity.json)
+[Cleanup production composition](../../build/test-results/native-16cc53-collision-ray-cluster-cleanup/active-composed-alias.json)
+[Two-owner site audit](../../build/test-results/native-16cc53-collision-ray-cluster-cleanup/dual-owner-site-audit.json)
+
+The AI Frame copy now uses the physically qualified kernels for 125
+cluster-model, object-query entry, and cluster-iteration sites.
+Admission verifies the selected TU1.5 operands and the prepared AI
+x87 spill form. Another 33 object-shape sites use the AI copy's
+original required-owner dispatch for `16C370`. The physical check
+preserved its return word, stack cleanup, and fault handback.
+The ordinary and instruction-accounted AI Frame variants compiled.
+[AI cluster production composition](../../build/test-results/native-ai-16c620-cluster-model/active-composition.json)
+[AI cluster iteration qualification](../../build/test-results/native-ai-16cc20-cluster-iteration/qualification.json)
+[AI object-shape qualification](../../build/test-results/native-16cbb7-ai-frame-shape/qualification.json)
+[AI object-shape production composition](../../build/test-results/native-16cbb7-ai-frame-shape/active-composition.json)
+
+The AI clearance tail adds 61 native sites and preserves its
+required-owner dispatch to `11E600` and local `14CDB0` call. Its 116
+physical cases include 60 original returns, 48 provider faults, and
+eight interruptions at the required-owner boundary. The fixture
+counted 5,250 translated statements in rollback and zero in native
+mode. The ordinary and accounted production shards compiled.
+[AI clearance qualification and accounting](../../build/test-results/native-16cdb4-ai-frame-clearance/physical-parity.json)
+[AI clearance production composition](../../build/test-results/native-16cdb4-ai-frame-clearance/active-composed-alias.json)
+
+The AI opening through `16C6DC` adds 46 native sites. Physical TU1.5
+completed 16 paths with genuine returns from both local children,
+`16B940` and `1E68E0`, and exercised 60 ordered fault boundaries.
+The production variants compiled.
+[AI ray opening qualification](../../build/test-results/native-ai-16c620-opening/qualification.json)
+[AI ray opening production composition](../../build/test-results/native-ai-16c620-opening/active-composition.json)
+
+The AI BSP-result block `16C6E1–16C7BF` covers 62 sites. The
+original image yielded 12 rejected contacts and 24 published hits,
+with 62 ordered fault boundaries. The original successors
+`16C7C1` and `16C7C4` stay distinct.
+[BSP-result qualification](../../build/test-results/native-ai-16c6e1-bsp-result/qualification.json)
+[BSP-result production composition](../../build/test-results/native-ai-16c6e1-bsp-result/active-composition.json)
+
+The 78-site AI cluster setup and selection block matched 52 complete
+original passages and 55 ordered faults. The instance epoch increment
+at `16C852` now publishes its flags when the write commits.
+[Cluster-selection qualification](../../build/test-results/native-ai-16c7c1-cluster-selection/qualification.json)
+[Cluster-selection production composition](../../build/test-results/native-ai-16c7c1-cluster-selection/active-composition.json)
+
+The AI object-bounds stage `16CB3D–16CBB5` covers 33 sites,
+including the local `120FA0` call and four result paths. Physical
+TU1.5 exercised 20 genuine child returns and 17 ordered faults.
+The native variable shift preserves the x86 flags observed before
+the following `TEST`.
+[Object-bounds qualification](../../build/test-results/native-ai-16cb3d-object-bounds/qualification.json)
+[Object-bounds production composition](../../build/test-results/native-ai-16cb3d-object-bounds/active-composition.json)
+
+The AI endpoint and contact preparation stage `16CC53–16CDAE`
+covers 85 sites and preserves its two required-owner calls and
+three local `14CDB0` calls. The physical comparison covered 143
+cases, including 72 normal exits, 59 provider fault boundaries,
+and 12 interruptions at required-owner calls. The fixture counted
+5,676 translated statements in rollback and zero in native mode.
+[AI endpoint qualification and accounting](../../build/test-results/native-16cc53-ai-frame-endpoint/physical-parity.json)
+[AI endpoint and shared Live wrappers production composition](../../build/test-results/native-16cc53-ai-frame-endpoint/active-composed-alias.json)
+
+The AI cluster-query request at `16CABA–16CB37` covers the
+remaining 37 parent addresses. The original image returned 12 times
+from each local child `24DC90`, `16E360`, and `BA970`. The
+fixture also started at the original instance-result continuation with
+a supplied positive result to exercise its two completion paths.
+Both compilers matched 27 ordered parent faults. The combined
+ordinary and accounted owner audit covers all 560 original sites
+in the supported observed route.
+[Cluster-query qualification](../../build/test-results/native-ai-16caba-cluster-query/qualification.json)
+[Whole AI Frame ray production audit](../../build/test-results/native-ai-16caba-cluster-query/active-composition.json)
+
+The linked overlay used the public AI Frame entry for five
+physical TU1.5 ray fixtures, including one hit. With the observed
+path selected, the original return registers, floating-point state,
+and persistent fixture bytes matched. Rollback executed 776
+translated parent statements at 245 distinct sites. Native executed
+zero. The persistent byte comparison excludes the 6 KiB stack
+scratch below the entry stack pointer. A separate 3,200-tick Cairo
+simulation matched across default, observed native, and rollback
+roles, with zero entries to the AI Frame ray in each role.
+[AI Frame linked instruction accounting](../../build/test-results/native-ai-16c7c1-cluster-selection/paired-runtime.json)
+
+`3038C0` adds the 12-site native GSK contact-pair eligibility check to
+World and Contact, with distinct TU1.5 and Map Pack 1.1 address mappings.
+Physical comparisons covered 96 returns and 64 ordered fault cases.
+Both ordinary and accounted variants compiled to object code in each owner.
+[GSK pair qualification](../../build/test-results/native-3038c0-gsk-contact-pair/qualification.json)
+[GSK pair production composition](../../build/test-results/native-3038c0-gsk-contact-pair/active-composition.json)
+
+`DF42D–DF496` preserves the `E1B40` call and both scalar choices
+after its return. Unchanged i386 reached both original `E1B40` returns,
+with 32 complete child chains and 72 fault cases in the parent.
+[Effect-scalar qualification](../../build/test-results/native-df42d-deae0-effect-scalar-adjustment/physical-parity.json)
+[Effect-scalar production shards](../../build/test-results/native-df42d-deae0-effect-scalar-adjustment/active-composed-alias.json)
+
+The separate `E1B40` body is native across all 53 original sites.
+Unchanged i386 matched 48 direct fixtures, 16 returns through three
+original caller sites and 234 fault cases. The native body preserves
+both original `RET 8` paths and the `BBE00` child.
+[Knockback query qualification](../../build/test-results/native-e1b40-effect-knockback-query/qualification.json)
+[Knockback query production shards](../../build/test-results/native-e1b40-effect-knockback-query/active-composition.json)
+
+`DF49F–DF53D` preserves both entries into the default-effect frame,
+the guard branches and the nine ordered stores. Unchanged i386
+matched 281 cases, 185 fault boundaries and 1,122 ordered stores.
+Both production shards compiled with all 29 sites bound.
+[Default-effect qualification](../../build/test-results/native-df49f-deae0-default-effect-frame/physical-parity.json)
+[Default-effect production shards](../../build/test-results/native-df49f-deae0-default-effect-frame/active-composed-alias.json)
+
+`DF542–DF56E` preserves the effect-record child call, the grouped saved
+register restore and the original `RET 8`. Unchanged i386 matched 60
+complete child chains and 12 fault cases, with matching native and rollback
+execution. Both production shards compiled with all 13 sites bound.
+The separate `1EEB00` Combat Action body also has a native binding.
+Its physical comparison matched 36 complete returns and 32 fault cases.
+[Publication return qualification](../../build/test-results/native-df542-deae0-publish-return/qualification.json)
+[Publication return production shards](../../build/test-results/native-df542-deae0-publish-return/active-composed-alias.json)
+[Effect-record writer qualification](../../build/test-results/native-1eeb00-effect-record/qualification.json)
+[Effect-record writer production composition](../../build/test-results/native-1eeb00-effect-record/active-composition.json)
+
+`DF571–DF589` binds six original parent sites and preserves
+the `E7F30` service call. Unchanged i386 completed 24 original
+`E7F30` returns to `DF58E`. Both parent production shards
+compiled. The five-workload replay had zero visits to this route.
+[Final-transform arguments qualification](../../build/test-results/native-df571-deae0-final-transform-arguments/qualification.json)
+[Final-transform arguments production shards](../../build/test-results/native-df571-deae0-final-transform-arguments/active-composition.json)
+
+World now resolves `DF589 → E7F30` through the native effect transform
+and its native animation query, blend weight, two channel samplers and
+vector sampler. The six component bodies cover 408 original sites.
+World also binds the original `DF5A9 → 1D57C0` descriptor query and
+`DF5BF → 1EEAA0` transform copy. The public World probe matched
+52 unchanged-i386 returns in each of quiet and store-observed execution.
+Twenty cases cover unattached, base, override, secondary and blended
+attachments. Sixteen cases each cover the descriptor lookup and transform
+copy. Both modes matched final registers, floating-point state, and
+the writable fixture bank while executing the linked child owners.
+[Effect transform qualification](../../build/test-results/native-e7f30-effect-transform/qualification.json)
+[Animation query qualification](../../build/test-results/native-1d5f80-animation-translation/qualification.json)
+[Channel qualification](../../build/test-results/native-1ceeb0-1cef30-animation-channel/qualification.json)
+[Vector sampler qualification](../../build/test-results/native-213010-animation-vector-sample/qualification.json)
+[Descriptor query qualification](../../build/test-results/native-1d57c0-animation-descriptor/qualification.json)
+[Transform copy qualification](../../build/test-results/native-1eeaa0-effect-transform-copy/qualification.json)
+[Public World comparison](../../build/test-results/native-e7f30-world-dispatch/qualification.json)
+
+`DF58E–DF5CE` now completes the transformed-effect branch with both
+native World leaves and the existing body-position owner. Unchanged
+i386 matched 64 complete parent returns and all 192 original child
+returns, including every descriptor result and both grouped and scalar
+saved-register restores. The previously accepted five-workload replay
+recorded zero visits to this branch.
+[Transform-return qualification](../../build/test-results/native-df58e-deae0-transform-return/qualification.json)
+[Transform-return production shards](../../build/test-results/native-df58e-deae0-transform-return/active-composition.json)
+
+### Lens Draw device state
+
+The eight-site `4044B0–4044CA` entry preserves both original
+branches and all four ordered stores. The unchanged-i386 comparison
+matched 116 cases, including 20 fault boundaries. Ordinary and
+accounted production dispatch matched both original successors. In
+the counted dispatch probe, the two calls went from 18 translated
+executions to two, retiring eight per call.
+[Lens Draw i386 qualification](../../build/test-results/native-4044b0-lens-draw-state/qualification.json)
+[Lens Draw production dispatch](../../build/test-results/native-4044b0-lens-draw-state/active-composition.json)
+
+`4045D7–40467D` publishes the Lens Draw packet through three
+original `REP MOVSD` copies. The native code preserves both
+directions, overlap, and restart state at a partial write.
+Unchanged i386 matched 406 cases, including 358 fault boundaries
+and six genuine unmapped-destination faults. Both combined
+production aliases compiled. Two runs of the production phase
+retired 162 translated executions, 81 per completed packet.
+[Packet publication qualification](../../build/test-results/native-4045d7-lens-packet-publication/qualification.json)
+[Packet publication production phase](../../build/test-results/native-4045d7-lens-packet-publication/active-composition.json)
+
+`404532–404596` preserves device setup and the successor call
+`4045A2 → 404BC0 → 4045A7`. Unchanged i386 matched 103 cases
+with 73 fault boundaries, including both guard-page PUSH faults
+and all three boundaries around the device-register OR. Both
+production aliases compiled with all three Lens Draw stages.
+The six focused executions retired all 140 translated statements,
+with 21, 24, or 25 per call according to the route.
+[Device setup qualification](../../build/test-results/native-404532-lens-device-setup/qualification.json)
+[Device setup production phase](../../build/test-results/native-404532-lens-device-setup/active-composition.json)
+
+`4045A7–4045C2` preserves direct and returned-call entries and
+the ordered device snapshot copy. The original-i386 test covered
+410 cases, including 342 REP fault boundaries. In the focused
+production probe, the native phase retired 66 translated statements
+per copy and three per bypass.
+[Device snapshot qualification](../../build/test-results/native-4045a7-lens-device-snapshot/qualification.json)
+[Device snapshot production phase](../../build/test-results/native-4045a7-lens-device-snapshot/active-composition.json)
+
+`40467F–4046A6` and `4046A7–4046B2` preserve the extended
+and short packet returns, including original device-pointer
+publication. Unchanged i386 matched 123 cases, including 32
+complete returns and 91 fault boundaries. The focused production
+probe recorded 38 translated statements with rollback and zero
+with the native stage.
+[Packet-return qualification](../../build/test-results/native-40467f-lens-packet-return/qualification.json)
+[Packet-return production phase](../../build/test-results/native-40467f-lens-packet-return/active-composition.json)
+
+`4045C8–4045D2` preserves the bypass and original
+`4000D0` call. The focused production probe retired all
+16 translated parent statements across four calls and
+matched both genuine child returns and their instruction counts.
+The original-i386 comparison covered 49 cases, including
+eight complete child returns and 33 fault boundaries.
+[Packet-seam qualification](../../build/test-results/native-4045c8-lens-packet-seam/qualification.json)
+[Packet-seam production phase](../../build/test-results/native-4045c8-lens-packet-seam/active-composition.json)
+
+`404598–4045A2` preserves the original growth-path call and
+`4045A7` return. Unchanged i386 matched 130 cases, including
+24 genuine `404BC0` short-path returns. The focused production
+probe retired 20 translated parent statements across four calls.
+[Device-growth qualification](../../build/test-results/native-404598-lens-device-growth/qualification.json)
+[Device-growth production phase](../../build/test-results/native-404598-lens-device-growth/active-composition.json)
+
+The final `4044CC–404531` zero-state route brings the Lens Draw parent
+to 132 of 132 original sites. Unchanged i386 matched 152 cases, including
+16 complete parent returns and 136 fault cases. The public entry comparison
+matched all four zero and positive routes across ordinary and accounted
+builds. Each route had zero translated parent statements with the native
+stages enabled. The separate `4000D0` allocator still recorded 81 translated
+statements per visit in the three cases that called it.
+[Zero-state qualification](../../build/test-results/native-4044cc-lens-zero-state/qualification.json)
+[Lens Draw public entry comparison](../../build/test-results/native-4044cc-lens-zero-state/active-composition.json)
+[Complete Lens Draw parent inventory](../../build/test-results/native-4044cc-lens-zero-state/site-inventory.json)
+
+A same-binary instrumented replay covered Zanzibar with one and four
+players, four-player Coagulation and Burial Mounds, and Armory. All
+3,887 parent calls returned in both modes. The native mode retired all
+742,427 translated Lens Draw parent statements. Frames, input streams,
+the Armory trace and every other Lens Draw accounting row matched.
+[Five-workload Lens Draw replay](../../build/test-results/native-4044cc-lens-zero-state/paired-live.json)
+
 ### Physical-result activity closure (2026-11-25)
 
 The final `E4A40` classification, notification, impulse publication,
@@ -2509,6 +3796,897 @@ replay with the final slot binding is queued.
 
 The two measured batches retired 439,398 translated instruction
 executions. [Batch receipt](../../build/test-results/native-103657-death-cycle-activity/native-runtime-batch-20261125.json)
+
+### Physics, broadcast, normalization, and unit-motion batch (2026-11-28)
+
+Seven additional TU1.5 owners are now ported into clean `*_systems.hpp` game
+logic + thin boundary adapters, validated by `tools/validate_native_frame_misc_tu15.py`
+(8,000 seeded comparisons, 2,000 census, 2,000 ordered verify replay, ASan/UBSan,
+100% branch coverage, 0 surviving mutants), and bound by default in `BOUND`
+(328 bound owners total) and `cmake/NativeTu15FrameMisc.cmake` across ten
+generated unit copies:
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live MP verified calls (8 maps) |
+|---|---|---:|---:|---:|---:|
+| `BD8B0` | Object-type broadcast (`native_tu15_object_type_broadcast`) | 2 (`physics_live_support`, `source_combat_action`) | 3/3 | 14/14 | 1,979 (8/8 maps) |
+| `4EFA0` | 3D vector normalize (`native_tu15_vector3_normalize`) | 2 (`source_effect_particle_frame`, `source_combat_action`) | 2/2 | 14/14 | 84,464 (8/8 maps) + 270 Armory |
+| `307B50` | Convex plane-slab raycast (`native_tu15_plane_slab_raycast`) | 1 (`physics_live_support`) | 10/10 | 18/18 | 5,438 (5/8 maps) |
+| `20FBB0` | Havok contact effect (`native_tu15_havok_contact_effect`) | 1 (`physics_live_support`) | 6/6 | 13/13 | 7,280 (8/8 maps) |
+| `185670` | Havok swept-sphere cast (`native_tu15_havok_swept_sphere_cast`) | 1 (`physics_live_support`) | 18/18 | 14/14 | 4,565 (8/8 maps) |
+| `D05A0` | Unit acceleration update (`native_tu15_unit_acceleration_update`) | 1 (`physics_live_support`) | 23/23 | 18/18 | 20,606 (8/8 maps) + 890 Armory |
+| `E18D0` | Unit aim correction (`native_tu15_unit_aim_correction`) | 2 (`physics_live_support`, `source_ai_frame`) | 11/11 | 15/15 | 42,765 (8/8 maps) + 739 Armory |
+
+All 29 unit headers passed `tools/check_frame_misc_unit_headers.py` (`units failing: 0`).
+The fresh perf binary (`build-perf-4k60/halo2_native`, SHA256 `0e377d69167d0a8c...`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0 validation
+  messages, 1,899 live ordered replay calls verified).
+- **8-map MP verify sweep** (`--workers 1`: Coagulation 1p/4p, Headlong 4p,
+  Zanzibar 1p, Containment 4p, Burial Mounds 4p, Turf 1p, Waterworks 4p):
+  `8 identical, 0 different`, verifying **167,097** live calls and **6,948,461**
+  ordered memory accesses (3,083,631 stores) across all seven owners with zero
+  differences. Receipts are under `build/test-results/round-20261128-batch7/`
+  and `build/test-results/small-owners-20261123/validator-{bd8b0,4efa0,307b50,20fbb0,185670,d05a0,e18d0}.json`.
+
+### Character physics, capsule sweep, vehicle suspension, sandbox attachment, and object function batch (2026-11-28)
+
+Seven more hot TU1.5 owners (~2.05M measured observations) are now ported into
+clean `*_systems.hpp` game logic + thin boundary adapters, validated by
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, 100% branch coverage, 0
+surviving mutants), and bound by default in `BOUND` (335 bound owners total)
+and `cmake/NativeTu15FrameMisc.cmake` across eight generated unit copies:
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live MP verified calls (8 maps) |
+|---|---|---:|---:|---:|---:|
+| `16B4E8` | Sandbox object attachment (`native_tu15_sandbox_object_attachment`) | 1 (`source_sandbox_special`) | 22/22 | 14/14 | 27,554 (8/8 maps) |
+| `CDF30` | Unit facing clamp (`native_tu15_unit_facing_clamp`) | 2 (`physics_live_support`, `source_ai_frame`) | 13/13 | 14/14 | 25,388 (8/8 maps) + 900 Armory |
+| `185190` | Physics capsule sweep (`native_tu15_physics_capsule_sweep`) | 1 (`physics_live_support`) | 24/24 | 14/14 | 5,757 (8/8 maps) |
+| `F8BD0` | Vehicle suspension update (`native_tu15_vehicle_suspension_update`) | 1 (`physics_live_support`) | 34/34 | 14/14 | 3,200 (8/8 maps) |
+| `1EDE60` | Character physics input (`native_tu15_character_physics_input`) | 1 (`physics_live_support`) | 22/22 | 14/14 | 13,800 (8/8 maps) + 890 Armory |
+| `1F9C80` | Character ground contact (`native_tu15_character_ground_contact`) | 1 (`physics_live_support`) | 29/29 | 14/14 | 13,800 (8/8 maps) + 100 Armory |
+| `BEC50` | Object function input eval (`native_tu15_object_function_input_eval`) | 1 (`physics_live_support`) | 37/37 | 14/14 | 117,199 (8/8 maps) + 2,402 Armory |
+
+For `BEC50` verify-mode replay on MCC maps, the `physics_live_support` bridge
+borrows the live bank's authenticated symbol namespace for the replay bank via
+a scoped `halo2::SourceEffectCompiledSymbolsTu15` lease. All 32 generated unit
+headers passed `tools/check_frame_misc_unit_headers.py` (`units failing: 0`).
+The fresh perf binary (`build-perf-4k60/halo2_native`, SHA256
+`11d7c9d27a4c3bf1...`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, 4,292 live ordered replay calls verified).
+- **8-map MP verify sweep** (`--workers 1`: Coagulation 1p/4p, Headlong 4p,
+  Zanzibar 1p, Containment 4p, Burial Mounds 4p, Turf 1p, Waterworks 4p):
+  `8 identical, 0 different`, verifying **206,698** live MP calls and
+  **9,519,872** ordered memory accesses (3,447,593 stores) across all seven
+  owners on every map (8/8 maps each) with zero differences. Receipts are under
+  `build/test-results/round-20261128-round2/` and
+  `build/test-results/small-owners-20261123/validator-{16b4e8,cdf30,185190,f8bd0,1ede60,1f9c80,bec50}.json`.
+
+### Character surface slide, effect attachment, animation mode resolve, MOPP oriented AABB, texture camera submit, and unit activity update batch (2026-11-29)
+
+Six more hot TU1.5 owners are now ported into clean `*_systems.hpp` game logic +
+thin boundary adapters, validated by `tools/validate_native_frame_misc_tu15.py`
+(8,000 seeded comparisons, 2,000 census, 2,000 ordered verify replay, ASan/UBSan,
+100% branch coverage, 0 surviving mutants), and bound by default in `BOUND`
+(341 bound owners total) and `cmake/NativeTu15FrameMisc.cmake` across eight
+generated unit copies:
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `1FA510` | Character surface slide (`native_tu15_character_surface_slide`) | 1 (`physics_live_support`) | 53/53 | 14/14 | 12,720 MP (8/8 maps) + 100 Armory + 553 Cairo |
+| `17C710` | Effect attachment submit (`native_tu15_effect_attachment_submit`) | 1 (`source_lens_flare`) | 37/37 | 14/14 | 90,338 MP (8/8 maps) + 900 Armory + 2,715 Cairo |
+| `1D46A0` | Animation mode resolve (`native_tu15_animation_mode_resolve`) | 3 (`physics_live_support`, `source_ai_frame`, `source_ai_actor`) | 24/24 | 14/14 | 15,726 MP (8/8 maps) + 194 Armory + 2,457 Cairo |
+| `30A020` | MOPP oriented AABB query (`native_tu15_mopp_oriented_aabb_query`) | 1 (`physics_live_support`) | 1/1 | 14/14 | 4,765 MP (7/8 maps) + 1,691 Armory + 561 Cairo |
+| `2B9F0` | Texture camera submit (`native_tu15_texture_camera_submit`) | 1 (`source_texture_camera_producer`) | 6/6 | 14/14 | Validated (8,000 seeded / 4.53M stores / 115,755 children) |
+| `DF880` | Unit activity update (`native_tu15_unit_activity_update`) | 1 (`physics_live_support`) | 50/50 | 14/14 | 13,800 MP (8/8 maps) + 890 Armory + 5,229 Cairo |
+
+All 32 generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). The fresh perf binary (`build-perf-4k60/halo2_native`,
+SHA256 `81a1bd38d9a33232...`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, 3,775 live calls and 369,599 ordered accesses verified).
+- **8-map MP verify sweep** (`--workers 1`: Coagulation 1p/4p, Headlong 4p,
+  Zanzibar 1p, Containment 4p, Burial Mounds 4p, Turf 1p, Waterworks 4p):
+  `8 identical, 0 different`, verifying **137,349** live MP calls and
+  **8,639,349** ordered memory accesses (3,914,773 stores) with zero differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:300`)**: `exit=0`, `0 differs`
+  (`5dba7bd13c19bba5`), verifying **11,515** additional live SP calls and
+  **1,070,259** ordered accesses (525,198 stores).
+Receipts are under `build/test-results/round-20261129-round3/` and
+`build/test-results/small-owners-20261123/validator-{1fa510,17c710,1d46a0,30a020,2b9f0,df880}.json`.
+
+### Shadow cluster light submit, unit activity helpers, and player spawn/control update batch (2026-11-29)
+
+Seven more hot TU1.5 owners are now ported into clean `*_systems.hpp` game logic +
+thin boundary adapters, validated by `tools/validate_native_frame_misc_tu15.py`
+(8,000 seeded comparisons, 2,000 census, 2,000 ordered verify replay, ASan/UBSan,
+complete branch coverage, 0 surviving mutants), and bound by default in `BOUND`
+(348 bound owners total) and `cmake/NativeTu15FrameMisc.cmake`:
+
+| Entry | Kernel | Bound unit | Branches | Mutants | Live verified calls |
+|---|---|---|---:|---:|---:|
+| `135EA0` | Shadow cluster light submit (`native_tu15_shadow_cluster_light_submit`) | `source_shadow_frame` | 8/8 | 14/14 | Validated (8,000 seeded / 324,800 stores / 21,181 children) |
+| `E6B30` | Unit airborne scream (`native_tu15_unit_airborne_scream`) | `physics_live_support` | 4/4 | 14/14 | Validated (8,000 seeded / 30,290 stores / 6,498 children) |
+| `E69A0` | Unit ping state update (`native_tu15_unit_ping_state_update`) | `physics_live_support` | 34/34 | 14/14 | 407 MP (8/8 maps) |
+| `E5C50` | Unit falling damage update (`native_tu15_unit_falling_damage_update`) | `physics_live_support` | 40/40 | 14/14 | 9,205 MP (8/8 maps) |
+| `E61E0` | Unit airborne anim update (`native_tu15_unit_airborne_anim_update`) | `physics_live_support` | 45/46 (1 unreach.) | 14/14 | 77 Cairo SP |
+| `14FEC0` | Player spawn & control update (`native_tu15_player_spawn_and_control_update`) | `physics_live_support` | 62/62 | 14/14 | 4,800 MP (8/8 maps) + 450 Armory + 450 Cairo SP |
+| `E58D0` | Unit vehicle airborne alert (`native_tu15_unit_vehicle_airborne_alert`) | `physics_live_support` | 34/34 | 14/14 | Validated (8,000 seeded / 208,596 stores / 30,588 children) |
+
+All 32 generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). The fresh perf binary (`build-perf-4k60/halo2_native`,
+SHA256 `6fe0215f5f9430b1...`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, 450 live calls and 54,900 ordered accesses verified).
+- **8-map MP verify sweep** (`--workers 1`: Coagulation 1p/4p, Headlong 4p,
+  Zanzibar 1p, Containment 4p, Burial Mounds 4p, Turf 1p, Waterworks 4p):
+  `8 identical, 0 different`, verifying **14,412** live MP calls and
+  **1,719,604** ordered memory accesses (598,733 stores) with zero differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:300`)**: `exit=0`, `0 differs`
+  (`5dba7bd13c19bba5`), verifying **527** additional live SP calls and
+  **32,351** ordered accesses (6,598 stores).
+Receipts are under `build/test-results/round-20261129-round4/` and
+`build/test-results/small-owners-20261123/validator-{135ea0,e6b30,e69a0,e5c50,e61e0,14fec0,e58d0}.json`.
+
+### Object partition detach, shadow caster/instanced-geometry, and AI prop/clump sweep batch (2026-11-29)
+
+Seven more hot TU1.5 owners are now ported into clean `*_systems.hpp` game logic +
+thin boundary adapters, validated by `tools/validate_native_frame_misc_tu15.py`
+(8,000 seeded comparisons, 2,000 census, 2,000 ordered verify replay, ASan/UBSan,
+complete branch coverage, 0 surviving mutants), and bound by default in `BOUND`
+(355 bound owners total) and `cmake/NativeTu15FrameMisc.cmake`:
+
+| Entry | Kernel | Bound unit | Branches | Mutants | Live verified calls |
+|---|---|---|---:|---:|---:|
+| `C3750` | Object partition detach (`native_tu15_object_partition_detach`) | `physics_live_support` | 15/17 (2 unreach.) | 14/14 | 133 MP (`zanzibar:1`, 51,699 accesses) |
+| `31F40` | Shadow caster extents (`native_tu15_shadow_caster_extents`, self-recursive) | `source_shadow_frame` | 10/10 | 14/14 | 2,899 MP (`coagulation:1`, `zanzibar:1`, `turf:1`, 305,573 accesses) |
+| `136030` | Shadow instanced geometry submit (`native_tu15_shadow_instanced_geometry_submit`) | `source_shadow_frame` | 18/18 | 14/14 | Validated (8,000 seeded / 329,679 stores / 30,106 children) |
+| `20A0B0` | AI prop flagged sweep (`native_tu15_ai_prop_flagged_sweep`) | `source_ai_frame` | 15/17 (2 unreach.) | 14/14 | 465 Armory + 698 Cairo SP (778,712 accesses) |
+| `20A630` | AI clump periodic sweep A (`native_tu15_ai_clump_periodic_sweep_a`) | `source_ai_frame` | 15/17 (2 unreach.) | 14/14 | 15 Armory + 23 Cairo SP (14,270 accesses) |
+| `20A780` | AI clump periodic sweep B (`native_tu15_ai_clump_periodic_sweep_b`) | `source_ai_frame` | 15/17 (2 unreach.) | 14/14 | 8 Armory (128 accesses) |
+| `209F40` | AI prop periodic tick update (`native_tu15_ai_prop_tick_update`) | `source_ai_frame` | 21/23 (2 unreach.) | 14/14 | 450 Armory + 675 Cairo SP (860,657 accesses) |
+
+All 32 generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). The fresh perf binary (`build-perf-4k60/halo2_native`,
+SHA256 `31e10cb2cf367d51...`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, 938 live calls and 75,517 ordered accesses verified).
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different`, verifying **3,032** live MP calls and **357,272** ordered memory
+  accesses (68,129 stores) with zero differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **1,396** live SP calls and **1,578,250**
+  ordered accesses (11,644 stores).
+Receipts are under `build/test-results/round-20261129-round5/`.
+
+### Curve table sample and AI clump/prop rollup, timer, and order-update batch (2026-11-29, Round 6)
+
+Seven more hot TU1.5 owners (9 generated unit copies, including previously
+parked `17F8A0` across 3 units with exact 8-byte `FLD` trace support) are now
+ported into clean `*_systems.hpp` game logic + thin boundary adapters,
+validated by `tools/validate_native_frame_misc_tu15.py` (8,000 seeded
+comparisons, 2,000 census, 2,000 ordered verify replay, ASan/UBSan, complete
+branch coverage, 14/14 non-equivalent mutants rejected each), and bound by
+default in `BOUND` (362 bound owners total) and `cmake/NativeTu15FrameMisc.cmake`:
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `20A5D0` | AI clump active flag propagate (`native_tu15_ai_clump_active_flag_propagate`) | 1 (`source_ai_frame`) | 6/6 | 14/14 | 1,380 Cairo SP (31,142 accesses) |
+| `20A6E0` | AI prop actor check (`native_tu15_ai_prop_actor_check`) | 1 (`source_ai_frame`) | 12/12 | 14/14 | 15 Armory (420 accesses) |
+| `20A830` | AI clump stats rollup (`native_tu15_ai_clump_stats_rollup`) | 1 (`source_ai_frame`) | 21/21 | 14/14 | 720 Cairo SP (40,296 accesses) |
+| `17F8A0` | Curve table sample (`native_tu15_curve_table_sample`) | 3 (`source_ai_frame`, `source_sandbox_special`, `source_lens_draw`) | 11/11 | 14/14 | 11,810 MP (8/8 maps) + 439 Armory |
+| `20B620` | AI prop actor rollup (`native_tu15_ai_prop_actor_rollup`) | 1 (`source_ai_frame`) | 36/36 | 14/14 | 30 Armory (2,160 accesses) |
+| `20A9E0` | AI clump prop timers (`native_tu15_ai_clump_prop_timers`) | 1 (`source_ai_frame`) | 14/16 (2 unreach.) | 14/14 | 12 Cairo SP + 8 Armory (50,648 accesses) |
+| `20ACC0` | AI clump order update (`native_tu15_ai_clump_order_update`) | 1 (`source_ai_frame`) | 28/29 (1 unreach.) | 14/14 | Validated (8,000 seeded / 14/14 mutants) |
+
+All 32 generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). The fresh perf binary (`build-perf-4k60/halo2_native`,
+SHA256 `e624f14aff3f3d15...`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, 492 live calls and 14,031 ordered accesses verified).
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different`, verifying **11,810** live MP calls of `Curve table sample`
+  (`17F8A0`, including 10,034 calls on `waterworks:4`) and **54,525** ordered
+  memory accesses with zero differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **2,112** live SP calls (`20A9E0`, `20A830`,
+  `20A5D0`) and **121,958** ordered accesses (24,114 stores).
+Receipts are under `build/test-results/round-20261129-round6/`.
+
+### Complete `209F40` AI prop, actor, order, trigger, dialogue, and zone-iterator call tree (2026-11-29, Rounds 7 + 8)
+
+Fourteen more TU1.5 campaign-AI owners (22 generated unit copies) are now ported
+into clean `*_systems.hpp` game logic + thin boundary adapters, validated by
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage, 14/14 non-equivalent mutants rejected each — 196/196 mutants), and
+bound by default in `BOUND` (376 bound owners total) and
+`cmake/NativeTu15FrameMisc.cmake`. Together with Rounds 5 and 6, the entire
+21-owner `209F40` AI prop/clump/actor/zone/order/trigger/dialogue call tree is
+now 100% native:
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `20CFF0` | AI prop actor iterator init (`native_tu15_ai_prop_actor_iter_init`) | 2 (`source_ai_frame`, `source_ai_actor`) | 3/3 | 14/14 | 8 Armory (88 accesses) |
+| `1EA090` | AI actor active combat check (`native_tu15_ai_actor_active_combat_check`) | 1 (`source_ai_frame`) | 5/5 | 14/14 | 30 Armory (269 accesses) |
+| `1E7880` | AI teams friendly check (`native_tu15_ai_teams_friendly_check`) | 1 (`source_ai_frame`) | 9/9 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `1E9460` | AI actor set active (`native_tu15_ai_actor_set_active`) | 3 (`source_ai_frame`, `source_ai_actor`, `physics_live_support`) | 6/6 | 14/14 | 2 Armory (22 accesses) |
+| `20BEB0` | AI prop activate (`native_tu15_ai_prop_activate`) | 1 (`source_ai_frame`) | 6/6 | 14/14 | 1 Armory (33 accesses) |
+| `20AEA0` | AI prop order update (`native_tu15_ai_prop_order_update`) | 1 (`source_ai_frame`) | 34/35 (1 unreach.) | 14/14 | 1,404 Cairo SP + 48 Armory (23,232 accesses) |
+| `20A160` | AI prop activation sweep (`native_tu15_ai_prop_activation_sweep`) | 1 (`source_ai_frame`) | 38/41 (3 unreach.) | 14/14 | 23 Cairo SP + 16 Armory (46,199 accesses) |
+| `1E96A0` | AI actor can activate (`native_tu15_ai_actor_can_activate`) | 3 (`source_ai_frame`, `source_ai_actor`, `physics_live_support`) | 12/13 (1 unreach.) | 14/14 | 18 Armory (234 accesses) |
+| `1E9560` | AI actor cluster visible (`native_tu15_ai_actor_cluster_visible`) | 1 (`source_ai_frame`) | 12/13 (1 unreach.) | 14/14 | 15 Armory (285 accesses) |
+| `29A9E0` | AI order transition eval (`native_tu15_ai_order_transition_eval`) | 1 (`source_ai_frame`) | 7/7 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `29AB30` | AI trigger condition eval (`native_tu15_ai_trigger_condition_eval`) | 1 (`source_ai_frame`) | 18/18 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `213D30` | AI dialogue event dispatch (`native_tu15_ai_dialogue_event_dispatch`) | 2 (`source_ai_frame`, `physics_live_support`) | 9/9 | 14/14 | 2 Armory (76 accesses) |
+| `20D180` | AI prop zone iterator init (`native_tu15_ai_prop_zone_iter_init`) | 2 (`source_ai_frame`, `source_campaign_runtime`) | 19/19 | 14/14 | 1 Armory (29 accesses) |
+| `20D2D0` | AI prop zone iterator next (`native_tu15_ai_prop_zone_iter_next`) | 2 (`source_ai_frame`, `source_campaign_runtime`) | 27/27 | 14/14 | 1 Armory (32 accesses) |
+
+All 32 generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). The fresh perf binary (`build-perf-4k60/halo2_native`,
+SHA256 `b43f429ff8eb7316...`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, **142** live calls and **4,174** ordered accesses across
+  11 AI owners verified).
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps).
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **1,427** live SP calls (`20AEA0`: 1,404;
+  `20A160`: 23) and **66,325** ordered accesses (8,583 stores).
+Receipts are under `build/test-results/round-20261129-round78/`.
+
+### Hot render/frustum/light-constants + 13 full-file native completions (2026-11-29, Rounds 9 + 10)
+
+Fifteen more TU1.5 owners (20 generated unit copies) are now ported into clean
+`*_systems.hpp` game logic + thin boundary adapters, validated by
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage, 14/14 non-equivalent mutants rejected each — 210/210 mutants), and
+bound by default in `BOUND` (391 bound owners total) and
+`cmake/NativeTu15FrameMisc.cmake`. This batch ports the `#1` hottest unconverted
+Armory routine (`166C90`, 1,268/frame) and `49790` (755/frame) and turns **13
+entire generated `.cpp` units 100% native** (`0` unconverted functions each):
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `49790` | GPU light shader constants packer (`native_tu15_light_constants_pack`) | 1 (`native_light_constants` -> **100% native**) | 30/30 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `166C90` | Render frustum plane builder (`native_tu15_render_frustum_build`) | 1 (`source_shadow_frame`) | 28/28 | 14/14 | 600 Armory (237,000 accesses / 57,600 stores) |
+| `2CBD0` | Render visibility batch submit (`native_tu15_render_visibility_batch_submit`) | 1 (`source_shadow_frame`) | 32/32 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `C39B0` | Entry shape copy (`native_tu15_entry_shape_copy`) | 2 (`native_light_shape` -> **100% native**, `source_map_world_support`) | 3/3 | 14/14 | 312 Armory + 4 Cairo SP (14,536 accesses) |
+| `166C30` | Shadow array swap (`native_tu15_shadow_array_swap`) | 1 (`source_shadow_array_swap` -> **100% native**) | 1/1 | 14/14 | 300 Armory (9,300 accesses / 3,300 stores) |
+| `31B30` | Orthogonalize vector3d (`native_tu15_orthogonalize_vector3d`) | 1 (`source_first_person_light_pose` -> **100% native**) | 2/2 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `10B3D0` | Weapon HUD active check (`native_tu15_weapon_hud_active_check`) | 2 (`source_weapon_hud` -> **100% native**, `source_sandbox_special`) | 15/15 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `BD790` | Object name lookup (`native_tu15_object_name_lookup`) | 1 (`source_object_name_lookup` -> **100% native**) | 3/3 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `30E10` | Cinematic shadow control (`native_tu15_cinematic_shadow_control`) | 1 (`source_cinematic_shadow_control` -> **100% native**) | 7/7 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `FCE50` | CTF flag position (`native_tu15_ctf_flag_position`) | 1 (`source_ctf_flag_position` -> **100% native**) | 2/2 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `B3350` | Vehicle evasion (`native_tu15_vehicle_evasion`) | 1 (`source_vehicle_evasion` -> **100% native**) | 3/3 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `10FA30` | Aux object state allocator (`native_tu15_aux_object_state`) | 2 (`source_aux_object_state` -> **100% native**, `source_object_functions`) | 1/1 | 14/14 | 10 calls across Armory + 8 MP + Cairo SP (150 accesses) |
+| `219080` | Collision instance storage (`native_tu15_collision_instance_storage`) | 3 (`source_collision_instance_storage` -> **100% native**, `source_final_startup_storage`, `source_map_world_support`) | 1/1 | 14/14 | 10 calls across Armory + 8 MP + Cairo SP (140 accesses) |
+| `272200` | AI actor contact selector (`native_tu15_ai_actor_contact_selector`) | 1 (`source_ai_actor_contact_selector` -> **100% native**) | 3/3 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `1296E0` | Sound cache readiness query (`native_tu15_sound_cache_query`) | 1 (`source_sound_cache_query` -> **100% native**) | 6/6 | 14/14 | Validated (8,000 seeded / 14/14) |
+
+All 44 generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). The fresh perf binary (`build-perf-4k60/halo2_native`,
+SHA256 `d17f1dae80075340e4e3800f4985df035288e21b0d246df67d180c397efd68e9`) passed:
+- **Armory 3-role parity (300 frames)**: `reference`, `native`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, **1,214** live calls and **260,681** ordered accesses
+  verified across `166C90`, `C39B0`, `166C30`, `10FA30`, and `219080`).
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps).
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`).
+Receipts are under `build/test-results/round-20261129-round9/`,
+`build/test-results/round-20261129-round10/`, and
+`build/test-results/round-20261129-round910/`.
+
+### Audio/transparent/light/AI-placement/physics/renderer-state + 15 full-file native completions (2026-12-01, Rounds 11 + 12)
+
+Twenty-one more TU1.5 owners (29 generated unit copies) are now ported into clean
+`*_systems.hpp` game logic + thin boundary adapters, validated by
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage, 14/14 non-equivalent mutants rejected each — 294/294 mutants), and
+bound by default in `BOUND` (412 bound owners total) and
+`cmake/NativeTu15FrameMisc.cmake`. This batch turns **15 more entire generated
+`.cpp` units 100% native** (`0` unconverted functions each):
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `18B4C0` | Object material lookup (`native_tu15_object_material_lookup`) | 1 (`source_object_material` -> **100% native**) | 6/6 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `1C7F0` | Renderer pool init (`native_tu15_renderer_pool_init`) | 1 (`source_renderer_pool` -> **100% native**) | 1/1 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `127E00` | Sound random short (`native_tu15_sound_random_short`) | 1 (`source_sound_random_short` -> **100% native**) | 2/2 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `C3430` | Light pool update (`native_tu15_light_pool_update`) | 1 (`native_light_update` -> **100% native**) | 21/21 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `423B0` | Transparent group submit (`native_tu15_transparent_group`) | 1 (`source_transparent_group` -> **100% native**) | 26/26 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `387A1A` | Sound AC97 page release (`native_tu15_sound_ac97_page_release`) | 1 (`source_sound_ac97_page_release` -> **100% native**) | 1/1 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `21F960` | Sound range selection (`native_tu15_sound_range_selection`) | 2 (`source_sound_range_selection` -> **100% native**, `source_sound_permutation`) | 19/19 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `129470` | Sound channel unbind (`native_tu15_sound_channel_unbind`) | 1 (`source_sound_binding`) | 2/2 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `127D70` | Sound random scalar (`native_tu15_sound_random_scalar`) | 1 (`source_sound_random_scalar` -> **100% native**) | 1/2 (1 unreach) | 14/14 | Validated (8,000 seeded / 14/14) |
+| `44C80` | Transparent collection (`native_tu15_transparent_collection`) | 1 (`source_transparent_collection` -> **100% native**) | 22/22 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `228220` | Sound class lookup (`native_tu15_sound_class_lookup`) | 3 (`source_sound_scalar`, `source_sound_startup`, `physics_live_support`) | 2/2 | 14/14 | 18 Armory + 7,887 MP + 127 Cairo SP (72,288 accesses) |
+| `127B20` | Sound scalar query (`native_tu15_sound_scalar_query`) | 1 (`source_sound_scalar` -> **100% native**) | 3/3 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `12B1C0` | Sound channel rebind (`native_tu15_sound_channel_rebind`) | 1 (`source_sound_binding` -> **100% native**) | 1/1 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `1ECC80` | Character placement lookup (`native_tu15_character_placement_lookup`) | 1 (`source_campaign_ai_placement_settings`) | 4/4 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `20B980` | AI placement settings (`native_tu15_ai_placement_settings`) | 1 (`source_campaign_ai_placement_settings` -> **100% native**) | 12/12 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `324E60` | Body linear impulse (`native_tu15_body_linear_impulse`) | 1 (`source_body_impulse`) | 1/1 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `324F80` | Body point impulse (`native_tu15_body_point_impulse`) | 3 (`source_body_impulse` -> **100% native**, `physics_live_support`, `source_combat_action`) | 1/1 | 14/14 | 24 MP (1,536 accesses / 144 stores) |
+| `179700` | Effect spawn on marker (`native_tu15_effect_spawn_on_marker`) | 2 (`source_script_effect`, `death_cycle_runtime`) | 2/2 | 14/14 | 14 MP (952 accesses / 784 stores) |
+| `2AA360` | Script effect spawn (`native_tu15_script_effect_spawn`) | 1 (`source_script_effect` -> **100% native**) | 4/4 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `16AF0` | Renderer state reset (`native_tu15_renderer_state_reset`) | 2 (`source_renderer_state`, `source_effect_particle_draw`) | 2/2 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `1C190` | Renderer dither init (`native_tu15_renderer_dither_init`) | 1 (`source_renderer_state` -> **100% native**) | 5/5 | 14/14 | Validated (8,000 seeded / 14/14) |
+
+All generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). The fresh perf binary (`build-perf-4k60/halo2_native`,
+SHA256 `17a27ce5c9b858fc247742d678a361eb60c8a2f9b7598b0cc90cfa33560b8fce`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, 18 live `228220` calls and 162 ordered accesses verified).
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps), verifying **7,925** live MP calls and
+  **73,471** ordered accesses (928 stores) across `228220`, `324F80`, and
+  `179700` with zero differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **127** additional live SP calls and **1,143**
+  ordered accesses with zero differences.
+Receipts are under `build/test-results/round-20261129-round11/`,
+`build/test-results/round-20261129-round12/`, and
+`build/test-results/round-20261129-round1112/`.
+
+### Receiver/result/cache/animation/dialogue/damage/scenario-light + 8 full-file native completions (2026-12-01, Round 13)
+
+Nineteen more TU1.5 owners (28 generated unit copies) are now ported into clean
+`*_systems.hpp` game logic + thin boundary adapters, validated by
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage, 258/258 non-equivalent mutants rejected), and bound by default in
+`BOUND` (431 bound owners total). This batch turns **8 more entire generated
+`.cpp` units 100% native** (`0` unconverted functions each):
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `8FDB0` | Receiver noop stub (`native_tu15_receiver_noop_stub`) | 2 (`source_receiver_request`, `source_ai_frame`) | 1/1 | 6/6 | 23 MP (23 accesses) |
+| `48E30` | Receiver request dispatch (`native_tu15_receiver_request_dispatch`) | 1 (`source_receiver_request`) | 1/1 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `47860` | Receiver request enqueue (`native_tu15_receiver_request_enqueue`) | 1 (`source_receiver_request` -> **100% native**) | 4/4 | 14/14 | 3,003 MP (75,075 accesses / 30,030 stores) |
+| `19DA10` | Player result compare (`native_tu15_player_result_compare`) | 1 (`source_result_recording_support`) | 2/2 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `19DA60` | Team result compare (`native_tu15_team_result_compare`) | 1 (`source_result_recording_support`) | 2/2 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `878C0` | Session host match (`native_tu15_session_host_match`) | 1 (`source_result_recording_support` -> **100% native**) | 6/6 | 14/14 | 8 MP (64 accesses / 24 stores) |
+| `1263C0` | Resource cache evictable (`native_tu15_resource_cache_evictable`) | 2 (`source_resource_cache_pressure`, `physics_live_support`) | 3/3 | 14/14 | 198 MP + 100 Cairo SP (2,086 accesses / 298 stores) |
+| `126400` | Resource cache evict (`native_tu15_resource_cache_evict`) | 2 (`source_resource_cache_pressure`, `source_scene_device_constructor`) | 4/5 (1 unreach) | 14/14 | Validated (8,000 seeded / 14/14) |
+| `125FB0` | Resource cache pressure (`native_tu15_resource_cache_pressure`) | 2 (`source_resource_cache_pressure` -> **100% native**, `source_scene_device_constructor`) | 6/6 | 14/14 | 11 MP + 5 Cairo SP (160 accesses / 80 stores) |
+| `105420` | Unit action cancel check (`native_tu15_unit_action_cancel_check`) | 1 (`source_unit_animation_cancel`) | 2/2 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `116790` | Unit animation cancel (`native_tu15_unit_animation_cancel`) | 1 (`source_unit_animation_cancel` -> **100% native**) | 5/5 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `217310` | Dialogue team hostile (`native_tu15_dialogue_team_hostile`) | 3 (`source_dialogue_admission`, `source_ai_frame`, `physics_live_support`) | 9/9 | 14/14 | 10 Armory (60 accesses / 20 stores) |
+| `217470` | Dialogue admission weight (`native_tu15_dialogue_admission_weight`) | 2 (`source_dialogue_admission` -> **100% native**, `source_ai_frame`) | 10/10 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `E89B0` | Damage receiver register (`native_tu15_damage_receiver_register`) | 1 (`source_damage_receiver`) | 3/3 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `1E9290` | Damage receiver create (`native_tu15_damage_receiver_create`) | 1 (`source_damage_receiver` -> **100% native**) | 13/13 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `C29F0` | Scenario lights spawn (`native_tu15_scenario_lights_spawn`) | 2 (`native_scenario_lights`, `source_multiplayer_engines`) | 10/10 | 14/14 | 1 Armory + 1 Cairo SP (664 accesses / 224 stores) |
+| `C2550` | Scenario light create (`native_tu15_scenario_light_create`) | 2 (`native_scenario_lights` -> **100% native**, `source_multiplayer_engines`) | 11/11 | 14/14 | 5 Armory + 48 Cairo SP (1,510 accesses / 564 stores) |
+| `1F5620` | Unit damage detach (`native_tu15_unit_damage_detach`) | 1 (`source_damage_feedback`) | 4/4 | 14/14 | Validated (8,000 seeded / 14/14) |
+| `E3E20` | Unit damage feedback (`native_tu15_unit_damage_feedback`) | 1 (`source_damage_feedback` -> **100% native**) | 7/7 | 14/14 | Validated (8,000 seeded / 14/14) |
+
+All generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). The fresh perf binary (`build-perf-4k60/halo2_native`,
+SHA256 `7ec25ffa18facd2e3c79bed31a14b3affa8fc6ff576821ba09ba41e52e767c4a`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages, verifying 16 live calls and 468 ordered accesses across
+  `217310`, `C2550`, and `C29F0`).
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps), verifying **3,243** live MP calls and
+  **76,658** ordered accesses (30,307 stores) across `47860`, `1263C0`, `8FDB0`,
+  `125FB0`, and `878C0` with zero differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **154** live SP calls and **2,516** ordered
+  accesses (739 stores) across `1263C0`, `C2550`, `125FB0`, and `C29F0` with
+  zero differences.
+Receipts are under `build/test-results/round-20261129-round13/` and
+`build/test-results/round-20261129-round13-live/`.
+
+### Round 14 — 27 Native Owners (44 Bound Copies, 11 Entire Units 100% Native)
+
+Twenty-seven more owners (44 bound copies across 21 generated units) were ported
+to clean native C++ (`*_systems.hpp` pure logic + thin `Port<State>`/`Memory`
+boundary adapter + `frame_misc_harness` comparison test), validated through
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage, 209/209 non-equivalent mutants rejected), and bound by default in
+`BOUND` (458 bound owners total). This batch turns **11 more entire generated
+`.cpp` units 100% native** (`0` unconverted functions each), and added 9
+standalone static/test targets (`halo2_bink_memory_startup_tu15`,
+`halo2_cache_startup_tu15`, `halo2_clock_startup_tu15`,
+`halo2_level_handles_startup_tu15`, `halo2_state_context_startup_tu15`,
+`halo2_sound_configuration_cpu_tu15`, `halo2_workshop_titles_tu15`,
+`halo2_workshop_unit_controls_tu15`, `workshop_camera_start_tests`) to
+`halo2_specialize_native_target` in `CMakeLists.txt` so their generated units
+compile specialized into native code rather than raw translated bodies:
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `387BB5` | Sound DMA counter init (`native_tu15_sound_dma_counter_init`) | 2 (`source_sound_dma_storage`, `source_sound_sdk`) | 1/1 | 4/4 | 1 Armory + 8 MP + 1 Cairo SP (20 accesses / 10 stores) |
+| `3879CB` | Sound DMA alloc (`native_tu15_sound_dma_alloc`) | 1 (`source_sound_dma_storage`) | 3/3 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `38E71C` | Sound DMA descriptor alloc (`native_tu15_sound_dma_descriptor_alloc`) | 1 (`source_sound_dma_storage` -> **100% native**) | 2/2 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `11F3F0` | Virtual alloc topdown (`native_tu15_virtual_alloc_topdown`) | 4 (`source_startup_sound_storage`, `source_final_startup_storage`, `source_renderer_transparent_storage`, `source_ui_script_startup`) | 2/2 | 6/6 | 15 Armory + 120 MP + 15 Cairo SP (1,350 accesses / 900 stores) |
+| `33B3AC` | Virtual alloc wrapper (`native_tu15_virtual_alloc_wrapper`) | 8 (`source_startup_sound_storage`, `source_sandbox_special`, `physics_live_support`, `source_final_startup_storage`, `source_render_object_startup`, `source_renderer_debug_storage`, `source_renderer_transparent_storage`, `source_ui_script_startup`) | 2/2 | 8/8 | 22 Armory + 176 MP + 22 Cairo SP (2,860 accesses / 1,540 stores) |
+| `140C80` | Hash table alloc (`native_tu15_hash_table_alloc`) | 4 (`source_final_startup_storage`, `source_effect_particle_draw`, `source_renderer_transparent_storage`, `source_scene_device_constructor`) | 2/2 | 9/9 | 2 Armory + 16 MP + 2 Cairo SP (540 accesses / 320 stores) |
+| `1E0F0` | Transparent storage init (`native_tu15_transparent_storage_init`) | 2 (`source_effect_particle_draw`, `source_renderer_transparent_storage` -> **100% native**) | 4/4 | 10/10 | 1 Armory + 8 MP + 1 Cairo SP (360 accesses / 280 stores) |
+| `21F3B0` | Sound chunk busy (`native_tu15_sound_chunk_busy`) | 1 (`source_sound_chunk_readiness`) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1293F0` | Sound channel chunk pin (`native_tu15_sound_channel_chunk_pin`) | 1 (`source_sound_chunk_readiness`) | 2/2 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `128970` | Sound channel chunk ready (`native_tu15_sound_channel_chunk_ready`) | 1 (`source_sound_chunk_readiness`) | 3/3 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `21F260` | Sound chunk ensure ready (`native_tu15_sound_chunk_ensure_ready`) | 2 (`source_sound_chunk_readiness` -> **100% native**, `physics_live_support`) | 9/10 (1 unreach) | 12/12 | 5,894 MP (94,304 accesses / 35,364 stores) |
+| `C2A80` | Effect light fade (`native_tu15_effect_light_fade`) | 1 (`source_effect_light_view`) | 6/6 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `C3300` | Effect light view update (`native_tu15_effect_light_view_update`) | 1 (`source_effect_light_view`) | 4/4 | 12/12 | Validated (8,000 seeded / 12/12) |
+| `C35D0` | Effect lights update all (`native_tu15_effect_lights_update_all`) | 1 (`source_effect_light_view` -> **100% native**) | 6/6 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `22C100` | Startup state init (`native_tu15_startup_state_init`) | 1 (`source_startup_state` -> **100% native**) | 1/1 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `1E7710` | State context startup (`native_tu15_state_context_startup`) | 1 (`source_state_context_startup` -> **100% native**) | 2/2 | 8/8 | 1 Armory + 8 MP + 1 Cairo SP (710 accesses / 650 stores) |
+| `2B27B0` | Workshop camera start (`native_tu15_workshop_camera_start`) | 2 (`source_workshop_camera_start` -> **100% native**, `source_workshop_script_builtins`) | 2/2 | 7/7 | Validated (8,000 seeded / 7/7) |
+| `377460` | Bink memory handlers (`native_tu15_bink_memory_handlers`) | 1 (`source_bink_memory_startup`) | 1/1 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `3EC900` | Bink memory thunk (`native_tu15_bink_memory_thunk`) | 1 (`source_bink_memory_startup`) | 1/1 | 2/2 | Validated (8,000 seeded / 2/2) |
+| `1589D0` | Bink memory startup (`native_tu15_bink_memory_startup`) | 1 (`source_bink_memory_startup` -> **100% native**) | 2/2 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `1A5410` | Level handles startup (`native_tu15_level_handles_startup`) | 1 (`source_level_handles_startup` -> **100% native**) | 4/4 | 11/11 | 1 Armory + 8 MP + 1 Cairo SP (1,590 accesses / 1,470 stores) |
+| `2B2D80` | Workshop unit controls reset (`native_tu15_workshop_unit_controls_reset`) | 1 (`source_workshop_unit_controls`) | 1/1 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `2B2DA0` | Workshop unit controls active (`native_tu15_workshop_unit_controls_active`) | 1 (`source_workshop_unit_controls`) | 2/2 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `2AD5B0` | Workshop unit impervious (`native_tu15_workshop_unit_impervious`) | 1 (`source_workshop_unit_controls` -> **100% native**) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38E8C9` | Sound APU HW init (`native_tu15_sound_apu_hw_init`) | 1 (`source_sound_configuration`) | 1/1 | 7/7 | Validated (8,000 seeded / 7/7) |
+| `38E75B` | Sound APU FIFO config (`native_tu15_sound_apu_fifo_config`) | 1 (`source_sound_configuration`) | 2/2 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `388A1D` | Sound config reset (`native_tu15_sound_config_reset`) | 1 (`source_sound_configuration` -> **100% native**) | 4/4 | 7/7 | Validated (8,000 seeded / 7/7) |
+
+All 80 generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). Auditing `build-perf-4k60/native-operands/` confirmed all
+8 `halo2_native`-linked Round 14 units compile with `0` unconverted functions
+(alongside the 3 standalone test/CPU libraries). The fresh perf binary
+(`build-perf-4k60/halo2_native`, SHA256
+`3bdafcb4db13f2180ac9a45a94a2b447c776bb63bc6c9ba3cfa28bf33078c67c`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages), verifying **43** live calls and **743** ordered
+  accesses (517 stores) across `1E0F0`, `140C80`, `1E7710`, `33B3AC`, `11F3F0`,
+  `1A5410`, and `387BB5`.
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps), verifying **6,238** live MP calls and
+  **100,248** ordered accesses (39,500 stores) across `21F260`, `33B3AC`,
+  `11F3F0`, `140C80`, `1E0F0`, `1E7710`, `1A5410`, and `387BB5` with zero
+  differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **43** live SP calls and **743** ordered
+  accesses (517 stores) across `1E0F0`, `140C80`, `1E7710`, `33B3AC`, `11F3F0`,
+  `1A5410`, and `387BB5` with zero differences.
+Receipts are under `build/test-results/round-20261129-round14/` and
+`build/test-results/round-20261129-round14-live/`.
+
+### Round 15 — 29 Native Owners (58 Bound Copies, 6 Entire Units 100% Native)
+
+Twenty-nine more owners (58 bound copies across 20 generated units) were ported
+to clean native C++ (`*_systems.hpp` pure logic + thin `Port<State>`/`Memory`
+boundary adapter + `frame_misc_harness` comparison test), validated through
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage with 0 unreachable branches, 208/208 non-equivalent mutants rejected),
+and bound by default in `BOUND` (487 bound owners total). This batch turns **6
+more entire generated `.cpp` units 100% native** (`0` unconverted functions
+each). Note: on GCC 16.2.1 (`-O2`), the new `176t.crc` (`tree-crc`) pass
+miscompiled the 8-iteration `0xEDB88320` bit loop in `166AE0` when inlined into
+`execute()`; isolating `step_crc_bit` with a zero-overhead `#if defined(__GNUC__) && !defined(__clang__) asm("" : "+r"(gp[eax])); #endif`
+barrier resolved the CFG corruption cleanly while preserving bit-exact behavior.
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `380DF0` | Unit cinematic scale init (`native_tu15_unit_cinematic_scale_init`) | 1 (`source_unit_cinematic`) | 1/1 | 4/4 | 1 Armory + 8 MP + 1 Cairo SP (30 accesses / 10 stores) |
+| `111080` | Unit emotion set by name (`native_tu15_unit_emotion_set_by_name`) | 1 (`source_unit_cinematic`) | 3/3 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `1110D0` | Unit emotion set (`native_tu15_unit_emotion_set`) | 2 (`source_unit_cinematic`, `physics_live_support`) | 6/6 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `1118C0` | Unit cinematic graph sync (`native_tu15_unit_cinematic_graph_sync`) | 2 (`source_unit_cinematic`, `source_ai_actor`) | 2/2 | 7/7 | 1 Armory (25 accesses / 9 stores) |
+| `111940` | Unit cinematic reset (`native_tu15_unit_cinematic_reset`) | 3 (`source_unit_cinematic` -> **100% native**, `ai_frame`, `physics_live_support`) | 2/2 | 7/7 | 4 Armory + 85 MP + 92 Cairo SP (8,145 accesses / 5,068 stores) |
+| `13ECC0` | Cinematic title activate (`native_tu15_cinematic_title_activate`) | 1 (`source_workshop_titles`) | 2/2 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `13F160` | Cinematic titles update (`native_tu15_cinematic_titles_update`) | 1 (`source_workshop_titles`) | 9/9 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `2B3620` | Workshop title delayed (`native_tu15_workshop_title_delayed`) | 1 (`source_workshop_titles` -> **100% native**) | 2/2 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `11F440` | Xbox language map (`native_tu15_xbox_language_map`) | 3 (`source_cache_startup`, `source_combat_action`, `source_map_world_support`) | 9/9 | 7/7 | 8 MP (16 accesses / 0 stores) |
+| `2E101C` | NV setting thunk (`native_tu15_nv_setting_thunk`) | 2 (`source_cache_startup`, `source_sound_sdk`) | 1/1 | 2/2 | Validated (8,000 seeded / 2/2) |
+| `33A4A6` | Xbox get language (`native_tu15_xbox_get_language`) | 1 (`source_cache_startup`) | 3/3 | 7/7 | Validated (8,000 seeded / 7/7) |
+| `1392B0` | Cache file create (`native_tu15_cache_file_create`) | 1 (`source_cache_startup`) | 5/5 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `21CE50` | Cache dir ensure (`native_tu15_cache_dir_ensure`) | 1 (`source_cache_startup`) | 4/4 | 7/7 | Validated (8,000 seeded / 7/7) |
+| `21C0A0` | Cache startup init (`native_tu15_cache_startup_init`) | 1 (`source_cache_startup` -> **100% native**) | 3/3 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `166AE0` | CRC32 table init (`native_tu15_crc32_table_init`) | 8 (`source_renderer_tail_storage`, `source_recorded_animation`, `source_campaign_cinematic`, `source_final_startup_storage`, `source_lens_draw`, `source_render_object_startup`, `source_map_world_support`, `source_ui_script_startup`) | 1/1 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `166A80` | CRC32 update (`native_tu15_crc32_update`) | 10 (same 8 + `physics_live_support`, `source_effect_particle_frame`) | 4/4 | 7/7 | 103 Armory + 1,373 MP + 472 Cairo SP (33,116 accesses / 5,844 stores) |
+| `20E90` | Renderer tail state init (`native_tu15_renderer_tail_state_init`) | 1 (`source_renderer_tail_storage`) | 1/1 | 8/8 | 1 Armory + 8 MP + 1 Cairo SP (270 accesses / 200 stores) |
+| `1FB90` | Renderer bloom state init (`native_tu15_renderer_bloom_state_init`) | 1 (`source_renderer_tail_storage`) | 3/3 | 8/8 | 1 Armory + 8 MP + 1 Cairo SP (2,750 accesses / 2,680 stores) |
+| `12822` | Renderer tail storage init (`native_tu15_renderer_tail_storage_init`) | 1 (`source_renderer_tail_storage` -> **100% native**) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `21FEB0` | Sound def extra info (`native_tu15_sound_def_extra_info`) | 1 (`source_sound_properties`) | 2/2 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `1974B0` | Sound property id map (`native_tu15_sound_property_id_map`) | 2 (`source_sound_properties`, `source_combat_action`) | 8/8 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `18FF60` | Sound tag extra info (`native_tu15_sound_tag_extra_info`) | 2 (`source_sound_properties`, `physics_live_support`) | 4/4 | 7/7 | 18 Armory + 7,887 MP + 127 Cairo SP (56,224 accesses / 8,032 stores) |
+| `18FE80` | Sound source extra info (`native_tu15_sound_source_extra_info`) | 2 (`source_sound_properties`, `physics_live_support`) | 12/12 | 10/10 | 18 Armory + 7,887 MP + 127 Cairo SP (56,224 accesses / 8,032 stores) |
+| `2290C0` | Sound channel properties (`native_tu15_sound_channel_properties`) | 1 (`source_sound_properties` -> **100% native**) | 7/7 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `E7790` | Biped active mode guard (`native_tu15_biped_active_mode_guard`) | 2 (`source_physics_deactivation`, `death_cycle_runtime`) | 2/2 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `F20C0` | Vehicle active controls check (`native_tu15_vehicle_active_controls_check`) | 1 (`source_physics_deactivation`) | 7/7 | 7/7 | Validated (8,000 seeded / 7/7) |
+| `1D9B70` | Physics deactivation check (`native_tu15_physics_deactivation_check`) | 1 (`source_physics_deactivation`) | 2/2 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `1D9BC0` | Physics deactivation override (`native_tu15_physics_deactivation_override`) | 2 (`source_physics_deactivation`, `death_cycle_runtime`) | 8/8 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `31E690` | Havok high-freq deactivate (`native_tu15_havok_high_freq_deactivate`) | 2 (`source_physics_deactivation` -> **100% native**, `death_cycle_runtime`) | 3/3 | 10/10 | Validated (8,000 seeded / 10/10) |
+
+All 89 generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). Auditing `build-perf-4k60/native-operands/` confirmed all
+5 `halo2_native`-linked Round 15 units compile with `0` unconverted functions
+(alongside the standalone `halo2_workshop_titles_tu15` target). The fresh perf
+binary (`build-perf-4k60/halo2_native`, SHA256
+`467690b1ef82fbf24c8126e5be27fc2bf32b55ecc7bb02828d1c18c54a8c2ebd`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages), verifying **147** live calls and **2,513** ordered
+  accesses (755 stores) across `166A80`, `1FB90`, `20E90`, `18FE80`, `18FF60`,
+  `1118C0`, `111940`, and `380DF0`.
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps), verifying **17,264** live MP calls and
+  **140,040** ordered accesses (24,585 stores) across `18FE80`, `18FF60`,
+  `166A80`, `111940`, `1FB90`, `20E90`, `380DF0`, and `11F440` with zero
+  differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **821** live SP calls and **14,247** ordered
+  accesses (4,535 stores) across `166A80`, `18FE80`, `18FF60`, `111940`,
+  `1FB90`, `20E90`, and `380DF0` with zero differences.
+Receipts are under `build/test-results/round-20261129-round15/` and
+`build/test-results/round-20261129-round15-live/`.
+
+### Round 16 — 24 Native Owners (37 Bound Copies, 6 Entire Units 100% Native)
+
+Twenty-four more owners (37 bound copies across 12 generated units) were ported
+to clean native C++ (`*_systems.hpp` pure logic + thin `Port<State>`/`Memory`
+boundary adapter + `frame_misc_harness` comparison test), validated through
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage with 0 unreachable branches, 183/183 non-equivalent mutants rejected),
+and bound by default in `BOUND` (511 bound owners total). This batch turns **6
+more entire generated `.cpp` units 100% native** (`0` unconverted functions
+each, bringing `build-perf-4k60/native-operands/` to 62/154 100%-native units).
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `25940` | Render target active id (`native_tu15_render_target_active_id`) | 2 (`source_particle_target`, `source_texture_camera_producer`) | 3/3 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1DCD0` | Render target surface first (`native_tu15_render_target_surface_first`) | 1 (`source_particle_target`) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1DD00` | Render target surface at (`native_tu15_render_target_surface_at`) | 1 (`source_particle_target`) | 5/5 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1CD10` | Render target bind (`native_tu15_render_target_bind`) | 1 (`source_particle_target`) | 4/4 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `14BA0` | Render target select (`native_tu15_render_target_select`) | 1 (`source_particle_target` -> **100% native**) | 8/8 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `169D0` | Renderer display defaults (`native_tu15_renderer_display_defaults`) | 1 (`source_renderer_request`) | 2/2 | 6/6 | 1 Armory + 8 MP + 1 Cairo SP (90 accesses / 50 stores) |
+| `16A10` | Renderer display bounds (`native_tu15_renderer_display_bounds`) | 1 (`source_renderer_request`) | 1/1 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `128A0` | Renderer device request (`native_tu15_renderer_device_request`) | 1 (`source_renderer_request`) | 7/7 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `12560` | Renderer startup init (`native_tu15_renderer_startup_init`) | 1 (`source_renderer_request` -> **100% native**) | 6/6 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `383D70` | Sound IRQL raise (`native_tu15_sound_irql_raise`) | 6 (`source_sound_codec_events`, `source_sound_frontend_dpc`, `source_sound_frontend_events`, `source_sound_hardware_storage`, `source_sound_reset`, `source_sound_timed_notifications`) | 2/2 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `383D92` | Sound IRQL lower (`native_tu15_sound_irql_lower`) | 6 (same 6 sound units) | 2/2 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `38F1F4` | Sound codec channel complete (`native_tu15_sound_codec_channel_complete`) | 1 (`source_sound_codec_events`) | 6/6 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38F24B` | Sound codec ISR (`native_tu15_sound_codec_isr`) | 1 (`source_sound_codec_events`) | 4/4 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `38F378` | Sound codec ISR wrapper (`native_tu15_sound_codec_isr_wrapper`) | 1 (`source_sound_codec_events`) | 2/2 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `38F3D4` | Sound codec shutdown (`native_tu15_sound_codec_shutdown`) | 2 (`source_sound_codec_events`, `source_sound_reset`) | 5/5 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38F443` | Sound codec shutdown thunk (`native_tu15_sound_codec_shutdown_thunk`) | 1 (`source_sound_codec_events` -> **100% native**) | 1/1 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `38F53E` | Sound APU scratch size (`native_tu15_sound_apu_scratch_size`) | 1 (`source_sound_hardware_storage`) | 1/1 | 3/3 | Validated (8,000 seeded / 3/3) |
+| `38A57D` | Sound allocator init (`native_tu15_sound_allocator_init`) | 1 (`source_sound_hardware_storage`) | 1/1 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `38A313` | Sound allocator free link (`native_tu15_sound_allocator_free_link`) | 1 (`source_sound_hardware_storage`) | 1/1 | 7/7 | Validated (8,000 seeded / 7/7) |
+| `38A603` | Sound allocator add block (`native_tu15_sound_allocator_add_block`) | 1 (`source_sound_hardware_storage`) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38E996` | Sound hardware regions init (`native_tu15_sound_hardware_regions_init`) | 1 (`source_sound_hardware_storage` -> **100% native**) | 4/4 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `12DB00` | Sound range normalize (`native_tu15_sound_range_normalize`) | 2 (`source_loop_combined_routing`, `source_campaign_audio`) | 5/5 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `2B9450` | Loop combined routing (`native_tu15_loop_combined_routing`) | 1 (`source_loop_combined_routing` -> **100% native**) | 3/3 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1055F0` | Weapon HUD snapshot (`native_tu15_weapon_hud_snapshot`) | 1 (`source_weapon_hud` -> **100% native**) | 7/7 | 10/10 | 27,669 MP + 4,512 Cairo SP (3,016,572 accesses / 1,285,656 stores) |
+
+All bound generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). Auditing `build-perf-4k60/native-operands/` confirmed all
+6 newly completed Round 16 units compile with `0` unconverted functions. The
+fresh perf binary (`build-perf-4k60/halo2_native`, SHA256
+`172e81e8e105334603fd85478906730c1f9e14759f87fbb7c0fe84f85f45e71f`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages), verifying `169D0` (1 call, 9 ordered accesses, 5 stores).
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps), verifying **27,677** live MP calls and
+  **2,597,124** ordered accesses (1,106,800 stores) across `1055F0` and `169D0`
+  with zero differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **4,513** live SP calls and **419,529**
+  ordered accesses (178,901 stores) across `1055F0` and `169D0` with zero
+  differences.
+Receipts are under `build/test-results/round-20261201-round16/` and
+`build/test-results/round-20261201-round16-live/`.
+
+### Round 17 — 21 Native Owners (39 Bound Copies, 6 Entire Units 100% Native)
+
+Twenty-one more owners (39 bound copies across 16 generated units) were ported
+to clean native C++ (`*_systems.hpp` pure logic + thin `Port<State>`/`Memory`
+boundary adapter + `frame_misc_harness` comparison test, plus shared x87
+primitives in `src/audio/native_tu15_sound_x87_primitives.hpp`), validated
+through `tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons,
+2,000 census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage with 0 unreachable branches, 170/170 non-equivalent mutants rejected),
+and bound by default in `BOUND` (532 bound owners total). This batch turns **6
+more entire generated `.cpp` units 100% native** (`0` unconverted functions
+each).
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `1D640` | Renderer resource storage init (`native_tu15_renderer_resource_storage_init`) | 1 (`source_renderer_resource_storage` -> **100% native**) | 2/2 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1FCB0` | Campaign screen clear (`native_tu15_campaign_screen_clear`) | 1 (`source_campaign_screen`) | 5/5 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1FCE0` | Campaign screen flag reset (`native_tu15_campaign_screen_flag_reset`) | 1 (`source_campaign_screen`) | 2/2 | 3/3 | Validated (8,000 seeded / 3/3) |
+| `32A4E0` | CRT strncpy (`native_tu15_crt_strncpy`) | 9 (`source_renderer_transparent_storage` -> **100% native**, `source_renderer_debug_storage`, `source_render_object_startup`, `source_bink_memory_startup`, `source_cache_startup`, `source_final_startup_storage`, `source_ui_script_startup`, `source_startup_sound_storage`, `source_sound_dma_storage`) | 10/10 | 10/10 | 9 Armory + 72 MP + 9 Cairo SP (2,490 accesses / 930 stores) |
+| `1AF490` | Biped targeting velocity (`native_tu15_biped_targeting_velocity`) | 1 (`source_targeting_input`) | 4/4 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `1AD4F0` | Targeting input update (`native_tu15_targeting_input_update`) | 1 (`source_targeting_input` -> **100% native**) | 7/7 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `2531E0` | BSP cluster acoustic entry (`native_tu15_bsp_cluster_acoustic_entry`) | 1 (`source_sound_listener_selection`) | 3/3 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `253070` | BSP cluster acoustic distance (`native_tu15_bsp_cluster_acoustic_distance`) | 3 (`source_sound_listener_selection`, `source_object_loop_audio`, `physics_live_support`) | 5/5 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `2287B0` | Sound listener audible check (`native_tu15_sound_listener_audible_check`) | 1 (`source_sound_listener_selection`) | 8/8 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `12A930` | Sound listener squared distance (`native_tu15_sound_listener_squared_distance`) | 1 (`source_sound_listener_selection`) | 5/5 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `12A810` | Sound listener select closest (`native_tu15_sound_listener_select_closest`) | 1 (`source_sound_listener_selection` -> **100% native**) | 6/6 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `21F780` | Sound class primary gain (`native_tu15_sound_class_primary_gain`) | 2 (`source_sound_gain`, `source_loop_combined_publication`) | 2/2 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `21F7F0` | Sound class secondary gain (`native_tu15_sound_class_secondary_gain`) | 2 (`source_sound_gain`, `source_loop_combined_publication`) | 2/2 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `129B20` | Sound class ducking gain (`native_tu15_sound_class_ducking_gain`) | 2 (`source_sound_gain`, `source_loop_combined_publication`) | 9/9 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `220000` | Sound dB to linear (`native_tu15_sound_db_to_linear`) | 2 (`source_sound_gain`, `source_loop_combined_publication`) | 3/3 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `220200` | Sound linear to dB (`native_tu15_sound_linear_to_db`) | 2 (`source_sound_gain`, `source_loop_combined_publication`) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `127CF0` | Sound class gain blend (`native_tu15_sound_class_gain_blend`) | 2 (`source_sound_gain` -> **100% native**, `source_loop_combined_publication`) | 1/1 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `2216D0` | Loop combined publication (`native_tu15_loop_combined_publication`) | 1 (`source_loop_combined_publication` -> **100% native**) | 5/5 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `134AD0` | Float to ARGB alpha (`native_tu15_float_to_argb_alpha`) | 1 (`source_campaign_dof_recipe`) | 1/1 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `20F10` | Campaign DOF shader apply (`native_tu15_campaign_dof_shader_apply`) | 1 (`source_campaign_dof_recipe`) | 5/5 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `21180` | Campaign DOF blur passes (`native_tu15_campaign_dof_blur_passes`) | 1 (`source_campaign_dof_recipe`) | 4/4 | 10/10 | Validated (8,000 seeded / 10/10) |
+
+All bound generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). Auditing `build-perf-4k60/native-operands/` confirmed all
+6 newly completed Round 17 units compile with `0` unconverted functions. The
+fresh perf binary (`build-perf-4k60/halo2_native`, SHA256
+`392cad95fe693dafd6d2ad28f974d204d7f18eb845ba6202d202844d3f31d499`) passed:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages), verifying `32A4E0` (9 calls, 249 ordered accesses, 93 stores).
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps), verifying **72** live MP calls and
+  **1,992** ordered accesses (744 stores) across `32A4E0` with zero differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **9** live SP calls and **249** ordered
+  accesses (93 stores) across `32A4E0` with zero differences.
+Receipts are under `build/test-results/round-20261201-round17/` and
+`build/test-results/round-20261201-round17-live/`.
+
+### Round 18 — 26 Native Owners (43 Bound Copies, 5 Entire Units 100% Native)
+
+Twenty-six more owners (43 bound copies across 12 generated units) were ported
+to clean native C++ (`*_systems.hpp` pure logic + thin `Port<State>`/`Memory`
+boundary adapter + `frame_misc_harness` comparison test), validated through
+`tools/validate_native_frame_misc_tu15.py` (8,000 seeded comparisons, 2,000
+census, 2,000 ordered verify replay, ASan/UBSan, complete reachable branch
+coverage with 0 unreachable branches, 185/185 non-equivalent mutants rejected),
+and bound by default in `BOUND`. This batch turns **5 more entire active
+`.cpp` units 100% native** (`0` unconverted functions each).
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `140E80` | Floor log2 u32 (`native_tu15_floor_log2_u32`) | 3 (`source_renderer_debug_storage`, `source_lens_draw`, `physics_live_support`) | 3/3 | 5/5 | 24 Armory + 328 MP + 33 Cairo SP (385 accesses / 0 stores) |
+| `359D0` | Bitmap mipmap count (`native_tu15_bitmap_mipmap_count`) | 3 (`source_renderer_debug_storage`, `source_lens_draw`, `physics_live_support`) | 6/6 | 8/8 | 24 Armory + 328 MP + 33 Cairo SP (5,670 accesses / 1,925 stores) |
+| `1383C0` | Bitmap data allocate (`native_tu15_bitmap_data_allocate`) | 1 (`source_renderer_debug_storage`) | 6/6 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `1CFE0` | Bitmap surface create (`native_tu15_bitmap_surface_create`) | 1 (`source_renderer_debug_storage`) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1EFD0` | Renderer debug storage init (`native_tu15_renderer_debug_storage_init`) | 1 (`source_renderer_debug_storage` -> **100% native**) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38E53D` | Sound APU GP enable (`native_tu15_sound_apu_gp_enable`) | 1 (`source_sound_reset`) | 2/2 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `38E574` | Sound APU EP enable (`native_tu15_sound_apu_ep_enable`) | 2 (`source_sound_reset`, `source_sound_frontend_dpc`) | 2/2 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `38E5AB` | Sound APU VP mode (`native_tu15_sound_apu_vp_mode`) | 2 (`source_sound_reset`, `source_sound_frontend_events`) | 5/5 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38E606` | Sound APU GP mode (`native_tu15_sound_apu_gp_mode`) | 1 (`source_sound_reset`) | 7/7 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38EB16` | Sound APU DSP idle wait (`native_tu15_sound_apu_dsp_idle_wait`) | 1 (`source_sound_reset`) | 6/6 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `38EC0E` | Sound APU hardware reset (`native_tu15_sound_apu_hardware_reset`) | 1 (`source_sound_reset`) | 1/1 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `38F395` | Sound channel slot teardown (`native_tu15_sound_channel_slot_teardown`) | 2 (`source_sound_reset` -> **100% native**, `source_sound_ac97_retire`) | 2/2 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `246E90` | Observer has teammate (`native_tu15_observer_has_teammate`) | 2 (`source_unit_view_reset`, `source_vehicle_director`) | 3/3 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `246F30` | Observer next player (`native_tu15_observer_next_player`) | 2 (`source_unit_view_reset`, `source_vehicle_director`) | 3/3 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `247090` | Observer cycle target (`native_tu15_observer_cycle_target`) | 2 (`source_unit_view_reset`, `source_vehicle_director`) | 4/4 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `246CF0` | Observer view reset (`native_tu15_observer_view_reset`) | 2 (`source_unit_view_reset`, `source_vehicle_director`) | 4/4 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `158690` | Unit view reset (`native_tu15_unit_view_reset`) | 1 (`source_unit_view_reset` -> **100% native**) | 6/6 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `2DB4CA` | MmSetAddressProtect guard (`native_tu15_mm_set_address_protect_guard`) | 3 (`source_renderer_target_storage`, `source_startup_sound_storage`, `physics_live_support`) | 2/2 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `1D6D0` | D3D surface format pack (`native_tu15_d3d_surface_format_pack`) | 1 (`source_renderer_target_storage`) | 5/5 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `1DAF0` | Render target backing alloc (`native_tu15_render_target_backing_alloc`) | 1 (`source_renderer_target_storage`) | 3/3 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `1DF00` | Render target slot configure (`native_tu15_render_target_slot_configure`) | 1 (`source_renderer_target_storage`) | 5/5 | 10/10 | Validated (8,000 seeded / 10/10) |
+| `1D750` | Renderer target storage init (`native_tu15_renderer_target_storage_init`) | 1 (`source_renderer_target_storage` -> **100% native**) | 3/3 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `38ED90` | Sound AC97 codec write (`native_tu15_sound_ac97_codec_write`) | 2 (`source_sound_codec_initialization`, `source_sound_ac97_output`) | 2/2 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `38EDAD` | Sound AC97 codec reset (`native_tu15_sound_ac97_codec_reset`) | 2 (`source_sound_codec_initialization`, `source_sound_ac97_output`) | 2/2 | 3/3 | Validated (8,000 seeded / 3/3) |
+| `38E484` | Sound AC97 pipeline init (`native_tu15_sound_ac97_pipeline_init`) | 2 (`source_sound_codec_initialization`, `source_sound_ac97_output`) | 7/7 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38F45F` | Sound AC97 device init (`native_tu15_sound_ac97_device_init`) | 2 (`source_sound_codec_initialization` -> **100% native**, `source_sound_ac97_output`) | 7/7 | 8/8 | Validated (8,000 seeded / 8/8) |
+
+### Round 19 — 31 Native Owners (44 Bound Copies, 3 More Entire Units 100% Native)
+
+Thirty-one more owners (44 bound copies across 14 generated units) were ported
+to clean native C++ (`*_systems.hpp` pure logic + thin `Port<State>`/`Memory`
+boundary adapter + `frame_misc_harness` comparison test, including 128-bit SSE
+`load128`/`store128` vector transfers, SEH `[fs:0]` frames, and pure PIO/AC97
+action hooks), validated through `tools/validate_native_frame_misc_tu15.py`
+(8,000 seeded comparisons, 2,000 census, 2,000 ordered verify replay,
+ASan/UBSan, complete reachable branch coverage with 0 unreachable branches,
+144/144 non-equivalent mutants rejected), and bound by default in `BOUND` (588
+bound owners total). This batch turns **3 more entire active `.cpp` units 100%
+native** (`source_recorded_animation`, `source_sound_pio_storage`,
+`source_sound_ac97_retire`) and completes every non-specialized owner in
+`source_havok_static_lifetime` (only `283450`, already specialized by
+`native_wake_world_frame_replacements.py`, remains), while reducing
+`source_vehicle_director` and `source_constraint_instance` to 3 functions each.
+
+| Entry | Kernel | Bound copies | Branches | Mutants | Live verified calls |
+|---|---|---:|---:|---:|---:|
+| `382360` | Vehicle director default yaw (`native_tu15_vehicle_director_default_yaw`) | 1 (`source_vehicle_director`) | 1/1 | 3/3 | 1 Armory + 8 MP + 1 Cairo SP (30 accesses / 10 stores) |
+| `382380` | Vehicle director default pitch (`native_tu15_vehicle_director_default_pitch`) | 1 (`source_vehicle_director`) | 1/1 | 3/3 | 1 Armory + 8 MP + 1 Cairo SP (30 accesses / 10 stores) |
+| `158900` | Camera mode apply (`native_tu15_camera_mode_apply`) | 2 (`source_vehicle_director`, `source_campaign_camera`) | 6/6 | 9/9 | Validated (8,000 seeded / 9/9) |
+| `247020` | Observer find first unit (`native_tu15_observer_find_first_unit`) | 1 (`source_vehicle_director`) | 3/3 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `127210` | Game state alloc aligned (`native_tu15_game_state_alloc_aligned`) | 4 (`source_recorded_animation`, `source_final_startup_storage`, `source_render_object_startup`, `source_ui_script_startup`) | 1/1 | 6/6 | 47 Armory + 376 MP + 47 Cairo SP (5,640 accesses / 2,820 stores) |
+| `2035B0` | Recorded animations initialize (`native_tu15_recorded_animations_initialize`) | 2 (`source_recorded_animation`, `source_ui_script_startup`) | 2/2 | 7/7 | 1 Armory + 8 MP + 1 Cairo SP (190 accesses / 110 stores) |
+| `2035F0` | Recorded animations reset for map (`native_tu15_recorded_animations_reset_for_map`) | 1 (`source_recorded_animation`) | 1/1 | 3/3 | 1 Armory + 8 MP + 1 Cairo SP (60 accesses / 30 stores) |
+| `203610` | Recorded animations dispose from map (`native_tu15_recorded_animations_dispose_from_map`) | 1 (`source_recorded_animation`) | 1/1 | 3/3 | Validated (8,000 seeded / 3/3) |
+| `2039B0` | Unit has recorded animation (`native_tu15_unit_has_recorded_animation`) | 2 (`source_recorded_animation` -> **100% native**, `source_ai_actor`) | 4/4 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `2F1DA0` | Havok copy vec6 (`native_tu15_havok_copy_vec6`) | 1 (`source_constraint_instance`) | 1/1 | 3/3 | Validated (8,000 seeded / 3/3) |
+| `2FBB10` | Havok constraint instance destroy (`native_tu15_havok_constraint_instance_destroy`) | 2 (`source_constraint_instance`, `source_scene_device_constructor`) | 2/2 | 4/4 | 4 Cairo SP (32 accesses / 12 stores) |
+| `2FBB70` | Havok constraint instance alloc (`native_tu15_havok_constraint_instance_alloc`) | 1 (`source_constraint_instance`) | 1/1 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `2FC570` | Havok ragdoll motor apply (`native_tu15_havok_ragdoll_motor_apply`) | 1 (`source_constraint_instance`) | 1/1 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `2FC630` | Havok powered chain apply (`native_tu15_havok_powered_chain_apply`) | 1 (`source_constraint_instance`) | 1/1 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `2FC7F0` | Havok jacobian negate rows (`native_tu15_havok_jacobian_negate_rows`) | 1 (`source_constraint_instance`) | 2/2 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `315D10` | Havok body detach constraint (`native_tu15_havok_body_detach_constraint`) | 2 (`source_havok_static_lifetime`, `source_map_world_support`) | 4/4 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `31F660` | Havok action group destroy (`native_tu15_havok_action_group_destroy`) | 2 (`source_havok_static_lifetime`, `source_conveyor`) | 3/3 | 8/8 | 3 Armory (66 accesses / 42 stores) |
+| `31F810` | Havok action group dtor thunk (`native_tu15_havok_action_group_dtor_thunk`) | 2 (`source_havok_static_lifetime`, `source_conveyor`) | 1/1 | 2/2 | 2 Armory (0 accesses / 0 stores) |
+| `325AF0` | Havok binary action destroy (`native_tu15_havok_binary_action_destroy`) | 1 (`source_havok_static_lifetime`) | 4/4 | 8/8 | 3 Armory + 4 MP (159 accesses / 104 stores) |
+| `383BF0` | Havok static group dtor A (`native_tu15_havok_static_group_dtor_a`) | 2 (`source_havok_static_lifetime`, `source_conveyor`) | 1/1 | 2/2 | 1 Armory + 7 MP (0 accesses / 0 stores) |
+| `383C00` | Havok static group dtor B (`native_tu15_havok_static_group_dtor_b`) | 2 (`source_havok_static_lifetime`, `source_conveyor`) | 1/1 | 2/2 | 1 Armory (0 accesses / 0 stores) |
+| `383C10` | Havok static group dtor C (`native_tu15_havok_static_group_dtor_c`) | 2 (`source_havok_static_lifetime`, `source_conveyor`) | 1/1 | 2/2 | 1 Armory (0 accesses / 0 stores) |
+| `38E0CE` | Sound APU PIO storage init (`native_tu15_sound_apu_pio_storage_init`) | 1 (`source_sound_pio_storage`) | 1/1 | 8/8 | Validated (8,000 seeded / 8/8) |
+| `38E159` | Sound APU PIO mixbin tail (`native_tu15_sound_apu_pio_mixbin_tail`) | 1 (`source_sound_pio_storage` -> **100% native**) | 1/1 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `383E0A` | Sound COM ref release (`native_tu15_sound_com_ref_release`) | 1 (`source_sound_ac97_retire`) | 3/3 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `387A9A` | Sound pool block free (`native_tu15_sound_pool_block_free`) | 1 (`source_sound_ac97_retire`) | 4/4 | 5/5 | Validated (8,000 seeded / 5/5) |
+| `38A768` | Sound slab block coalesce (`native_tu15_sound_slab_block_coalesce`) | 1 (`source_sound_ac97_retire`) | 1/1 | 3/3 | Validated (8,000 seeded / 3/3) |
+| `38A8A4` | Sound slab block free (`native_tu15_sound_slab_block_free`) | 1 (`source_sound_ac97_retire`) | 5/5 | 6/6 | Validated (8,000 seeded / 6/6) |
+| `38EDC5` | Sound AC97 channel DMA stop (`native_tu15_sound_ac97_channel_dma_stop`) | 1 (`source_sound_ac97_retire`) | 1/1 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `38F05C` | Sound AC97 channel reset (`native_tu15_sound_ac97_channel_reset`) | 1 (`source_sound_ac97_retire`) | 2/2 | 4/4 | Validated (8,000 seeded / 4/4) |
+| `38F1A6` | Sound AC97 channel release (`native_tu15_sound_ac97_channel_release`) | 1 (`source_sound_ac97_retire` -> **100% native**) | 4/4 | 4/4 | Validated (8,000 seeded / 4/4) |
+
+All 588 bound generated unit headers passed `tools/check_frame_misc_unit_headers.py`
+(`units failing: 0`). Auditing `build-perf-4k60/native-operands/` confirmed all
+8 newly completed Rounds 18–19 units (`source_renderer_debug_storage`,
+`source_sound_reset`, `source_unit_view_reset`, `source_renderer_target_storage`,
+`source_sound_codec_initialization`, `source_recorded_animation`,
+`source_sound_pio_storage`, `source_sound_ac97_retire`) compile with `0`
+unconverted functions (99 of 177 active `halo2_native` generated units 100%
+native). The fresh combined perf binary (`build-perf-4k60/halo2_native`, SHA256
+`efaeffc452a227b365da2edb09c93c2d947991d539b51d1db62bee84f7198156`) passed
+serialized live parity sweeps with all 57 Round 18+19 flags enabled:
+- **Armory 3-role parity (300 frames)**: `default`, `reference`, and `verify`
+  all matched identically (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0
+  validation messages), verifying **110** live calls (1,108 ordered accesses, 502
+  stores) across 13 newly bound owners with zero differences.
+- **8-map MP reference vs verify sweep** (`--workers 1`): `8 identical, 0
+  different` (`exit 0/0` on all 8 maps), verifying **1,067** live MP calls
+  (9,981 ordered accesses, 4,081 stores) across 8 newly bound owners with zero
+  differences.
+- **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `0 differs`
+  (`0a2f71f943b98098`), verifying **121** live SP calls (1,146 ordered accesses,
+  474 stores) across 7 newly bound owners with zero differences.
+Receipts are under `build/test-results/round-20261202-round18/`,
+`build/test-results/round-20261202-round19/`, and
+`build/test-results/round-20261202-rounds18-19-live/`.
+
+### Round 20 — 22 Native Owners (22 Bound Copies, 3 More Entire Units 100% Native)
+
+- Also resolved a build-breaking duplicate `0x474CE8` mount in `src/platform/native_tu15_world_memory.cpp:1124` (guarded against double-mounting alongside Codex's afternoon native replacement edits).
+- All **22 owners** validated (`8,000` seeded comparison cases, census, verify, ASan/UBSan, 100% branch coverage, 100% mutant kill, `build/test-results/round-20261202-round20/<owner>.json`) and bound in `BOUND` (`588 -> 610`), bringing 3 more linked `.cpp` units to **100% native**:
+  - **`src/campaign/source_campaign_cinematic_tu15_generated.cpp` (9/9 remaining -> 100% native)**: `BDF70` (`object_set_cinematic_flag`, 3/3, 4/4), `126850` (`game_state_alloc_reg_aligned`, 1/1, 4/4), `13E9E0` (`cinematic_globals_initialize`, 1/1, 4/4), `FD190` (`cinematic_clear_projectiles`, 3/3, 4/4), `13EA40` (`cinematic_globals_reset_for_map`, 2/2, 4/4), `13EAD0` (`cinematic_start_state_apply`, 1/1, 4/4), `10F510` (`object_animation_remaining_ticks`, 9/9, 6/6), `10FFD0` (`object_attach_validated`, 6/6, 5/5), `13F560` (`cinematic_stop_state_reset`, 2/2, 5/5).
+  - **`src/audio/source_object_sound_tu15_generated.cpp` (6/6 -> 100% native)**: `117560` (`object_looping_sound_stop`, 2/2, 4/4), `18C000` (`object_sound_emit_impulse`, 1/1, 4/4), `18C1F0` (`object_sound_spatial_dispatch`, 11/11, 6/6), `218070` (`looping_sound_mark_chain`, 7/7, 5/5), `2180F0` (`looping_sound_prune_chain`, 5/5, 5/5), `218190` (`object_looping_sound_detach`, 4/4, 5/5).
+  - **`src/gameplay/vehicles/source_vehicle_occupancy_tu15_generated.cpp` (7/7 -> 100% native)**: `83050` (`bsp_wind_sample_lookup`, 4/4, 4/4), `B2DC0` (`unit_seat_exit_net_event`, 6/6, 5/5), `D3470` (`unit_boarding_eject_occupant`, 8/8, 6/6), `ED500` (`vehicle_seat_entry_allowed`, 14/14, 6/6), `154C70` (`player_vehicle_exit_timer`, 4/4, 5/5), `19B180` (`vehicle_seat_alert_sweep`, 5/5, 4/4), `1AA2B0` (`scenario_up_vector_lookup`, 4/4, 4/4).
+- All 610 bound owners passed `tools/check_frame_misc_unit_headers.py` (`units failing: 0`). Ground-truth `build.ninja`-filtered operand audit of `build-perf-4k60/native-operands/` confirmed all 3 units compile with `0` unconverted functions (**78 of 155** actively linked `halo2_native` generated units 100% native; `1,853 / 7,522` active `run_*` native).
+- Rebuilt `build-perf-4k60/halo2_native` (`SHA256: 6ba3d34c1378eaeb8b58d43029ea9f8db6d4a882a28b2287bc8f8687498c2d1b`, log `build-perf-4k60/build-20261202-230352.log`) passed serialized live parity sweeps (`build/test-results/round-20261202-round20-live/`):
+  - **Armory 3-role (300 frames)**: `default`, `reference`, and `verify` bit-identical (`fa37799eff3ece2e` / `trace=591fd4841baa`, 0 validation messages), verifying **907** live calls (`6,391` ordered accesses, `1,849` stores: `Looping sound prune chain` 900 calls, `Game state alloc reg aligned` 7 calls) with zero differences.
+  - **MP reference vs verify sweep (`--workers 1`)** covered 50 setups. The 46 successful runs reported `differs=0` across **840** live calls, `15,156` ordered accesses and `5,914` stores. Frame hashes matched in 43 of those runs. The three remaining frame hashes differed on `ascension:4`, `elongation:4` and `lockout:4`, which also differed in prior reference-vs-reference runs. The eight standard scenarios matched frame hashes, with 156 calls, 2,844 ordered accesses and 1,088 stores. Four Needle and Street Sweeper setups failed after recording 72 calls, 1,296 accesses and 508 stores.
+  - **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `differs=0` (`0a2f71f943b98098`), verifying **1,361** live SP calls (`9,605` ordered accesses, `2,789` stores identical across `Looping sound prune chain`, `Game state alloc reg aligned`, `Cinematic clear projectiles`, and `Cinematic start state apply`).
+
+### Round 21 production follow-up
+
+- The `21FCC0` and `21FD20` sound-permutation writers are enrolled in
+  the production catalog. Each matched 14,000 focused comparisons
+  across the release, census, ordered-access and sanitizer profiles.
+  The ordinary and accounted Sound Permutation units compiled under
+  GCC and Clang. [Production composition](../../build/test-results/round-20261202-round21/sound-permutation-active-composition.json)
+- The `20B570` and `29AFD0` AI condition owners matched the original
+  fixture in ordinary and accounted execution. Rollback recorded 468
+  and 8,923 translated statements respectively, with zero in native
+  execution. The original `29AFD0` run reached 227 of 229 sites and
+  stopped at the genuine `22CB90` entry in eight cases.
+  [Production composition](../../build/test-results/native-20b570-29afd0-ai-conditions/active-composition.json)
+- The Lens Flare `134A50` color packer matched 120 original i386
+  returns and all 32 original sites. The accounted public comparison
+  retired 3,840 translated statements.
+  [Production composition](../../build/test-results/native-134a50-lens-flare-color/qualification.json)
+- The `20B500` actor predicate and `203B60` squad dialogue gate matched
+  345 original-derived cases across ordinary and accounted execution.
+  The native mode retired 375 and 3,793 translated statements,
+  respectively. The physical comparison reached all 36 and 60
+  original sites, including 15 genuine null-engine `160A60` returns.
+  [Production composition](../../build/test-results/native-203b60-20b500-ai-conditions/active-composition.json)
+
+### Rounds 21–23 Completion & World Shape Properties (`281890`) — 65 Newly Bound Owners (+10 Entire Units 100% Native)
+
+- **World Shape Properties (`281890`, Codex Dec 3 partial-frame handoff)**:
+  - Qualified `src/physics/runtime/native_tu15_world_shape_properties.hpp` + `tools/native_world_shape_properties_replacements.py` against exact extracted `run_27de20` prefix + hit blocks (`L27e100..L27e130`) across 4,000 randomized + fault-injected cases in both Release (`-O2`) and ASan+UBSan (**70/70** original instruction sites covered, 223 identical faults, 0 mismatches; `build/test-results/native-281890-world-shape-properties/qualification.json`).
+  - Wired `native_world_shape_properties_replacements` into `tools/specialize_native_operands.py` (`native_partial_frame_owners["281890"]`) and `cmake/NativeOperandSpecialization.cmake`.
+- **All 65 Remaining Rounds 21–23 Frame-Misc Owners Validated and Bound (`BOUND: 617 -> 682`)**:
+  - **Round 21 remainder (20 owners, 27/27 total including Codex's 7 bound)**: `10FA80`, `10FA90`, `10FB60`, `10FB70` (including `physics_live_support` variant; `native_object_function_scalar_replacements.py` updated to recognize/strip the authenticated 3-line `10FB70` bridge prefix when hashing `BCB70` children), `10FC30`, `10FD50`, `170030`, `170080`, `BC440`, `21FD80`, `21FDE0`, `21FED0`, `21FF70`, `21FA80`, `21FB20`, `2802F0`, `20B20`, `20990`, `2E210`, `179B40` (`build/test-results/round-20261202-round21/*.json`).
+  - **Round 22 (28 owners)**: `1F15B0`, `1C5F00`, `165740`, `1360F0`, `133760`, `16D210`, `16D560`, `33785C`, `33788A`, `11E150`, `11E180`, `1D2620`, `2284C0`, `228540`, `325E90`, `31F720`, `31F740`, `31F820`, `31F840`, `383420`, `383440`, `383460`, `1E1170`, `355D0`, `11F7E0`, `18A2A0`, `37CDE8`, `245400` (`build/test-results/round-20261202-round22/*.json`). The 14 MapPack11-keyed dual-image startup owners across `physics_early_initializer_runtime`, `physics_renderer_storage_runtime`, and `physics_pool_startup_runtime` were updated and validated against their units' authentic TU1.5 `selected()` tables (with `src/physics/native_tu15_pool_startup_port.hpp` `PoolStartupPort<State, CursorDelta>` publishing TU1.5 instruction cursors while preserving canonical MP1.1 store/trace sites).
+  - **Round 23 (17 owners)**: `85E70`, `158240`, `6C190`, `88470` (2 units), `69220`, `6C1C0`, `6A8E0` (2 units), `6C830`, `69FF0`, `2753C0`, `274450`, `274490`, `1FB3C0`, `26EEF0`, `274E30`, `265620`, `26EFA0` (`build/test-results/round-20261202-round23/*.json`).
+- **10 More Entire Linked `.cpp` Units Reach 100% Native (`0` unconverted functions each)**:
+  1. `src/gameplay/objects/source_object_functions_tu15_generated.cpp` (10/10)
+  2. `src/audio/source_sound_permutation_tu15_generated.cpp` (8/8)
+  3. `src/campaign/ai/source_campaign_ai_conditions_tu15_generated.cpp` (5/5)
+  4. `src/rendering/effects/source_lens_flare_tu15_generated.cpp` (14/14)
+  5. `src/physics/physics_early_initializer_runtime_generated.cpp` (2/2)
+  6. `src/physics/physics_renderer_storage_runtime_generated.cpp` (3/3)
+  7. `src/physics/physics_pool_startup_runtime_generated.cpp` (15/15)
+  8. `src/rendering/world/source_conveyor_tu15_generated.cpp` (15/15)
+  9. `src/platform/source_static_registration_tu15_generated.cpp` (9/9)
+  10. `src/campaign/ai/source_campaign_ai_object_decisions_tu15_generated.cpp` (8/8)
+- **Ground-Truth Build & Audit**: `tools/check_frame_misc_unit_headers.py` passed (`units failing: 0`). Ground-truth `build.ninja`-filtered operand audit of `build-perf-4k60/native-operands/` confirms **92 of 153** actively linked `halo2_native` generated units are now 100% native and **2,356 / 7,505** `run_*` bodies are native (including Codex's Dec 3 hot-path bindings and `281890`).
+- **Live Parity Verification (`build-perf-4k60/halo2_native`, SHA256 `13fa4bf7b927cc92995732ea9fddfc1fa68846b5f033264b6c5dc3144c3cf6a2`, log `build-perf-4k60/build-20261206-114901.log`, receipts under `build/test-results/round-20261206-rounds21-23-live/`)**:
+  - **Armory 3-role (300 frames)**: `default`, `reference`, and `verify` all `exit=0`, `0 validation-msgs`, bit-identical (`fa37799eff3ece2e` / `trace=591fd4841baa`), verifying **929** live calls (`31,620` ordered accesses, `9,237` stores) across **23** newly bound owners with zero differences.
+  - **8-map deterministic MP reference vs verify (`--workers 1`)**: `8 identical, 0 different` (`exit 0/0`, `differs=0` on `coagulation:1/4`, `headlong:4`, `zanzibar:1`, `containment:4`, `burial_mounds:4`, `turf:1`, `waterworks:4`), verifying **104** live calls (`2,312` ordered accesses, `1,688` stores) with zero differences.
+  - **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `differs=0` (`0a2f71f943b98098`), verifying **13** live calls (`289` ordered accesses, `211` stores) with zero differences.
+
+### Round 24 — 32 Newly Bound Owners (+4 Entire Units 100% Native -> 96/153 Linked Units)
+
+- **All 32 Remaining Owners Across 4 Linked Pure-TU1.5 Units Validated & Bound (`BOUND: 682 -> 714`, `OWNERS: 684 -> 716`, 8,000 cases/owner + Census + Verify + ASan/UBSan + Mutants + Variants; receipts in `build/test-results/round-20261206-round24/*.json`, 136K)**:
+  - **Shared x87 inline-asm helper**: `src/gameplay/native_tu15_x87_helpers.hpp` (`single_spill`, `double_spill`, `integer_spill`, `root`, `fpatan`, `integer_multiply`, `fcos`, `fsin`).
+  - **`src/campaign/ai/source_unit_speech_tu15_generated.cpp` (9/9 -> 100% native)**: `D3300`, `110520` (1.24M ordered stores, 7/7 branches), `110B60`, `18F510` (2-copy owner also bound in `src/audio/source_object_loop_audio_tu15_generated.cpp`, 6/6 branches), `18F7A0`, `18F810`, `1D4400`, `21F860`, `380DD0`.
+  - **`src/gameplay/world/source_teleporter_tu15_generated.cpp` (11/11 -> 100% native)**: `B2CD0`, `11EF30`, `1A6530`, `1A66B0`, `1A6930`, `1A6A40` (9/9 branches, x87 `fpatan`/`fcos`/`fsin`/`integer_spill`), `24EEE0`, `24F090`, `24F200` (5/5 branches, x87 `root`/`single_spill`/`compare_and_pop`).
+  - **`src/physics/source_cloth_tu15_generated.cpp` (8/8 -> 100% native)**: `119060`, `1190D0`, `119880` (1.33M ordered stores, DF `rep movsd`, x87 `double_spill`/`integer_multiply`), `119AC0`, `119E70`, `11A160` (x87 `root`/`single_spill`), `11AB10`.
+  - **`src/gameplay/vehicles/source_vehicle_auxiliary_tu15_generated.cpp` (7/7 -> 100% native)**: `F85C0` (891k ordered stores, DF `rep stosd`), `1DA710`, `288E70` (2-copy owner also bound in `src/gameplay/animation/source_animation_composition_tu15_generated.cpp`, 523k ordered stores, packed SSE NaN-pinned via `native_packed_sse`, `load128`/`store128`, `reciprocal_sqrt`), `305140` (SEH `fs_base` + indirect vtable dispatch), `30BAE0`, `383130`, `383B30` (tail-call `2F7A10`).
+- **Ground-Truth Build & Audit**: `tools/check_frame_misc_unit_headers.py` passed (`units failing: 0`). Serialized rebuild (`JOBS=4 tools/build_perf.sh`) produced `build-perf-4k60/halo2_native` (SHA256 `e64fac82ad5bff1e8d83e59b0343889bf62aa66ba44a4258a9a851ba4cc74fe0`, log `build-perf-4k60/build-20261206-155445.log`). Ground-truth `build.ninja`-filtered audit of `build-perf-4k60/native-operands/` confirms **96 / 153** built linked `halo2_native` generated units are now 100% native (0 remaining functions) and **2,385 / 7,505** `run_*` bodies are native (`5,120` remaining across 57 units).
+- **Live Parity Verification (`--workers 1`, receipts under `build/test-results/round-20261206-round24-live/`, 88K)**:
+  - **Armory 3-role (300 frames)**: `default`, `reference`, and `verify` all `exit=0`, `0 validation-msgs`, bit-identical (`fa37799eff3ece2e` / `trace=591fd4841baa`), verifying **4** live calls (`11` ordered accesses, `6` stores across `30BAE0`, `383B30`, `383130`, `380DD0`) with zero differences.
+  - **8-map deterministic MP reference vs verify (`--workers 1`)**: `8 identical, 0 different` (`exit 0/0`, `differs=0` across `burial_mounds:4`, `coagulation:1/4`, `containment:4`, `headlong:4`, `turf:1`, `waterworks:4`, `zanzibar:1`), verifying **10,832** live calls (`743,488` ordered accesses, `207,048` stores across 6 active owners including `5,400` calls each on `1A6930` teleporter entrance mark and `1A6A40` teleporter pair tick) with zero differences.
+  - **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `differs=0` (`0a2f71f943b98098`), verifying **13** live calls (`215` ordered accesses, `105` stores across 7 active owners including `119060`, `119880`, and `119AC0` cloth creation/binding/initialization) with zero differences.
+
+### Round 25 — 43 Newly Bound Owners (+4 Entire Units Strictly 100% Native -> 96/153 Strict Linked Units)
+
+- **All 43 Owners Across 5 Linked Pure-TU1.5 Units Validated & Bound (`BOUND: 714 -> 757`, `OWNERS: 716 -> 759`, 8,000 cases/owner + Census + Verify + ASan/UBSan + Mutants + 5 Shared-Unit Variants; receipts in `build/test-results/round-20261206-round25/*.json`, 176K)**:
+  - **`src/audio/source_sound_frontend_events_tu15_generated.cpp` (14/14 -> strictly 100% native)**: `383D40` (4-unit shared copy also bound in `source_sound_frontend_dpc`, `source_sound_sdk`, and `source_sound_timed_notifications`), `38C5CA`, `38A9C4`, `38BB54`, `38BB72`, `389132`, `38936C`, `388B72`, `3891B3`, `3892D0`, `38AFC1`.
+  - **`src/rendering/source_geometry_cache_frame_tu15_generated.cpp` (13/13 -> strictly 100% native)**: `13B2E0`, `13B320`, `13FD10` (2-unit shared copy also bound in `source_combat_action`), `140430` (2-unit shared copy also bound in `source_combat_action`), `22A810`, `130720`, `130890` (direct tail-call `130F90`), `130BD0`, `130DA0`, `130F90` (12/12 branches).
+  - **`src/gameplay/units/source_player_departure_tu15_generated.cpp` (13/13 -> strictly 100% native)**: `2E4D60`, `14EAD0` (direct tail-call `15A950`), `19DBF0`, `19DC50` (DF `repz cmpsw`, matching EDI-before-ESI read order), `19DD10` (DF `rep movsd`), `6A9A0`, `88C50` (DF `repz cmpsd`, matching EDI-before-ESI read order), `15A860` (indirect vtable `+0x1C`), `15A950` (indirect vtable `+0x20`), `155920`.
+  - **`src/rendering/effects/source_particle_swarm_tu15_generated.cpp` (5/5 -> strictly 100% native)**: `2C33A0`, `2C3480` (x87 `fabs`/`compare_and_pop` + scalar SSE + `rsqrt`), `2C35E0`, `2C3730`, `2C3840` (719k ordered stores, 132.8k genuine children).
+  - **`src/input/source_input_collection_tu15_generated.cpp` (7/12 strictly native; 5 larger x87 routines remain)**: `149E96`, `193ED6`, `23BC5B`, `CAE40`, `21EF20`, `14BB3C`, `193A4C`.
+- **Ground-Truth Build & Audit (Strict Entry-Level Correction)**: `tools/check_frame_misc_unit_headers.py` passed (`units failing: 0`). Serialized rebuild (`JOBS=4 tools/build_perf.sh`) produced `build-perf-4k60/halo2_native` (SHA256 `359c131e3e0bd70106ab61436b86936a616827410b07fbe72f5769ef233a5680`, log `build-perf-4k60/build-20261206-180726.log`). Tightened the `build.ninja`-filtered audit of `build-perf-4k60/native-operands/` from a substring check (which falsely counted translated x87 routines calling `native_single_spill`/`native_fcos`/etc., yielding `101/153` and `2,432/7,505`) to a strict entry-level check: **96 / 153** built linked `halo2_native` generated units are strictly 100% native (`+4` over `92/153` strictly native after Round 24), and **2,032 / 7,505** `run_*` bodies are strictly native (`+47` newly native linked sites: 43 new owners + 4 shared-copy sites across `source_sound_frontend_dpc`, `source_sound_sdk`, and `source_combat_action`; `5,473` remaining across 57 units).
+- **Live Parity Verification (`--workers 1`, all 43 Round 25 toggles enabled, receipts under `build/test-results/round-20261206-round25-live/`, 84K)**:
+  - **Armory 3-role (300 frames)**: `default`, `reference`, and `verify` all `exit=0`, `0 validation-msgs`, bit-identical (`fa37799eff3ece2e` / `trace=591fd4841baa`), verifying **903** live calls (`9,866` ordered accesses, `5,311` stores across `130720`, `130890`, `130DA0`, `130F90`) with zero differences.
+  - **8-map deterministic MP reference vs verify (`--workers 1`)**: `8 identical, 0 different` (`exit 0/0`, `differs=0` across `burial_mounds:4`, `coagulation:1/4`, `containment:4`, `headlong:4`, `turf:1`, `waterworks:4`, `zanzibar:1`), verifying **15,417** live calls (`187,855` ordered accesses, `94,625` stores across `130720`, `130890`, `130DA0`, `130F90`, and `19DD10`) with zero differences.
+  - **Cairo Station SP verify (`sp:01b_spacestation:450`)**: `exit=0`, `differs=0` (`0a2f71f943b98098`), verifying **1,493** live calls (`19,800` ordered accesses, `9,725` stores across `130720`, `130890`, `130DA0`, `130F90`) with zero differences.
+
+### Round 26 — 46 Newly Bound Owners (+4 Entire Units Strictly 100% Native -> 100/153 Strict Linked Units & 803 BOUND Owners)
+
+- **All 46 Remaining Owners Across 4 Linked Pure-TU1.5 Units Validated & Bound (`BOUND: 757 -> 803`, `OWNERS: 759 -> 805`, `VAL_OWNERS: 758 -> 804`, 8,000 cases/owner + Census + Verify + ASan/UBSan + 138/138 Mutants + 10 Shared-Unit Variants; receipts in `build/test-results/round-20261206-round26/*.json`, 196K)**:
+  - **`src/audio/source_sound_startup_tu15_generated.cpp` (7/7 -> strictly 100% native)**: `12EB50`, `1972C0`, `1973E0`, `2254F0`, `2275A0`, `227EA0`, `224EC0`.
+  - **`src/campaign/source_level_handles_new_map_tu15_generated.cpp` (11/11 -> strictly 100% native; 8 newly converted)**: `1A6000`, `1A59D0`, `1A5960`, `140BC0` (+2 shared copies in `source_ai_frame` & `source_shadow_frame`), `140910` (+2 shared copies in `source_ai_frame` & `source_shadow_frame`), `1A5F10`, `1A6020`, `32B560` (CRT `qsort`, +1 shared copy in `source_ai_frame`).
+  - **`src/audio/source_startup_sound_storage_tu15_generated.cpp` (17/17 -> strictly 100% native; 13 newly converted)**: `11F5E0`, `127EE0` (7.54M ordered stores, scalar `xmm0`/`xmm1`, DF `rep stosd`), `12DAD0` (DF `rep stosd`/`rep stosb`), `1563A0` (+2 shared copies in `source_sandbox_special` & `source_combat_action`), `18B5C0`, `2131B0` (+1 shared copy in `source_sandbox_special`), `21EFE0`, `220550`, `220AD0`, `223EA0`, `2247B0`, `2293E0` (+2 shared copies in `source_sandbox_special` & `source_combat_action`), `22C440`.
+  - **`src/input/source_profile_binding_tu15_generated.cpp` (18/18 -> strictly 100% native)**: `53840`, `54FB0`, `55E30`, `65690`, `65850`, `142650`, `14AE25`, `14AE8D`, `14DF40` (`shld`/`cdq` 64-bit MAC packer), `156320`, `192931`, `192B91`, `193CD1`, `1AA360`, `21DCB0`, `23CBF2`, `33C971`, `33CE8D` (direct tail-jump vtable thunk via `Port::enter`).
+- **Ground-Truth Build & Audit (Strict Entry-Level)**: `tools/check_frame_misc_unit_headers.py` passed (`units failing: 0`). Serialized rebuild (`JOBS=4 tools/build_perf.sh`) produced `build-perf-4k60/halo2_native` (SHA256 `73d64eede9356cb108b46c5e0f6f0cd45a5cac78ba1ab7dd05d81b27ebddd1a2`, log `build-perf-4k60/build-20261207-085713.log`). Strict entry-level `build.ninja`-filtered audit of `build-perf-4k60/native-operands/` confirms **100 / 153** built linked `halo2_native` generated units are now strictly 100% native (`+4` over `96/153` after Round 25: 97 with `tot > 0, rem == 0` plus 3 fully-replaced `tot == 0` units), and **2,088 / 7,505** `run_*` bodies are strictly native (`+56` newly native linked sites: 46 primary owners + 10 shared-copy sites across `source_ai_frame`, `source_shadow_frame`, `source_sandbox_special`, and `source_combat_action`; `5,417` remaining across 53 units).
+- **Live Parity Verification (`--workers 1`, all 46 Round 26 toggles enabled, receipts under `build/test-results/round-20261206-round26-live/`, 92K)**:
+  - **Armory 3-role (300 frames)**: `default`, `reference`, and `verify` all `exit=0`, `0 validation-msgs`, bit-identical (`fa37799eff3ece2e` / `trace=591fd4841baa`), verifying **1,335** live calls (`36,313` ordered accesses, `18,031` stores across `32B560`, `140BC0`, `140910`, `1563A0`, `2293E0`, `2131B0`) with zero differences.
+  - **8-map deterministic MP reference vs verify (`--workers 1`)**: `8 identical, 0 different` (`exit 0/0`, `differs=0` across `burial_mounds:4`, `coagulation:1/4`, `containment:4`, `headlong:4`, `turf:1`, `waterworks:4`, `zanzibar:1`), verifying **2,409** live calls (`19,993` ordered accesses, `9,201` stores across `140BC0`, `140910`, `1563A0`, `2293E0`, `2131B0`) with zero differences.
+  - **Cairo Station SP reference vs verify (`sp:01b_spacestation:450`)**: `1 identical, 0 different` (`exit 0/0`, `differs=0`, `0a2f71f943b98098`), verifying **3** live calls (`49` ordered accesses, `31` stores across `1563A0`, `2293E0`, `2131B0`) with zero differences.
+
+### Round 27 — 63 Newly Bound Owners (+4 Entire Units Strictly 100% Native -> 104/153 Strict Linked Units & 866 BOUND Owners)
+
+- **All 63 Remaining Owners Across 4 Linked Pure-TU1.5 Units Validated & Bound (`BOUND: 803 -> 866`, `OWNERS: 805 -> 868`, `VAL_OWNERS: 804 -> 867`, 8,000 cases/owner = 504,000 release comparisons, 41.45M ordered stores, 1.28M children + Census + Verify + ASan/UBSan + 160/160 branches + 189/189 Mutants + 30 Shared-Unit Variants; receipts in `build/test-results/round-20261207-round27/*.json`, 276K)**:
+  - **`src/campaign/source_campaign_completion_tu15_generated.cpp` (13/13 -> strictly 100% native)**: `64FD0`, `12E490`, `13B3C0` (direct children `193257`/`12E490` and direct tail calls `191750`/`13B4A0`), `13B4A0` (scalar SSE + x87 `integer_spill`; bound only to `source_campaign_completion`), `154F80`, `155190` (`REPE CMPSB` ESI-before-EDI pinned in `retained()`), `191580` (4-arg `dispatch` tail-call `5A080`), `191750`, `191FB0` (direct child `191580`, fast/full `ret 4` exits), `192A41`, `192AC1` (`REPE CMPSD` ESI-before-EDI pinned in `retained()`, 4-arg `dispatch` tail-call `192B1D`), `193257`, `32C0A0` (CRT `strrchr` with DF `std`/`cld`).
+  - **`src/rendering/renderer/source_render_object_startup_tu15_generated.cpp` (23/23 -> strictly 100% native; 15 newly converted + 28 compatible shared-unit copies)**: `16780` (+4 copies: `source_combat_action`, `physics_live_support`, `source_model_render`, `source_map_world_support`), `2B480` (x87 8-byte `read_half`/`double_spill`/`store_half`, +1 compat copy in `source_combat_action`), `3B890` (+4), `3D260` (+4), `43880` (+3), `13FC50` (+1), `157E10` (+1 in `source_sandbox_special`), `171E10`, `176C80` (+1), `1789F0` (direct tail-call `176C80`, +1), `17E640` (+1), `1800B0` (+3), `186CB0` (+2), `228260`, `31D400` (+2 in `source_final_startup_storage` & `source_ui_script_startup`).
+  - **`src/campaign/scripting/source_workshop_script_builtins_tu15_generated.cpp` (18/18 -> strictly 100% native; 17 newly converted + 2 shared-unit copies)**: `BE130`, `11DB00`, `128A20`, `18D1D0`, `20D070` (+1 in `source_campaign_runtime`), `20D0D0` (+1 in `source_campaign_runtime`), `27CA60` (direct tail-call `20D070`), `27F760`, `2ABCA0`, `2ABEA0`, `2ACCF0`, `2AD6E0`, `2AF4C0`, `2B3E10`, `2B63C0`, `2B64B0`, `2B6550`.
+  - **`src/audio/source_sound_ac97_output_tu15_generated.cpp` (22/22 -> strictly 100% native; 18 newly converted)**: `38851E`, `38A687` (best-fit scratch pool allocator + COM vtable AddRef), `38E2E0` (DSP engine init with 6 direct children), `38ECFF` (codec semaphore poll), `38ED2C` (cold reset + ready poll), `38EDF4` (channel CIV/LVI programmer with signed `idiv`), `38EE84`, `38EEB5`, `38EEF1`, `38EF59`, `38EFEA` (channel DMA reset with self-clearing CR_RR bit), `38F0AA` (channel DMA start preserving empty-preimage `cold_start_action` MMIO write at `38F0F3`), `38F104`, `38F5E2`, `38F5EF`, `38F66A`, `38F692`, `38F6F4` (shifted-frame GP DSP image loader).
+- **Ground-Truth Build & Audit (Strict Entry-Level)**: `tools/check_frame_misc_unit_headers.py` passed (`units failing: 0`). Serialized rebuild (`JOBS=4 tools/build_perf.sh`) produced `build-perf-4k60/halo2_native` (SHA256 `39eaa9c8a2b1abb1826c32f7b8cf7461f3f9e7c89b589affd894573890c3c1f9`, log `build-perf-4k60/build-20261207-105920.log`). Strict entry-level `build.ninja`-filtered audit of `build-perf-4k60/native-operands/` confirms **104 / 153** built linked `halo2_native` generated units are now strictly 100% native (`+4` over `100/153` after Round 26), and **2,181 / 7,505** `run_*` bodies are strictly native (`+93` newly native linked sites: 63 primary owners + 30 shared-copy sites across `physics_live_support` [10], `source_combat_action` [7], `source_map_world_support` [5], `source_model_render` [3], `source_campaign_runtime` [2], `source_sandbox_special` [1], `source_final_startup_storage` [1], and `source_ui_script_startup` [1]; `5,324` remaining across 49 units).
+- **Live Parity Verification (`--workers 1`, all 63 Round 27 toggles enabled, receipts under `build/test-results/round-20261207-round27-live/`, 96K)**:
+  - **Armory 3-role (300 frames)**: `default`, `reference`, and `verify` all `exit=0`, `0 validation-msgs`, bit-identical (`fa37799eff3ece2e` / `trace=591fd4841baa`), live-verifying **25** calls (`3,085` ordered accesses, `1,924` stores across 14 owners: `16780`, `2B480`, `3B890`, `3D260`, `43880`, `13FC50`, `171E10`, `176C80`, `1789F0`, `17E640`, `1800B0`, `186CB0`, `228260`, `31D400`) with zero differences.
+  - **8-map deterministic MP reference vs verify (`--workers 1`)**: `8 identical, 0 different` (`exit 0/0`, `differs=0` across `burial_mounds:4`, `coagulation:1/4`, `containment:4`, `headlong:4`, `turf:1`, `waterworks:4`, `zanzibar:1`), live-verifying **4,960** calls (`17,928` ordered accesses, `11,832` stores across 8 owners: `43880`, `13FC50`, `176C80`, `1789F0`, `17E640`, `1800B0`, `186CB0`, `31D400`) with zero differences.
+  - **Cairo Station SP reference vs verify (`sp:01b_spacestation:450`)**: `1 identical, 0 different` (`exit 0/0`, `differs=0`, `0a2f71f943b98098`), live-verifying **19** calls (`1,640` ordered accesses, `1,479` stores across 8 owners: `43880`, `13FC50`, `176C80`, `1789F0`, `17E640`, `1800B0`, `186CB0`, `31D400`) with zero differences.
+
+### Round 28 — 70 Newly Bound Owners (+4 Entire Units Strictly 100% Native -> 108/153 Strict Linked Units & 936 BOUND Owners)
+
+- **All 70 Remaining Owners Across 4 Linked Pure-TU1.5 Units Validated & Bound (`BOUND: 866 -> 936`, `OWNERS: 868 -> 938`, `VAL_OWNERS: 867 -> 937`, 8,000 cases/owner = 560,000 release comparisons, 16.31M ordered stores, 1.79M children + Census + Verify + ASan/UBSan + 255/255 branches + 210/210 Mutants + 10 Shared-Unit Variants; receipts in `build/test-results/round-20261207-round28/*.json`, 280K)**:
+  - **`src/rendering/world/source_texture_camera_producer_tu15_generated.cpp` (17/17 -> strictly 100% native; 14 newly converted)**: `13C00` (`s.required` `2F950`/`2FD70`), `255C0` (`rep stosd` forward/reverse DF), `255E0` (SSE scalar compare + `lahf` `0x44`), `256D0`, `25800` (pinned SSE `_mm_mul_ss` dual-NaN at `258C2`, `s.required` `2B770`/`25940`), `2B770` (`s.required` `2B700`/`2F950`), `3EA50`, `14AA8C`, `14CD61`, `14CD8D`, `229A90` (`s.required` `2F5E0`/`2F620`/`2F690`/`2F7E0`/`2C470`), `23590B`, `2ACC20`, `2ACC70`.
+  - **`src/platform/source_final_startup_storage_tu15_generated.cpp` (29/29 -> strictly 100% native; 17 newly converted + 10 compatible shared-unit copies)**: `137870` (+1 in `source_campaign_environment`), `149630`, `149680` (+1 in `source_ai_frame`), `1CB130`, `1CFA40` (+1 in `source_ai_actor`), `1D0250` (+1 in `physics_live_support`), `1D6EE0`, `1E7D90` (+1 in `source_scene_device_constructor`), `1F5EA0`, `208BF0` (+1 in `source_ai_actor`), `213C00` (+1 in `source_ai_actor`), `22C980`, `22CDC0`, `261A10` (+1 in `source_ai_actor`), `265E80` (+1 in `source_ai_actor`), `297640` (+1 in `source_ai_actor`), `29BE40` (x87 `fsin`/`fcos` + 6 pinned SSE `_mm_mul_ss` dual-NaN sites; bound only to `source_final_startup_storage`, skipping `source_ai_actor`'s C1-clearing variant).
+  - **`src/audio/dsp/source_sound_dsp_image_tu15_generated.cpp` (19/19 -> strictly 100% native; 19 newly converted)**: `3879B3` (indirect tail call), `388275`, `388294`, `388309` (faithful `0x38846Eu` GP service-site delivery + self-clearing GP poll), `38850A`, `388576`, `38DD0C`, `38DD26`, `38DD54` (MMIO `dsp_store` routing), `38DE07` (MMIO `dsp_store` routing), `38DE59`, `38DE81` (MMIO `dsp_store` routing), `38DF59`, `38DFD2`, `38DFFF`, `38E668`, `38E6DF`, `38F544`, `38F5F3`.
+  - **`src/gameplay/multiplayer/source_ctf_activation_tu15_generated.cpp` (20/20 -> strictly 100% native; 20 newly converted)**: `A6780`, `B1A10`, `106350`, `15A500`, `15A560` (`rep stosd` + vtable `+0xC` tail dispatch), `15AFB0` (direct tail-jump `15B840` + SSE local-player weight init), `15B3B0`, `15B840`, `15D750`, `15F5E0` (dual tail dispatches `15C840`/vtable `+0xC`), `160680`, `160A90`, `160D40`, `160DA0`, `160E50`, `160F10`, `164930`, `165610` (SSE `ucomiss` + `lahf` `0x44` + `comiss` kill-plane Z check), `1A87C0`, `1F1A60`.
+- **Ground-Truth Build & Audit (Strict Entry-Level)**: `tools/check_frame_misc_unit_headers.py` passed (`units failing: 0`). Serialized rebuild (`JOBS=4 tools/build_perf.sh`) produced `build-perf-4k60/halo2_native` (SHA256 `e54d243dd10a30913c4600632a2db1e05c4df575f0647d0ac22aa08abae74d0c`, log `build-perf-4k60/build-20261207-175321.log`). Strict entry-level `build.ninja`-filtered audit of `build-perf-4k60/native-operands/` confirms **108 / 153** built linked `halo2_native` generated units are now strictly 100% native (`+4` over `104/153` after Round 27), and **2,261 / 7,505** `run_*` bodies are strictly native (`+80` newly native linked sites: 70 primary owners + 10 shared-copy sites across `source_ai_actor` [6], `source_ai_frame` [1], `source_campaign_environment` [1], `physics_live_support` [1], and `source_scene_device_constructor` [1]; `5,244` remaining across 45 units).
+- **Live Parity Verification (`--workers 1`, all 70 Round 28 toggles enabled, receipts under `build/test-results/round-20261207-round28-live/`, 108K)**:
+  - **Armory 3-role (300 frames)**: `default`, `reference`, and `verify` all `exit=0`, `0 validation-msgs`, bit-identical (`fa37799eff3ece2e` / `trace=591fd4841baa`), live-verifying **1,509** calls (`65,960` ordered accesses, `34,045` stores across 14 owners: `13C00`, `256D0`, `25800`, `3EA50`, `229A90`, `137870`, `1CFA40`, `1D0250`, `1E7D90`, `208BF0`, `213C00`, `261A10`, `265E80`, `297640`) with zero differences.
+  - **8-map deterministic MP reference vs verify (`--workers 1`)**: `8 identical, 0 different` (`exit 0/0`, `differs=0` across `burial_mounds:4`, `coagulation:1/4`, `containment:4`, `headlong:4`, `turf:1`, `waterworks:4`, `zanzibar:1`), live-verifying **64** calls (`4,368` ordered accesses, `3,496` stores across 8 owners: `1CFA40`, `1D0250`, `1E7D90`, `208BF0`, `213C00`, `261A10`, `265E80`, `297640`) with zero differences.
+  - **Cairo Station SP reference vs verify (`sp:01b_spacestation:450`)**: `1 identical, 0 different` (`exit 0/0`, `differs=0`, `0a2f71f943b98098`), live-verifying **8** calls (`546` ordered accesses, `437` stores across 8 owners: `1CFA40`, `1D0250`, `1E7D90`, `208BF0`, `213C00`, `261A10`, `265E80`, `297640`) with zero differences.
 
 Ports validated in round 71:
 - `118120` cluster pairs (scene device constructor unit; the
@@ -2680,12 +4858,12 @@ Per-frame instruction counts below come directly from the 2026-11-19 Armory cens
 - [ ] **`233250`** (`634/frame`) — `physics_world_runtime_generated.cpp`
 - [ ] **`2E44D0`** (`520/frame`) — `physics_vehicle_environment_state_tu15_generated.cpp`, `physics_world_runtime_generated.cpp`, `source_collision_...`
   - **Notes**: Note comment in `tools/native_world_leaves_replacements.py` line 25 mentioning `2E44D0`/`2E46E0` explicit-destination packed SSE (`ordered_mul_ps`, `ordered_add_ps`, `ordered_sub_ps`).
-- [ ] **`B9770`** (`491/frame`) — `physics_vehicle_update_generated.cpp`
-  - **Notes**: Sibling of `E8D80` (`2,204/frame` -> `0.0/frame`) in `physics_vehicle_update_generated.cpp`.
+- [x] **`B9770` production binding** — `physics_vehicle_update_generated.cpp`
+  - All 47 sites bind for the selected TU1.5 route, including the optional call to `B7E50`. The Zanzibar pair measured 298,352 translated statements in rollback and zero in native mode across 7,168 returns per mode.
 - [ ] **`1D64C0`** (`447/frame`) — `physics_vehicle_motion_generated.cpp`, `physics_world_runtime_generated.cpp`
 - [ ] **`1D8B20`** (`427/frame`) — `physics_world_runtime_generated.cpp`
-- [ ] **`2E4F30`** (`418/frame`) — `physics_world_runtime_generated.cpp`
-  - **Notes**: Adjacent to already-native `2E4FE0` (`9,571 calls` in Armory verify).
+- [x] **`2E4F30` production binding** — `physics_world_runtime_generated.cpp`
+  - All 23 sites bind for the selected TU1.5 route. The Zanzibar pair measured 259,434 translated statements in rollback and zero in native mode across 19,920 returns per mode.
 - [ ] **`2E3250`** (`407/frame`) — `physics_world_runtime_generated.cpp`, `source_scene_device_constructor_tu15_generated.cpp`
 
 ---
@@ -2698,12 +4876,12 @@ Per-frame instruction counts below come directly from the 2026-11-19 Armory cens
   - **Notes**: #3 largest remaining routine overall. Pure integer/SSE (`0` x87 instructions). Calls `133B40`, `1342B0`, `32A5C0`, `30BD0`, `1211C0`.
 - [x] **Selected TU1.5 `D8330`** — `source_damage_delivery_runtime_generated.cpp`
   - All 545 selected addresses are covered, with zero translated statements across 21,233 measured calls.
-- [ ] **`1EFD60`** (`1,314/frame`) — `source_multiplayer_engines_tu15_generated.cpp`
-  - **Notes**: Direct child of already-native `1EEE80` (`native_tu15_engine_player_update.hpp`). Has `0` x87 instructions! Porting `1EFD60` and `1F0670` completes the `1EEE80` multiplayer engine player update closure.
-- [ ] **`14D410`** (`664/frame`) — `physics_live_support_tu15_generated.cpp`, `source_combat_action_tu15_generated.cpp`, `source_model_render_tu15_generated.cpp`
-  - **Notes**: Multi-unit leaf/helper across `live_support`, `combat_action`, and `model_render`.
-- [ ] **`2B9F0`** (`640/frame`) — `source_texture_camera_producer_tu15_generated.cpp`
-  - **Notes**: Texture camera producer frame update.
+- [x] **`1EFD60`** (`1,314/frame`) — `source_multiplayer_engines_tu15_generated.cpp`
+  - **Notes**: Direct child of already-native `1EEE80` (`native_tu15_engine_player_update.hpp`). Bound in `BOUND`.
+- [x] **`14D410`** (`664/frame`) — `physics_live_support_tu15_generated.cpp`, `source_combat_action_tu15_generated.cpp`, `source_model_render_tu15_generated.cpp`
+  - **Notes**: Multi-unit leaf/helper across `live_support`, `combat_action`, and `model_render`. Bound in `BOUND`.
+- [x] **`2B9F0`** (`640/frame`) — `source_texture_camera_producer_tu15_generated.cpp`
+  - **Notes**: Texture camera producer frame update. Bound in `BOUND` via `native_tu15_texture_camera_submit` (2026-11-29; 6/6 branches, 14/14 mutants).
 - [x] **`1F0670`** — all 586 original sites have native dispatch. Three paired workloads counted zero translated executions, and active-alias tests covered the unsampled slots.
   - **Notes**: Second direct child of already-native `1EEE80` (`native_tu15_engine_player_update.hpp`).
 
@@ -2721,22 +4899,22 @@ Per-frame instruction counts below come directly from the 2026-11-19 Armory cens
   - **Notes**: Multi-unit object/hierarchy leaf.
 - [ ] **`2E5320`** (`789/frame`) — `physics_live_support_tu15_generated.cpp`
 - [x] **`E4A40`** — zero translated owner executions over 4,250 calls across five paired workloads after the final native stages.
-- [ ] **`17E250`** — both observer-retirement copies are native and passed original i386 and active binding checks. The paired production replay will check the baseline of 1,142,814 translated executions across four multiplayer workloads.
-- [ ] **`303800`** (`635/frame`) — `physics_live_support_tu15_generated.cpp`
-- [ ] **`DEAE0`** (`628/frame`) — `physics_live_support_tu15_generated.cpp`
+- [ ] **`17E250`** — both observer-retirement copies are native. Four multiplayer replay pairs eliminated 1,142,814 translated statements across 688 calls. The Armory control lacked its accounting file and needs a separate comparison. [Multiplayer proof](../../build/test-results/native-effect-observer-retire-17e250/paired-multiplayer-proof.json)
+- [x] **`303800` Live Support binding** — the current generated owner and its prepared production alias admit the existing native contact predicate. The older 635/frame figure predates this verification.
+- [x] **`DEAE0`** — all 664 original parent sites have native bindings. The five-workload replay recorded zero translated parent executions on its sampled paths. [Complete site audit](../../build/test-results/native-deae0-whole-engine/current-static-census.json)
 - [ ] **`1F8B30`** (`622/frame`) — `physics_live_support_tu15_generated.cpp`
 - [x] **`C85A0`** — zero translated owner executions across five paired workloads after the final pose axis stages.
 - [x] **`113D30`** — zero translated owner executions in all five paired workloads.
-- [ ] **`30A020`** (`569/frame`) — `physics_live_support_tu15_generated.cpp`
+- [x] **`30A020`** (`569/frame`) — `physics_live_support_tu15_generated.cpp` (bound via `native_tu15_mopp_oriented_aabb_query`, 2026-11-29; 4,765 MP + 1,691 Armory + 561 Cairo verified calls)
 - [x] **`314A30`** — zero translated owner executions in all five paired workloads.
-- [ ] **`10E1F0`** (`536/frame`) — `physics_live_support_tu15_generated.cpp`
-- [ ] **`1EDE60`** (`524/frame`) — `physics_live_support_tu15_generated.cpp`
-- [ ] **`DF880`** (`507/frame`) — `physics_live_support_tu15_generated.cpp`
-- [ ] **`D05A0`** (`475/frame`) — `physics_live_support_tu15_generated.cpp`
-- [ ] **`E9530`** (`457/frame`) — `physics_live_support_tu15_generated.cpp`
+- [x] **`10E1F0`** (`536/frame`) — `physics_live_support_tu15_generated.cpp` (bound in `BOUND` via `native_tu15_object_type_callbacks`)
+- [x] **`1EDE60`** (`524/frame`) — `physics_live_support_tu15_generated.cpp` (bound via `native_tu15_character_physics_input`, 2026-11-28; 13,800 MP + 890 Armory verified calls)
+- [x] **`DF880`** (`507/frame`) — `physics_live_support_tu15_generated.cpp` (bound via `native_tu15_unit_activity_update`, 2026-11-29; 13,800 MP + 890 Armory + 5,229 Cairo verified calls)
+- [x] **`D05A0`** (`475/frame`) — `physics_live_support_tu15_generated.cpp` (bound via `native_tu15_unit_acceleration_update`, 2026-11-28; live MP verified)
+- [x] **`E9530`** (`457/frame`) — `physics_live_support_tu15_generated.cpp` (bound in `BOUND` via `native_tu15_object_flag_bit`)
 - [x] **TU1.5 `B9460`** — `physics_live_support_tu15_generated.cpp`
   - Native object relocation completed 15,785 measured calls with zero translated statements.
-- [ ] **`113190`** (`388/frame`) — `physics_live_support_tu15_generated.cpp`, `source_ai_frame_tu15_generated.cpp`
+- [x] **`113190`** (`388/frame`) — `physics_live_support_tu15_generated.cpp`, `source_ai_frame_tu15_generated.cpp` (bound in `BOUND`)
 
 ---
 
@@ -2746,22 +4924,22 @@ Per-frame instruction counts below come directly from the 2026-11-19 Armory cens
 
 - [ ] **`30BD0` Census-Only Admission** (`1,575/frame` in census; **already native in production**)
   - **Notes**: `src/physics/runtime/native_tu15_normalize_vector_bridge.hpp` is already native in production, and is guarded by 22 mutation tests in `tools/validate_native_tu15_normalize_mutations.py` that pin exact line occurrences. It only falls back in the census when `cursor == nullptr`. If updating `native_tu15_normalize_vector_bridge.hpp` to admit `native_census_detail::uncursored(s, 0x30bd0u, 0x30c84u)`, update `validate_native_tu15_normalize_mutations.py` in lockstep.
-- [ ] **`17C370`** (`978/frame`) — `death_cycle_runtime_tu15_generated.cpp`, `physics_live_support_tu15_generated.cpp`
-  - **Notes**: Child of already-native `179CD0` (`CHILD_CALLS` in `tools/native_live_support_leaves_replacements.py`).
+- [x] **`17C370`** (`978/frame`) — `death_cycle_runtime_tu15_generated.cpp`, `physics_live_support_tu15_generated.cpp`
+  - **Notes**: Already native in production (`BOUND` in `tools/native_frame_misc_replacements.py` + `tools/native_live_support_leaves_replacements.py`).
 - [ ] **`49790`** (`755/frame`) — `native_light_constants_tu15_generated.cpp`
-  - **Notes**: Light constants table/shader packaging routine.
-- [ ] **`17C140`** (`743/frame`) — `death_cycle_runtime_tu15_generated.cpp`, `native_weapon_effect_advance_tu15_internal.hpp`, `physics_live_support_tu15_generated.cpp`
-  - **Notes**: Child of already-native `179CD0`.
+  - **Notes**: Light constants table/shader packaging routine (genuinely unconverted, 0 calls).
+- [x] **`17C140`** (`743/frame`) — `death_cycle_runtime_tu15_generated.cpp`, `native_weapon_effect_advance_tu15_internal.hpp`, `physics_live_support_tu15_generated.cpp`
+  - **Notes**: Already native in production (`tools/native_live_support_leaves_replacements.py` + `tools/native_weapon_effect_state_bridge_tu15.py`).
 - [ ] **`178070` Census-Only Admission** (`693/frame` in census; **already native in production**)
   - **Notes**: `src/rendering/effects/native_tu15_effect_reference_element_admission.hpp` is already bound and native in production across 5 units; it refuses in the census only because `admitted(s)` requires `s.instruction_cursor == &s.services.instruction_cursor` when `s.services.instruction` is set and does not check `native_census_detail::uncursored`.
 - [ ] **`1772C0`** (`543/frame`) — `source_effect_particle_draw_tu15_generated.cpp`
-  - **Notes**: Effect particle draw routine.
+  - **Notes**: Prefix bound in `tools/native_particle_draw_entry_replacements.py`; residual tail remains translated.
 - [ ] **`251C80`** (`530/frame`) — `death_cycle_runtime_tu15_generated.cpp`
-  - **Notes**: Particle state / location sibling of `251A60`/`250450`.
+  - **Notes**: Staged prefixes bound via `tools/native_particle_location_{entry,prepare,emitters}_replacements.py` & `native_particle_observer_lod_replacements.py`; check remaining retained tail.
 - [ ] **`250780`** (`528/frame`) — `death_cycle_runtime_tu15_generated.cpp`
-  - **Notes**: Particle state / location sibling of `251A60`/`250450`.
-- [ ] **`17C5C0`** (`433/frame`) — `death_cycle_runtime_tu15_generated.cpp`, `physics_live_support_tu15_generated.cpp`
-  - **Notes**: Child of already-native `179CD0`.
+  - **Notes**: Staged segments bound via `tools/native_emitter_{emission,orientation,transform}_replacements.py`; check remaining retained tail.
+- [x] **`17C5C0`** (`433/frame`) — `death_cycle_runtime_tu15_generated.cpp`, `physics_live_support_tu15_generated.cpp`
+  - **Notes**: Already native in production (`BOUND` in `tools/native_frame_misc_replacements.py` + `tools/native_live_support_leaves_replacements.py`).
 
 ---
 
@@ -2773,19 +4951,21 @@ Per-frame instruction counts below come directly from the 2026-11-19 Armory cens
   - **Notes**: 260 lines, 54 x87 lines; calls `1845C0`, `184690`, `134D30`, `166E60`, `17C840`, `166C00`, `136030`.
 - [ ] **`C3DC0`** (`894/frame`) — `source_shadow_frame_tu15_generated.cpp`
   - **Notes**: 487 lines, 84 x87 lines; calls `C3A20`, `144090`, `C1E90`, `C3AB0` (now native), `C1BA0`, `C1FB0`, `167790`.
-- [ ] **`135EA0` & `136030` (+ `2CBD0`)** (`<350/frame`) — `source_shadow_frame_tu15_generated.cpp`
-  - **Notes**: `135EA0` (104 lines, 0 x87) and `136030` (83 lines, 0 x87) are short visibility/draw helpers, but unlike `136A80` (which calls `s.required(0x136ce0u, 0x2cbd0u, false)`), their generated bodies call `run_2cbd0(s)` directly (`2CBD0` is a 904-line routine inside `source_shadow_frame_tu15_generated.cpp`). Either port `2CBD0` first or stub/route `run_2cbd0(s)` through a boundary callback validated by `native_source_membership_tests`.
+- [x] **`135EA0`** (`<350/frame`) — `source_shadow_frame_tu15_generated.cpp`
+  - **Notes**: Bound in `BOUND` via `native_tu15_shadow_cluster_light_submit` (2026-11-29; 8/8 branches, 14/14 mutants, routes direct children `135E00` and `2CBD0` through the boundary adapter).
+- [x] **`136030`** (`<350/frame`) — `source_shadow_frame_tu15_generated.cpp`
+  - **Notes**: Bound in `BOUND` via `native_tu15_shadow_instanced_geometry_submit` (2026-11-29; 18/18 branches, 14/14 mutants, routes direct children `135E00`, `32CC0C`, and `2CBD0` through the boundary adapter). `2CBD0` (904 lines) remains tracked separately.
 
 ---
 
 ### AI & Campaign Runtime (`source_ai_frame_tu15_generated.cpp`, `source_campaign_runtime_tu15_generated.cpp`)
 
-- [ ] **`1B0020`** (`1,519/frame`) — `source_ai_frame_tu15_generated.cpp`
-- [ ] **`1B01E0`** (`1,475/frame`) — `source_ai_frame_tu15_generated.cpp`
-- [ ] **`16E510`** (`806/frame`) — `source_campaign_runtime_tu15_generated.cpp`
-- [ ] **`2AA6D0`** (`806/frame`) — `source_campaign_runtime_tu15_generated.cpp`
-- [ ] **`209F40`** (`487/frame`) — `source_ai_frame_tu15_generated.cpp`
-- [ ] **`1B08B0`** (`464/frame`) — `source_ai_frame_tu15_generated.cpp`
+- [x] **`1B0020`** (`1,519/frame`) — `source_ai_frame_tu15_generated.cpp` (whole-owner native via `tools/native_campaign_ai_tick_replacements.py`, `native_campaign_ai_behavior_candidate::bridge`)
+- [x] **`1B01E0`** (`1,475/frame`) — `source_ai_frame_tu15_generated.cpp` (whole-owner native via `tools/native_campaign_ai_tick_replacements.py`, `native_campaign_ai_behavior_search::bridge`)
+- [x] **`16E510`** (`806/frame`) — `source_campaign_runtime_tu15_generated.cpp` (already bound in `BOUND` via `tools/native_frame_misc_replacements.py`)
+- [x] **`2AA6D0`** (`806/frame`) — `source_campaign_runtime_tu15_generated.cpp` (already bound in `BOUND` via `tools/native_frame_misc_replacements.py`)
+- [x] **`209F40`** (`487/frame`) — `source_ai_frame_tu15_generated.cpp` (bound in `BOUND` via `native_tu15_ai_prop_tick_update` alongside `20A0B0`, `20A630`, `20A780`, `20A5D0`, `20A6E0`, `20A830`, `20B620`, `20A9E0`, `20ACC0`, 2026-11-29)
+- [ ] **`1B08B0`** (`464/frame`) — `source_ai_frame_tu15_generated.cpp` (decision-gathering prefix up to `1B09E0` native via `tools/native_campaign_ai_tick_replacements.py`; continuation tail from `1B09E0` remains translated)
 
 ---
 

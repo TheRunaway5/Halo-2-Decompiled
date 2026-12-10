@@ -35,6 +35,10 @@ public:
     // source context; source parameter bounds precede Q23 conversion.
     ConvertedMonoParameters instance_with_functions(const MccSoundEffectDefinitions::Instance&,
         std::optional<std::size_t> override_index,FpMode,const FunctionContext&)const;
+    // The stock 3D radio override uses the admitted voice's linear spatial
+    // gain (driver-context word +0x18) as its only function input.
+    ConvertedMonoParameters classic_spatial_radio(const MccSoundEffectDefinitions::ClassicRadioMonoOverride&,
+        float spatial_gain,FpMode)const;
     TagHandle identity()const{return identity_;}
     const MccSoundEffectDefinitions& definitions()const{return *definitions_;}
     const MccSoundEffectDefinitions::Template& source_template()const{return *template_;}

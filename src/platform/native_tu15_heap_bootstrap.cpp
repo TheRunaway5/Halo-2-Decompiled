@@ -82,9 +82,18 @@ bool NativeTu15HeapBootstrap::try_crt_allocation_call(SourcePhysicsContactMemory
         call.instruction!=(call.target==0x2db419u?0x3323abu:0x3323b1u) ||
         word(memory,abi.gp[4])!=call.instruction+5u)
         throw std::invalid_argument("Native CRT allocation bank, FS, caller or return frame differs");
+    auto joined=services;
+    joined.required_owner=[&](SourcePhysicsContactMemory &callee_bank,const auto &callee,auto &state,const auto &observe) {
+        if(&callee_bank==&memory && callee.instruction==0x2db2c9u &&
+            source_try_native_process_heap_memory_call(memory,callee,state,SourcePhysicsContactImage::TitleUpdate15,
+                virtual_memory_))return;
+        if(!services.required_owner)
+            throw std::runtime_error("Native CRT allocation callee unavailable");
+        services.required_owner(callee_bank,callee,state,observe);
+    };
     source_run_physics_world_with_native_platform(memory,
         call.target==0x2db419u?0x2d7969u:0x2dac5eu,abi,
-        SourcePhysicsContactImage::TitleUpdate15,fp,services,locks_,lock_services(),observer);
+        SourcePhysicsContactImage::TitleUpdate15,fp,joined,locks_,lock_services(),observer);
     return true;
 }
 bool NativeTu15HeapBootstrap::try_renderer_allocation_call(SourcePhysicsContactMemory& bank,
@@ -112,22 +121,34 @@ bool NativeTu15HeapBootstrap::try_crt_growth_call(SourcePhysicsContactMemory& ba
         throw std::invalid_argument("Native CRT growth bank, FS, caller or return frame differs");
     auto joined=services;
     joined.required_owner=[&](auto& memory,const auto& callee,auto& state,const auto& observe) {
-        if(callee.target==0x800000b8u && callee.instruction==0x2dd3d8u) {
-            const auto sp=state.gp[4],bp=state.gp[5];
-            if(&memory!=&memory_ || callee.tail || word(memory_,sp)!=0x2dd3deu || word(memory_,sp+4)!=bp+12u ||
-                word(memory_,sp+12)!=state.gp[3] || state.gp[3]!=word(memory_,bp+16u))
-                throw std::invalid_argument("Native ordinary heap commitment frame differs");
-            const auto base_cell=word(memory_,sp+4),size_cell=word(memory_,sp+12);
-            const SourceVirtualAllocationRequest request{word(memory_,base_cell),word(memory_,sp+8),word(memory_,size_cell),word(memory_,sp+16),word(memory_,sp+20)};
-            if(request.zero_bits || request.allocation_type!=0x1000u || request.protection!=4u || !request.base)
-                throw std::invalid_argument("Native ordinary heap commitment arguments differ");
-            memory_.mutable_view(base_cell,4);memory_.mutable_view(size_cell,4);
-            const auto result=virtual_memory_.allocate(request);
-            if(memory_observe)memory_observe({callee.instruction,base_cell,size_cell,request,result});
-            put(memory_,base_cell,result.base);put(memory_,size_cell,result.bytes);state.gp[0]=result.status;state.gp[4]=sp+24u;return;
+        if(&memory!=&memory_)throw std::invalid_argument("Native ordinary heap growth bank differs");
+        if(source_try_native_tu15_heap_growth_memory_call(memory_,callee,state,virtual_memory_,memory_observe))return;
+        if(services.required_owner) {
+            services.required_owner(memory,callee,state,observe);
+            return;
         }
-        if(!services.required_owner)throw std::runtime_error("Native ordinary heap growth has an unowned source dependency");
-        services.required_owner(memory,callee,state,observe);
+        if(callee.instruction==0x2dd322u && callee.target==0x2dd193u && !callee.tail &&
+            word(memory_,state.gp[4])==0x2dd327u) {
+            constexpr std::uint32_t descriptor_site_offset=0x3ab0u;
+            auto descriptor=services;
+            if(services.instruction) descriptor.instruction=[&](auto site) {
+                services.instruction(site+descriptor_site_offset);
+            };
+            SourcePhysicsContactRecordObserver descriptor_store;
+            if(observe) descriptor_store=[&](SourcePhysicsContactRecordStore change) {
+                change.instruction+=descriptor_site_offset;
+                observe(change);
+            };
+            SourceProcessHeapMemoryObserver descriptor_memory;
+            if(memory_observe) descriptor_memory=[&](SourceProcessHeapMemoryCall request) {
+                request.instruction+=descriptor_site_offset;
+                memory_observe(request);
+            };
+            source_run_process_heap_with_native_platform(memory_,0x2d96e3u,state,SourcePhysicsContactImage::TitleUpdate15,
+                fp,descriptor,virtual_memory_,locks_,lock_services(),descriptor_store,descriptor_memory);
+            return;
+        }
+        throw std::runtime_error("Native ordinary heap growth has an unowned source dependency");
     };
     source_run_heap_growth_tu15(memory_,call.target,abi,fp,joined,observer);
     return true;

@@ -74,6 +74,10 @@ ENTRY_ROUTES = """
         }
     }"""
 
+INSTANCE_TRAVERSAL = '''
+    if (halo2::native_mopp_ray_traversal_detail::bridge_instanced_ray(s,
+        [](auto &child, auto target, auto site) { dispatch(child, target, site, false); })) return;'''
+
 
 DISPATCH_INCLUDE='#include "physics/runtime/native_tu15_mopp_ray_dispatch.hpp"\n'
 DISPATCH_ARMS={
@@ -867,6 +871,10 @@ def install_setup_call(canonical, prepared):
             f'switch(setup_provider(s,[&]{{{child}}},{spill})) {{ '
             'case 0: break; case setup_complete: return; '+jumps+
             ' default: throw std::logic_error("Invalid MOPP setup continuation"); } }')
+    if owner=='live_support':
+        bridge=('\n    if (halo2::native_mopp_ray_setup_detail::observed_setup_provider(s,'
+                '[](auto &v, auto target, auto site) { dispatch(v, target, site, false); })) return;'
+                +bridge)
     opening=retained.index('{')+1
     bound=retained[:opening]+bridge+retained[opening:]
     # The untouched TU1.5 bytes encode MULPS xmm4,xmm1 and xmm1,xmm2.
@@ -969,6 +977,8 @@ def install_prepared_entry(canonical, prepared):
         raise ValueError('Complete prepared MOPP ray entry/continuation drift: '+owner)
     opening=retained.index('{')+1
     routes=ENTRY_ROUTES.replace('EntryOwner::OWNER','EntryOwner::'+owner)
+    if owner == 'death':
+        routes = INSTANCE_TRAVERSAL + routes
     patched=retained[:opening]+routes+retained[opening:]
     # The actual table reads select the original case switch. A refused
     # arm hook enters the exact original case label.

@@ -22,6 +22,111 @@ static_assert(std::is_move_constructible_v<MccRuntimeCacheDelivery>);
 void check(bool value,const char* why){if(!value)throw std::runtime_error(why);}
 template<class F>void rejects(F action){try{action();}catch(const FormatError&){return;}throw std::runtime_error("Unsupported canonical delivery was published");}
 std::uint64_t hash(std::span<const std::byte> bytes){std::uint64_t v=14695981039346656037ull;for(auto b:bytes)v=(v^std::to_integer<unsigned>(b))*1099511628211ull;return v;}
+
+void check_prepared_stream(const SourceRuntimeCacheTagImage& image) {
+    const SourceRuntimePreparedCacheTagStream stream(image);
+    const auto& sections=stream.sections();
+    check(sections[0].offset==0x800u && sections[1].offset==0x800u+image.regions[0].bytes.size(),
+        "Prepared tag stream split the two logical file sections");
+    check(std::uint64_t(image.index)+stream.logical_reservation()==
+        std::uint64_t(image.regions[1].address)+image.regions[1].bytes.size(),
+        "Prepared tag stream used the page extent for the second destination");
+    check(stream.file_size()==std::max(sections[0].offset+sections[0].transfer_bytes,
+                                      sections[1].offset+sections[1].transfer_bytes),
+        "Prepared tag stream file length differs from the required reads");
+    constexpr std::string_view path=R"(d:\maps\example.map)", name="example",
+        scenario=R"(scenarios\solo\example\example)";
+    const auto header_bytes=stream.registry_header(path,name,scenario,0);
+    const Bytes header(header_bytes);
+    check(header.u32(0)==0x68656164u && header.u32(4)==8u && header.u32(0x7fc)==0x666f6f74u &&
+        header.u32(8)==stream.file_size() && header.u32(0x10)==sections[0].offset &&
+        header.u32(0x14)==sections[0].logical_bytes && header.u32(0x18)==sections[1].logical_bytes &&
+        header.u32(0x1c)==stream.logical_reservation(),
+        "Prepared cache header differs from the owned file extents");
+    check(header.string(0x20,256)==path && header.string(0x120,32)=="02.09.27.09809" &&
+        header.u16(0x140)==0u && header.string(0x198,32)==name && header.string(0x1bc,256)==scenario,
+        "Prepared cache header lost its separate source identity fields");
+    rejects([&]{(void)stream.registry_header(path,std::string(32,'a'),scenario,0);});
+    rejects([&]{(void)stream.registry_header(path,name,scenario,-1);});
+    SourceRuntimeMemory memory;
+    for(const auto& section:sections)
+        memory.mount(section.address,std::vector<std::byte>(section.transfer_bytes,std::byte{0xa5}),
+            SourceRuntimeMemory::Access::ReadWrite,"prepared tag read test destination");
+    const auto before=memory.checkpoint();
+    rejects([&]{stream.read(memory,sections[0].offset+1u,sections[0].address,sections[0].transfer_bytes);});
+    rejects([&]{stream.read(memory,sections[1].offset,sections[1].address+1u,sections[1].transfer_bytes);});
+    rejects([&]{stream.read(memory,sections[1].offset,sections[1].address,sections[1].transfer_bytes-1u);});
+    check(before==memory.checkpoint(),"Rejected prepared tag read changed a destination");
+    for(std::size_t i=0;i<sections.size();++i) {
+        const auto& section=sections[i];
+        const auto& logical=image.regions[i].bytes;
+        stream.read(memory,section.offset,section.address,section.transfer_bytes);
+        const auto transferred=memory.view(section.address,section.transfer_bytes);
+        check(section.logical_bytes==logical.size() && section.transfer_bytes==(logical.size()+511u)/512u*512u &&
+            std::ranges::equal(transferred.first(logical.size()),logical),
+            "Prepared tag read changed a logical byte or the sector length");
+        const auto tail=transferred.subspan(logical.size());
+        const auto prefix=i==0?std::min(tail.size(),image.regions[1].bytes.size()):0u;
+        check(std::ranges::equal(tail.first(prefix),std::span(image.regions[1].bytes).first(prefix)) &&
+            std::ranges::all_of(tail.subspan(prefix),[](std::byte byte){return byte==std::byte{};}),
+            "Prepared tag read changed the shared file tail or padding");
+    }
+}
+
+void prepared_stream_fixture() {
+    SourceRuntimeCacheTagImage image;
+    image.index=0x90000000u;
+    image.reservation_bytes=0x4000u;
+    image.regions={{image.index,std::vector<std::byte>(509,std::byte{0x31})},
+                   {image.index+0x2200u,std::vector<std::byte>(515,std::byte{0x42})}};
+    check_prepared_stream(image);
+    image.regions[0].bytes.resize(80);
+    image.regions[1].bytes.resize(10);
+    check_prepared_stream(image);
+    image.regions[1].address=image.index;
+    rejects([&]{(void)SourceRuntimePreparedCacheTagStream(image);});
+    image.regions[1].address=image.index+1u;
+    rejects([&]{(void)SourceRuntimePreparedCacheTagStream(image);});
+    image.regions[1].address=image.index+image.reservation_bytes;
+    rejects([&]{(void)SourceRuntimePreparedCacheTagStream(image);});
+}
+
+void check_prepared_activation_handoff(const SourceRuntimeCacheTagImage& image) {
+    SourceRuntimeMemory memory;
+    memory.mount(image.index,std::vector<std::byte>(image.reservation_bytes),
+        SourceRuntimeMemory::Access::ReadWrite,"test prepared map reservation");
+    const std::array<std::byte,4> arena{std::byte{0},std::byte{0},std::byte{0x40},std::byte{0x83}};
+    const std::array<std::byte,4> empty{};
+    memory.mount(0x4f2950u,arena,SourceRuntimeMemory::Access::ReadOnly,"test existing physical arena");
+    constexpr std::array publications{0x556d90u,0x4f0414u,0x474c20u,0x4ecc20u,0x4ecc1cu};
+    for(auto address:publications)
+        memory.mount(address,empty,SourceRuntimeMemory::Access::ReadWrite,"test cache binding");
+    const SourceRuntimeNativeCacheRange range{memory.native_address(image.index,image.reservation_bytes),
+        image.reservation_bytes};
+    bool called{};
+    rejects([&] {
+        source_bind_runtime_cache_tags_tu15(memory,image,range,[&](const auto& stream,std::uint32_t base) {
+            check(base==image.index && stream.sections().front().address==base,
+                "Prepared loader received a different native allocation");
+            called=true;
+            return SourceRuntimePreparedCacheTagPublication::activated;
+        });
+    });
+    check(called,"Prepared binding did not enter the admitted activation callback");
+    for(auto address:publications)
+        check(Bytes(memory.view(address,4)).u32(0)==0,"Failed activation triggered direct cache publication");
+
+    source_bind_runtime_cache_tags_tu15(memory,image,range,[&](const auto& stream,std::uint32_t) {
+        for(const auto &section:stream.sections())
+            stream.read(memory,section.offset,section.address,section.transfer_bytes);
+        return SourceRuntimePreparedCacheTagPublication::transferred;
+    });
+    check(Bytes(memory.view(publications[0],4)).u32(0)==image.index &&
+        Bytes(memory.view(publications[1],4)).u32(0)==image.table &&
+        std::ranges::equal(memory.view(image.index,image.regions[0].bytes.size()),image.regions[0].bytes),
+        "Transferred cache did not publish its directory bindings");
+}
+
 void reservation_fixture(){
     std::vector<std::byte> data(8192);
     const auto word=[&](std::size_t at,std::uint32_t value){for(unsigned n=0;n<4;++n)data.at(at+n)=std::byte(value>>(8*n));};
@@ -47,6 +152,7 @@ void reservation_fixture(){
 int main(int argc,char**argv)try{
     using namespace halo2;
     reservation_fixture();
+    prepared_stream_fixture();
     const std::array groups{TagGroupDefinition{tag_groups::globals,{},{}},TagGroupDefinition{tag_groups::scenario,{},{}}};
     std::array<Tag,4> tags{{{"scnr","scenarios\\original",0xe1000000u,0x80100000u,64},
         {"matg","globals\\original",0xe2000001u,0x80100100u,128},
@@ -85,7 +191,7 @@ int main(int argc,char**argv)try{
     rejects([&]{(void)relocate_mcc_runtime_address(conflicting,0x3000,0);});
     conflicting=empty_locations;conflicting[0]={0x1040,0x80100040u,0};
     check(relocate_mcc_runtime_address(conflicting,0x1040,0)==0x80100040u,"Owned empty endpoint alias changed");
-    unsigned actual=0,issues=0;std::size_t verified_fields=0,verified_bytes=0;
+    unsigned actual=0,issues=0;std::size_t verified_fields=0,verified_bytes=0,verified_stream_bytes=0;
     if(argc>=2){
         Cache cache(argv[1]);const auto before=hash(cache.source_runtime_cache_bytes());
         unsigned sound_captures=0;
@@ -153,6 +259,24 @@ int main(int argc,char**argv)try{
         }
         const auto image=plan.tag_image();std::vector<SourceRuntimeCacheBspImage> bsps;
         for(std::size_t n=0;n<cache.bsps().size();++n)bsps.push_back(plan.bsp_image(n));
+        for(std::size_t n=0;n<bsps.size();++n) {
+            const auto &region=bsps[n].region;
+            const auto transfer=(std::uint64_t(region.bytes.size())+511u)&~std::uint64_t{511u};
+            const auto next=n+1u<bsps.size()?bsps[n+1u].region.address:image.regions.back().address;
+            check(std::uint64_t(region.address)+transfer<=next,
+                "A prepared BSP read sector overlaps the next BSP or metadata");
+        }
+        check_prepared_stream(image);
+        check_prepared_activation_handoff(MccRuntimeCacheDelivery::plan(cache,0x90000000u,
+            256u*1024u*1024u).tag_image());
+        const SourceRuntimePreparedCacheTagStream stream(image);
+        for(const auto& section:stream.sections()) {
+            for(const auto& bsp:bsps)
+                check(std::uint64_t(section.address)+section.transfer_bytes<=bsp.region.address ||
+                    std::uint64_t(bsp.region.address)+bsp.region.bytes.size()<=section.address,
+                    "A prepared tag read sector overlaps a BSP resource");
+            verified_stream_bytes+=section.transfer_bytes;
+        }
         const auto read=[&](std::uint32_t logical,std::size_t bytes) {
             for(const auto& region:image.regions)if(logical>=region.address&&
                 std::uint64_t(logical)-region.address+bytes<=region.bytes.size())
@@ -299,7 +423,8 @@ int main(int argc,char**argv)try{
     std::ostringstream report;
     report<<"{\"passed\":true,\"piecewise_address_controls\":129,\"real_MCC_cache_checks\":"<<actual
         <<",\"schema_issues\":"<<issues<<",\"verified_pointer_fields\":"<<verified_fields
-        <<",\"verified_owned_bytes\":"<<verified_bytes<<",\"owned_runtime_images_checked\":"<<(actual?"true":"false")<<"}\n";
+        <<",\"verified_owned_bytes\":"<<verified_bytes<<",\"verified_prepared_stream_bytes\":"<<verified_stream_bytes
+        <<",\"owned_runtime_images_checked\":"<<(actual?"true":"false")<<"}\n";
     if(argc==3){std::ofstream output(argv[2]);output<<report.str();check(bool(output),"MCC delivery report write failed");}
     std::cout<<report.str();
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

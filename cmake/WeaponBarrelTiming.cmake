@@ -234,6 +234,27 @@ if(BUILD_TESTING)
   add_executable(weapon_zoom_hud_tests tests/weapon_zoom_hud_tests.cpp)
   add_executable(campaign_weapon_hud_world_tests tests/campaign_weapon_hud_world_tests.cpp)
   target_link_libraries(campaign_weapon_hud_world_tests PRIVATE halo2_systems)
+  if(HALO2_MCC_MULTIPLAYER_ENGINE_MAP AND EXISTS "${HALO2_TU15_GAMEPLAY_XBE}")
+    get_filename_component(campaign_hud_mcc_maps "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}" DIRECTORY)
+    if(EXISTS "${campaign_hud_mcc_maps}/01a_tutorial.map")
+      add_test(NAME campaign_armory_unit_hud COMMAND campaign_weapon_hud_world_tests
+          "${campaign_hud_mcc_maps}/01a_tutorial.map" "${campaign_hud_mcc_maps}" "${HALO2_TU15_GAMEPLAY_XBE}" --armory-hud)
+      set_tests_properties(campaign_armory_unit_hud PROPERTIES TIMEOUT 180)
+    endif()
+    if(EXISTS "${campaign_hud_mcc_maps}/07b_forerunnership.map")
+      add_test(NAME campaign_authored_bsp_transition_tu15 COMMAND campaign_weapon_hud_world_tests
+          "${campaign_hud_mcc_maps}/07b_forerunnership.map" "${campaign_hud_mcc_maps}" "${HALO2_TU15_GAMEPLAY_XBE}" --authored-bsp)
+      set_tests_properties(campaign_authored_bsp_transition_tu15 PROPERTIES TIMEOUT 180)
+      if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_definitions(campaign_weapon_hud_world_tests PRIVATE HALO2_TEST_CAMPAIGN_BSP_DELIVERY_WRAP)
+        target_link_options(campaign_weapon_hud_world_tests PRIVATE
+            "LINKER:--wrap=_ZN5halo237source_deliver_runtime_cache_bsp_tu15ERNS_19SourceRuntimeMemoryERKNS_26SourceRuntimeCacheBspImageENS_29SourceRuntimeNativeCacheRangeERKSt8functionIFbvEE")
+        add_test(NAME campaign_rejected_bsp_transition_tu15 COMMAND campaign_weapon_hud_world_tests
+            "${campaign_hud_mcc_maps}/07b_forerunnership.map" "${campaign_hud_mcc_maps}" "${HALO2_TU15_GAMEPLAY_XBE}" --rejected-bsp)
+        set_tests_properties(campaign_rejected_bsp_transition_tu15 PROPERTIES TIMEOUT 180)
+      endif()
+    endif()
+  endif()
   if(EXISTS "${HALO2_TU15_GAMEPLAY_XBE}" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/disc/maps/01b_spacestation.map")
     add_test(NAME campaign_weapon_hud_world COMMAND campaign_weapon_hud_world_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/assets/disc/maps/01b_spacestation.map

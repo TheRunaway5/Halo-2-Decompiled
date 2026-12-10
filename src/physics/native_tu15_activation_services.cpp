@@ -17,7 +17,7 @@ std::optional<std::uint32_t> native_tu15_activation_type(std::uint32_t owner) no
     case 0xadb50u:return 20;case 0xad1d0u:return 17;
     case 0x2e8cf0u:return 4;case 0x31dd70u:return 5;case 0x31edf0u:return 6;
     case 0xad710u:return 10;case 0xae690u:return 21;
-    case 0xad740u:return 1;case 0x31d520u:return 2;
+    case 0xad740u:return 1;case 0x31d520u:return 2;case 0x31e2f0u:return 3;
     case 0xa3850u:return 0;case 0x31ede0u:return 7;case 0xad390u:return 8;
     case 0xaf940u:return 25;case 0x1cb030u:return 0xffffffffu;
     default:return std::nullopt;

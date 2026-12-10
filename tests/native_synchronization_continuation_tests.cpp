@@ -98,6 +98,19 @@ int main() try {
   auto last=exhausted_copy.prepare_restore(exhausted.checkpoint());
   check(exhausted_copy.commit_restore(std::move(last)),"Exhausted handle namespace import failed");
   rejects([&]{exhausted_copy.services().create_mutex(false);});
+  NativeSynchronization retired({0x600u,0x700u,false,true}),retired_copy({0x600u,0x700u,false,true});
+  NativeSynchronization dense({0x600u,0x700u});
+  const auto retired_mutex=retired.services().create_mutex(false).handle;
+  const auto retained_semaphore=retired.services().create_semaphore(2,4).handle;
+  check(!retired.close_idle_mutex(retired_mutex),"Idle mutex could not retire before checkpoint");
+  const auto sparse=retired.checkpoint();
+  rejects([&]{dense.prepare_restore(sparse);});
+  auto retired_restore=retired_copy.prepare_restore(sparse);
+  check(retired_copy.commit_restore(std::move(retired_restore)) && retired_copy.checkpoint()==sparse &&
+        retired_copy.services().wait(retired_mutex,0).error==std::errc::bad_file_descriptor &&
+        retired_copy.services().wait(retained_semaphore,0).state==acquired &&
+        retired_copy.services().create_mutex(false).handle==sparse.next,
+        "Closeable checkpoint lost a live object or revived a retired alias");
   std::cout<<"PASS real mutex/semaphore continuation, captured services, staged rejection/cancellation, active-wait/held-mutex guards, repeated restore and 32-bit alias exhaustion\n";
   return 0;
 } catch(const std::exception &e) {std::cerr<<e.what()<<'\n';return 1;}

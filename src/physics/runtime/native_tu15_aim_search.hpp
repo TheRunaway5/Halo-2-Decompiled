@@ -21,6 +21,7 @@
 // HALO2_REFERENCE_AIM_SEARCH=1 restores the translated body.
 // HALO2_VERIFY_AIM_SEARCH=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "gameplay/native_tu15_x87_helpers.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_aim_search_systems.hpp"
 #include <emmintrin.h>
@@ -296,5 +297,307 @@ bool bridge(State &s,Reference reference,Route route,Flood flood,Query query,Nex
         [&](State &v,std::uint32_t *c,Trace<State> *t){
             return Search<State,Route,Flood,Query,Next,Chain>(v,c,t,route,flood,query,next,chain);});
     return true;
+}
+
+// The production entry publishes every original instruction, including the
+// intermediate SSE comparisons and the live x87 value before either spill.
+template<class State, bool LiteralCallbacks>
+class ObservedSearch : Port<State, true, LiteralCallbacks> {
+    using Base = Port<State, true, LiteralCallbacks>;
+
+    static constexpr std::uint32_t frame_size = 0x2410u;
+
+    std::uint32_t stack(std::uint32_t offset) const { return this->gp[esp] + offset; }
+    std::uint32_t word(std::uint32_t pc, std::uint32_t address) { return this->read(pc, address, 4u); }
+    void put(std::uint32_t pc, std::uint32_t address, std::uint32_t value) { this->store(pc, address, 4u, value); }
+    __m128 read_scalar(std::uint32_t pc, std::uint32_t address) { return lane0_only(word(pc, address)); }
+
+    bool below_or_equal(std::uint32_t pc) {
+        this->at(pc);
+        return this->flags.cf || this->flags.zf;
+    }
+
+    void choose_range() {
+        auto &gp = this->gp;
+        auto &x = this->s.xmm;
+        x[0] = read_scalar(0x1ae0a2u, gp[ebp] + 0x1cu);
+        this->push(0x1ae0a7u, gp[edi]);
+        this->at(0x1ae0a8u);
+        gp[edi] = this->flags.logic(0u, 4u);
+        this->flags.scalar_compare(x[0], read_scalar(0x1ae0aau, gp[ebp] + 0xcu), false);
+        if (below_or_equal(0x1ae0aeu)) x[0] = read_scalar(0x1ae0b2u, gp[ebp] + 0xcu);
+        else this->at(0x1ae0b0u);
+
+        x[1] = read_scalar(0x1ae0b7u, gp[ebp] + 4u);
+        this->at(0x1ae0bcu);
+        this->flags.scalar_compare(x[1], x[0], false);
+        if (!below_or_equal(0x1ae0bfu)) {
+            this->at(0x1ae0c1u);
+            x[2] = x[1];
+            this->at(0x1ae0c4u);
+            return;
+        }
+        x[0] = read_scalar(0x1ae0c6u, gp[ebp] + 0x1cu);
+        this->flags.scalar_compare(x[0], read_scalar(0x1ae0cbu, gp[ebp] + 0xcu), false);
+        if (below_or_equal(0x1ae0cfu)) x[2] = read_scalar(0x1ae0d6u, gp[ebp] + 0xcu);
+        else {
+            this->at(0x1ae0d1u);
+            x[2] = x[0];
+            this->at(0x1ae0d4u);
+        }
+    }
+
+    bool choose_angle() {
+        auto &gp = this->gp;
+        auto &x = this->s.xmm;
+        x[0] = read_scalar(0x1ae0dbu, gp[ebp] + 0x18u);
+        this->flags.scalar_compare(x[0], read_scalar(0x1ae0e0u, gp[ebp] + 8u), false);
+        put(0x1ae0e4u, stack(0xcu), physics_step_detail::u(_mm_cvtss_f32(x[2])));
+        if (below_or_equal(0x1ae0eau)) x[0] = read_scalar(0x1ae0eeu, gp[ebp] + 8u);
+        else this->at(0x1ae0ecu);
+
+        x[1] = read_scalar(0x1ae0f3u, gp[ebp]);
+        this->at(0x1ae0f8u);
+        this->flags.scalar_compare(x[1], x[0], false);
+        if (below_or_equal(0x1ae0fbu)) {
+            x[0] = read_scalar(0x1ae0ffu, gp[ebp] + 0x18u);
+            this->flags.scalar_compare(x[0], read_scalar(0x1ae104u, gp[ebp] + 8u), false);
+            if (below_or_equal(0x1ae108u)) x[1] = read_scalar(0x1ae10fu, gp[ebp] + 8u);
+            else {
+                this->at(0x1ae10au);
+                x[1] = x[0];
+                this->at(0x1ae10du);
+            }
+        } else this->at(0x1ae0fdu);
+
+        this->at(0x1ae114u);
+        x[0] = _mm_setzero_ps();
+        this->at(0x1ae117u);
+        this->flags.scalar_compare(x[2], x[0], false);
+        put(0x1ae11au, stack(8u), physics_step_detail::u(_mm_cvtss_f32(x[1])));
+        if (below_or_equal(0x1ae120u)) return false;
+        this->at(0x1ae126u);
+        this->flags.scalar_compare(x[1], x[0], false);
+        return !below_or_equal(0x1ae129u);
+    }
+
+    void load_angle(std::uint32_t pc, std::uint32_t address) {
+        this->s.fp.push(physics_step_detail::ext(physics_step_detail::f(word(pc, address))));
+    }
+
+    void trig(std::uint32_t pc, long double (*function)(long double, std::uint16_t &)) {
+        this->at(pc);
+        auto &fp = this->s.fp;
+        std::uint16_t status{};
+        fp.st(0) = function(fp.st(0), status);
+        fp.status = std::uint16_t((fp.status & ~0x600u) | (status & 0x600u));
+    }
+
+    void spill_angle(std::uint32_t pc, std::uint32_t address) {
+        this->at(pc);
+        auto &fp = this->s.fp;
+        const auto value = native_tu15_x87::single_spill(fp.st(0), fp.status);
+        physics_step_detail::w(this->s.memory, this->s.observe, pc, address, 4u, value);
+        fp.pop();
+    }
+
+    template<class Flood, class Query> void collect_cluster_objects(Flood &flood, Query &query) {
+        auto &gp = this->gp;
+        load_angle(0x1ae12fu, stack(8u));
+        gp[edx] = word(0x1ae133u, stack(0xcu));
+        trig(0x1ae137u, native_tu15_x87::fsin);
+        this->push(0x1ae139u, gp[ebx]);
+        this->push(0x1ae13au, gp[esi]);
+        this->push(0x1ae13bu, 0u);
+        this->at(0x1ae13du);
+        gp[eax] = stack(0x24u);
+        this->push(0x1ae141u, gp[eax]);
+        gp[eax] = word(0x1ae142u, stack(0x2438u));
+        this->push(0x1ae149u, logic::cluster_capacity);
+        spill_angle(0x1ae14eu, stack(0x28u));
+        load_angle(0x1ae152u, stack(0x1cu));
+        gp[ecx] = word(0x1ae156u, stack(0x28u));
+        trig(0x1ae15au, native_tu15_x87::fcos);
+        this->push(0x1ae15cu, gp[ecx]);
+        gp[ecx] = word(0x1ae15du, stack(0x243cu));
+        this->push(0x1ae164u, gp[edx]);
+        gp[edx] = word(0x1ae165u, stack(0x243cu));
+        this->push(0x1ae16cu, gp[eax]);
+        this->push(0x1ae16du, gp[ecx]);
+        spill_angle(0x1ae16eu, stack(0x34u));
+        this->s.xmm[5] = read_scalar(0x1ae172u, stack(0x34u));
+        this->call(0x1ae178u, 0x1ae17du, 0x14d200u, flood);
+
+        this->at(0x1ae17du);
+        gp[edx] = stack(0x420u);
+        this->push(0x1ae184u, gp[edx]);
+        this->push(0x1ae185u, logic::object_capacity);
+        this->at(0x1ae18au);
+        gp[eax] = logic::widen16(gp[eax]);
+        this->at(0x1ae18du);
+        gp[ecx] = stack(0x28u);
+        this->push(0x1ae191u, gp[ecx]);
+        this->push(0x1ae192u, gp[eax]);
+        this->push(0x1ae193u, native_cluster_objects::partition_flags::collideable);
+        this->call(0x1ae195u, 0x1ae19au, 0xbd460u, query);
+    }
+
+    void find_player_root() {
+        auto &gp = this->gp;
+        gp[ecx] = word(0x1ae1d7u, logic::globals::object_headers);
+        gp[edx] = word(0x1ae1ddu, gp[ecx] + logic::datum_data);
+        do {
+            this->at(0x1ae1e0u);
+            gp[ecx] = gp[eax];
+            this->at(0x1ae1e2u);
+            gp[eax] = this->flags.logic(gp[eax] & 0xffffu, 4u);
+            this->at(0x1ae1e7u);
+            gp[eax] *= logic::header_size / 4u;
+            gp[eax] = word(0x1ae1eau, gp[edx] + gp[eax] * 4u + logic::header_data);
+            gp[eax] = word(0x1ae1eeu, gp[eax] + logic::object_parent);
+            this->at(0x1ae1f1u);
+            this->compare32(gp[eax], logic::none);
+            this->at(0x1ae1f4u);
+        } while (!this->flags.zf);
+    }
+
+    template<class Next> void append_player_roots(Next &next) {
+        auto &gp = this->gp;
+        auto &flags = this->flags;
+        gp[esi] = word(0x1ae19au, logic::globals::players);
+        this->at(0x1ae1a0u);
+        gp[edx] = logic::widen16(gp[eax]);
+        put(0x1ae1a3u, stack(0x10u), gp[edx]);
+        this->store(0x1ae1a7u, logic::globals::query_active, 1u, 1u);
+        this->at(0x1ae1aeu);
+        gp[ebx] = flags.logic(logic::none, 4u);
+        for (;;) {
+            this->at(0x1ae1b1u);
+            gp[edx] = gp[ebx] + 1u;
+            this->at(0x1ae1b4u);
+            gp[ecx] = gp[esi];
+            this->call(0x1ae1b6u, 0x1ae1bbu, 0x16ea60u, next);
+            this->at(0x1ae1bbu);
+            this->compare32(gp[eax], logic::none);
+            this->at(0x1ae1beu);
+            if (flags.zf) break;
+            gp[ecx] = word(0x1ae1c0u, gp[esi] + logic::datum_size);
+            gp[edx] = word(0x1ae1c3u, gp[esi] + logic::datum_data);
+            this->at(0x1ae1c6u);
+            gp[ecx] = flags.product(gp[ecx], gp[eax]);
+            this->at(0x1ae1c9u);
+            gp[ecx] = flags.plus(gp[ecx], gp[edx], 4u);
+            this->at(0x1ae1cbu);
+            gp[ebx] = gp[eax];
+            this->at(0x1ae1cdu);
+            if (flags.zf) break;
+            gp[eax] = word(0x1ae1cfu, gp[ecx] + logic::player_unit);
+            this->at(0x1ae1d2u);
+            this->compare32(gp[eax], logic::none);
+            this->at(0x1ae1d5u);
+            if (flags.zf) continue;
+
+            find_player_root();
+            gp[edx] = word(0x1ae1f6u, logic::globals::query_stamp);
+            this->at(0x1ae1fcu);
+            gp[eax] = gp[ecx];
+            this->at(0x1ae1feu);
+            gp[eax] = flags.logic(gp[eax] & 0xffffu, 4u);
+            const auto mark = logic::globals::query_marks + gp[eax] * 4u;
+            this->compare32(word(0x1ae203u, mark), gp[edx]);
+            this->at(0x1ae20au);
+            if (flags.zf) continue;
+            put(0x1ae20cu, mark, gp[edx]);
+            gp[eax] = word(0x1ae213u, stack(0x10u));
+            put(0x1ae217u, stack(0x420u) + gp[eax] * 4u, gp[ecx]);
+            this->at(0x1ae21eu);
+            gp[eax] = flags.increment(gp[eax], 4u, false);
+            put(0x1ae21fu, stack(0x10u), gp[eax]);
+            this->at(0x1ae223u);
+        }
+    }
+
+    template<class Chain> void walk_object_chains(Chain &chain) {
+        auto &gp = this->gp;
+        auto &flags = this->flags;
+        gp[eax] = word(0x1ae225u, stack(0x10u));
+        this->at(0x1ae229u);
+        gp[esi] = flags.logic(0u, 4u);
+        this->at(0x1ae22bu);
+        this->test32(gp[eax]);
+        this->store(0x1ae22du, logic::globals::query_active, 1u, 0u);
+        this->at(0x1ae234u);
+        if (flags.zf || flags.sf != flags.of) return;
+
+        gp[ebx] = word(0x1ae236u, stack(0x18u));
+        this->at(0x1ae23au);
+        do {
+            gp[eax] = word(0x1ae240u, stack(0x243cu));
+            gp[ecx] = word(0x1ae247u, stack(0x2438u));
+            gp[edx] = word(0x1ae24eu, stack(0x2434u));
+            this->push(0x1ae255u, gp[eax]);
+            gp[eax] = word(0x1ae256u, stack(0x20u));
+            this->push(0x1ae25au, gp[edi]);
+            this->push(0x1ae25bu, gp[ecx]);
+            gp[ecx] = word(0x1ae25cu, stack(0x20u));
+            this->push(0x1ae260u, gp[edx]);
+            gp[edx] = word(0x1ae261u, stack(0x2440u));
+            this->push(0x1ae268u, gp[ebx]);
+            this->push(0x1ae269u, gp[eax]);
+            gp[eax] = word(0x1ae26au, stack(0x2444u));
+            this->push(0x1ae271u, gp[ecx]);
+            gp[ecx] = word(0x1ae272u, stack(0x43cu) + gp[esi] * 4u);
+            this->push(0x1ae279u, gp[edx]);
+            this->push(0x1ae27au, gp[eax]);
+            this->push(0x1ae27bu, gp[ecx]);
+            this->push(0x1ae27cu, gp[ebp]);
+            this->call(0x1ae27du, 0x1ae282u, 0x1ae2b0u, chain);
+            this->at(0x1ae282u);
+            gp[edi] = gp[eax];
+            this->at(0x1ae284u);
+            this->compare32(gp[edi], logic::target_limit);
+            this->at(0x1ae287u);
+            if (flags.sf == flags.of) return;
+            gp[eax] = word(0x1ae289u, stack(0x10u));
+            this->at(0x1ae28du);
+            gp[esi] = flags.increment(gp[esi], 4u, false);
+            this->at(0x1ae28eu);
+            this->compare32(gp[esi], gp[eax]);
+            this->at(0x1ae290u);
+        } while (flags.sf != flags.of);
+    }
+
+public:
+    explicit ObservedSearch(State &s) : Base(s, nullptr, nullptr, {}) {}
+
+    template<class Route, class Flood, class Query, class Next, class Chain>
+    void run(Route route, Flood flood, Query query, Next next, Chain chain) {
+        auto &gp = this->gp;
+        this->at(0x1ae090u);
+        gp[eax] = frame_size;
+        this->call_routed(route, 0x1ae095u, 0x1ae09au, 0x32a660u);
+        this->push(0x1ae09au, gp[ebp]);
+        gp[ebp] = word(0x1ae09bu, stack(0x2418u));
+        choose_range();
+        if (choose_angle()) {
+            collect_cluster_objects(flood, query);
+            append_player_roots(next);
+            walk_object_chains(chain);
+            gp[esi] = this->pop(0x1ae292u);
+            gp[ebx] = this->pop(0x1ae293u);
+        }
+        this->at(0x1ae294u);
+        gp[eax] = gp[edi];
+        gp[edi] = this->pop(0x1ae296u);
+        gp[ebp] = this->pop(0x1ae297u);
+        this->at(0x1ae298u);
+        gp[esp] = this->flags.plus(gp[esp], frame_size, 4u);
+        this->ret(0x1ae29eu, 0x1cu);
+    }
+};
+
+template<bool LiteralCallbacks, class State, class Route, class Flood, class Query, class Next, class Chain>
+void run_native(State &s, Route route, Flood flood, Query query, Next next, Chain chain) {
+    ObservedSearch<State, LiteralCallbacks>(s).run(route, flood, query, next, chain);
 }
 } // namespace halo2::native_aim_search_detail

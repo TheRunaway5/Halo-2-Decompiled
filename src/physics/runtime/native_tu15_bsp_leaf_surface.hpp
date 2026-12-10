@@ -1,5 +1,6 @@
 #include "physics/runtime/native_tu15_host_fp_io.hpp"
 #pragma once
+#include "halo2/source_physics_store_observers_tu15.hpp"
 #include "halo2/native_tu15_bsp_leaf_surface_kernel.hpp"
 #include "physics/runtime/native_tu15_bsp_surface_2d.hpp"
 #include "physics/runtime/native_tu15_bsp_surface_polygon.hpp"
@@ -155,7 +156,7 @@ template<class State,class Call,class Before=Noop>bool bridge(State&s,Call call,
         if(!s.literal_service_sites||!s.instruction_cursor||!s.instruction_cursor->position)return false;
         const auto*c=s.instruction_cursor;
         if((c->first_trace&&*c->first_trace)||(c->second_trace&&*c->second_trace))return false;
-        if(s.observe&&!c->observation_only_stores)return false;
+        if(!c->observation_only_stores&&!source_physics_store_observer_is_read_only_tu15(s.observe))return false;
         for(const auto site:c->service_sites)if(site>=0x1e6cb0u&&site<=0x1e6e70u)return false;
     }
     const auto sp=s.gp[4];Adapter<State,Call,Before>adapter{s,call,before,sp,sp-0x30u};adapter.at(0x1e6cb0u);s.gp[4]=s.flags.minus(sp,0x2cu,4);

@@ -55,6 +55,82 @@ void prepare(SourceRuntimeSoundTableLimits& owner){
  const std::array<std::array<unsigned,3>,6> contexts{{{0x38e949,0xfe80112c,0},{0x38e954,0xfe801130,0x8000000},{0x38e959,0xfe801140,0},{0x38e95f,0xfe801144,0x8000000},{0x38e964,0xfe801150,0},{0x38e96d,0xfe801154,0x8000000}}};
  for(const auto& r:limits)check(owner.apply_limit(r[0],r[1],r[2]),"PIO actual table limit missing");for(const auto& r:contexts)check(owner.apply_context_bound(r[0],r[1],r[2]),"PIO actual physical context missing");
 }
+Json compare_routing(const Json& expected,SourceRuntimeMemory& memory,SourceRuntimeSoundPioResources& owner,
+                     SourceRuntimeSoundResetResources& reset,SourcePhysicsWorldRuntimeAbi& abi,unsigned interruption) {
+ const auto initial=abi;
+ const auto checkpoint=memory.checkpoint();
+ rejected([&]{owner.hrtf_submixes();});
+ check(abi.gp==expected.at("initial_gp").get<decltype(abi.gp)>()&&
+       (abi.eflags&0xcc5)==(expected.at("initial_eflags").get<unsigned>()&0xcc5),"HRTF route lacks its reached input state");
+ for(const auto& operand:expected.at("operands")) {
+  const auto p=operand.at("source").get<std::uint32_t>();
+  const auto n=operand.at("hex").get<std::string>().size()/2;
+  equal(memory,p,operand.at("hex"),"Stock HRTF routing operand lost its original bytes");
+  check(memory.is_read_only(p,n),"Stock HRTF routing operand is writable");
+ }
+ auto wrong_frame=abi;wrong_frame.gp[6]^=128u;
+ rejected([&]{owner.run_hrtf_routing_component(wrong_frame,*abi.floating_point,{});});
+ auto wrong_fs=abi;wrong_fs.fs_base+=0x1000u;
+ rejected([&]{owner.run_hrtf_routing_component(wrong_fs,*abi.floating_point,{});});
+ check(checkpoint==memory.checkpoint()&&!owner.diagnostics().faulted,"Rejected HRTF entry changed retained state");
+ Json instructions=Json::array(),stores=Json::array();
+ SourcePhysicsWorldRuntimeServices services;
+ services.instruction=[&](auto pc){
+  instructions.push_back(pc);
+  if(interruption==9&&pc==0x38e1a0u)put(memory,initial.gp[4]+4u,0x12345678u);
+ };
+ bool saw_pending=false;
+ SourcePhysicsContactRecordObserver observe=[&](const auto& row){
+  std::uint32_t value{};
+  for(unsigned i=0;i<row.written.size();++i)value|=std::to_integer<std::uint32_t>(row.written[i])<<(8u*i);
+  stores.push_back({row.instruction,row.address,row.written.size(),value});
+  if(row.instruction!=0x38e197u)return;
+  const auto queued=owner.diagnostics();
+  check(row.before.empty()&&queued.queued_commands==1&&queued.completed_commands==2&&
+        queued.available_payload_bytes==28&&!queued.hrtf_submixes,"HRTF action bypassed its pending queue or observed MMIO preimage");
+  saw_pending=true;
+  if(interruption==7)throw std::runtime_error("Declared HRTF method observation interruption");
+  if(interruption==8)owner.drain();
+ };
+ const auto execute=[&]{owner.run_hrtf_routing_component(abi,*abi.floating_point,services,observe);};
+ if(interruption>6) {
+  rejected(execute);
+  const auto status=owner.diagnostics();
+  check(saw_pending&&status.cancelled_commands==1&&status.completed_commands==2&&status.queued_commands==0&&
+        status.faulted&&reset.state().faulted&&!status.hrtf_submixes&&status.input_page_bound,
+        "Interrupted HRTF write lost its queue cancellation or published a route");
+  return {{"interruption",interruption},{"cancelled_routing_commands",1},{"completed_input_commands",2},
+          {"routing_published",false},{"shared_control_faulted",true}};
+ }
+ execute();
+ const auto status=owner.diagnostics();
+ const auto submixes=expected.at("submixes").get<std::array<std::uint8_t,4>>();
+ check(saw_pending&&status.hrtf_submixes==submixes&&owner.hrtf_submixes()==submixes&&status.completed_commands==3&&status.queued_commands==0&&
+       status.available_payload_bytes==32&&!status.full_configuration_ready,"Native worker failed to commit the original HRTF submixes");
+ check(instructions==expected.at("instructions")&&stores==expected.at("stores")&&
+       abi.gp==expected.at("returned_gp").get<decltype(abi.gp)>()&&
+       (abi.eflags&0xcc5)==(expected.at("returned_eflags").get<unsigned>()&0xcc5)&&
+       abi.xmm==initial.xmm&&abi.fs_base==initial.fs_base&&abi.x87_status==initial.x87_status&&abi.x87_depth==initial.x87_depth,
+       "Original/native bounded HRTF routing instructions, stores or returned ABI differ");
+ equal(memory,0x2010000,expected.at("stack_hex"),"Native HRTF routing changed other original stack bytes");
+ const auto finished=memory.checkpoint();
+ auto replay=initial;
+ rejected([&]{owner.run_hrtf_routing_component(replay,*abi.floating_point,{});});
+ check(finished==memory.checkpoint()&&owner.diagnostics().hrtf_submixes==submixes,"HRTF duplicate request changed the committed route");
+ auto reset_abi=initial;
+ reset_abi.gp[1]=reset.control_lease().source_apu()+8u;reset_abi.gp[6]=reset_abi.gp[1];
+ reset_abi.gp[4]=0x201a000u;put(memory,reset_abi.gp[4],0x38ec94u);put(memory,reset_abi.gp[4]+12u,0x389389u);
+ check(reset.try_call(memory,{0x38ec8fu,0x38ec0eu,false},reset_abi,*reset_abi.floating_point,{})&&
+       reset.control_lease().generation()!=status.generation&&!owner.diagnostics().hrtf_submixes,
+       "The reset worker's next generation exposed a stale HRTF route");
+ rejected([&]{owner.hrtf_submixes();});
+ owner.retire();
+ check(owner.diagnostics().retired&&!owner.diagnostics().hrtf_submixes,"Retired PIO generation exposed a live HRTF route");
+ return {{"submixes",submixes},{"instructions",instructions.size()},{"stores",stores.size()},
+         {"source_return",expected.at("returned_to")},{"routed_worker_commands",1},
+         {"nonmutating_admission_rejections",3},{"routing_invalidated_by_reset",true},
+         {"routing_retired",true},{"route_consumed_by_dsp",false}};
+}
 Json run_case(const Json& reference,const std::shared_ptr<SdlSoundPlatform>& output,const std::filesystem::path& config,unsigned interruption){
  Json result;prefix(output,config,[&](auto& memory,const auto& dma,const auto& ep,auto& reset,const auto& frontier){
   auto tables=std::make_shared<SourceRuntimeSoundTableLimits>(memory,dma,ep,reset.control_lease());prepare(*tables);
@@ -95,6 +171,13 @@ Json run_case(const Json& reference,const std::shared_ptr<SdlSoundPlatform>& out
   if(interruption==5){check(owner.diagnostics().input_page_bound&&owner.diagnostics().completed_commands==2,"Foreign PIO destructor probe lacks actual executed queue/SGE resources");std::set_terminate([]{std::_Exit(77);});std::thread other([resource=std::move(owned)]()mutable{resource.reset();});other.join();throw std::runtime_error("Foreign native PIO destruction bypassed creator guard");}
   check(audit.observed==1,"Real input SGE mutation did not acquire exactly one audited mutable view");
   for(const auto& row:component.at("dma_regions")){auto expected_bytes=unhex(row.at("hex").get<std::string>());const auto base=row.at("source").get<unsigned>();if(admitted_record.source>=base&&std::uint64_t(admitted_record.source)+8<=std::uint64_t(base)+expected_bytes.size()){const auto offset=admitted_record.source-base;const auto physical=word(memory,0x391414);for(unsigned i=0;i<8;++i)expected_bytes[offset+i]=i<4?std::byte(physical>>(8*i)):std::byte{};}check(std::ranges::equal(memory.view(base,expected_bytes.size()),expected_bytes),"Native PIO input binding changed bytes outside its actual8-byte record");}
+  if(interruption>=6){
+   result=compare_routing(reference.at("routing_component"),memory,owner,reset,abi,interruption);
+   check(audit.observed==1&&word(memory,record.source)==word(memory,0x391414)&&word(memory,record.source+4)==0,
+         "HRTF route changed the retained input scatter-gather record");
+   result["fill"]=fill;
+   return;
+  }
   for(unsigned i=0;i<8;++i)check(owner.queue_native_input_page(),"Actual native PIO payload queue filled early");check(owner.available_payload_bytes()==0&&!owner.queue_native_input_page()&&owner.diagnostics().queued_commands==8,"Actual native PIO full queue lacked real backpressure");owner.drain();check(owner.available_payload_bytes()==32&&owner.diagnostics().completed_commands==10&&word(memory,record.source)==word(memory,0x391414),"Actual native PIO drain did not execute/restore bounded slots");check(audit.observed==9,"Real queued native SGE writes bypassed mutable-borrow observers");
   const auto captured_control=reset.control_lease();
   unsigned foreign{};std::thread worker([&]{auto guard=[&](auto f){try{f();}catch(const std::exception& e){if(std::string(e.what()).find("owner thread")!=std::string::npos)++foreign;}};guard([&]{owner.available_payload_bytes();});guard([&]{owner.notifier(0);});guard([&]{owner.diagnostics();});guard([&]{owner.queue_native_input_page();});guard([&]{owner.drain();});guard([&]{owner.retire();});SourcePhysicsWorldRuntimeAbi invalid{};invalid.gp[4]=0xffffffff;guard([&]{owner.run_prefix(invalid,{0x27f,0x1f80},{},{});});guard([&]{owner.require_control(memory,reset.control_lease());});});worker.join();check(foreign==8,"Foreign PIO APIs reached mutable source/native state");
@@ -106,5 +189,13 @@ Json run_case(const Json& reference,const std::shared_ptr<SdlSoundPlatform>& out
 }
 }
 int main(int argc,char** argv){try{const bool foreign_destructor=argc==5&&std::string(argv[1])=="--foreign-destructor-probe";if(foreign_destructor){--argc;++argv;}check(argc==4,"Supply original report, private dir and output report");std::ifstream in(argv[1]);Json reference;in>>reference;check(reference.at("passed")==true&&reference.at("original_xbe_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd","Wrong PIO reference");std::filesystem::create_directories(argv[2]);const auto config=std::filesystem::path(argv[2])/"menu.cfg";{std::ofstream o(config);o<<"pc_speakers 0\n";}
- auto output=std::make_shared<SdlSoundPlatform>(SdlSoundPlatformConfiguration{SdlSoundPlatformConfiguration::Delivery::DeviceCallback,64,{}});if(foreign_destructor){run_case(reference.at("cases").at(0),output,config,5);throw std::runtime_error("Foreign PIO destructor probe returned normally");}Json cases=Json::array(),failures=Json::array();for(const auto& c:reference.at("cases"))cases.push_back(run_case(c,output,config,0));for(unsigned i:{1u,2u,3u,4u})failures.push_back(run_case(reference.at("cases").at(0),output,config,i));Json report={{"passed",true},{"native_backend",SDL_GetCurrentAudioDriver()},{"actual_output_device",output->device_id()},{"cases",cases},{"failure_cases",failures},{"cold38e8c9_bypassed",false},{"whole38e0ce_returned",false},{"whole38e8c9_returned",false},{"initializer45_complete",false},{"source_pcm_or_dsp_ready",false}};std::ofstream(argv[3])<<report.dump(2)<<'\n';std::cout<<report.dump(2)<<'\n';return 0;
+ auto output=std::make_shared<SdlSoundPlatform>(SdlSoundPlatformConfiguration{SdlSoundPlatformConfiguration::Delivery::DeviceCallback,64,{}});if(foreign_destructor){run_case(reference.at("cases").at(0),output,config,5);throw std::runtime_error("Foreign PIO destructor probe returned normally");}Json cases=Json::array(),failures=Json::array();for(const auto& c:reference.at("cases"))cases.push_back(run_case(c,output,config,0));for(unsigned i:{1u,2u,3u,4u})failures.push_back(run_case(reference.at("cases").at(0),output,config,i));Json report={{"passed",true},{"native_backend",SDL_GetCurrentAudioDriver()},{"actual_output_device",output->device_id()},{"cases",cases},{"failure_cases",failures},{"cold38e8c9_bypassed",false},{"whole38e0ce_returned",false},{"whole38e8c9_returned",false},{"initializer45_complete",false},{"source_pcm_or_dsp_ready",false}};
+ if(reference.at("cases").at(0).contains("routing_component")) {
+  Json routes=Json::array(),rejected_routes=Json::array();
+  for(const auto& row:reference.at("cases"))routes.push_back(run_case(row,output,config,6));
+  for(unsigned interruption:{7u,8u,9u})rejected_routes.push_back(run_case(reference.at("cases").at(0),output,config,interruption));
+  report["routing_cases"]=std::move(routes);
+  report["routing_interruption_cases"]=std::move(rejected_routes);
+ }
+ std::ofstream(argv[3])<<report.dump(2)<<'\n';std::cout<<report.dump(2)<<'\n';return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

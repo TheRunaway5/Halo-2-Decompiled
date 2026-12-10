@@ -28,6 +28,11 @@ layout(location=9) flat in vec4 v_vtxPos0;
 layout(location=10) flat in vec4 v_vtxPos1;
 layout(location=11) flat in vec4 v_vtxPos2;
 layout(location=12) flat in float v_triMZ;
+#ifdef H2_PSTENCIL_BSP_RECEIVER_DEPTH
+layout(location=13) in float packedBspDepth;
+// Use the same smoothly interpolated W as the packed BSP depth writer.
+#define MENU_WORLD_RECEIVER_DEPTH(depth) clamp(packedBspDepth,0.0,16777215.0)
+#endif
 layout(location=0) out vec4 pixel;
 // Derived from the admitted original vertex program's actual output writes.
 // An untouched texture W remains the original initialized constant1. Explicit

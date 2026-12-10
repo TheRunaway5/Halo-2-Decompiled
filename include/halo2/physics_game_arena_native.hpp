@@ -8,6 +8,7 @@
 #include <memory>
 #include <stop_token>
 namespace halo2 {
+enum class NativeCheckpointWriteProgressPhaseTu15;
 struct SourcePhysicsGameArenaSchedule {
   // Optional declared host schedule, used for original differential execution.
   // Hooks do not grant a permit, complete source work or alter source state.
@@ -37,9 +38,24 @@ public:
   SourcePhysicsContactMemory &memory();
   void run(std::uint32_t canonical_entry,SourcePhysicsWorldRuntimeAbi &);
   void stop();
+  using CheckpointWriteStep = void (*)(SourcePhysicsContactMemory &, SourcePhysicsWorldRuntimeAbi &,
+      SourcePhysicsFactoryFloatingPoint, const SourcePhysicsWorldRuntimeServices &,
+      const SourcePhysicsContactRecordObserver &, NativeCheckpointWriteProgressPhaseTu15);
+  // Run one native 1AABC0 step on a live checkpoint request after startup
+  // has retired. The synchronous step borrows the two persistent save slots
+  // and their native file services under the arena's resource barrier.
+  void run_checkpoint_write_step(SourcePhysicsWorldRuntimeAbi &, CheckpointWriteStep,
+                                 const SourcePhysicsContactRecordObserver & = {});
+  // Admit the original 21BC9B -> 1AAC60 frame after startup has joined.
+  // Submission leaves the source request pending for an explicit pump.
+  void submit_checkpoint_write_request(SourcePhysicsWorldRuntimeAbi &,
+                                       const SourcePhysicsContactRecordObserver & = {});
+  // One original 123600 pass on the arena thread. Returns false when idle.
+  bool pump_checkpoint_write_pass(const SourcePhysicsContactRecordObserver & = {});
   // Protect an existing retained physical allocation; source cache callbacks
   // own the requested address and extent after startup has joined its worker.
   void protect_pages(std::uint32_t address,std::uint32_t bytes,std::uint32_t protection);
+  SourceRuntimeHostPhysicalMemory::RetainedRange retain_physical_range(std::uint32_t address,std::uint32_t bytes);
   // Native converted-cache allocation policy supplies its explicit token
   // bounds. The same real page owner handles original metadata protection
   // calls and coupled authority checkpoint/restore for this backing.

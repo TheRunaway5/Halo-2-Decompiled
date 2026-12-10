@@ -7,6 +7,9 @@
 #include "halo2/native_object_factory_nodebuild_tu15.hpp"
 #include "campaign/scripting/native_campaign_script_fp_tu15.hpp"
 #include "native_object_factory_tu15_internal.hpp"
+#if HALO2_NATIVE_SCRIPT_X86_FP
+#include "physics/runtime/native_tu15_aim_clusters_systems.hpp"
+#endif
 #include <bit>
 #include <stdexcept>
 
@@ -28,14 +31,74 @@ constexpr std::uint32_t game_time=0x51df54u;
 constexpr std::uint32_t random_seeds=0x4f3cd8u;
 
 bool missing(std::uint32_t handle){return std::uint16_t(handle>>16)==0xffffu;}
+#if HALO2_NATIVE_SCRIPT_X86_FP
+namespace hardware=native_aim_clusters::sse;
+// Typed action callers can retain the manager's sticky SSE status without
+// exposing the game's control word to the caller's host arithmetic.
+thread_local std::uint32_t *animation_mxcsr{};
+struct AnimationSseStatus {
+  std::uint32_t *previous;
+  explicit AnimationSseStatus(std::uint32_t *status):previous(std::exchange(animation_mxcsr,status)){}
+  ~AnimationSseStatus(){animation_mxcsr=previous;}
+};
+template<class Compute>
+auto observe_sse(std::uint32_t mxcsr,Compute compute) {
+  const auto host=_mm_getcsr();
+  _mm_setcsr(sse::sse_control(mxcsr));
+  const auto answer=compute();
+  *animation_mxcsr|=_mm_getcsr()&0x3fu;
+  _mm_setcsr(host);
+  return answer;
+}
+#endif
 // COMISS a,b (MXCSR.DAZ honoured): JA and JAE outcomes; unordered is false.
-bool above(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){return sse::sse_compared(a,mxcsr)>sse::sse_compared(b,mxcsr);}
-bool at_least(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){return sse::sse_compared(a,mxcsr)>=sse::sse_compared(b,mxcsr);}
-bool equal(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){return sse::sse_compared(a,mxcsr)==sse::sse_compared(b,mxcsr);}
-std::uint32_t add(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){return bits(sse::addss(f32(a),f32(b),mxcsr));}
-std::uint32_t sub(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){return bits(sse::subss(f32(a),f32(b),mxcsr));}
-std::uint32_t mul(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){return bits(sse::mulss(f32(a),f32(b),mxcsr));}
-std::uint32_t div(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){return bits(sse::divss(f32(a),f32(b),mxcsr));}
+bool above(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(animation_mxcsr)return observe_sse(mxcsr,[&]{return !hardware::not_above(a,b);});
+#endif
+  return sse::sse_compared(a,mxcsr)>sse::sse_compared(b,mxcsr);
+}
+bool at_least(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(animation_mxcsr)return observe_sse(mxcsr,[&]{return !hardware::below(a,b);});
+#endif
+  return sse::sse_compared(a,mxcsr)>=sse::sse_compared(b,mxcsr);
+}
+bool equal(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(animation_mxcsr)return observe_sse(mxcsr,[&]{
+    unsigned char matched{},ordered{};
+    asm volatile("ucomiss %3,%2\n\tsete %0\n\tsetnp %1":"=qm"(matched),"=qm"(ordered)
+        :"x"(hardware::scalar(a)),"x"(hardware::scalar(b)):"cc");
+    return matched && ordered;
+  });
+#endif
+  return sse::sse_compared(a,mxcsr)==sse::sse_compared(b,mxcsr);
+}
+std::uint32_t add(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(animation_mxcsr)return observe_sse(mxcsr,[&]{return hardware::add(a,b);});
+#endif
+  return bits(sse::addss(f32(a),f32(b),mxcsr));
+}
+std::uint32_t sub(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(animation_mxcsr)return observe_sse(mxcsr,[&]{return hardware::subtract(a,b);});
+#endif
+  return bits(sse::subss(f32(a),f32(b),mxcsr));
+}
+std::uint32_t mul(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(animation_mxcsr)return observe_sse(mxcsr,[&]{return hardware::multiply(a,b);});
+#endif
+  return bits(sse::mulss(f32(a),f32(b),mxcsr));
+}
+std::uint32_t div(std::uint32_t a,std::uint32_t b,std::uint32_t mxcsr){
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(animation_mxcsr)return observe_sse(mxcsr,[&]{return hardware::divide(a,b);});
+#endif
+  return bits(sse::divss(f32(a),f32(b),mxcsr));
+}
 std::uint32_t convert(std::uint16_t value,std::uint32_t mxcsr){return bits(sse::cvtsi2ss(std::int16_t(value),mxcsr));}
 // CVTSI2SS of an animation's signed frame count, minus [0x46A0EC].
 std::uint32_t last_frame(const M& m,std::uint32_t animation,std::uint32_t mxcsr) {
@@ -501,8 +564,13 @@ bool manager_start_channel(M& m,std::uint32_t manager,std::uint32_t flags,std::u
 }
 
 bool manager_set_state(M& m,std::uint32_t manager,std::uint32_t key3,std::uint32_t a0,std::uint32_t a1,std::uint32_t a2,
-    std::uint32_t flags,std::uint32_t start_flags,const Fp& fp,QueryOrigin origin) {
+    std::uint32_t flags,std::uint32_t start_flags,const Fp& fp,QueryOrigin origin,std::uint32_t *retained_mxcsr) {
   const QueryScope names(origin,key3);
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  const AnimationSseStatus retained(retained_mxcsr);
+#else
+  if(retained_mxcsr)throw std::invalid_argument("Native animation SSE status requires host x86 arithmetic");
+#endif
   const auto mxcsr=fp.mxcsr;
   bool result=false;
   FrameWord keys[4]{FrameWord(a0),FrameWord(a1),FrameWord(a2),FrameWord(key3)};

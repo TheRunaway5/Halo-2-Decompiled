@@ -80,13 +80,22 @@ int main(int argc,char **argv)try {
   bad=journal;bad.slots[0].identities[4].player=0x10005u;rejects([&]{validate_source_gameplay_fade_journal_tu15(bad);});
   auto bytes=encode_source_gameplay_fade_journal_tu15(journal);bytes.push_back(std::byte{});rejects([&]{decode_source_gameplay_fade_journal_tu15(bytes);});
   auto gap=journal;gap.newest=513;gap.slots.resize(512);
-  for(unsigned i=0;i<512;++i){gap.slots[i]=journal.slots.back();gap.slots[i].sequence=i?i+1:513;}
+  for(unsigned sequence=241;sequence<=513;++sequence) {
+    auto frame=journal.slots.back();frame.sequence=frame.tick=sequence;
+    gap.slots[(sequence-1)%source_gameplay_fade_history_tu15]=frame;
+  }
   const auto full=encode_source_gameplay_fade_journal_tu15(gap);
   need(full.size()==source_gameplay_fade_journal_header_wire_tu15+512*source_gameplay_fade_frame_wire_tu15 && full.size()<256u*1024u,
     "Full gameplay fade history exceeds its bounded wire budget");
   need(decode_source_gameplay_fade_journal_tu15(full)==gap,"Wrapped complete fade history lost canonical ring slots");
   SourceGameplayFadePresentationTu15 late;rejects([&]{late.consume(gap,host_ids);});
   need(late.sequence()==0,"Missing fade history fabricated a starting state");
+  SourceGameplayFadePresentationTu15 loading;
+  loading.consume(journal,joined_ids);
+  loading.consume(gap,joined_ids);
+  need(loading.sequence()==513 && loading.state().activation_mask==3 &&
+      loading.state().rendered_frames[0]==0 && loading.state().rendered_frames[1]==0,
+      "Accepted loading observations did not carry both fade views across the history wrap");
   // A new physical owner can join an older world only when its full salted
   // player did not yet exist in the earliest retained real input frame.
   auto new_player=gap;

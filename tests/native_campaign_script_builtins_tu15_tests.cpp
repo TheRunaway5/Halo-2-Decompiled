@@ -136,6 +136,7 @@ std::uint32_t execute(NativeCampaignScriptBank& bank,const std::string& kernel,c
   if(kernel=="object_clear_function_variable"){k::object_clear_function_variable(bank,arg(0),arg(1));return 0;}
   if(kernel=="texture_camera_off"){k::texture_camera_off(bank);return 0;}
   if(kernel=="cinematic_shadow_control"){k::cinematic_shadow_control(bank,boolean(0),arg(1),arg(2),arg(3));return 0;}
+  if(kernel=="cinematic_set_near_clip_distance"){k::cinematic_set_near_clip_distance(bank,arg(0));return 0;}
   if(kernel=="cinematic_depth_of_field") {
     const std::array<std::uint32_t,7> values{arg(0),arg(1),arg(2),arg(3),arg(4),arg(5),arg(6)};
     k::cinematic_depth_of_field(bank,values);return 0;
@@ -173,6 +174,9 @@ std::uint32_t execute(NativeCampaignScriptBank& bank,const std::string& kernel,c
   if(kernel=="object_get_ai")return k::object_get_ai(bank,arg(0));
   if(kernel=="ai_spawn_count")return k::ai_spawn_count(bank,arg(0));
   if(kernel=="ai_combat_status")return k::ai_combat_status(bank,arg(0));
+  if(kernel=="ai_dialogue_enable"){k::ai_dialogue_enable(bank,boolean(0));return 0;}
+  if(kernel=="ai_cannot_die"){k::ai_cannot_die(bank,arg(0),boolean(1));return 0;}
+  if(kernel=="ai_force_active"){k::ai_force_active(bank,arg(0),boolean(1));return 0;}
   if(kernel=="ai_disposable"){k::ai_disposable(bank,arg(0),boolean(1));return 0;}
   if(kernel=="ai_set_blind"){k::ai_set_blind(bank,arg(0),boolean(1));return 0;}
   if(kernel=="ai_set_deaf"){k::ai_set_deaf(bank,arg(0),boolean(1));return 0;}
@@ -303,6 +307,63 @@ void self_test() {
     require(result && result->type==6 && result->bits==0x3f000000u,"native device getter is registered");
     result=native_campaign_script_builtin_tu15("device_get_position",{{54,k::none,{}}},services);
     require(result && result->bits==0 && fp_calls==2,"NONE device getter needs no FP state");
+  }
+  {
+    Fixture f;
+    constexpr std::uint32_t ai_globals=0x1100000,actor_pool=0x1100100,actors=0x1100200,
+        squad_pool=0x1102000,squads=0x1102100,swarm_pool=0x1102300,swarms=0x1102400;
+    f.put(0x5020a8,ai_globals);f.put(ai_globals,0x100);
+    f.put(0x5020c8,actor_pool);f.put(actor_pool+0x44,actors);
+    f.put(0x52be7c,squad_pool);f.put(squad_pool+0x44,squads);
+    f.put(0x510fa8,swarm_pool);f.put(swarm_pool+0x44,swarms);
+    f.put(squads+0x68,0x80010000);
+    f.put(actors+0x18,Fixture::handle(0));f.put(actors+0x20,0x80020001);
+    f.put(actors+0x888+0x18,k::none);f.put(actors+0x888+0x1c,0x80400000);f.put(actors+0x888+0x20,k::none);
+    f.put(swarms+0x18,Fixture::handle(1));
+    f.put16(Fixture::bodies+0x400+0x13a,0x1f0);f.put(Fixture::bodies+0x400+0x1fc,Fixture::handle(2));
+    f.put(Fixture::bodies+0x800+0x134,0x10);
+    for(unsigned i=0;i<4;++i)f.put16(Fixture::bodies+i*0x400+0x10a,0x855a);
+    NativeCampaignScriptHostServices services{.memory=&f.memory,
+      .writer=[&](auto at,auto bytes){f.memory.write(at,bytes);}};
+    f.put(ai_globals+0x20,0x12345601u);
+    auto result=native_campaign_script_builtin_tu15("ai_dialogue_enable",{{5,0,{}}},services);
+    require(result && result->type==4 && f.get(ai_globals+0x20)==0x12345600u && f.memory.writes.size()==1,
+        "dialogue control writes only its retained AI globals byte");
+    result=native_campaign_script_builtin_tu15("ai_cannot_die",{{19,0,{}},{5,1,{}}},services);
+    require(result && result->type==4 && f.memory.writes.size()==4,"damage-admission owner writes to the actor and each swarm member");
+    for(unsigned i=0;i<3;++i) {
+      require(f.memory.writes.at(i+1)==J::array({Fixture::bodies+i*0x400+0x10b,"c5"}),
+          "damage-admission writes follow actor then swarm order");
+    }
+    require(f.get8(Fixture::bodies+0xc00+0x10b)==0x85,"unrelated unit retains its vitality flags");
+    result=native_campaign_script_builtin_tu15("ai_cannot_die",{{19,0,{}},{5,0,{}}},services);
+    require(result && f.memory.writes.size()==7 && f.get8(Fixture::bodies+0x800+0x10b)==0x85,
+        "clearing damage-admission bit leaves all other flags intact");
+    NativeCampaignScriptBank bank(f.memory);
+    f.put(squads,0xa5000000u);
+    k::ai_force_active(bank,0,1);require(f.get(squads)==0xa7000000u,"force active sets squad flag");
+    k::ai_force_active(bank,0,0);require(f.get(squads)==0xa5000000u,"force active clears only its squad flag");
+    f.put(ai_globals,0);k::ai_force_active(bank,0,1);
+    require(f.get(squads)==0xa5000000u,"force active respects AI disable state");
+  }
+  {
+    Fixture f;
+    constexpr std::uint32_t screen=0x1100100u,near_field=screen+0x190u,far_field=screen+0x194u;
+    NativeCampaignScriptHostServices services{.memory=&f.memory,
+      .writer=[&](auto at,auto bytes){f.memory.write(at,bytes);}};
+    const auto set_near=[&](std::uint32_t word) {
+      const auto result=native_campaign_script_builtin_tu15("cinematic_set_near_clip_distance",{{6,word,{}}},services);
+      require(result && result->type==4,"cinematic clip command completes as VOID");
+    };
+    set_near(0x3d000000u);
+    require(f.memory.writes.empty(),"cinematic clip with no screen owner does not publish");
+    f.put(0x515ec0u,screen);f.put(far_field,0x45000000u);
+    unsigned writes=0;
+    for(const auto word:{0x3d000000u,0x80000000u,0xbc800000u,0x7fc12345u,0x7f800000u}) {
+      set_near(word);
+      require(f.get(near_field)==word && f.get(far_field)==0x45000000u && f.memory.writes.size()==++writes &&
+          f.memory.writes.back()[0]==near_field,"cinematic clip writes only the raw near plane word");
+    }
   }
 #endif
   {

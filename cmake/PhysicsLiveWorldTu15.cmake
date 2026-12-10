@@ -364,6 +364,10 @@ endif()
 target_link_libraries(halo2_physics_vehicle_runtime PUBLIC halo2_native_vehicle_flip)
 target_link_libraries(halo2_systems PUBLIC halo2_native_vehicle_flip)
 target_sources(halo2_systems PRIVATE src/physics/physics_live_world_tu15.cpp src/runtime/source_runtime_cache_tags_tu15.cpp)
+target_sources(halo2_systems PRIVATE src/campaign/native_campaign_prepared_cache_queue_tu15.cpp)
+if(HALO2_SPECIALIZE_NATIVE_OPERANDS)
+  target_compile_definitions(halo2_systems PRIVATE HALO2_RELOCATED_TAG_CACHE_REFERENCES=1)
+endif()
 target_sources(halo2_systems PRIVATE src/physics/native_tu15_physics_frame.cpp
     src/physics/native_tu15_physics_frame_residuals.cpp src/physics/native_tu15_contact_pressure.cpp src/physics/native_tu15_memory_pressure.cpp src/physics/native_tu15_motion_forces.cpp
     src/physics/native_tu15_motion_pose.cpp src/physics/native_tu15_island_deactivation.cpp
@@ -969,6 +973,10 @@ endif()
 target_link_libraries(halo2_systems PRIVATE OpenSSL::Crypto)
 include(cmake/NativeTranslationUnits.cmake)
 halo2_partition_native_translation(halo2_physics_world_runtime src/physics/physics_live_support_tu15_generated.cpp 32)
+target_sources(halo2_physics_world_runtime PRIVATE
+    src/physics/native_tu15_lazy_heap.cpp
+    src/physics/native_tu15_physical_allocation.cpp
+    src/physics/native_tu15_physical_callbacks.cpp)
 target_sources(halo2_physics_world_runtime PRIVATE src/gameplay/units/source_unit_view_reset_tu15_generated.cpp)
 target_sources(halo2_physics_world_runtime PRIVATE src/gameplay/units/source_unit_animation_cancel_tu15_generated.cpp)
 target_sources(halo2_physics_world_runtime PRIVATE src/gameplay/vehicles/source_vehicle_evasion_tu15_generated.cpp)
@@ -1206,13 +1214,18 @@ target_sources(halo2_physics_world_runtime PRIVATE src/rendering/effects/source_
 target_sources(halo2_physics_world_runtime PRIVATE src/campaign/scripting/source_script_effect_tu15_generated.cpp)
 target_sources(halo2_physics_world_runtime PRIVATE src/campaign/source_campaign_cinematic_tu15_generated.cpp)
 target_sources(halo2_physics_world_runtime PRIVATE src/campaign/source_campaign_completion_tu15_generated.cpp)
-target_sources(halo2_physics_world_runtime PRIVATE src/campaign/source_campaign_activation_tu15_generated.cpp)
+target_sources(halo2_physics_world_runtime PRIVATE
+    src/campaign/native_campaign_map_recovery_tu15.cpp
+    src/campaign/native_campaign_bsp_activation_tu15.cpp)
+halo2_native_operand_source(halo2_campaign_activation_source src/campaign/source_campaign_activation_tu15_generated.cpp)
+target_sources(halo2_physics_world_runtime PRIVATE ${halo2_campaign_activation_source})
 target_sources(halo2_physics_world_runtime PRIVATE src/campaign/source_campaign_audio_tu15_generated.cpp)
 target_sources(halo2_physics_world_runtime PRIVATE src/audio/dsp/source_sound_dsp_image_tu15_generated.cpp)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(src/campaign/source_campaign_completion_tu15_generated.cpp
+        src/campaign/native_campaign_bsp_activation_tu15.cpp
         src/campaign/source_level_handles_new_map_tu15_generated.cpp
-        src/campaign/source_campaign_activation_tu15_generated.cpp PROPERTIES
+        ${halo2_campaign_activation_source} PROPERTIES
         COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-frounding-math")
     set_source_files_properties(src/campaign/source_campaign_audio_tu15_generated.cpp
         src/audio/dsp/source_sound_dsp_image_tu15_generated.cpp PROPERTIES
@@ -1797,6 +1810,13 @@ if(BUILD_TESTING)
         native-mcc
         "@HALO2_TEST_SCRATCH@/native-input-collection")
     set_tests_properties(native_input_collection_tu15 PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+    foreach(battle_rifle_case IN ITEMS bxr bxr-same-sample bxr-early-x bxr-no-x bxb bxb-early-second rrx rrx-no-x)
+        add_test(NAME native_input_${battle_rifle_case}_tu15 COMMAND native_input_collection_tu15_tests
+            "${HALO2_MCC_SWORD_LUNGE_MAP}" "${HALO2_MCC_SWORD_LUNGE_MAPS}" native-mcc
+            "@HALO2_TEST_SCRATCH@/native-input-${battle_rifle_case}")
+        set_tests_properties(native_input_${battle_rifle_case}_tu15 PROPERTIES
+            TIMEOUT 180 SKIP_RETURN_CODE 77 ENVIRONMENT "HALO2_NATIVE_INPUT_BATTLE_RIFLE=${battle_rifle_case}")
+    endforeach()
     foreach(physical_sword_case IN ITEMS lunge cancel cancel-jump)
         add_test(NAME native_input_sword_${physical_sword_case}_tu15 COMMAND native_input_collection_tu15_tests
             "${HALO2_MCC_SWORD_LUNGE_MAP}" "${HALO2_MCC_SWORD_LUNGE_MAPS}" native-mcc
@@ -1914,6 +1934,14 @@ if(BUILD_TESTING)
     set_tests_properties(native_tu15_plasma_decal_lifecycle PROPERTIES TIMEOUT 120)
     add_executable(capture_source_weapon_cycle_tu15 tools/capture_source_weapon_cycle_tu15.cpp)
     target_link_libraries(capture_source_weapon_cycle_tu15 PRIVATE halo2_systems)
+    add_executable(native_sniper_ricochet_tu15_tests tests/native_sniper_ricochet_tu15_tests.cpp)
+    target_link_libraries(native_sniper_ricochet_tu15_tests PRIVATE halo2_systems)
+    foreach(rifle IN ITEMS sniper_rifle beam_rifle)
+        add_test(NAME native_tu15_${rifle}_ricochet COMMAND native_sniper_ricochet_tu15_tests
+            "${HALO2_SNIPER_MCC_MAPS}" ${rifle} "@HALO2_TEST_SCRATCH@/world")
+        set_tests_properties(native_tu15_${rifle}_ricochet PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180
+            ENVIRONMENT "XDG_CACHE_HOME=@HALO2_TEST_SCRATCH@/cache")
+    endforeach()
     add_executable(capture_source_fp_runtime_tu15 tools/capture_source_weapon_cycle_tu15.cpp src/gameplay/multiplayer/multiplayer_runtime.cpp)
     target_compile_definitions(capture_source_fp_runtime_tu15 PRIVATE HALO2_CAPTURE_SOURCE_FP_RUNTIME=1)
     target_link_libraries(capture_source_fp_runtime_tu15 PRIVATE halo2_renderer halo2_systems SDL2::SDL2)
@@ -2186,6 +2214,9 @@ target_sources(halo2_native_pair_consumer PRIVATE
     src/physics/native_tu15_object_detachment.cpp
     src/physics/native_tu15_object_spatial_packet.cpp
 )
+# The campaign activation runtime calls the shared tracking, scheduling,
+# and reference owners during native flock retirement.
+target_link_libraries(halo2_physics_world_runtime PRIVATE halo2_native_pair_consumer)
 
 target_sources(halo2_native_pair_consumer PRIVATE src/physics/native_tu15_body_deactivation_listener.cpp)
 
@@ -2222,6 +2253,7 @@ target_link_libraries(halo2_native_pair_consumer PUBLIC halo2_native_object_velo
 target_link_libraries(halo2_physics_world_runtime PUBLIC halo2_native_main_heap)
 
 add_library(halo2_native_raw_allocator STATIC
+    src/physics/native_tu15_base_lock.cpp
     src/physics/native_tu15_raw_allocator.cpp
     src/physics/native_tu15_physical_epoch.cpp)
 target_include_directories(halo2_native_raw_allocator PUBLIC include)
@@ -2237,6 +2269,7 @@ else()
 endif()
 target_link_libraries(halo2_native_object_velocity PUBLIC halo2_native_raw_allocator)
 target_link_libraries(halo2_physics_world_runtime PUBLIC halo2_native_raw_allocator)
+target_link_libraries(halo2_native_raw_allocator PUBLIC halo2_native_main_heap halo2_native_array_storage)
 
 # Source-authenticated native Host look/camera pipeline; unknown queries refuse.
 target_sources(halo2_native_pair_consumer PRIVATE

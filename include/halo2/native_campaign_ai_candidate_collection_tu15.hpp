@@ -37,4 +37,8 @@ std::uint32_t native_campaign_ai_collect_candidates_tu15(SourcePhysicsContactMem
 // (26A2E0 overwrites both before use) and are left unchanged.
 void native_campaign_ai_collect_candidates_call_tu15(SourcePhysicsContactMemory &,
     SourcePhysicsWorldRuntimeAbi &,const SourcePhysicsContactRecordObserver & = {});
+// Original 2A78A0 appends BSP cluster references to the supplied list.
+void native_campaign_ai_append_route_clusters_tu15(SourcePhysicsContactMemory &,
+    std::uint32_t area,std::uint32_t zone,std::uint32_t list,
+    std::uint32_t saved_ebx,std::uint32_t saved_edi,const SourcePhysicsContactRecordObserver & = {});
 }

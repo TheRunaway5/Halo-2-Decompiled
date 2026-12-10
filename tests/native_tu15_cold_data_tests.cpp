@@ -1,5 +1,6 @@
 #include "halo2/native_tu15_world_memory.hpp"
 #include "helpers/native_campaign_perception_default_ownership.hpp"
+#include "halo2/cache.hpp"
 #include "halo2/source_network_session_startup_tu15.hpp"
 #include "halo2/native_tu15_multiplayer_data.hpp"
 #include "halo2/original_data.hpp"
@@ -25,6 +26,112 @@ template<class Call>void rejects(Call call,const char* message) {
     bool rejected=false;
     try{call();}catch(const std::out_of_range&){rejected=true;}
     check(rejected,message);
+}
+void cache_signature_storage(const SourceRuntimeMemory& cold) {
+    const auto initial=cold.checkpoint();
+    constexpr std::array banks{
+        std::pair{0x47c610u,0x11cu},std::pair{0x47c72cu,3u},
+        std::pair{0x52beb0u,0x15e5u},std::pair{0x48d508u,4u},
+        std::pair{0x556590u,0x800u},std::pair{0x566ad8u,6u*0x804u}};
+    for(const auto [address,bytes]:banks) {
+        const auto& bank=region(initial,address);
+        check(bank.bytes.size()==bytes && bank.access==SourceRuntimeMemory::Access::ReadWrite &&
+            !bank.page_bytes && bank.committed.empty(),
+            "Cold cache signature storage lost its mutable extent");
+    }
+    auto expected=std::array<std::byte,0x11c>{};
+    std::fill(expected.end()-4,expected.end(),std::byte{0xff});
+    check(std::ranges::equal(cold.view(0x47c610u,expected.size()),expected),
+        "Cold cache signature handle or zeroed digest and name differ");
+    for(const auto [address,bytes]:std::span(banks).subspan(1))
+        check(std::ranges::all_of(cold.view(address,bytes),[](auto byte){return byte==std::byte{};}),
+            "Cold cache signature policy, registration or locale differ");
+    constexpr std::array certificate{std::byte{0x84},std::byte{1},std::byte{1},std::byte{0}};
+    constexpr std::array title{std::byte{0x64},std::byte{0},std::byte{0x53},std::byte{0x4d}};
+    check(cold.is_read_only(0x10118u,4) && cold.is_read_only(0x1018cu,4) &&
+        std::ranges::equal(cold.view(0x10118u,4),certificate) &&
+        std::ranges::equal(cold.view(0x1018cu,4),title),
+        "Cold signature opener lost the original public title identity");
+
+    SourceRuntimeMemory live;
+    live.restore(initial);
+    constexpr std::array live_addresses{0x47c728u,0x47c72cu,0x52d494u,0x48d508u,0x5565acu,0x569aecu};
+    constexpr std::array published{std::byte{1}};
+    for(const auto address:live_addresses)
+        live.write(address,published);
+    SourceRuntimeMemory restored;
+    restored.restore(live.checkpoint());
+    for(const auto address:live_addresses)
+        check(std::ranges::equal(restored.view(address,published.size()),published),
+            "Checkpoint restore lost the live cache signature state");
+    check(cold.checkpoint()==initial,"Cache signature writes changed the cold template");
+    std::cout<<"PASS cache signature storage: original cold defaults, mutable owners and checkpoint state\n";
+}
+void campaign_save_diagnostic(const SourceRuntimeMemory& cold) {
+    constexpr std::uint32_t address=0x47c914u;
+    constexpr std::array initial{std::byte{0xff},std::byte{0xff},std::byte{0xff},std::byte{0xff}};
+    constexpr std::array veto{std::byte{0x03},std::byte{0x00},std::byte{0xdb},std::byte{0xe5}};
+    const auto checkpoint=cold.checkpoint();
+    const auto& bank=region(checkpoint,address);
+    check(bank.owner=="native TU1.5 campaign save diagnostic datum" && bank.bytes.size()==initial.size() &&
+        bank.access==SourceRuntimeMemory::Access::ReadWrite && !bank.page_bytes && bank.committed.empty() &&
+        std::ranges::equal(bank.bytes,initial),"Cold campaign save diagnostic lost its authored writable DWORD");
+    for(const auto [start, size]:std::array{std::pair{0x47c908u,10u},std::pair{0x556e00u,1u}}) {
+        const auto& state=region(checkpoint,start);
+        check(state.access==SourceRuntimeMemory::Access::ReadWrite && state.bytes.size()==size &&
+            std::ranges::all_of(state.bytes,[](std::byte value){return value==std::byte{};}),
+            "Cold campaign save scheduler lost its original writable zeroed state");
+    }
+    rejects([&]{(void)cold.view(address-1u,1);},"Campaign save diagnostic borrowed preceding data");
+    rejects([&]{(void)cold.view(address+4u,1);},"Campaign save diagnostic borrowed the next original word");
+    const auto& glyphs=region(checkpoint,0x47c91cu);
+    SourceRuntimeMemory live;
+    live.restore(checkpoint);
+    const auto backing=live.native_address(address,initial.size());
+    live.write(address,veto);
+    check(live.native_address(address,initial.size())==backing &&
+        std::ranges::equal(live.view(glyphs.address,glyphs.bytes.size()),glyphs.bytes),
+        "Campaign save diagnostic write displaced its owner or the neighboring glyph table");
+    SourceRuntimeMemory restored;
+    restored.restore(live.checkpoint());
+    const auto restored_backing=restored.native_address(address,veto.size());
+    native_tu15_bind_campaign_save_diagnostic(restored);
+    check(std::ranges::equal(restored.view(address,veto.size()),veto) &&
+        restored.native_address(address,veto.size())==restored_backing &&
+        region(restored.checkpoint(),address).owner==bank.owner &&
+        std::ranges::equal(cold.view(address,initial.size()),initial),
+        "Campaign save diagnostic checkpoint lost the live veto or changed the cold template");
+
+    auto legacy=checkpoint;
+    std::erase_if(legacy.regions,[&](const auto& old) { return old.address==address; });
+    restored.restore(legacy);
+    rejects([&]{(void)restored.view(address,initial.size());},"Legacy fixture already has a save diagnostic");
+    native_tu15_bind_campaign_save_diagnostic(restored);
+    check(restored.checkpoint()==checkpoint,"Legacy save diagnostic did not match the original cold topology");
+
+    const auto reject_conflict=[](SourceRuntimeMemory& conflict) {
+        const auto before=conflict.checkpoint();
+        bool rejected{};
+        try { native_tu15_bind_campaign_save_diagnostic(conflict); }
+        catch(const FormatError&) { rejected=true; }
+        check(rejected && conflict.checkpoint()==before,"Save diagnostic rebound conflicting checkpoint storage");
+    };
+    auto foreign=[&](auto start, auto data, auto access, const auto& owner) {
+        SourceRuntimeMemory conflict;
+        conflict.mount(start,data,access,owner);
+        reject_conflict(conflict);
+    };
+    using Access=SourceRuntimeMemory::Access;
+    foreign(address,veto,Access::ReadWrite,"foreign diagnostic");
+    foreign(address,veto,Access::ReadOnly,bank.owner);
+    foreign(address+2u,std::span(veto).first(2),Access::ReadWrite,bank.owner);
+    foreign(address-1u,std::span(veto).first(2),Access::ReadWrite,bank.owner);
+    foreign(address-4u,std::array<std::byte,8>{},Access::ReadWrite,bank.owner);
+    SourceRuntimeMemory reserved;
+    reserved.reserve(address & ~0xfffu,0x1000u,0x1000u,bank.owner);
+    reject_conflict(reserved);
+
+    std::cout<<"PASS campaign save diagnostic: original default, live checkpoint reuse, legacy restore and conflict rejection\n";
 }
 void submitted_view_storage(const SourceRuntimeMemory& cold) {
     // Original2B480's complete startup destination already contains the
@@ -209,6 +316,37 @@ void arena_view_flag(const SourceRuntimeMemory& memory) {
         restored.view(0x4f2968u,1)[0]==std::byte{0xa5} &&
         region(restored.checkpoint(),0x4f2968u).owner==bank.owner,
         "Checkpoint restore reset or detached the live arena/view flag");
+}
+void checkpoint_writer_storage(const SourceRuntimeMemory& memory) {
+    constexpr std::array banks{
+        std::pair{0x4f0432u,6u},std::pair{0x4f0438u,2u*0x1288u},
+        std::pair{0x4f2948u,6u},std::pair{0x4f2c68u,8u},std::pair{0x50ebbcu,16u}};
+    constexpr std::array callbacks{0x1cc0e0u,0x69480u,0x171e50u,0x1eeda0u,0x1cc130u};
+    const Bytes table(memory.view(0x47a8e0u,callbacks.size()*4u));
+    check(memory.is_read_only(0x47a8e0u,callbacks.size()*4u),
+        "Checkpoint callback table must retain its authored targets");
+    for(std::size_t n=0;n<callbacks.size();++n)
+        check(table.u32(n*4)==callbacks[n],"Original checkpoint callback order differs");
+    check(memory.is_read_only(0x47b14cu,4) && Bytes(memory.view(0x47b14cu,4)).u32(0)==0x40000u,
+        "Original checkpoint write chunk limit differs");
+
+    const auto initial=memory.checkpoint();
+    SourceRuntimeMemory live;
+    live.restore(initial);
+    constexpr std::array marker{std::byte{0xa5}};
+    for(const auto [address,size]:banks) {
+        const auto& bank=region(initial,address);
+        check(bank.access==SourceRuntimeMemory::Access::ReadWrite && bank.bytes.size()==size &&
+            !bank.page_bytes && bank.committed.empty() &&
+            std::ranges::all_of(bank.bytes,[](auto byte){return byte==std::byte{};}),
+            "Original checkpoint writer storage lost its loader-zeroed writable extent");
+        live.write(address+size-1,marker);
+    }
+    SourceRuntimeMemory restored;
+    restored.restore(live.checkpoint());
+    for(const auto [address,size]:banks)
+        check(restored.view(address+size-1,1).front()==marker[0] && memory.view(address+size-1,1).front()==std::byte{},
+            "Checkpoint writer state did not preserve the live bytes independently of the cold world");
 }
 void widescreen_flag(const SourceRuntimeMemory& memory) {
     constexpr std::uint32_t address=0x4922e2u;
@@ -456,10 +594,27 @@ int main()try {
         check(rejected,"Cold factory admitted an invalid retained platform dependency");
     }
     auto memory=native_tu15_world_memory(clock);
+    const auto check_crt_operand=[&](std::uint32_t address,std::span<const std::byte> expected) {
+        check(memory.is_read_only(address,expected.size()) &&
+            std::ranges::equal(memory.view(address,expected.size()),expected),
+            "Cold factory lost an immutable CRT floating-point operand");
+    };
+    constexpr std::array scan_phases{
+        0x332ee9u,0x332f39u,0x332f84u,0x332faeu,0x333007u,0x33307cu,
+        0x3330acu,0x3330f6u,0x3330d5u,0x333158u,0x33314au,0x333116u};
+    constexpr std::array binary64_layout{0x400u,0xfffffc01u,53u,11u,64u,0x3ffu};
+    constexpr std::array binary32_layout{0x80u,0xffffff81u,24u,8u,32u,0x7fu};
+    check_crt_operand(0x3332ccu,std::as_bytes(std::span(scan_phases)));
+    check_crt_operand(0x46ef2cu,std::as_bytes(std::span(binary64_layout)));
+    check_crt_operand(0x46ef44u,std::as_bytes(std::span(binary32_layout)));
+    check_crt_operand(0x4202acu,std::as_bytes(std::span("e+000")));
+    check_crt_operand(0x4206acu,std::as_bytes(std::span("1#QNAN\0\0" "1#INF\0\0\0" "1#IND\0\0\0" "1#SNAN")));
+    check_crt_operand(0x41fa46u,std::array<std::byte,2>{});
     view_angle_scalar(memory);
     camera_projection_operands(memory);
     default_camera_fov(memory);
     arena_view_flag(memory);
+    checkpoint_writer_storage(memory);
     widescreen_flag(memory);
     submitted_target_selector(memory);
     authored_render_scale(memory);
@@ -468,6 +623,8 @@ int main()try {
     animation_mask_scratch(memory);
     name_mapping_operands(memory);
     saved_session_storage(memory);
+    cache_signature_storage(memory);
+    campaign_save_diagnostic(memory);
     session_timer_fields(memory);
     area_choice_operand(memory);
     const auto checkpoint=memory.checkpoint();

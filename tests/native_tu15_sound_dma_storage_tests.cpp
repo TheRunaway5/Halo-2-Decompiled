@@ -15,6 +15,17 @@ void check(bool value,const char* message){if(!value)throw std::runtime_error(me
 void put(SourceRuntimeMemory& m,std::uint32_t p,std::uint32_t value){std::array<std::byte,4> bytes{};for(unsigned i=0;i<4;++i)bytes[i]=std::byte(value>>(8*i));m.write(p,bytes);}
 std::vector<std::byte> unhex(const std::string& hex){auto n=[](char c){return unsigned(c<='9'?c-'0':c-'a'+10);};std::vector<std::byte> result(hex.size()/2);for(std::size_t i=0;i<result.size();++i)result[i]=std::byte((n(hex[i*2])<<4)|n(hex[i*2+1]));return result;}
 template<class F>void rejected(F action){bool caught=false;try{action();}catch(const std::exception&){caught=true;}check(caught,"Unowned or invalid sound DMA request was accepted");}
+void admit_retained_imports() {
+ SourceRuntimeMemory loaded;
+ loaded.mount(0x41b600u,std::vector<std::byte>(0x200u),SourceRuntimeMemory::Access::ReadWrite,"selected source import section");
+ put(loaded,0x41b644u,0x800000b4u);put(loaded,0x41b7bcu,0x800000adu);
+ const auto table=loaded.checkpoint();mount_native_tu15_sound_dma_imports(loaded);
+ check(loaded.checkpoint()==table,"DMA admission replaced the retained import section");
+ SourceRuntimeMemory partial;
+ partial.mount(0x41b7bcu,std::array<std::byte,4>{},SourceRuntimeMemory::Access::ReadOnly,"different retained import");
+ const auto original=partial.checkpoint();rejected([&]{mount_native_tu15_sound_dma_imports(partial);});
+ check(partial.checkpoint()==original,"Invalid DMA admission changed the source bank");
+}
 void run(const Json& reference,const std::shared_ptr<SdlSoundPlatform>& output){
  SourceRuntimeMemory memory;mount_native_tu15_sound_dma_imports(memory);
  memory.mount(0x2000000,std::vector<std::byte>(0x20000),SourceRuntimeMemory::Access::ReadWrite,"declared SDK DMA caller stack and descriptor");
@@ -86,6 +97,7 @@ void failure_scope(const Json& reference,const std::shared_ptr<SdlSoundPlatform>
 }
 }
 int main(int argc,char** argv){try{
+ admit_retained_imports();
  check(argc==2,"Supply original DMA reference");std::ifstream input(argv[1]);Json reference;input>>reference;
  check(reference.at("passed")==true&&reference.at("original_xbe_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd","Original DMA reference differs");
  auto output=std::make_shared<SdlSoundPlatform>(SdlSoundPlatformConfiguration{SdlSoundPlatformConfiguration::Delivery::Manual,64,{}});

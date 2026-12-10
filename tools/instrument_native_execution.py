@@ -31,6 +31,8 @@ SCOPE='halo2_execution_scope_8ef3'
 # The name only identifies a possible canonical owner. Admission also
 # requires reproducing the complete prepared unit byte for byte.
 SPECIALIZED_REFERENCE=re.compile(r'native_[a-z0-9_]+_reference_([0-9a-f]+)(?:_[a-z][a-z0-9_]*)?')
+LIVE_SUPPORT='src/physics/physics_live_support_tu15_generated.cpp'
+GENERATED_NATIVE_WRAPPER=re.compile(r'^static void run_[0-9a-f]+\(WorldState &s\) \{\n    halo2::native_')
 
 
 def sha(value):return hashlib.sha256(value.encode() if isinstance(value,str) else value).hexdigest()
@@ -59,22 +61,41 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
     scope=callback_image_scope(canonical_text)
     edits=[];rows=[]
     canonical={match[1]:body for match,body in function_bodies(canonical_text)}
-    prepared_references_verified=False
+    prepared_receipt=None
+
+    def verified_specialization(kind,symbol):
+        nonlocal prepared_receipt
+        if prepared_receipt is None:
+            from specialize_native_operands import specialize
+            expected,prepared_receipt=specialize(canonical_text)
+            if expected!=text:
+                raise ValueError(f'Alias {kind} failed complete operand specialization check: {symbol}')
+        return prepared_receipt
+
     for match,body in function_bodies(text):
         symbol=match[1]
         origin=symbol
+        introduced=False
         if symbol not in canonical:
             reference=SPECIALIZED_REFERENCE.fullmatch(symbol)
-            if not reference or reference[1] not in canonical:
+            if reference and reference[1] in canonical:
+                verified_specialization('reference',symbol)
+                origin=reference[1]
+            elif (canonical_name==LIVE_SUPPORT and 'void source_run_physics_live_support_tu15(' in canonical_text and
+                  GENERATED_NATIVE_WRAPPER.match(body)):
+                # These native adapters are emitted only by the specializer.
+                # The complete prepared bytes and the install receipt together
+                # authenticate a wrapper without a canonical function body.
+                receipt=verified_specialization('native wrapper',symbol)
+                if (receipt.get('canonical_sha256')!=canonical_sha or receipt.get('specialized_sha256')!=input_sha or
+                        receipt.get('native_spatial_owners',[]).count(symbol)!=1):
+                    raise ValueError('Alias native wrapper has no exact specializer registration: '+symbol)
+                introduced=True
+            else:
                 raise ValueError('Alias function is absent from canonical source: '+symbol)
-            if not prepared_references_verified:
-                from specialize_native_operands import specialize
-                expected,_=specialize(canonical_text)
-                if expected!=text:
-                    raise ValueError('Alias reference failed complete operand specialization check: '+symbol)
-                prepared_references_verified=True
-            origin=reference[1]
         mask=NON_CODE.sub(lambda m:' '*len(m.group()),body)
+        if introduced and LITERAL.search(mask):
+            raise ValueError('Alias native wrapper contains an instruction callback: '+symbol)
         covered=[];sites=[];forwarders=[];predicates={}
         for guard in SCOPED_GUARD.finditer(mask):
             following=after_space(mask,guard.end())
@@ -123,12 +144,14 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
                      f'::halo2::execution_accounting::Scope {SCOPE}'
                      '{halo2_execution_counter_8ef3,'+image+'};\n')
         edits.append((match.end(),match.end(),declaration))
-        semantics=('specialized_reference_sites' if origin!=symbol else
+        semantics=('generated_native_wrapper' if introduced else
+            'specialized_reference_sites' if origin!=symbol else
             'native_service_observation_sites'if native_service_observation(canonical_name,canonical_sha,symbol)else
             'retained_generated_body_sites' if canonical_name.endswith('_generated.cpp') else
             'instruction_shape_candidate_requires_review' if len(sites)>=3 and re.search(r'\b\w+\.(?:gp\s*\[|reg\s*\(|set\s*\(|flags\.)|iterator_flags\(',mask) else
             'literal_observer_or_instruction_shape_unclassified')
-        rows.append(dict(symbol=symbol,function_name=match.function_name,state_type=match[2],canonical_body_sha256=sha(canonical[origin]),
+        rows.append(dict(symbol=symbol,function_name=match.function_name,state_type=match[2],
+                         canonical_body_sha256=None if introduced else sha(canonical[origin]),
                          input_body_sha256=sha(body),literal_sites=len(sites),
                          source_body_semantics=semantics,
                          dynamic_instruction_forwarders=forwarders))
@@ -209,6 +232,14 @@ def instrument_translation(text,canonical_text,canonical_name,root):
     return generated,manifest,dependencies
 
 
+def encode_manifest(manifest):
+    encoded=json.dumps(manifest,indent=2,sort_keys=True)+'\n'
+    if len(encoded.encode())>1_048_576:
+        encoded=json.dumps(manifest,separators=(',',':'),sort_keys=True)+'\n'
+    if len(encoded.encode())>1_048_576:raise ValueError('Instrumentation manifest exceeds bounded report size')
+    return encoded
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source',type=Path,required=True)
@@ -226,10 +257,9 @@ def main():
     relative=str(canonical.relative_to(args.root.resolve()))
     generated,manifest,dependencies=instrument_translation(source.read_text(),canonical.read_text(),relative,args.root)
     manifest.update(generator='tools/instrument_native_execution.py',generator_sha256=sha(Path(__file__).read_bytes()))
+    encoded=encode_manifest(manifest)
     output.parent.mkdir(parents=True,exist_ok=True);output.write_text(generated)
     args.manifest.parent.mkdir(parents=True,exist_ok=True)
-    encoded=json.dumps(manifest,indent=2,sort_keys=True)+'\n'
-    if len(encoded.encode())>1_048_576:raise ValueError('Instrumentation manifest exceeds bounded report size')
     args.manifest.write_text(encoded)
     if args.depfile:
         depfile=args.depfile.resolve()

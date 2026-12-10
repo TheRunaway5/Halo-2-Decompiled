@@ -1,5 +1,6 @@
 #pragma once
 #include "halo2/native_object_factory_weapon_tu15.hpp"
+#include "halo2/native_tu15_physics_frame.hpp"
 #include "halo2/physics_contact_record.hpp"
 #include <cstdint>
 #include <functional>
@@ -68,6 +69,11 @@ std::uint32_t codec_entry(const M&,std::uint32_t manager,std::uint32_t handle);
 // normalized with RSQRTPS, translation, scale) into `out`; without one, the
 // identity orientation ([0x474D38]) and false.
 bool static_pose(M&,std::uint32_t graph,std::uint32_t handle,std::uint32_t out,const Fp&);
+// Static return of 1D4170 for a sampler that retains the live FP status.
+// Packed 1E5BA0 arithmetic commits the original MMX/EMMS and SSE effects.
+bool sample_static_root_orientation(M&,std::uint32_t manager,std::uint32_t handle,
+    std::uint32_t seconds_bits,std::uint32_t out,NativeTu15PhysicsFrameFp&,
+    const SourcePhysicsContactRecordObserver& = {});
 // 283A90 (animation codec, track nodebuild): sample `handle` at `frame_bits`
 // into the orientation `out`. Not native yet: an absent service refuses.
 using CodecService=std::function<void(M&,std::uint32_t graph,std::uint32_t handle,std::uint32_t frame_bits,

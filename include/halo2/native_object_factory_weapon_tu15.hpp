@@ -229,6 +229,7 @@ bool manager_start_channel(M&,std::uint32_t manager,std::uint32_t flags,std::uin
 // and channel start flags; records the keys at +70..+7C. Its lookups run in
 // a query scope of `origin` (see QueryNamespace).
 bool manager_set_state(M&,std::uint32_t manager,std::uint32_t key3,std::uint32_t a0,std::uint32_t a1,std::uint32_t a2,
-    std::uint32_t flags,std::uint32_t start_flags,const Fp&,QueryOrigin origin=QueryOrigin::other);
+    std::uint32_t flags,std::uint32_t start_flags,const Fp&,QueryOrigin origin=QueryOrigin::other,
+    std::uint32_t *retained_mxcsr=nullptr);
 }
 }

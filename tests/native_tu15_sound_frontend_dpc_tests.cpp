@@ -131,7 +131,8 @@ void events(const Json& reference) {
     check(frontend.dispatch_dpc(f.abi,{0x27f,0x1f80},f.services,f.observe),"Real deferred callback was not executed");
     const auto& dpc=reference.at("case").at("dpc");
     if(f.instructions!=dpc.at("instructions")||f.stores!=dpc.at("stores")) {
-        std::ofstream detail("/tmp/native-halo2-dpc-mismatch.json");detail<<Json{{"instructions",f.instructions},{"stores",f.stores},{"expected",dpc}}.dump(2);
+        std::ofstream detail(std::filesystem::temp_directory_path()/"native-halo2-dpc-mismatch.json");
+        detail<<Json{{"instructions",f.instructions},{"stores",f.stores},{"expected",dpc}}.dump(2);
         throw std::runtime_error("Original whole deferred callback instruction/ordered-store trace differs");
     }
     check(f.abi.gp==dpc.at("gp").get<decltype(f.abi.gp)>()&&(f.abi.eflags&0xcc5)==(dpc.at("flags").get<unsigned>()&0xcc5),"Original DPC GP/defined flags differ");
@@ -180,10 +181,42 @@ void deferred_failure(const Json& reference,bool after_fence) {
     check(raw[0]==std::byte(after_fence?1:0xfe)&&raw[1]==std::byte(after_fence?0:0xff),"Interrupted native DMA fence invented completion or rolled back actual transfer");
     frontend.retire_generation();check(frontend.state().cancelled_dpcs==1,"Faulted DPC was manufactured as completed");e.retire();
 }
-void unsupported_arm(const Json& reference) {
+void immediate_base_notification(const Json& reference) {
+    EventFixture e(reference);admitted_idle(e);auto& f=e.f;
+    constexpr std::uint32_t head=apu+0x4b0u,record=0x190100a8u;
+    const auto read=[&](std::uint32_t address){
+        const auto bytes=f.memory.view(address,4);
+        std::uint32_t value{};
+        for(unsigned i=0;i<4;++i)value|=std::to_integer<std::uint32_t>(bytes[i])<<(8u*i);
+        return value;
+    };
+    f.memory.write(0x1902000a,std::array{std::byte{4}});
+    put(f.memory,record+0x14u,0xfedcba98u);
+    put(f.memory,record+0x18u,0x77665544u);
+    put(f.memory,record+0x1cu,0x01020304u);
+    auto services=f.services;
+    services.required_owner=[](auto&,const auto&,auto&,const auto&){
+        throw std::runtime_error("Immediate base notification escaped its native owners");
+    };
+    check(e.frontend->dispatch_dpc(f.abi,{0x27f,0x1f80},services,f.observe),
+        "Immediate base notification did not complete the actual deferred call");
+    check(read(head)==record&&read(head+4)==record&&read(record)==head&&read(record+4)==head&&
+        read(record+8)==7&&read(record+0x10)==1&&
+        !read(record+0x14)&&!read(record+0x18)&&!read(record+0x1c),
+        "Native base notification lost its source queue links, index or request payload");
+    check(!e.frontend->pending_dpc()&&e.frontend->state().completed_dpcs==1&&
+        e.leases[0]->completion()->status==SdlSoundCompletionStatus::Success,
+        "Native notification lost the deferred callback or changed the retained packet receipt");
+    e.frontend->retire_generation();e.retire();
+}
+void missing_timed_owner(const Json& reference) {
     EventFixture e(reference);admitted_idle(e);e.f.memory.write(0x1902000a,std::array{std::byte{4}});
+    put(e.f.memory,0x190100b0u,4u);
     auto services=e.f.services;bool reached=false;
-    services.required_owner=[&](auto&,const auto& call,auto&,const auto&){reached=call.instruction==0x389346&&call.target==0x388bc2;throw std::runtime_error("Required native immediate notification/timer owner is unavailable");};
+    services.required_owner=[&](auto&,const auto& call,auto&,const auto&){
+        reached=call.instruction==0x38934du&&call.target==0x3891fau;
+        throw std::runtime_error("Required native timed notification owner is unavailable");
+    };
     rejected([&]{e.frontend->dispatch_dpc(e.f.abi,{0x27f,0x1f80},services);});
     check(reached&&e.frontend->state().faulted&&e.frontend->state().queued_dpcs==1&&!e.frontend->state().completed_dpcs,
         "Unowned derived notification arm was skipped or claimed completed");
@@ -261,5 +294,7 @@ int main(int argc,char** argv){try {
     check(argc==2,"Supply original native frontend reference");std::ifstream input(argv[1]);Json reference;input>>reference;
     check(reference.at("passed")==true&&reference.at("original_xbe_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd","Original frontend reference differs");
     data_composition();for(const auto& row:reference.at("cases"))events(row);aggregate(reference);
-    const auto& first=reference.at("cases").at(0);interruption(first);after_enqueue_failure(first);deferred_failure(first,false);deferred_failure(first,true);unsupported_arm(first);return 0;
+    const auto& first=reference.at("cases").at(0);interruption(first);after_enqueue_failure(first);
+    deferred_failure(first,false);deferred_failure(first,true);
+    immediate_base_notification(first);missing_timed_owner(first);return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

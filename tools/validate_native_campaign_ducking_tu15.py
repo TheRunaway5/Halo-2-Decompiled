@@ -111,13 +111,26 @@ def physical(scratch):
         for _ in range(count):
             site,destination=struct.unpack_from('<II',data,offset);offset+=8;row['writes'].append(dict(instruction=site,address=destination,before=data[offset:offset+4].hex(),written=data[offset+4:offset+8].hex()));offset+=8
         count,=struct.unpack_from('<I',data,offset);offset+=4;row['sites']=list(struct.unpack_from('<'+'I'*count,data,offset));offset+=count*4
+        registers=struct.unpack_from('<9I',data,offset);offset+=36
+        row.update(after_gp=registers[:8],after_flags=registers[8],
+                   after_xmm=[struct.unpack_from('<4I',data,offset+lane*16)for lane in range(8)])
+        offset+=128
+        count,=struct.unpack_from('<I',data,offset);offset+=4;row['stack_writes']=[]
+        for _ in range(count):
+            site,destination=struct.unpack_from('<II',data,offset)
+            row['stack_writes'].append(dict(instruction=site,address=destination,before=data[offset+8:offset+12].hex(),
+                                           written=data[offset+12:offset+16].hex()));offset+=16
         if offset!=len(data):raise ValueError('Ducking observer output size differs')
     coverage={};reached=set().union(*(set(row['sites'])for row in rows))
-    for entry,end,file in ((0x129500,0x1296d2,'src/campaign/source_campaign_audio_tu15_generated.cpp'),
-                           (0x12e9a0,0x12ea0b,'src/campaign/source_campaign_audio_tu15_generated.cpp'),
-                           (0x33b590,0x33b598,'src/input/source_input_startup_tu15_generated.cpp')):
-        source=(ROOT/file).read_text();body=re.search(r'static void run_'+f'{entry:x}'+r'\(WorldState &s\) \{\n(.*?)\n\}',source,re.S).group(1)
-        expected={int(site,16)for site in re.findall(r'instruction\(0x([0-9a-f]+)u\)',body)};missing=expected-reached
+    clock_sites={0x33b590,0x33b595,0x33b597}
+    campaign_source=(ROOT/'src/campaign/source_campaign_audio_tu15_generated.cpp').read_text()
+    for entry,end in ((0x129500,0x1296d2),(0x12e9a0,0x12ea0b),(0x33b590,0x33b598)):
+        if entry==0x33b590:
+            expected=clock_sites
+        else:
+            body=re.search(r'static void run_'+f'{entry:x}'+r'\(WorldState &s\) \{\n(.*?)\n\}',campaign_source,re.S).group(1)
+            expected={int(site,16)for site in re.findall(r'instruction\(0x([0-9a-f]+)u\)',body)}
+        missing=expected-reached
         if missing:raise ValueError('Ducking original sites missing: '+','.join(hex(p)for p in sorted(missing)))
         coverage[f'{entry:08x}']=dict(required_sites=len(expected),reached_sites=len(expected&reached),missing_sites=[],original_body_bytes_sha256=hashlib.sha256(text[entry-address:end-address]).hexdigest())
     return dict(image_sha256=PIN,backend='unchanged-tu15-physical-i386-interleaved-inputs-stores-fp',cases=rows,instructions=total,coverage=coverage,
@@ -138,6 +151,7 @@ def main():
     try:
         fixture=physical(scratch);path=scratch/'original-ducking.json';path.write_text(json.dumps(fixture,separators=(',',':'))+'\n')
         report.update(original_cases=len(fixture['cases']),original_instructions=fixture['instructions'],ordered_original_reads=sum(len(c['reads'])for c in fixture['cases']),ordered_original_stores=sum(len(c['writes'])for c in fixture['cases']),
+            ordered_original_stack_stores=sum(len(c['stack_writes'])for c in fixture['cases']),world_abi_compared=True,
             coverage=fixture['coverage'],fixture_sha256=sha(path),fixture_bytes=path.stat().st_size,original_image_sha256=PIN,original_instruction_bytes_changed=False,supplied_dependency_returns=[],external_calls=[],interleaved_mutable_reads=True);save(args.output/'report.json',report)
         project=scratch/'project';project.mkdir();text=sources[0].read_text();variants={'native':None,'clock':('const auto elapsed=now-previous;','const auto elapsed=std::uint32_t{};'),'activity':('if(native_campaign_audio_activity(state))return;','if(false)return;'),
             'publication':('state.elapsed_milliseconds(ticks+elapsed);\n    const bool present=state.game_present();','const bool present=state.game_present();\n    state.elapsed_milliseconds(ticks+elapsed);')}
@@ -161,7 +175,7 @@ def main():
             actual=subprocess.run([str(args.native.resolve()),str(path)],text=True,capture_output=True);report['provided_native']=dict(path=str(args.native),exit_code=actual.returncode,stdout=actual.stdout[-4096:],stderr=actual.stderr[-4096:])
         report.update(passed=result.returncode==0 and(not args.native or actual.returncode==0),compiler=args.compiler,sanitizers=args.sanitizers,
             source_hashes_unchanged=all(sha(p)==report['source_hashes'][str(p.relative_to(ROOT))]for p in sources),mutations=['zero signed/wrapped clock delta','skip activity input query','move game-owner read across tick publication'],
-            excluded=['whole campaign audio closure','live playback','immutable literal reads replaced by pinned values','arbitrary scratch registers/dead stack','unmasked FP traps'])
+            excluded=['whole campaign audio closure','live playback','immutable literal reads replaced by pinned values','undefined EFLAGS','unmasked FP traps'])
         report['passed']=report['passed']and report['source_hashes_unchanged']
     except BaseException as error:report['error']=str(error);raise
     finally:save(args.output/'report.json',report)

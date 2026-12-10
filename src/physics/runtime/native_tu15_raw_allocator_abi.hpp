@@ -3,6 +3,8 @@
 #include "physics/runtime/native_tu15_partition_temporary_abi.hpp"
 
 namespace halo2::native_raw_allocator_detail {
+inline constexpr std::uint32_t allocation_entry = 0x149bf0u;
+inline constexpr std::uint32_t tagged_allocation_entry = 0x233160u;
 struct Activity {std::uint64_t allocations{},releases{},tagged_allocations{},tagged_releases{},
     allocate_owners{},release_owners{},default_heaps{},fixed_tail_entries{};std::uint32_t last_owner{};};
 inline Activity &activity(){thread_local Activity value;return value;}

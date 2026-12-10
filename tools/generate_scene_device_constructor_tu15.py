@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from model_light_source_native_replacements import replace_model_light_source
 from model_vector_length_native_replacements import replace_model_vector_length
+from bind_native_tu15_heap_growth import install_native_tu15_heap_growth
 from types import SimpleNamespace
 from oracle_smg_firing_1_1 import Xbe, _Code
 from research_mp_sandbox_update_functions import NEW_DEFAULT, NEW_PIN
@@ -15,10 +16,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output', type=Path, default=Path('src/rendering/renderer/source_scene_device_constructor_tu15_generated.cpp'))
     p.add_argument('--directory', type=Path, required=True)
+    p.add_argument('--translated-heap-free', action='store_true', help='retain the original heap-free bodies for offline qualification')
     a = p.parse_args()
     assert sha(NEW_DEFAULT) == NEW_PIN
     image = Xbe(NEW_DEFAULT)
     code = _Code(image, '.text')
+    assert image.read(0x41b6d0,4).hex() == 'c7000080'
+    assert image.read(0x41b6d8,4).hex() == '0d010080'
+    assert image.read(0x41b67c,4).hex() == '26010080'
     assert code.at(0x10db94).bytes.hex() == 'ffd1'
     # Actual live source pickup/control activation dispatch.
     assert code.at(0x10c911).bytes.hex() == 'e8ea170100'
@@ -284,6 +289,8 @@ def main():
     source=replace_marker_owner(source)
     from native_object_lookup_copies_replacements import replace_object_lookup_copies
     source=replace_object_lookup_copies(source)
+    heap_bindings = (0x2dd524,) if a.translated_heap_free else (0x2dd524, 0x2de040, 0x2dee89, 0x2df06a)
+    source=install_native_tu15_heap_growth(source, heap_bindings)
     a.output.write_text(source)
     report = json.loads(manifest.read_text())
     report.update(generated_cpp_sha256=sha(a.output), wrapper_sha256=sha(Path(__file__)),

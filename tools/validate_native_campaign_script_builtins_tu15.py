@@ -172,6 +172,8 @@ KERNELS = {
     'object_free': (['factory_free'], 'void'), 'definition_object_type': (['leaf_type'], 'long'),
     'model_variant_index': (['leaf_variant'], 'long'), 'object_set_variant': (['leaf_set_variant'], 'void'),
     'object_node_matrices': (['leaf_matrices'], 'long'), 'object_retire_lens_queries': (['leaf_lens'], 'void'),
+    'ai_dialogue_enable': ([5], 'void'), 'ai_cannot_die': ([19, 5], 'void'), 'ai_force_active': ([19, 5], 'void'),
+    'cinematic_set_near_clip_distance': ([6], 'void'),
 }
 # Original non-evaluator routines admitted by the native host: name -> entry,
 # argument register, return kind. They return through the declared stack.
@@ -263,7 +265,7 @@ REGISTERS = {name: n for n, name in enumerate(('eax', 'ecx', 'edx', 'ebx', 'esp'
 # TRACK_COUNTS[kernel] = cases. Loaded after this module's tables exist.
 TRACK_ARGUMENTS = {}
 TRACK_COUNTS = {name: 400 for name in ('device_get_position', 'device_group_get',
-    'device_set_position_immediate', 'device_group_set_immediate')}
+    'device_set_position_immediate', 'device_group_set_immediate', 'ai_cannot_die', 'ai_force_active')}
 # Global closure stops (subtrees no case reaches; reaching one escapes the
 # admitted sites and fails) and declared register-indirect jump targets.
 CLOSURE_STOPS, REGISTER_JUMPS = set(), {}
@@ -993,6 +995,11 @@ def pinned_fixture(world, rng):
         body = world.body(n)
         struct.pack_into('<H', world.data, body + 0x10a - DATA, rng.choice([0, 0x4000, 0x8000, 0xc000]))
         struct.pack_into('<f', world.data, body + 0xec - DATA, rng.choice(values))
+    swarm_fixture(world, rng)
+
+
+def swarm_fixture(world, rng):
+    put = world.put
     # Some actors are swarms: unit NONE, +1C names a 0x34 swarm row whose +18
     # object chain continues through object +13A extension +C while +134 is 0.
     put(SWARM_POOL + 0x44, SWARM_ROWS)
@@ -1378,6 +1385,13 @@ def arguments(name, world, rng):
         leaf_fixture(world, rng)
     if name == 'ai_vitality_pinned':
         pinned_fixture(world, rng)
+    if name == 'ai_cannot_die':
+        swarm_fixture(world, rng)
+        for n in range(ROWS - 1):
+            world.data[world.body(n) + 0x10b - DATA] = rng.getrandbits(8)
+    if name == 'ai_force_active':
+        for n in range(SQUADS):
+            world.ai[SQUAD_ROWS + n * 0x98 + 3 - AI] = rng.getrandbits(8)
     if name == 'ai_renew':
         renew_fixture(world, rng)
     if name == 'object_set_velocity':

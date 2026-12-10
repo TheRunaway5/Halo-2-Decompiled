@@ -158,8 +158,16 @@ public:
         else if constexpr(Kind<T>::value==7){object(field("first",v.first),field("second",v.second));}
         else if constexpr(custom<T>)SourceAuthorityArchiveAccess::visit(*this,v);
         else if constexpr(std::is_aggregate_v<T>){
-            constexpr auto names=boost::pfr::names_as_array<T>();tag(Record);put(names.size(),4);
-            boost::pfr::for_each_field(v,[&](const auto &value,auto index){name(names[index]);add(value);});
+            constexpr auto names=boost::pfr::names_as_array<T>();
+            auto count=names.size();
+            if constexpr(std::is_same_v<T,PhysicsLiveWorldTu15::AuthorityCheckpoint>) {
+                static_assert(names.back()=="replication_semaphores");
+                if(!v.replication_semaphores)--count;
+            }
+            tag(Record);put(count,4);
+            boost::pfr::for_each_field(v,[&](const auto &value,auto index){
+                if(index<count){name(names[index]);add(value);}
+            });
         }else static_assert(unhandled<T>,"Add an explicit owning archive visitor for this state type");
     }
 };

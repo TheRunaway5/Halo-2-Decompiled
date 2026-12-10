@@ -1,11 +1,11 @@
 # Requires the reviewed timed-notification frontend/EventPort extension.
 # Full source audio configuration and playing voice/PIO paths remain required.
 target_sources(halo2_systems PRIVATE src/audio/runtime/source_runtime_sound_timed_notifications.cpp
-    src/audio/source_sound_timed_notifications_tu15_generated.cpp src/audio/native_tu15_sound_timed_notification_data.cpp)
+    src/audio/native_tu15_sound_timed_notification_data.cpp)
 if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(native_tu15_sound_timed_notifications_tests
         tests/native_tu15_sound_timed_notifications_tests.cpp
-        src/audio/runtime/source_runtime_sound_timed_notifications.cpp src/audio/source_sound_timed_notifications_tu15_generated.cpp
+        src/audio/runtime/source_runtime_sound_timed_notifications.cpp
         src/audio/native_tu15_sound_timed_notification_data.cpp src/audio/runtime/source_runtime_sound_event_port.cpp
         src/audio/native_tu15_sound_event_port_data.cpp src/audio/runtime/source_runtime_sound_frontend_events.cpp
         src/audio/source_sound_frontend_events_tu15_generated.cpp src/audio/source_sound_frontend_dpc_tu15_generated.cpp

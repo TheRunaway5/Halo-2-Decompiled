@@ -86,6 +86,8 @@ public:
   void write(std::uint32_t, std::span<const std::byte>) override;
   bool try_callback_free_write(std::uint32_t, std::span<const std::byte>) noexcept override;
   NativeTu15RetainedCounterUpdate adjust_counter(std::uint32_t, unsigned, std::uint32_t) override;
+  NativeTu15RetainedCounterUpdate exchange_word(
+      std::uint32_t, std::uint32_t, std::optional<std::uint32_t>) override;
   void read_vector(std::uint32_t,std::span<std::byte,16>) const override;
   std::optional<std::span<const std::byte>> try_read_view(
       std::uint32_t,std::size_t) const noexcept override;
@@ -93,8 +95,8 @@ public:
       std::uint32_t,std::size_t) const noexcept override;
   // Span adapters for original heap, constructors and packed animation
   // owners. Each view must fit a single real region. Views survive mounting
-  // other regions. Releasing/rebinding the region or replacing the bank
-  // invalidates them.
+  // other regions. Decommitting their pages, releasing/rebinding the region
+  // or replacing the bank invalidates them.
   std::span<const std::byte> view(std::uint32_t, std::size_t) const;
   bool is_read_only(std::uint32_t,std::size_t) const;
   std::span<std::byte> mutable_view(std::uint32_t, std::size_t);
@@ -163,6 +165,11 @@ public:
   void restore(const Checkpoint &);
 
 private:
+  friend class SourceRuntimeHostVirtualMemory;
+  void reserve_pages(std::uint32_t address, std::size_t bytes, std::size_t page_bytes,
+                     std::string owner, std::span<const std::byte> initial);
+  void decommit(std::uint32_t address, std::size_t bytes,
+                const std::function<void()> &discard_host_pages);
   struct Region {
     std::vector<std::byte> bytes;
     Access access;
@@ -223,6 +230,8 @@ private:
   void check_extent(std::uint32_t, std::size_t) const;
   void validate(std::uint32_t, std::size_t, bool writable) const;
   void validate(std::uint32_t, std::size_t, bool writable,bool observe) const;
+  template<class Update>
+  NativeTu15RetainedCounterUpdate update_retained_word(std::uint32_t, unsigned, Update);
   void index_native_region(std::uint32_t);
   void index_native_span(std::uint32_t,std::span<const std::byte>);
   void rebuild_native_index();

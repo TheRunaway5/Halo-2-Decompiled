@@ -90,6 +90,50 @@ void same(const Result& a,const Result& b) {
     check(a.stores==b.stores && a.lock_stores==b.lock_stores && a.instructions==b.instructions &&
           a.resources==b.resources && a.outputs==b.outputs,"Typed native heap operands changed construction or actual resource ownership");
 }
+
+void exercise_growth() {
+    halo2::NativeTu15HeapBootstrap heap;
+    auto &memory=heap.memory();
+    const auto base=memory.source_address(heap.heap(),0x1000);
+    std::vector<std::uint32_t> sites, stores;
+    halo2::SourcePhysicsContactRuntimeServices services;
+    services.instruction=[&](auto site) { sites.push_back(site); };
+    const auto grow=[&](std::uint32_t bytes,std::vector<halo2::SourceProcessHeapMemoryCall> &calls) {
+        put(memory,sp,0x2de966u);
+        put(memory,sp+4,base);
+        put(memory,sp+8,bytes);
+        halo2::SourcePhysicsContactRuntimeAbi abi{};
+        abi.gp[4]=sp;
+        abi.fs_base=fs;
+        abi.eflags=2;
+        check(heap.try_crt_growth_call(memory,{0x2daeb1u,0x2ddeb9u,false},abi,{0x27f,0x1f80},services,
+            [&](const auto &store) { stores.push_back(store.instruction); },
+            [&](const auto &call) { calls.push_back(call); }),"Native heap growth rejected the original caller");
+        check(abi.gp[0] && abi.gp[4]==sp+12,"Native heap growth failed to return a free block and consume its arguments");
+        memory.view(abi.gp[0],16);
+        return abi.gp[0];
+    };
+
+    std::vector<halo2::SourceProcessHeapMemoryCall> existing;
+    const auto old_segment=word(memory,base+0x60);
+    const auto first=grow(0xf9000u,existing);
+    check(existing.size()==1 && existing.front().instruction==0x2dd3d8u &&
+        existing.front().result.base==base+0x1000 && existing.front().result.bytes==0xf9000u &&
+        first>=base && first<base+0x100000 && word(memory,base+0x60)==old_segment,
+        "Native heap growth changed the existing segment commitment");
+
+    std::vector<halo2::SourceProcessHeapMemoryCall> fresh;
+    const auto second=grow(0x8003u,fresh);
+    const auto new_segment=word(memory,base+0x64);
+    check(fresh.size()>=2 && fresh[0].instruction==0x2ddf6fu && fresh[1].instruction==0x2ddfcau &&
+        fresh[0].result.base==new_segment && fresh[1].result.base==new_segment &&
+        fresh[1].request.bytes==0x9003u && fresh[1].result.bytes==0xa000u &&
+        new_segment>old_segment && second==word(memory,new_segment+0x28),
+        "Native heap growth changed the new segment reservation or rounded commitment");
+    check(std::ranges::count(sites,0x2dd193u)==1 && std::ranges::count(stores,0x2dd193u)==1,
+        "Descriptor acquisition lost its TU1.5 instruction or store attribution");
+    memory.view(new_segment,0xa000);
+}
 }
 int main(int argc,char** argv)try {
 #if !defined(__linux__)
@@ -140,7 +184,8 @@ int main(int argc,char** argv)try {
         try{put(startup.memory(),0x46e2c0u,0);}catch(const std::exception&){rejected=true;}
         check(rejected,"Native process startup made immutable heap defaults writable");
     }
+    exercise_growth();
     if(!capture.empty()) {std::filesystem::create_directories(capture.parent_path());std::ofstream out(capture);out<<report.dump(2)<<'\n';check(bool(out),"Cannot write heap bootstrap evidence");}
-    std::cout<<"Native TU1.5 heap bootstrap: "<<cases.size()<<" complete constructors and published heap; 54 typed cold-data bytes; real VM/lock owners; "
+    std::cout<<"Native TU1.5 heap bootstrap: "<<cases.size()<<" complete constructors, published heap, and two heap-growth routes; real VM/lock owners; "
         <<(reference.empty()?"no executable input":"authenticated reference data/state comparisons passed")<<'\n';return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

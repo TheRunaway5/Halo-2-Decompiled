@@ -3,20 +3,34 @@
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 
 namespace halo2::native_object_body_detail {
-// VehicleEnvironment publishes raw instruction callbacks. They may change
-// registers, flags, providers or the next callback at every authored site.
-// Keep those source boundaries while the shared typed lookup owns its tree.
-template<class State>class RawFrame {
+// Instruction callbacks may change registers, flags, providers or the next
+// callback. Publish each site before evaluating any operands at that site.
+template<class Site, class Objects>struct ObjectLookupAddresses {
+    Site site;
+    Objects objects;
+};
+
+struct Tu15ObjectLookupAddresses {
+    constexpr std::uint32_t site(const auto &, std::uint32_t pc) const { return pc; }
+    constexpr std::uint32_t objects(const auto &) const { return 0x4ecbd0u; }
+};
+
+template<class State, bool Literal, class Addresses>class RawFrame {
     State&s_;
-    void step(std::uint32_t pc){if(s_.services.instruction)s_.services.instruction(pc);}
+    Addresses addresses_;
+    std::uint32_t site(std::uint32_t pc) const { return addresses_.site(s_, pc); }
+    void step(std::uint32_t pc) {
+        if constexpr (Literal) s_.instruction_literal(site(pc));
+        else if (s_.services.instruction) s_.services.instruction(site(pc));
+    }
     std::uint32_t read(std::uint32_t address,unsigned width=4){
         return physics_world_runtime_detail::r(s_.memory,address,width);
     }
 public:
-    explicit RawFrame(State&s):s_(s){}
+    RawFrame(State &s, Addresses addresses) : s_(s), addresses_(addresses) {}
     std::uint32_t begin(){
-        step(0xbcdf0u);s_.push(0xbcdf0u,s_.reg(6,4,0));
-        step(0xbcdf1u);s_.push(0xbcdf1u,s_.reg(7,4,0));
+        step(0xbcdf0u);s_.push(site(0xbcdf0u),s_.reg(6,4,0));
+        step(0xbcdf1u);s_.push(site(0xbcdf1u),s_.reg(7,4,0));
         step(0xbcdf2u);s_.set(6,s_.reg(0,4,0),4,0);
         step(0xbcdf4u);s_.set(7,s_.flags.logic(s_.reg(7,4,0)^s_.reg(7,4,0),4),4,0);
         return s_.gp[6];
@@ -26,7 +40,7 @@ public:
         step(0xbcdf9u);return !s_.flags.zf;
     }
     std::uint32_t objects(){
-        step(0xbcdfbu);s_.set(2,read(0x4ecbd0u),4,0);return s_.gp[2];
+        step(0xbcdfbu);s_.set(2,read(addresses_.objects(s_)),4,0);return s_.gp[2];
     }
     std::uint32_t limit(std::uint32_t){
         step(0xbce01u);s_.set(0,read(0x38u+s_.gp[2]),4,0);return s_.gp[0];
@@ -74,5 +88,9 @@ public:
         step(0xbce48u);s_.pop();s_.gp[4]+=4u;return s_.gp[0];
     }
 };
-template<class State>std::uint32_t run_raw_frame(State&s){RawFrame view{s};return lookup(view);}
+template<bool Literal = false, class State, class Addresses = Tu15ObjectLookupAddresses>
+std::uint32_t run_raw_frame(State &s, Addresses addresses = {}) {
+    RawFrame<State, Literal, Addresses> view{s, addresses};
+    return lookup(view);
+}
 } // namespace halo2::native_object_body_detail

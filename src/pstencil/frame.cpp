@@ -25,7 +25,8 @@ LightBatch& Frame::light(std::size_t view,std::uint32_t identity,std::uint32_t d
     }
     return *at;
 }
-void Frame::add_source(LightBatch& batch,const MenuWorldSourceBinding& source,unsigned stipple_level) {
+void Frame::add_source(LightBatch& batch,const MenuWorldSourceBinding& source,unsigned stipple_level,
+    NearCapDepth near_cap_depth) {
     const auto already=std::any_of(batch.source_ranges.begin(),batch.source_ranges.end(),[&](const auto* previous) {
         const auto& other=*previous;
         return source.owner()==other.owner() && source.draw().geometry==other.draw().geometry &&
@@ -35,7 +36,7 @@ void Frame::add_source(LightBatch& batch,const MenuWorldSourceBinding& source,un
             source.declaration().class_index==other.declaration().class_index;
     });
     if(shadow_casting_part(source.draw().geometry->parts().at(source.draw().part).type) && !already) {
-        append_volume(batch.volume,source,batch.position,stipple_level);
+        append_volume(batch.volume,source,batch.position,stipple_level,near_cap_depth);
         batch.source_ranges.push_back(&source);
     }
 }
@@ -47,12 +48,14 @@ void Frame::add(std::size_t view,const EffectLightRawDraw& draw,std::size_t rece
     batch.specular_receivers.insert(batch.specular_receivers.end(),specular.begin(),specular.end());
     if(collect_caster && draw.pstencil_casts_shadow)add_source(batch,draw.source);
 }
-void Frame::add_caster(std::size_t view,const PointCaster& caster) {
+void Frame::add_caster(std::size_t view,const PointCaster& caster,bool legacy_model_depth) {
     if(!caster.opacity)return;
     shadow_only_+=caster.source.draw().geometry->parts().at(caster.source.draw().part).type==1;
     without_color_+=!caster.color_available;fractional_+=caster.opacity<255;
     auto& batch=light(view,caster.light_identity,caster.light_domain,caster.light_position);
-    add_source(batch,caster.source,shadow_stipple_level(caster.opacity));
+    const auto depth=legacy_model_depth && caster.source.owner().kind==MenuWorldSourceOwnerKind::dynamic_object?
+        NearCapDepth::Interpolated:NearCapDepth::Ordered;
+    add_source(batch,caster.source,shadow_stipple_level(caster.opacity),depth);
 }
 void Frame::add_casters(std::size_t view,std::span<const Vertex> vertices,
     std::span<const std::uint8_t> materials) {

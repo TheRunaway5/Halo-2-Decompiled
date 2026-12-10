@@ -36,10 +36,15 @@ struct VerifySummary : native_object_tick_detail::Tally {
     }
 };
 inline VerifySummary &summary(){static VerifySummary value;return value;}
-template<class State> struct EntryKind : Port<State> {
+template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true>
+struct EntryKind : Port<State,PublishInstructions,LiteralCallbacks> {
     using Access=logic::entry_kind::Access;
     bool walked{};
-    EntryKind(State &s,std::uint32_t *c,Trace<State> *t):Port<State>(s,c,t,{}){}
+    EntryKind(State &s,std::uint32_t *c,Trace<State> *t)
+        : Port<State,PublishInstructions,LiteralCallbacks>(s,c,t,{}) {}
+    void observe_instruction(std::uint32_t pc) {
+        if constexpr(PublishInstructions)this->at(pc);
+    }
     std::uint32_t instruction(Access a,std::uint32_t) {
         using enum Access;
         switch(a) {
@@ -61,44 +66,76 @@ template<class State> struct EntryKind : Port<State> {
         using enum Access;
         switch(a) {
         case headers:gp[ecx]=v;break;
-        case header_datums:gp[edx]=v;gp[eax]=fl.logic(gp[eax]&0xffffu,4)*3u;break;                 // AND EAX,FFFF; LEA
+        case header_datums:
+            gp[edx]=v;
+            observe_instruction(0x1062a9u);gp[eax]=fl.logic(gp[eax]&0xffffu,4);
+            observe_instruction(0x1062aeu);gp[eax]*=3u;
+            break;
         case object_address:gp[ecx]=v;break;
         case tag:gp[eax]=v;break;
-        case tags:gp[edx]=v;gp[eax]=fl.shift(fl.logic(gp[eax]&0xffffu,4),4u,4);break;              // AND EAX,FFFF; SHL EAX,4
-        case tag_definition:gp[edi]=v;break;
-        // MOV EDX,[EDI+2C8]; XOR AL,AL; TEST EDX,EDX.
-        case count:gp[edx]=v;set_low_byte(gp[eax],fl.logic(0u,1));this->test32(v);
-            if(logic::signed_value(v)<=0)this->reached(Branch::no_entries);break;
-        case state:fl.minus(v&0xffu,0u,1);if(v&0xffu)this->reached(Branch::busy);break;            // CMP byte [ECX],0
-        case entries:gp[ebp]=v;break;
-        case kind:fl.minus(v&0xffffu,logic::wanted_kind,2);                                         // CMP word [ESI+EBP+6],5
-            if((v&0xffffu)==logic::wanted_kind)this->reached(Branch::matched);
-            else this->reached(Branch::other_kind);
+        case tags:
+            gp[edx]=v;
+            observe_instruction(0x1062bdu);gp[eax]=fl.logic(gp[eax]&0xffffu,4);
+            observe_instruction(0x1062c2u);gp[eax]=fl.shift(gp[eax],4u,4);
             break;
+        case tag_definition:gp[edi]=v;break;
+        case count:gp[edx]=v;break;
+        case state:fl.minus(v&0xffu,0u,1);break;                                                    // CMP byte [ECX],0
+        case entries:gp[ebp]=v;break;
+        case kind:fl.minus(v&0xffffu,logic::wanted_kind,2);break;                                    // CMP word [ESI+EBP+6],5
         }
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
+    bool has_entries() {
+        auto &gp=this->gp;
+        observe_instruction(0x1062d0u);set_low_byte(gp[eax],this->flags.logic(0u,1));
+        observe_instruction(0x1062d2u);this->test32(gp[edx]);
+        observe_instruction(0x1062d4u);
+        const bool positive=!this->flags.zf && this->flags.sf==this->flags.of;
+        if(!positive)this->reached(Branch::no_entries);
+        return positive;
+    }
+    bool idle() {
+        observe_instruction(0x1062e3u);
+        if(!this->flags.zf)this->reached(Branch::busy);
+        return this->flags.zf;
+    }
+    bool wanted() {
+        observe_instruction(0x1062f1u);
+        this->reached(this->flags.zf ? Branch::matched : Branch::other_kind);
+        return this->flags.zf;
+    }
+    void matched() {
+        observe_instruction(0x1062f3u);
+        set_low_byte(this->gp[eax],1u);
+    }
     // PUSH EBP; PUSH ESI; XOR ESI,ESI; ADD ECX,20C.
     void walking() {
         auto &gp=this->gp;auto &fl=this->flags;
-        this->push(0x1062d6u,gp[ebp]);this->push(0x1062d7u,gp[esi]);gp[esi]=fl.logic(0u,4);
-        gp[ecx]=fl.plus(gp[ecx],logic::states,4);walked=true;
+        this->push(0x1062d6u,gp[ebp]);this->push(0x1062d7u,gp[esi]);
+        observe_instruction(0x1062d8u);gp[esi]=fl.logic(0u,4);
+        observe_instruction(0x1062dau);gp[ecx]=fl.plus(gp[ecx],logic::states,4);walked=true;
     }
     // ADD ECX,C; ADD ESI,40; DEC EDX.
-    void stepped(std::uint32_t state,std::uint32_t offset,std::uint32_t remaining) {
+    bool stepped(std::uint32_t state,std::uint32_t offset,std::uint32_t remaining) {
         auto &gp=this->gp;auto &fl=this->flags;
-        gp[ecx]=fl.plus(state,logic::state_size,4);gp[esi]=fl.plus(offset,logic::definition::entry_size,4);
-        gp[edx]=fl.increment(remaining,4,true);
+        observe_instruction(0x1062f5u);gp[ecx]=fl.plus(state,logic::state_size,4);
+        observe_instruction(0x1062f8u);gp[esi]=fl.plus(offset,logic::definition::entry_size,4);
+        observe_instruction(0x1062fbu);gp[edx]=fl.increment(remaining,4,true);
+        observe_instruction(0x1062fcu);
+        return !fl.zf;
     }
     void run() {
         auto &gp=this->gp;
         Memory<EntryKind> memory{*this};
-        const auto found=logic::entry_kind::any(memory,*this,gp[eax]);
-        if(found)set_low_byte(gp[eax],1u);                                                         // MOV AL,1
+        logic::entry_kind::any(memory,*this,gp[eax]);
         if(walked){gp[esi]=this->pop(0x1062feu);gp[ebp]=this->pop(0x1062ffu);}
         gp[edi]=this->pop(0x106300u);this->ret(0x106301u,0);this->publish(0x106301u);
     }
 };
+template<bool LiteralCallbacks=true,class State> void run_native(State &s) {
+    EntryKind<State,true,LiteralCallbacks>{s,nullptr,nullptr}.run();
+}
 template<class State,class Reference> bool bridge(State &s,Reference reference) {
     if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
     std::uint32_t *cursor;

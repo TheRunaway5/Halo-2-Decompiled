@@ -79,7 +79,7 @@ def update_current_preceding_metadata(fixture, receipt, bridge, policy, programs
                         prefix['world']['records'] + [r['record'] for r in pc['records']])
         if (len(before['shader_tags']) != delta['legacy_v2_records'] or
                 hashlib.sha256(canonical(before)).hexdigest() != delta['legacy_v2_canonical_sha256'] or
-                len(delta['insertions']) != (63 if name == 'needle' else 59)):
+                len(delta['insertions']) != (67 if name == 'needle' else 63)):
             raise ValueError('Historical vehicle V2 prefix changed')
         updated = copy.deepcopy(before); previous = -1
         identities = {identity(r) for r in updated['shader_tags']}
@@ -141,7 +141,7 @@ def main():
     else:
         bridge_path = metadata_path.parent / 'mcc-native-vehicle-preceding-metadata-v3.json'
         bridge_raw = bridge_path.read_bytes()
-        if hashlib.sha256(bridge_raw).hexdigest() != '3d346c088126271c8d1be91ddcac31d8f041f88bc2043767b66e7ef483b35fed':
+        if hashlib.sha256(bridge_raw).hexdigest() != '63ca6807d99995b3ec1124cadf31a0154e72f829fe75ba09d59f4a9f733bf99e':
             raise ValueError('Current vehicle fixture bridge changed')
         bridge = json.loads(bridge_raw)
         prefix_names = {'hud': 'mcc-native-hud-bootstrap.json', 'sky': 'mcc-native-pc-sky-closure.json',

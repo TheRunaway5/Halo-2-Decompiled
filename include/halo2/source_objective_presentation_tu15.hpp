@@ -39,4 +39,19 @@ std::optional<SourceKingBoundary> source_objective_goal_boundary_tu15(
 // no gameplay bank may be written and no missing helper returns success.
 SourceObjectivePresentationTu15 source_objective_presentation_tu15(
     const SourceRuntimeMemory&,std::uint32_t player,SourcePhysicsFactoryFloatingPoint);
+// King slot 14's hill record, before its allied-player loop.
+std::optional<SourceObjectiveWaypointTu15> source_king_hill_waypoint_tu15(
+    const SourcePhysicsContactMemory&,std::uint32_t player,SourcePhysicsFactoryFloatingPoint);
+// Territory location records from the first loop in registered slot 14, 2C9720.
+std::vector<SourceObjectiveWaypointTu15> source_territory_waypoints_tu15(
+    const SourcePhysicsContactMemory&,std::uint32_t player);
+// Slayer 25BB60 uses the 164FD0 player loop directly. King 2C765E and
+// Territories 2C98E4 append its records after their locations. Oddball
+// 2C6550 produces standalone ball records and can add a ball icon to an ally.
+// Juggernaut 198790 excludes the holder's view and uses its role relationship.
+// The optional online voice state is indexed by original player slot. It
+// supplies the active-talker result consumed by the shared 164FD0 descriptor.
+void source_append_objective_player_waypoints_tu15(const SourcePhysicsContactMemory&,std::uint32_t player,
+    std::optional<std::array<std::int16_t,3>> font_metrics,SourcePhysicsFactoryFloatingPoint,
+    std::vector<SourceObjectiveWaypointTu15>&,std::optional<std::uint16_t> online_talkers={});
 } // namespace halo2

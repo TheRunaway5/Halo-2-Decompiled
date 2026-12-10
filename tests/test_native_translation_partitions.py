@@ -38,6 +38,35 @@ int main() { if(halo2::native_test()!=3)return 1;if(halo2::native_test()!=7)retu
 
 
 class Partitions(unittest.TestCase):
+    def test_partition_preserves_an_accounted_native_wrapper(self):
+        spec = importlib.util.spec_from_file_location(
+            'native_instrument', ROOT/'tools/instrument_native_execution.py')
+        instrument = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(instrument)
+        original_body = (
+            's.value+=native_count();return;\n'
+            'throw std::runtime_error("Original solver fell outside authenticated CFG");')
+        native_body = '    halo2::native_example::run(s);'
+        activity_body = (
+            '    auto provider = [](WorldState &value, std::uint32_t target, std::uint32_t site) {\n'
+            '        dispatch(value, target, site, false);\n'
+            '    };\n'
+            '    halo2::native_tu15_weapon_player_activity::Activity{s, provider}.present(\n'
+            '        [](WorldState &value) { run_1(value); });')
+        self.assertEqual(SOURCE.count(original_body), 1)
+        for wrapper, body in (('direct', native_body), ('activity', activity_body)):
+            source = SOURCE.replace(original_body, body)
+            accounted, _ = instrument.instrument(source, source, 'fixture_generated.cpp')
+            for mode, text in (('ordinary', source), ('accounted', accounted)):
+                with self.subTest(wrapper=wrapper, mode=mode), tempfile.TemporaryDirectory(
+                        dir=os.environ.get('HALO2_TEST_SCRATCH')) as folder:
+                    path = Path(folder)
+                    unit = path/'native.cpp'
+                    unit.write_text(text)
+                    report = partition.split(unit, path/'split', 2)
+                    self.assertTrue(report['body_bytes_unchanged'])
+                    self.assertIn('run_2', {row['entry'] for row in report['entries']})
+
     def test_stable_writer_keeps_platform_text_output_bytes(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get('HALO2_TEST_SCRATCH')) as folder:
             path = Path(folder)

@@ -1,6 +1,7 @@
 #pragma once
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include "halo2/physics_contact_runtime.hpp"
+#include "halo2/source_physics_store_observers_tu15.hpp"
 #include "physics/runtime/native_tu15_instanced_ray_callback_frame.hpp"
 #endif
 #include <cstdlib>
@@ -26,7 +27,7 @@ template<class State>bool admitted(const State&s){
        !c->literal_service_sites||c->service_sites.size()!=3||c->service_sites[0]!=0x38846eu||
        c->service_sites[1]!=0x21f590u||c->service_sites[2]!=0x33b595u||
        (c->first_trace&&*c->first_trace)||(c->second_trace&&*c->second_trace)||
-       (s.observe&&!c->observation_only_stores))return false;
+       (s.observe&&!c->observation_only_stores&&!source_physics_store_observer_is_read_only_tu15(s.observe)))return false;
     return true;
 #endif
 }

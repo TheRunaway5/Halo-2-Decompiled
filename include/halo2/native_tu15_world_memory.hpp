@@ -8,6 +8,9 @@ namespace halo2 {
 // calls. Logical 32-bit source identities remain distinct from host addresses.
 // An undeclared operand remains an error; this is not a sparse XBE image.
 SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&);
+// Bind the original save diagnostic in a native cold bank or a quiescent
+// native checkpoint replacement. Preserve an exact restored owner and value.
+void native_tu15_bind_campaign_save_diagnostic(SourceRuntimeMemory&);
 // Admit required native object-type and animation-mask owners before restore.
 // Offline image banks retain their existing whole-section ownership.
 void native_tu15_validate_type_runtime_restore(const SourceRuntimeMemory&,

@@ -77,5 +77,26 @@ inline void rollback_commitment(void *host,std::size_t offset,std::size_t bytes,
             (void)::mprotect(static_cast<std::byte*>(host)+offset+done,0x1000,PROT_NONE);
 #endif
 }
+inline void discard(void *host,std::size_t offset,std::size_t bytes,
+                    const std::vector<bool> &committed) {
+    auto *const base=static_cast<std::byte*>(host)+offset;
+#if defined(_WIN32)
+    (void)committed;
+    if(!::VirtualFree(base,bytes,MEM_DECOMMIT))windows_detail::failure("Host source page decommit");
+#elif defined(__linux__)
+    if(::mprotect(base,bytes,PROT_NONE) || ::madvise(base,bytes,MADV_DONTNEED)) {
+        const auto error=errno;
+        // Restore permission on previously committed source pages. The
+        // authoritative bytes still live in the source bank.
+        for(std::size_t at=0;at<bytes;at+=0x1000)
+            if(committed[(offset+at)/0x1000])
+                (void)::mprotect(base+at,0x1000,PROT_READ|PROT_WRITE);
+        throw std::system_error(error,std::generic_category(),"Host source page decommit");
+    }
+#else
+    (void)base; (void)bytes; (void)committed;
+    throw std::runtime_error("Required original decommit platform adapter unavailable");
+#endif
+}
 }
 #endif

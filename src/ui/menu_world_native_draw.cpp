@@ -368,7 +368,7 @@ struct MenuWorldNativeDraw::Impl {
     check(vkFlushMappedMemoryRanges(context.device,1,&range),"flush raw world uniforms");
   }
   void validate(const MenuWorldNativeDrawInput &input) const {
-    (void)native_fragment_kernel_path("menu",input.fragment_program);
+    (void)native_fragment_kernel_path(input.packed_bsp_receiver_depth?"menu-pstencil-bsp":"menu",input.fragment_program);
     for(const auto value:input.raster_offset)if(!std::isfinite(value) || std::abs(value)>1.f)
       throw FormatError("raw world temporal raster offset is not a finite subpixel displacement");
     if(input.w_clip_mode!=MenuWorldWClipMode::cull && input.w_clip_mode!=MenuWorldWClipMode::clamp)
@@ -476,6 +476,7 @@ struct MenuWorldNativeDraw::Impl {
       for(unsigned i=0;i<60;++i)
         identity.push_back((i>=10 && i<26) || i==43 || i==44?0:input.fragment_program[i]);
       if(projected_depth)identity.push_back(1u);
+      if(input.packed_bsp_receiver_depth)identity.push_back(2u);
     };
     key_into(shortcut_identity,draw,*input.vertex_shader,state,true);finish(shortcut_identity);
     if(const auto found=pipeline_shortcuts.find(shortcut_identity);found!=pipeline_shortcuts.end())return found->second;
@@ -483,7 +484,8 @@ struct MenuWorldNativeDraw::Impl {
     if(const auto found=pipelines.find(identity);found!=pipelines.end()) {
       pipeline_shortcuts.emplace(shortcut_identity,found->second);return found->second;
     }
-    const auto family=projected_depth?"menu-projected-depth-quad":temporal?"menu-temporal":"menu";
+    const auto family=input.packed_bsp_receiver_depth?"menu-pstencil-bsp":
+        projected_depth?"menu-projected-depth-quad":temporal?"menu-temporal":"menu";
     const auto fragment_path=native_fragment_kernel_path(family,input.fragment_program);
     auto fragment=fragment_modules.find(fragment_path);
     if(fragment==fragment_modules.end()) {
@@ -509,8 +511,12 @@ struct MenuWorldNativeDraw::Impl {
     const auto specialization_count=projected_depth?6u:5u;
     const VkSpecializationInfo projection{specialization_count,specialization_entries,
         specialization_count*sizeof(std::uint32_t),specialization_values.data()};
+    const VkBool32 packed_bsp_depth=VK_TRUE;
+    const VkSpecializationMapEntry packed_bsp_depth_entry{5,0,sizeof(packed_bsp_depth)};
+    const VkSpecializationInfo packed_bsp_vertex{1,&packed_bsp_depth_entry,sizeof(packed_bsp_depth),&packed_bsp_depth};
     const VkPipelineShaderStageCreateInfo stages[]{
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,found->second,"main",nullptr},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,found->second,"main",
+            input.packed_bsp_receiver_depth?&packed_bsp_vertex:nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_GEOMETRY_BIT,geometry_shader,"main",nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fragment->second,"main",&projection}};
     VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -567,6 +573,15 @@ struct MenuWorldNativeDraw::Impl {
       if(projected_depth && !input.linear_z_depth && (!input.depth_neighbour_steps || input.raster.stencil.enabled ||
           input.raster_offset!=std::array<float,2>{}))
         throw FormatError("Projected receiver continuation requires compact read-only depth geometry");
+      if(input.packed_bsp_receiver_depth && (projected_depth || context.triangle_vertices ||
+          context.depth_encoding!=SourceDepthStorageEncoding::native_d24 ||
+          !input.vertex_shader || !input.vertex_shader->packed_bsp_receiver_depth ||
+          input.raster_offset!=std::array<float,2>{} || input.linear_z_depth || input.depth_neighbour_steps ||
+          input.w_clip_mode!=MenuWorldWClipMode::cull || input.raster.depth_factor_offset!=std::array<float,2>{} ||
+          !input.forward.depth_enable || input.forward.depth_write || input.forward.depth_function!=0x202u ||
+          !input.raster.stencil.enabled ||
+          input.raster.stencil.values!=MenuWorldRasterStencilValues{0x1e00,0x1e00,0x1e00,0x202,0x80,0xff,0}))
+        throw FormatError("Packed BSP depth requires a compact D24 pStencil receiver");
       const auto count=1+2*input.depth_neighbour_steps;
       if(count>max_draws-draw_count)throw FormatError("raw world draw descriptor count overflow");
       draw_count+=count;

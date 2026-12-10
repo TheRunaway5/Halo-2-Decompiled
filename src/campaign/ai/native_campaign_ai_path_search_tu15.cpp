@@ -6,6 +6,7 @@
 #include "halo2/native_campaign_ai_path_query_start_tu15.hpp"
 #include "halo2/native_campaign_ai_point_geometry_tu15.hpp"
 #include "halo2/detail/physics_scalar_memory.hpp"
+#include "native_campaign_ai_special_link_tu15.hpp"
 #include <array>
 #include <bit>
 #include <sstream>
@@ -119,32 +120,11 @@ u32 distance_squared(const Port &p,const Simd &s,NativeTu15PhysicsFrameFp &fp,u3
     return s.add(zy,s.mul(x,x));
 }
 
-// 186E30: the device bit-field row for a link's device index.
-u32 device_bits(const Port &p,u32 index) {
-    const auto group=sx16(p.r16(0x474c24u));const auto base=p.r32(0x4f9b50u);
-    if(index==0xffffffffu)return (group<<5u)+base+1u;
-    return (group<<10u)+base+index+0x201u;
-}
 // 202970: ECX sector record, EDX navigation. The first kind-7 link of the
 // sector decides: a device-gated link whose device bit is clear blocks.
 bool special_link_blocked(const Port &p,u32 sector_record,u32 navigation) {
-    u32 link=sx16(p.r16(sector_record+2u));
-    if(link==0xffffffffu)return false;
-    const auto links=p.r32(navigation+0x3cu);
-    u32 record{};
-    for(;;) {
-        record=links+link*20u;
-        if(p.r16(record)==7u)break;
-        link=sx16(p.r16(record+2u));
-        if(link==0xffffffffu)return false;
-    }
-    const auto devices=p.r32(p.r32(p.r32(0x4ecc18u)+0x18u)+0x2cu);
-    const auto device=p.r32(record+4u);
-    if(!(p.r8(devices+device*8u+4u)&8u))return false;
-    const auto argument=p.r32(record+8u);
-    const auto bit=p.r8(devices+device*8u+5u);
-    const auto field=device_bits(p,argument);
-    return !(p.r32(field+(bit>>5u)*4u)&(1u<<(bit&31u)));
+    return campaign_ai_special_link::decide(p,sector_record,navigation,
+        campaign_ai_special_link::ValueFrame{}).blocked();
 }
 
 // 27BD30. Locals ([esp+..] after its four pushes): 14 node frame word,

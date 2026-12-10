@@ -85,24 +85,22 @@ template<class Memory,class Frame> Exit choose(Memory &memory,Frame &frame,Kept 
     memory.store32(sort_context_store,globals::sort_context,kept.base);
     frame.sorted(kept);
     kept.base=frame.first_candidate();
-    if(!frame.positive(kept.count))return Exit::unlisted;
+    if(!frame.positive(kept.count,true))return Exit::unlisted;
 
     // The first candidate 1AF3E0 accepts.
     auto cursor=frame.cursor_start();
     memory.store32(cursor_store,frame.local(local::cursor),cursor);
     for(bool first=true;;first=false) {
         if(!first)cursor=memory.load32(cursor_load,frame.local(local::cursor));
+        frame.enter_candidates(first);
         const auto third_now=memory.load32(third_again,frame.local(local::third));
         const auto candidate_address=cursor-cursor_offset;
         kept.answer=frame.candidate_part(candidate_address+candidate::part);
         const auto key=memory.load32(candidate_key,at(candidate_address,candidate::key));
         if(frame.accepted(kept,third_now,key)) {
             const auto chosen=memory.load32(chosen_argument,frame.local(local::chosen));
-            auto from=frame.copying(kept.base,chosen);
-            auto to=chosen;
-            const auto step=frame.step();
-            for(std::uint32_t word=0;word<candidate_words;++word,from+=step,to+=step)
-                memory.store32(copy_store,to,memory.load32(copy_load,from));
+            const auto from=frame.copying(kept.base,chosen);
+            frame.copy_result(memory,from,chosen);
             return Exit::chosen;
         }
         const auto cursor_now=memory.load32(cursor_next_load,frame.local(local::cursor));
@@ -110,7 +108,7 @@ template<class Memory,class Frame> Exit choose(Memory &memory,Frame &frame,Kept 
         const auto cursor_next=frame.next_cursor(cursor_now);
         const bool more=frame.below(kept.base,kept.count);
         memory.store32(cursor_next_store,frame.local(local::cursor),cursor_next);
-        if(!more) {
+        if(!frame.next_candidate_available(more)) {
             memory.load8(answer_load,frame.local(local::answer));
             return Exit::exhausted;
         }

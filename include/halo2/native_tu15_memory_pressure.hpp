@@ -37,7 +37,10 @@ std::uint32_t native_tu15_pool_pressure_metric_bits(SourcePhysicsContactMemory&,
     std::uint32_t pool,NativeTu15PhysicsFrameFp&,NativeTu15MemoryPressureStats* = nullptr);
 // Retained effects of the 1CD130 statistics report with the default
 // allocator query and initialized fixed-decimal CRT provider.
-void native_tu15_record_havok_memory_statistics(SourcePhysicsContactMemory&,
+bool native_tu15_can_record_havok_memory_statistics(SourcePhysicsContactMemory&,
+    const NativeTu15PhysicsFrameFp&);
+// The low lane of XMM0 at the original diagnostic return is the pool metric.
+std::uint32_t native_tu15_record_havok_memory_statistics(SourcePhysicsContactMemory&,
     NativeTu15PhysicsFrameFp&,const SourcePhysicsContactRecordObserver& = {});
 // Actual149680 returns the independently constructed emergency allocator.
 std::uint32_t native_tu15_restore_emergency_allocator(SourcePhysicsContactMemory&,

@@ -5,6 +5,8 @@
 namespace halo2::pstencil {
 struct ShadowVertex {
     Vec3 position;
+    // 1 extrudes a point, and 0 keeps an unmoved volume vertex. Point-light
+    // near caps use -1 for interpolated model W and -2 for ordered world W.
     float extruded{};
     std::uint32_t stipple_level=16;
 };
@@ -27,14 +29,16 @@ void execute_native_position_prefix(const VertexProgram&,VertexProgramState&);
 // Basis skinning retains the same descending influence/rounded arithmetic as
 // the source model renderer, with the source program's exact posed positions.
 std::vector<Vertex> posed_triangles(const MenuWorldSourceBinding&,unsigned material);
-// Closed triangle prisms use the 2003 doubled-point convention and capped
-// Carmack counting. Shared internal edges cancel in stencil rather than
-// requiring 2003-only precomputed ISQ adjacency in retail map resources.
-// This changes the amount of submitted geometry, not the shadow surface.
+// Capped volumes use the 2003 doubled-point convention and Carmack counting.
+// Cancel opposing internal walls within the supplied indexed geometry before
+// rasterization. Retail resources do not have the 2003 precomputed adjacency.
+enum class NearCapDepth { Ordered, Interpolated };
 void append_volume(std::vector<ShadowVertex>&,std::span<const Vec3>,
-    std::span<const std::array<std::uint16_t,3>>,Vec3 light,unsigned stipple_level=16);
+    std::span<const std::array<std::uint16_t,3>>,Vec3 light,unsigned stipple_level=16,
+    NearCapDepth=NearCapDepth::Ordered);
 void append_sun_volume(std::vector<ShadowVertex>&,std::span<const Vec3>,
     std::span<const std::array<std::uint16_t,3>>,Vec3 incident,float extrusion=1024.f,
     unsigned stipple_level=16);
-void append_volume(std::vector<ShadowVertex>&,const MenuWorldSourceBinding&,Vec3 light,unsigned stipple_level=16);
+void append_volume(std::vector<ShadowVertex>&,const MenuWorldSourceBinding&,Vec3 light,unsigned stipple_level=16,
+    NearCapDepth=NearCapDepth::Ordered);
 } // namespace halo2::pstencil

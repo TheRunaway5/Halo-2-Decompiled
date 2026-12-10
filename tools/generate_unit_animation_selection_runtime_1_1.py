@@ -35,7 +35,9 @@ FORWARD_BREAKPOINT=False
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--output',type=Path,required=True)
-    ap.add_argument('--manifest',type=Path,required=True);a=ap.parse_args()
+    ap.add_argument('--manifest',type=Path,required=True)
+    ap.add_argument('--translated-heap-allocation',action='store_true',help='retain the MapPack11 heap allocation reference')
+    a=ap.parse_args()
     path=ROOT/'assets/multiplayer-map-pack/demos/update/Updates/default.xbe.03'
     assert sha(path)==PIN
     original=Xbe(path);code=_Code(original,'.text');lowered={};externals={};used_addresses=set()
@@ -439,6 +441,9 @@ void source_run_unit_animation_selection_1_1(M &m,std::uint32_t entry,
     if RUNTIME_FUNCTION=='source_run_death_startup_bodies_1_1':
         from native_indexed_datum_gate_replacements import replace_indexed_datum_gate
         source=replace_indexed_datum_gate(source)
+        if 0x2dac5e in ENTRIES and not a.translated_heap_allocation:
+            from bind_native_world_heap_allocation import install_legacy_heap_allocation
+            source=install_legacy_heap_allocation(source)
     if not a.output.exists() or a.output.read_text()!=source:
         a.output.write_text(source)
     report=dict(schema=1,generator_sha256=sha(__file__),original_sha256=PIN,

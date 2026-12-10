@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 from oracle_smg_firing_1_1 import ROOT, Xbe, _Code, _trace, PIN
 from research_mp_sandbox_update_functions import NEW_DEFAULT, NEW_PIN, full_tokens
+from bind_native_world_heap_frames import install_world_heap_frames, remove_world_heap_frames
+from bind_native_world_heap_allocation import install_world_heap_allocation, remove_world_heap_allocation
 
 BASELINE_SHA256='5fd09c3ef84366002472c4c1fe170c847c86af4072e4765c78ee3b2ded263840'
 BEGIN='// BEGIN authenticated physics world observation addresses\n'
@@ -156,6 +158,8 @@ def legacy_quaternion_layout(source):
     return source[:match.start()]+'static '+spill_helper+body+source[match.end():],True
 
 def observation_baseline(source):
+    source=remove_world_heap_allocation(source)
+    source=remove_world_heap_frames(source)
     from native_simplex_paired_replacements import remove_simplex_paired,replace_simplex_paired,INCLUDE as PAIRED_INCLUDE,PREFIX as PAIRED_PREFIX
     if PAIRED_INCLUDE in source or PAIRED_PREFIX in source:
         if replace_simplex_paired(source)!=source:raise ValueError('Incomplete native simplex-paired observation owner')
@@ -217,6 +221,8 @@ def main():
     parser.add_argument('--source',type=Path,default=ROOT/'src/physics/runtime/physics_world_runtime_generated.cpp')
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--manifest',type=Path,required=True)
+    parser.add_argument('--translated-heap-frames',action='store_true',help='retain World heap SEH bodies for offline qualification')
+    parser.add_argument('--translated-heap-allocation',action='store_true',help='retain the complete World heap allocation reference')
     args=parser.parse_args();source,overlays=observation_baseline(args.source.read_text())
     assert hashlib.sha256(source.encode()).hexdigest()==BASELINE_SHA256,'Physics source changed; retain and re-audit its independent edits'
     old_path=ROOT/'assets/multiplayer-map-pack/demos/update/Updates/default.xbe.03'
@@ -272,6 +278,8 @@ def main():
     output=replace_closest_segments(output)
     from native_simplex_paired_replacements import replace_simplex_paired
     output=replace_simplex_paired(output)
+    if not args.translated_heap_frames:output=install_world_heap_frames(output)
+    if not args.translated_heap_allocation:output=install_world_heap_allocation(output)
     assert canonical(output)==source
     args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(output)
     report=dict(scope=__doc__,source_sha256=sha(args.source),canonical_baseline_sha256=BASELINE_SHA256,
@@ -285,6 +293,8 @@ def main():
         native_polygon_support=dict(canonical_entry=0x1f1d20,tu15_entry=0x1f6610,source_prefix_preserved=True),
         native_polygon_features=dict(canonical_entry=0x1f1da0,tu15_entry=0x1f6690,source_prefix_preserved=True),
         canonical_observation_API_preserved=True,selected_image_observation_API_explicit=True,
+        native_heap_exception_frames=not args.translated_heap_frames,
+        native_heap_allocation_phases=not args.translated_heap_allocation,
         preserved_native_overlays=overlays,unchanged_whole_legacy_baseline_authenticated=True,
         instruction_map={f'{p:08x}':q for p,q in sorted(mapping.items())},full_weapon_parity=False)
     args.manifest.parent.mkdir(parents=True,exist_ok=True);args.manifest.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')

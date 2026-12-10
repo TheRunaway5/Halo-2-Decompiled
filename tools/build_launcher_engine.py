@@ -42,12 +42,33 @@ SEPARATE_COMPONENTS = {
     'src/physics/native_tu15_phantom_pair_create.cpp': 'Standalone phantom overlap creation without an admitted production pair caller',
     'src/physics/native_tu15_simplex_face_selection.cpp': 'Standalone simplex face selection/refinement without an admitted production simplex caller',
     'src/campaign/ai/native_campaign_ai_speech_visibility_tu15.cpp': 'Standalone typed speech-visibility component without an admitted production speech caller',
+    'src/campaign/ai/native_campaign_ai_save_actor_tu15.cpp': 'Standalone campaign AI actor save-state component without an admitted production checkpoint caller',
+    'src/campaign/ai/native_campaign_checkpoint_copy_tu15.cpp': 'Standalone campaign checkpoint arena copy component without an admitted production checkpoint caller',
+    'src/campaign/ai/native_campaign_checkpoint_locations_tu15.cpp': 'Standalone campaign checkpoint location publication component without an admitted production checkpoint caller',
+    # The signed-file stages are standalone. Production uses the linked
+    # campaign save coordinator and its own file publication path.
+    'src/campaign/ai/native_campaign_checkpoint_durable_resume_tu15.cpp': 'Standalone durable resume entry requiring the signed checkpoint restore services',
+    'src/campaign/ai/native_campaign_checkpoint_profile_file_tu15.cpp': 'Standalone signed checkpoint profile-file services',
+    'src/campaign/ai/native_campaign_checkpoint_read_header_tu15.cpp': 'Standalone signed checkpoint header reader',
+    'src/campaign/ai/native_campaign_checkpoint_read_payload_tu15.cpp': 'Standalone signed checkpoint payload reader',
+    'src/campaign/ai/native_campaign_checkpoint_signed_file_tu15.cpp': 'Standalone signed checkpoint file I/O',
+    'src/campaign/ai/native_campaign_checkpoint_signed_queue_tu15.cpp': 'Standalone signed checkpoint write queue',
+    'src/campaign/ai/native_campaign_checkpoint_signed_read_tu15.cpp': 'Standalone signed checkpoint read controller',
+    'src/campaign/ai/native_campaign_checkpoint_signed_signature_tu15.cpp': 'Standalone checkpoint signature generation',
+    'src/campaign/ai/native_campaign_checkpoint_signed_write_prefix_tu15.cpp': 'Standalone signed checkpoint writer prologue',
+    'src/campaign/ai/native_campaign_checkpoint_signing_heap_tu15.cpp': 'Standalone checkpoint signing storage services',
+    'src/campaign/ai/native_campaign_checkpoint_validate_metadata_tu15.cpp': 'Standalone signed checkpoint metadata validator',
+    'src/campaign/ai/native_campaign_save_effect_tu15.cpp': 'Standalone campaign effect save-state component without an admitted production checkpoint caller',
+    'src/campaign/scripting/native_campaign_cinematic_clone_attachment_tu15.cpp': 'Standalone campaign cinematic clone attachment component without an admitted production cinematic caller',
+    'src/campaign/scripting/native_campaign_cinematic_clone_basis_tu15.cpp': 'Standalone campaign cinematic clone basis component without an admitted production cinematic caller',
+    'src/campaign/scripting/native_campaign_cinematic_clone_weapon_tu15.cpp': 'Standalone campaign cinematic clone weapon component without an admitted production cinematic caller',
     'src/app/launcher.cpp': 'Launcher entry points, separate from the engine',
     'src/app/weapon_launcher.cpp': 'Separate weapons investigation launchers',
     'src/audio/dsp/sound_gp_cpu_tu15.cpp': 'GP instruction core requires its actual platform consumer',
     'src/audio/dsp/sound_gp_cpu_tu15_ffi.c': 'GP instruction-core bridge',
     'src/audio/dsp/sound_gp_dma_tu15.cpp': 'GP DMA requires its actual platform consumer',
     'src/audio/source_sound_configuration_tu15_generated.cpp': 'Sound configuration requires original output/policy admission',
+    'src/audio/source_sound_timed_notifications_tu15_generated.cpp': 'Standalone generated TU1.5 sound timed-notifications component without an admitted production caller',
     'src/audio/native_tu15_sound_configuration_data.cpp': 'Sound configuration component data',
     # source_campaign_screen_tu15.hpp and K12 of the native engine checklist
     # name the semantic replacement; linking both duplicates its entry points.
@@ -62,9 +83,7 @@ SEPARATE_COMPONENTS = {
     'src/physics/native_tu15_component_reset.cpp': 'Standalone typed component reset; production retains generated1D8470 and actual lifetime-service/World admission remains open',
     'src/physics/native_tu15_activation_agents.cpp': 'Standalone typed activation-agent composition without an admitted production activation caller',
     'src/physics/native_tu15_cached_motion.cpp': 'Qualified typed cached-motion component; live world activation remains a separate gate',
-    'src/physics/native_tu15_lazy_heap.cpp': 'Standalone149930 lazy-heap DATA kernel with private ABI/data validators; production retains generated149930 and complete platform-service/World admission remains open',
-    'src/physics/native_tu15_physical_allocation.cpp': 'Standalone12FE00 physical-allocation DATA kernel with a private ABI validator; production retains generated12FE00 without an admitted native allocation caller',
-    'src/physics/native_tu15_physical_callbacks.cpp': 'Standalone12EF10 physical-callback DATA kernel with a private ABI validator; production retains generated12EF10 without an admitted native callback caller',
+    'src/physics/native_tu15_lazy_heap.cpp': 'Standalone cold 149930 heap initialization kernel. The initialized return uses the linked native ABI header. Cold platform and World service composition remains open.',
     'src/runtime/native_execution_accounting.cpp': 'Optional execution-accounting diagnostics for owned disposable aliases; HALO2_NATIVE_EXECUTION_ACCOUNTING is disabled in the production cohort',
     'src/physics/native_tu15_compound_process.cpp': 'Standalone typed compound processing without an admitted production collision caller',
     'src/physics/native_tu15_contact_agent_dispatch.cpp': 'Offline typed contact-agent service composition; native factory and live creation coverage remain open',
@@ -565,7 +584,7 @@ def source_status(root, runtime):
         return 'Engine source: no source inventory for the selected runtime'
     recorded = {n: h for n, h in json.loads(path.read_text()).items()
                 if n == 'CMakeLists.txt' or n.startswith(('src/', 'include/', 'cmake/', 'shaders/', 'data/', 'rust/')) or
-                   (n.startswith('tools/') and tool_source_path(n.removeprefix('tools/')))}
+                   (n.startswith(('tools/', 'multiplayer/master_server/', 'tests/pstencil/')) and tool_source_path(n))}
     current = source_hashes(root)
     legacy = not any(n.startswith('tools/') for n in recorded) and any(n.startswith('tools/') for n in current)
     if legacy:
@@ -639,6 +658,10 @@ def wiring(graph, root):
     # body. Its boundary must not hide loss of that actual production owner.
     if 'src/campaign/scripting/source_workshop_script_builtins_tu15_generated.cpp' not in linked:
         boundaries.pop('src/campaign/scripting/source_workshop_camera_start_tu15_generated.cpp', None)
+    settings_reference = 'src/platform/source_tu15_settings_runtime_generated.cpp'
+    if ('src/platform/native_tu15_settings_runtime.cpp' in linked and
+            isolated.get(settings_reference, []) in ([], ['tu15_settings_runtime_reference'])):
+        boundaries[settings_reference] = 'Offline TU1.5 settings comparison for the linked native settings runtime'
     # The ordinary checkout admits zoom delivery in halo2_systems. Only the
     # deliberately preserved older state/wire cohort may isolate that file;
     # an accidental missing production link must still fail the source audit.
@@ -649,10 +672,12 @@ def wiring(graph, root):
             'target_sources(halo2_systems PRIVATE ' + zoom + ')' in zoom_text):
         boundaries.pop(zoom, None)
     missing = sorted((set(isolated) | set(unregistered)) - boundaries.keys())
-    return dict(passed=not missing, engine_targets=sorted(closure), engine_sources=sorted(linked),
+    linked_references = sorted(linked & {settings_reference})
+    return dict(passed=not missing and not linked_references, engine_targets=sorted(closure), engine_sources=sorted(linked),
                 separate_components=isolated,
                 other_platform_sources=platform_sources,
                 unregistered_sources=unregistered, unexpected_unwired_sources=missing,
+                unexpected_linked_references=linked_references,
                 component_boundaries={s: boundaries[s] for s in sorted(set(isolated) | set(unregistered))
                                       if s in boundaries},
                 scope='Transitive library links and direct object-source ownership; separate components require real callers before runtime acceptance')
@@ -1490,6 +1515,9 @@ def worker(args):
             raise RuntimeError('Custom assets changed during the engine build; existing runtime retained')
         report['wiring'] = wiring(build / 'engine-targets.txt', source)
         if not report['wiring']['passed']:
+            if report['wiring']['unexpected_linked_references']:
+                raise RuntimeError('Offline comparison sources reached the runtime link graph: ' +
+                                   ', '.join(report['wiring']['unexpected_linked_references']))
             raise RuntimeError('Engine sources are missing from the runtime link graph: ' +
                                ', '.join(report['wiring']['unexpected_unwired_sources']))
         for name in ('halo2_native', 'Halo2-Launcher', 'Halo2-Title-Launcher', 'eos_sdk_worker'):

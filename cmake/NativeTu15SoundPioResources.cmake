@@ -1,5 +1,5 @@
-# Real bounded payload queue/notifier/input page prerequisite. No cold
-# configuration bypass, tracking/voice/DSP implementation or source return.
+# Prepared notifier, input-page and HRTF routing resources on a bounded PIO
+# queue. The cold configuration and DSP graph have separate owners.
 add_library(halo2_native_tu15_sound_pio STATIC src/audio/source_sound_pio_native_tu15.cpp)
 target_include_directories(halo2_native_tu15_sound_pio PUBLIC include)
 target_compile_features(halo2_native_tu15_sound_pio PUBLIC cxx_std_20)

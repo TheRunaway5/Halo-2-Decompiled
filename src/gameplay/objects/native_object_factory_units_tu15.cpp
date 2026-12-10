@@ -657,20 +657,20 @@ u32 overlay_handle(const M& m,u32 manager,u32 key3,u32 k1,u32 k2) {
   return result();
 }
 // 1D37D0 (ESI manager, ECX/EDX keys, EDI name, stack record, flags).
-bool manager_start_overlay(M& m,u32 manager,u32 k1,u32 k2,u32 name,u32 record,u32 flags,const UnitFp& fp) {
-  k1=resolve_key(m,manager,k1,0x74u);
-  k2=resolve_key(m,manager,k2,0x78u);
-  if(r32(m,manager+0x68u)==none)return false;
-  const u32 handle=overlay_handle(m,manager,name,k1,k2);
+bool manager_start_overlay(const M& source,M& record_memory,u32 manager,u32 k1,u32 k2,u32 name,u32 record,u32 flags,const UnitFp& fp) {
+  k1=resolve_key(source,manager,k1,0x74u);
+  k2=resolve_key(source,manager,k2,0x78u);
+  if(r32(source,manager+0x68u)==none)return false;
+  const u32 handle=overlay_handle(source,manager,name,k1,k2);
   if(u16(handle>>16)==0xffffu)return false;
-  return weapon_animation::manager_start_channel(m,manager,flags,record,handle,name,0xff,0xff,1,script_fp(fp));
+  return weapon_animation::manager_start_channel(record_memory,manager,flags,record,handle,name,0xff,0xff,1,script_fp(fp));
 }
 }
 // 1D37D0 exported for track nodebuild's 16AD45 (the first-person +B8
 // channel).
 bool manager_start_named_overlay(M& m,std::uint32_t manager,std::uint32_t k1,std::uint32_t k2,std::uint32_t name,
     std::uint32_t record,std::uint32_t flags,const UnitFp& fp) {
-  return manager_start_overlay(m,manager,k1,k2,name,record,flags,fp);
+  return manager_start_overlay(m,m,manager,k1,k2,name,record,flags,fp);
 }
 // 1D3C80 (EAX manager, EDX key, stack key, EDI name): the overlay handle a
 // trial start on a private record accepts, else NONE. Exported (track
@@ -682,7 +682,9 @@ std::uint32_t manager_overlay_trial(M& m,std::uint32_t manager,std::uint32_t k1,
   auto put=[&](u32 at,u32 value,u32 size){for(u32 k=0;k<size;++k)frame.bytes[at+k]=std::byte(value>>(8u*k));};
   put(0,none,4);put(4,0xffff,2);put(6,0xffff,2);put(8,none,4);put(0xe,0xffff,2);put(0xc,0xff,1);put(0xd,0xff,1);
   put(0x1c,0,4);put(0x10,0,1);put(0x11,0,1);put(0x12,0,2);put(0x14,0,2);put(0x16,0,2);put(0x18,one_bits,4);
-  if(!manager_start_overlay(frame,manager,k1,k2,name,FrameRecord::at,0,fp))return none;
+  // The trial record is on the original stack. The lookup's resource
+  // requests still belong to the memory that owns the manager and graph.
+  if(!manager_start_overlay(m,frame,manager,k1,k2,name,FrameRecord::at,0,fp))return none;
   return r32(frame,FrameRecord::at+4u);
 }
 namespace {
@@ -782,7 +784,7 @@ void unit_animation_channels_refresh(M& m,std::uint32_t unit,const UnitFp& fp) {
 }
 
 bool unit_animation_state_set(M& m,std::uint32_t unit,std::uint32_t flags,const std::array<std::uint32_t,6>& state,
-    const UnitFp& fp) {   // 111B10
+    const UnitFp& fp,std::uint32_t *retained_mxcsr) {   // 111B10
   const u32 body=object_body(m,unit);
   const u32 manager=manager_of(m,body),aim=aim_block_of(m,body);
   const u32 previous=r32(m,manager+0x7cu);
@@ -802,7 +804,8 @@ bool unit_animation_state_set(M& m,std::uint32_t unit,std::uint32_t flags,const 
   if(r32(m,body+0x13cu)!=none && !r8(m,0x51daf8u))flags|=0x200u;
   u8 result=1;
   if(!(mode==0x7000101u && key3==mode)) {
-    result=weapon_animation::manager_set_state(m,manager,key3,mode,state[1],state[2],flags,0x3f,script_fp(fp))?1:0;
+    result=weapon_animation::manager_set_state(m,manager,key3,mode,state[1],state[2],flags,0x3f,script_fp(fp),
+        weapon_animation::QueryOrigin::other,retained_mxcsr)?1:0;
     if(!result)return false;
   }
   const u8 urgent=state[5]&0xffu;

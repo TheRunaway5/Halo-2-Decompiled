@@ -1,7 +1,10 @@
 #include "halo2/native_tu15_object_activation_residuals.hpp"
 #include "halo2/native_tu15_phantom_body_velocity.hpp"
 #include "halo2/native_tu15_array_allocator.hpp"
+#include "halo2/native_tu15_base_lock.hpp"
 #include "halo2/native_tu15_contact_agent_factory.hpp"
+#include "halo2/native_tu15_lazy_heap.hpp"
+#include "halo2/native_tu15_main_heap_release_binding.hpp"
 #include "halo2/native_tu15_centered_shape_bounds.hpp"
 #include "halo2/native_tu15_compound_shape_bounds.hpp"
 #include "halo2/native_tu15_sphere_shape_bounds.hpp"
@@ -9,6 +12,59 @@
 namespace halo2 {
 namespace {
 void require(bool condition,const char*message){if(!condition)throw std::runtime_error(message);}
+}
+NativeTu15ModelConstraintRemovalServices native_tu15_bind_model_constraint_removal(
+    SourcePhysicsContactMemory& memory, unsigned depth, std::uint32_t scratch_first,
+    std::uint32_t scratch_bytes, const SourcePhysicsContactRecordObserver& observer,
+    NativeTu15ObjectActivationBindingActivity* activity) {
+    NativeTu15ConstraintRuntimeHandleServices lifetime;
+    lifetime.publish_zero_tagged_value=[&memory,observer,activity](auto reference,auto context,auto scalar,auto& state) {
+        native_tu15_publish_constraint_tag_value(memory,reference,context,scalar,state,
+            observer,activity?&activity->constraint_tag_values:nullptr);
+    };
+    lifetime.destroy_handle=[&memory,observer,activity,publish=lifetime.publish_zero_tagged_value](auto datum,auto& state) {
+        NativeTu15ConstraintHandleDestructionServices destruction;
+        destruction.tagged_values.publish_zero_tagged_value=publish;
+        native_tu15_destroy_constraint_runtime_handle(memory,datum,state,destruction,
+            observer,activity?&activity->constraint_handle_destruction:nullptr);
+    };
+    NativeTu15ModelConstraintRemovalServices removal;
+    removal.release_runtime_handle=[&memory,lifetime,observer,activity](auto handle,auto deleting,auto& fp) {
+        native_tu15_release_constraint_runtime_handle(memory,handle,deleting,fp,lifetime,
+            observer,activity?&activity->constraint_runtime_handles:nullptr);
+    };
+    removal.reference.remove_runtime_constraint=[&memory,depth,scratch_first,scratch_bytes,lifetime,observer,activity]
+        (auto instance,auto datum,auto slots,auto& fp) {
+        if(scratch_bytes<512u) {
+            if(activity)++activity->unavailable_constraint_runtime_storage;
+            throw std::runtime_error("Native TU1.5 constraint runtime update requires512 caller-owned DATA bytes");
+        }
+        const auto word=[&memory](std::uint32_t p,unsigned width=4) {
+            std::array<std::byte,4> bytes{};
+            memory.read(p,std::span(bytes).first(width));
+            std::uint32_t value{};
+            for(unsigned n=0;n<width;++n)value|=std::to_integer<unsigned>(bytes[n])<<(8u*n);
+            return value;
+        };
+        // The positively qualified runtime profile publishes counters only.
+        if(word(instance+0x11u,1)||word(instance+0xcu,1)!=1u||
+           word(instance+0x30u)!=0xffffffffu||word(instance+0x34u)!=0xffffffffu||
+           word(instance+0x38u)!=0xffffffffu||word(instance+0x3cu)!=0xffffffffu) {
+            if(activity)++activity->unqualified_constraint_runtime_profiles;
+            throw std::runtime_error("Native TU1.5 constraint runtime update requires its positive state/effect/frame qualification");
+        }
+        NativeTu15ConstraintRuntimeUpdateServices runtime;
+        runtime.handles=lifetime;
+        runtime.select_effects=[&](auto request,auto& state) {
+            native_tu15_select_constraint_effects(memory,request,
+                {scratch_first+416u,scratch_first+432u,scratch_first+440u},
+                state,observer,activity?&activity->constraint_effect_selector:nullptr);
+        };
+        native_tu15_update_constraint_runtime(memory,instance,datum,slots,
+            {scratch_first+192u,{scratch_first+416u,scratch_first+464u}},fp,depth,runtime,
+            observer,activity?&activity->constraint_runtime_update:nullptr);
+    };
+    return removal;
 }
 namespace {
 void with_activation_services(SourcePhysicsContactMemory&memory,unsigned depth,
@@ -40,6 +96,10 @@ void with_activation_services(SourcePhysicsContactMemory&memory,unsigned depth,
         return call(request.owner,arguments,request.receiver,8,state);
     };
     heap.release_owner=[&](const auto&request,auto&state){
+        if(request.owner==0x232d20u){
+            native_tu15_release_bound_main_heap_allocation(memory,request,state,depth,observer);
+            return;
+        }
         if(request.owner==0x233420u){
             NativeTu15PoolMemory pool(memory,request.receiver,observer);
             if(native_tu15_pool_release(pool,request.data,request.bytes)){
@@ -50,7 +110,7 @@ void with_activation_services(SourcePhysicsContactMemory&memory,unsigned depth,
         const std::array arguments{request.data,request.bytes,request.memory_class};
         call(request.owner,arguments,request.receiver,12,state);
     };
-    heap.default_heap=[&](auto&state){return call(0x149930u,{}, {},0,state);};
+    heap.default_heap=[&](auto&){return native_tu15_require_published_default_heap(memory);};
     NativeTu15ArrayGrowthServices allocation;
     allocation.allocate=[&](const auto&request,auto&state){
         if(request.owner==0x149da0u)
@@ -103,7 +163,8 @@ void with_activation_services(SourcePhysicsContactMemory&memory,unsigned depth,
         const std::array arguments{disposing};call(owner.identity,arguments,policy,4,state);
     };
     body_policy.release_base_lock=[&](auto object,auto flags,auto&state){
-        const std::array arguments{flags};call(0x2e12a0u,arguments,object,4,state);
+        require(flags==0,"Native TU1.5 body policy requires the null lock name");
+        native_tu15_release_base_lock(memory,object,state,observer);
     };
     NativeTu15ActivationAgentServices agents;
     agents.filter_pair=[&](auto receiver,auto owner,auto result,auto first,auto second,auto&state){
@@ -121,7 +182,8 @@ void with_activation_services(SourcePhysicsContactMemory&memory,unsigned depth,
                 const std::array arguments{disposing};call(target.identity,arguments,body.identity,4,fp);
             };
             services.release_base_lock=[&](auto object,auto flags,auto&fp){
-                const std::array arguments{flags};call(0x2e12a0u,arguments,object,4,fp);
+                require(flags==0,"Native TU1.5 activation collector requires the null lock name");
+                native_tu15_release_base_lock(memory,object,fp,observer);
             };
             return native_tu15_create_activation_contact_manager(memory,factory,first,second,state,
                 services,observer,activity?&activity->managers:nullptr);
@@ -222,52 +284,8 @@ void with_activation_services(SourcePhysicsContactMemory&memory,unsigned depth,
         if(owner.identity==0x2816a0u){
             NativeTu15ActivationBodyServices services;
             services.publish_body_update=[&](auto datum,auto&context){
-                // Reuse ordinary DATA storage only after policy/bounds work
-                // has returned. Positive creation owners remain explicitly
-                // unbound until their actual native closure is qualified.
-                NativeTu15ConstraintRuntimeHandleServices lifetime;
-                lifetime.publish_zero_tagged_value=[&](auto reference,auto context,auto scalar,auto&state){
-                    native_tu15_publish_constraint_tag_value(memory,reference,context,scalar,state,
-                        observer,activity?&activity->constraint_tag_values:nullptr);
-                };
-                lifetime.destroy_handle=[&](auto datum,auto&state){
-                    NativeTu15ConstraintHandleDestructionServices destruction;
-                    destruction.tagged_values.publish_zero_tagged_value=lifetime.publish_zero_tagged_value;
-                    native_tu15_destroy_constraint_runtime_handle(memory,datum,state,destruction,
-                        observer,activity?&activity->constraint_handle_destruction:nullptr);
-                };
-                NativeTu15ConstraintReferenceReleaseServices reference;
-                reference.remove_runtime_constraint=[&](auto instance,auto datum,auto slots,auto&fp){
-                    const auto word=[&](std::uint32_t p,unsigned width=4){
-                        std::array<std::byte,4>bytes{};memory.read(p,std::span(bytes).first(width));
-                        std::uint32_t value{};for(unsigned n=0;n<width;++n)value|=std::to_integer<unsigned>(bytes[n])<<(8u*n);
-                        return value;
-                    };
-                    if(scratch.shape_scratch_bytes<512u){
-                        if(activity)++activity->unavailable_constraint_runtime_storage;
-                        throw std::runtime_error("Native TU1.5 constraint runtime update requires512 caller-owned DATA bytes");
-                    }
-                    // Only the positively inventoried counter-only profile
-                    // is currently admitted by this production binding.
-                    // Other native parent branches remain explicit refusals
-                    // until source-authenticated positive inputs qualify them.
-                    const auto kind=word(instance+0xcu,1);
-                    if(word(instance+0x11u,1)||kind!=1u||word(instance+0x30u)!=0xffffffffu||
-                       word(instance+0x34u)!=0xffffffffu||word(instance+0x38u)!=0xffffffffu||word(instance+0x3cu)!=0xffffffffu){
-                        if(activity)++activity->unqualified_constraint_runtime_profiles;
-                        throw std::runtime_error("Native TU1.5 constraint runtime update requires its positive state/effect/frame qualification");
-                    }
-                    NativeTu15ConstraintRuntimeUpdateServices runtime;
-                    runtime.handles=lifetime;
-                    runtime.select_effects=[&](auto request,auto&state){
-                        native_tu15_select_constraint_effects(memory,request,
-                            {scratch.shape_scratch_first+416u,scratch.shape_scratch_first+432u,scratch.shape_scratch_first+440u},
-                            state,observer,activity?&activity->constraint_effect_selector:nullptr);
-                    };
-                    native_tu15_update_constraint_runtime(memory,instance,datum,slots,
-                        {scratch.shape_scratch_first+192u,{scratch.shape_scratch_first+416u,scratch.shape_scratch_first+464u}},
-                        fp,depth,runtime,observer,activity?&activity->constraint_runtime_update:nullptr);
-                };
+                const auto removal=native_tu15_bind_model_constraint_removal(memory,depth,
+                    scratch.shape_scratch_first,scratch.shape_scratch_bytes,observer,activity);
                 NativeTu15ModelConstraintServices constraints;
                 constraints.find_existing=[&](auto component,auto request,auto flags,auto&fp){
                     return native_tu15_find_model_constraint(memory,component,request,flags,fp,
@@ -276,14 +294,6 @@ void with_activation_services(SourcePhysicsContactMemory&memory,unsigned depth,
                 constraints.allow_creation=[&](auto component,auto slot,auto extent,auto&fp){
                     NativeTu15ModelConstraintCapacityServices capacity;
                     capacity.remove_constraint=[&](auto constraint,auto&state){
-                        // Remaining child-link/22FEA0 lifetime owners count
-                        // and throw. No admitted native parent replays an old owner.
-                        NativeTu15ModelConstraintRemovalServices removal;
-                        removal.reference=reference;
-                        removal.release_runtime_handle=[&](auto handle,auto deleting,auto&fp){
-                            native_tu15_release_constraint_runtime_handle(memory,handle,deleting,fp,
-                                lifetime,observer,activity?&activity->constraint_runtime_handles:nullptr);
-                        };
                         native_tu15_remove_model_constraint(memory,constraint,state,depth,
                             removal,observer,activity?&activity->constraint_removal:nullptr);
                     };
@@ -296,7 +306,7 @@ void with_activation_services(SourcePhysicsContactMemory&memory,unsigned depth,
                         throw std::runtime_error("Native TU1.5 constraint creation requires192 caller-owned request/frame DATA bytes");
                     }
                     NativeTu15ModelConstraintCreationServices creation;
-                    creation.reference=reference;
+                    creation.reference=removal.reference;
                     return native_tu15_create_model_constraint(memory,request,flags,
                         {scratch.shape_scratch_first+64u,scratch.shape_scratch_first+128u},fp,depth,
                         creation,observer,activity?&activity->constraint_creation:nullptr);

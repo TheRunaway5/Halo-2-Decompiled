@@ -23,6 +23,7 @@ enum class TwoPlayerSplit : std::uint8_t { Horizontal, Vertical };
 struct DisplaySettings {
     bool crt_filter{};
     bool object_motion_blur{};
+    bool framerate_counter{};
     TwoPlayerSplit two_player_split=TwoPlayerSplit::Horizontal;
     unsigned internal_width{}, internal_height{}; // Zero follows the drawable.
     Upscaler upscaler=Upscaler::Off;

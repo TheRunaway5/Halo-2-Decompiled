@@ -88,6 +88,8 @@ class HostLane final:public SourceShadowHostLane {
     struct Queued {Packet bytes;AuthorityArchiveImage image;SourceShadowTransportStatistics::Cut timing;};
     struct Pipe {
         SourceShadowPeer peer;Admission admission;bool admitted{};std::uint64_t offered_at{};
+        std::optional<bool> initial_interest;
+        bool initial_native_ready{};
         std::unique_ptr<PeerAuthorityTransfer> transfer;std::optional<AuthorityArchiveImage> base;
         std::uint64_t base_serial{};std::deque<Pending> pending;std::optional<Queued> queued;
         std::uint64_t revision{};bool force_full{};
@@ -130,7 +132,7 @@ class HostLane final:public SourceShadowHostLane {
     }
     void next_generation() {
         need(context_.membership_revision!=UINT64_MAX);++context_.membership_revision;
-        for(auto& [key,p]:pipes_){p.transfer.reset();p.base.reset();p.pending.clear();p.queued.reset();p.admitted=false;p.base_serial=0;}
+        for(auto& [key,p]:pipes_){p.transfer.reset();p.base.reset();p.pending.clear();p.queued.reset();p.admitted=false;p.initial_native_ready=false;p.base_serial=0;}
     }
     void own()const{need(executor_==std::this_thread::get_id());}
     void encode(std::stop_token stop) {
@@ -181,7 +183,10 @@ class HostLane final:public SourceShadowHostLane {
             else if(output->generation==context_.membership_revision) {
                 stats_.error.clear();++stats_.encoded;stats_.full_bytes+=output->full_bytes;stats_.raw_bytes+=output->raw_bytes;
                 for(auto& [key,frame]:output->frames)if(auto found=pipes_.find(key);found!=pipes_.end()) {
-                    if(frame.pipe_revision!=found->second.revision){++stats_.coalesced;continue;}
+                    if(frame.pipe_revision!=found->second.revision ||
+                       (found->second.initial_interest==false && !found->second.admitted)){
+                        ++stats_.coalesced;continue;
+                    }
                     need(!found->second.queued);
                     if(frame.timing.delta){++stats_.delta_cuts;stats_.delta_bytes+=frame.timing.native_bytes;}else ++stats_.full_cuts;
                     found->second.queued.emplace(Queued{std::move(frame.bytes),*output->image,frame.timing});
@@ -191,6 +196,7 @@ class HostLane final:public SourceShadowHostLane {
         for(auto& [key,p]:pipes_)if(p.transfer)for(const auto& receipt:p.transfer->validated_cuts()){
             const auto found=std::find_if(p.pending.begin(),p.pending.end(),[&](const auto& old){return old.seal==receipt.seal&&receipt.context==context_;});
             if(found==p.pending.end())continue;if(receipt.seal.id>p.base_serial){p.base=found->image;p.base_serial=receipt.seal.id;p.force_full=false;}
+            p.initial_native_ready=true;
             stats_.latest_acknowledged_sequence=found->sequence;
             for(auto& timing:stats_.cuts)if(timing.publication==found->publication)
                 timing.native_ready_us=(now_ms()-found->published_at_ms)*1000;
@@ -242,8 +248,19 @@ public:
             const auto at=std::ranges::find(accepted_,row.slot,&OnlineAdmission::slot);
             if(at==accepted_.end())accepted_.push_back(row);else *at=row;}
     }
-    bool ready(std::uint64_t key)override {
+    bool initial_ready(bool wait_for_declarations)override {
+        update();
+        return std::ranges::all_of(pipes_,[&](const auto& row) {
+            const auto& pipe=row.second;
+            if(pipe.initial_interest==false)return true;
+            if(pipe.admitted || pipe.initial_interest==true)return pipe.initial_native_ready;
+            return !wait_for_declarations;
+        });
+    }
+    bool ready(std::uint64_t key,bool pregame)override {
         update();const auto found=pipes_.find(key);need(found!=pipes_.end());auto& p=found->second;
+        if(pregame && p.initial_native_ready)return false;
+        if(p.initial_interest==false && !p.admitted)return false;
         {std::lock_guard lock(mutex_);if(working_||job_||output_){++stats_.backpressure;return false;}}
         // Leave one whole-image slot for the next worker result. Slow peers
         // cannot turn independent exact-base retention into an unbounded bank.
@@ -298,7 +315,15 @@ public:
     }
     void receive(std::uint64_t key,std::span<const std::byte> bytes,std::uint64_t now)override {
         own();auto found=pipes_.find(key);if(found==pipes_.end())return;auto& p=found->second;
-        try{Reader r{bytes};need(r.u(4)==0x31504853u);const auto type=r.u(1);if(type==1){need(p.transfer&&context(r)==context_&&r.hash()==p.admission.digest);r.end();p.admitted=true;}else if(type==2){need(p.admitted&&p.transfer);p.transfer->receive(1,r.raw(bytes.size()-r.at),now);}
+        try{Reader r{bytes};need(r.u(4)==source_shadow_control_magic);const auto type=r.u(1);if(type==1){need(p.transfer&&context(r)==context_&&r.hash()==p.admission.digest);r.end();p.admitted=true;}else if(type==2){need(p.admitted&&p.transfer);p.transfer->receive(1,r.raw(bytes.size()-r.at),now);}
+            else if(type==source_shadow_bootstrap_declaration){
+                const auto interest=r.u(1);need(interest<=1);r.end();
+                if(p.initial_interest!=bool(interest) && std::getenv("HALO2_SHADOW_TRANSPORT_TRACE"))
+                    std::fprintf(stderr,"[shadow-transport] native bootstrap declaration first_slot=%u renderer=%u\n",
+                        p.peer.slots.front(),unsigned(interest));
+                p.initial_interest=bool(interest);
+                if(!interest && !p.admitted){p.queued.reset();emitted_.erase(key);}
+            }
             else if(type==3){
                 need(p.admitted&&p.transfer&&context(r)==context_&&r.hash()==p.admission.digest);
                 AuthorityCutSeal seal{r.u(8),r.u(8),r.u(8),r.hash()};r.end();
@@ -310,7 +335,7 @@ public:
             }else need(false);
         }catch(const std::exception&){++stats_.rejected;}
     }
-    std::vector<Packet> poll(std::uint64_t key,std::uint64_t now)override {
+    std::vector<Packet> poll(std::uint64_t key,std::uint64_t now,unsigned packet_budget)override {
         update();
         if(std::getenv("HALO2_SHADOW_TRANSPORT_TRACE")&&now>=trace_at_ms_){
             trace_at_ms_=now+2000;
@@ -321,6 +346,7 @@ public:
                 static_cast<unsigned long long>(observed.rejected),unsigned(observed.encoding),unsigned(observed.awaiting_native),observed.error.c_str());
         }
         std::vector<Packet> out;auto found=pipes_.find(key);if(found==pipes_.end())return out;auto& p=found->second;if(!p.transfer)return out;
+        if(p.initial_interest==false && !p.admitted)return out;
         if(!p.admitted){if(!p.offered_at||now-p.offered_at>=50){out.push_back(control(0,p.admission));p.offered_at=now;}return out;}
         if(p.queued&&p.transfer->supported(1)){
             AuthorityCutSeal seal;
@@ -332,12 +358,20 @@ public:
                 stats_.cuts.push_back(timing);if(stats_.cuts.size()>16)stats_.cuts.erase(stats_.cuts.begin());p.queued.reset();
             }
         }
-        for(auto& packet:p.transfer->poll(now,32)){
-            stats_.wire_bytes+=packet.bytes.size();
-            if(!p.pending.empty())for(auto& timing:stats_.cuts)if(timing.publication==p.pending.back().publication)
-                timing.wire_bytes+=packet.bytes.size();
-            out.push_back(transfer_packet(packet.bytes));
-        }return out;
+        // Keep the transfer's batch cap. Polling at the same time shares its
+        // existing byte credit, in-flight window and expiry clocks.
+        while(out.size()<packet_budget) {
+            const auto batch=unsigned(std::min<std::size_t>(64,packet_budget-out.size()));
+            auto packets=p.transfer->poll(now,batch);
+            for(auto& packet:packets) {
+                stats_.wire_bytes+=packet.bytes.size();
+                if(!p.pending.empty())for(auto& timing:stats_.cuts)if(timing.publication==p.pending.back().publication)
+                    timing.wire_bytes+=packet.bytes.size();
+                out.push_back(transfer_packet(packet.bytes));
+            }
+            if(packets.size()<batch)break;
+        }
+        return out;
     }
     SourceShadowTransportStatistics statistics()const override {own();auto out=stats_;{std::lock_guard lock(mutex_);out.encoding=working_||job_.has_value();}for(const auto& [key,p]:pipes_)out.awaiting_native|=!p.pending.empty();return out;}
 };

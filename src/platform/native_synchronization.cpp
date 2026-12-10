@@ -42,7 +42,9 @@ constexpr std::uint32_t infinite=0xffffffffu;
 }
 struct NativeSynchronization::State {
   explicit State(const NativeSynchronizationConfiguration &configuration)
-      :first(configuration.first_handle_alias),next(first),limit(configuration.handle_alias_limit) {
+      :first(configuration.first_handle_alias),next(first),limit(configuration.handle_alias_limit),
+       allow_semaphore_close(configuration.allow_semaphore_close),
+       allow_idle_mutex_close(configuration.allow_idle_mutex_close) {
     if(!next||next>=limit||limit>(std::uint64_t{1}<<32))
       throw std::invalid_argument("Native synchronization alias namespace unavailable");
   }
@@ -51,6 +53,8 @@ struct NativeSynchronization::State {
   const std::uint32_t first;
   std::uint64_t next;
   const std::uint64_t limit;
+  const bool allow_semaphore_close;
+  const bool allow_idle_mutex_close;
   std::map<std::uint32_t,std::shared_ptr<Object>> objects;
   NativeSynchronizationCreation retain(std::shared_ptr<Object> object) {
     std::lock_guard lock(objects_mutex);
@@ -138,6 +142,24 @@ struct NativeSynchronization::State {
     const auto previous=semaphore->count;semaphore->count+=count;
     lock.unlock();semaphore->available.notify_all();return {previous,{}};
   }
+  std::error_code close(std::uint32_t handle,Kind expected,bool enabled) {
+    std::shared_lock operation(operation_gate);
+    std::lock_guard registry(objects_mutex);
+    const auto found=objects.find(handle);
+    if(found==objects.end())return error(std::errc::bad_file_descriptor);
+    if(!enabled || found->second->kind!=expected)
+      return error(std::errc::operation_not_permitted);
+    // An admitted wait/release retains this exact object under the same
+    // registry lock. Retire the alias only after those leases end.
+    if(found->second.use_count()!=1)return error(std::errc::device_or_resource_busy);
+    if(expected==Kind::Mutex) {
+      auto &mutex=static_cast<Mutex &>(*found->second);
+      std::lock_guard ownership(mutex.ownership);
+      if(mutex.depth)return error(std::errc::device_or_resource_busy);
+    }
+    objects.erase(found);
+    return {};
+  }
   // Both the exclusive operation gate and objects_mutex must be held.
   void require_unowned_mutexes() const {
     for(const auto &[handle,object]:objects) {
@@ -157,6 +179,12 @@ NativeSynchronizationServices NativeSynchronization::services() const {
     [state](std::uint32_t handle){return state->release_mutex(handle);},
     [state](std::uint32_t handle,std::int32_t count){return state->release_semaphore(handle,count);}
   };
+}
+std::error_code NativeSynchronization::close_semaphore(std::uint32_t handle) {
+  return state_->close(handle,Kind::Semaphore,state_->allow_semaphore_close);
+}
+std::error_code NativeSynchronization::close_idle_mutex(std::uint32_t handle) {
+  return state_->close(handle,Kind::Mutex,state_->allow_idle_mutex_close);
 }
 std::size_t NativeSynchronization::object_count() const {
   std::lock_guard lock(state_->objects_mutex);return state_->objects.size();
@@ -197,14 +225,19 @@ NativeSynchronization::Checkpoint NativeSynchronization::checkpoint() const {
   return saved;
 }
 NativeSynchronization::PreparedRestore NativeSynchronization::prepare_restore(const Checkpoint &saved) const {
+  const bool allow_gaps=state_->allow_semaphore_close||state_->allow_idle_mutex_close;
   if(saved.version!=1 || saved.first!=state_->first || saved.limit!=state_->limit ||
-      saved.next<saved.first || saved.next>saved.limit || saved.objects.size()!=saved.next-saved.first)
+      saved.next<saved.first || saved.next>saved.limit || saved.objects.size()>saved.next-saved.first ||
+      (!allow_gaps && saved.objects.size()!=saved.next-saved.first))
     throw std::invalid_argument("Invalid native synchronization checkpoint namespace");
   PreparedRestore prepared;prepared.impl_=std::make_unique<PreparedRestore::Impl>(state_);
   prepared.impl_->next=saved.next;
   auto expected=std::uint64_t(saved.first);
   for(const auto &object:saved.objects) {
-    if(object.handle!=expected++)throw std::invalid_argument("Invalid native synchronization checkpoint alias");
+    if(object.handle<expected || object.handle>=saved.next ||
+       (!allow_gaps && object.handle!=expected))
+      throw std::invalid_argument("Invalid native synchronization checkpoint alias");
+    expected=std::uint64_t(object.handle)+1;
     if(object.kind==ObjectKind::Mutex) {
       if(object.count || object.limit)throw std::invalid_argument("Mutex checkpoint cannot carry semaphore counts");
       prepared.impl_->objects.emplace(object.handle,std::make_shared<Mutex>());

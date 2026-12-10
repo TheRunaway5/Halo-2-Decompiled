@@ -35,6 +35,19 @@ def route_sound_duration(source, image, entries):
     assert source.count(old) == 1
     return source.replace(old,new)
 
+def route_ground_vehicle_waypoint(source, image, entries):
+    if not {0x1eb790, 0x1fbb80} <= entries:
+        return source
+    assert image.read(0x1eb86c, 5) == b'\xe8' + struct.pack('<i', 0x1fbb80-0x1eb871)
+    caller = ('if(s.services.instruction){s.services.instruction(0x1eb86cu);} '
+              's.push(0x1eb86cu,selected(0x1eb871u,s.image));')
+    old = caller + 'run_1fbb80(s);'
+    new = (caller + 'if(s.image==SourcePhysicsContactImage::TitleUpdate15 && s.services.required_owner && '
+           'native_campaign_ai_ground_vehicle_waypoint_tu15_admits(s.memory,s.gp[0]))'
+           '{s.required(0x1eb86cu,0x1fbb80u,false);}else run_1fbb80(s);')
+    assert source.count(old) == 1
+    return '#include "halo2/native_campaign_ai_movement_resume_tu15.hpp"\n' + source.replace(old, new)
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--reference',type=Path,action='append',required=True)
@@ -170,6 +183,7 @@ def main():
         from native_node_progress_query_replacements import replace_node_progress_query
         source=replace_node_progress_query(source)
     source=route_sound_duration(source,image,entries)
+    source=route_ground_vehicle_waypoint(source,image,entries)
     a.output.write_text(replace_campaign_ai_tick(source))
     report=json.loads((a.directory/'generation.json').read_text())
     report.update(generated_cpp_sha256=sha(a.output),module_generator_sha256=sha(Path(__file__)),

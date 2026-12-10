@@ -15,9 +15,9 @@ SOURCES = {
 }
 MAPS = {
     'needle': (9902592, 'bdf79ad0880e0ded968745bc102dcadaeb2ac690dd0eab42eb994f6f4f1d5fb7',
-               'f6da49f7e1054d1eb4a260ddd8d9a574d0ded21dbf8dbefa462925c2d42ec00c', 92, 68, 42),
+               '55c284bbf26b02929c29401c95eb0737a050521fc1d1110e88ac18c3ddd7040d', 92, 68, 42),
     'street_sweeper': (7628288, 'a607587a4d4cf64a5fc52471810d292fbefaff06cd1aae09ee7fc24cacab67e6',
-                       '8b4ba4d6c439fc3bc38743f479e5db9c91986d36662983e5d25e115380974a03', 81, 61, 38),
+                       '2e5cfad1a3bc8be4b7cce4243d1b7e919a065899dd33baa097fce7e04facde0f', 81, 61, 38),
 }
 SHARED_AUTHORITY = ('Exact consumed typed allocations/opaque regions and bitmap metadata/frame ownership; '
                     'whole-file shared fingerprint is preparation provenance only')

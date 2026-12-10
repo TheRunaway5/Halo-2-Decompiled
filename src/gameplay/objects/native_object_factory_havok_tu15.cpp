@@ -17,6 +17,8 @@
 #include "halo2/native_tu15_component_reset.hpp"
 #include "halo2/native_tu15_component_state.hpp"
 #include "halo2/native_tu15_island_activation.hpp"
+#include "halo2/native_tu15_lazy_heap.hpp"
+#include "halo2/native_tu15_main_heap_release_binding.hpp"
 #include "halo2/native_tu15_pair_consumer.hpp"
 #include "halo2/native_tu15_phantom_body_velocity.hpp"
 #include "halo2/native_tu15_phantom_overlap_add.hpp"
@@ -60,6 +62,7 @@ using detail::w32;
 namespace sse=native_campaign_script_fp;
 thread_local bool live_component_removal=false;
 thread_local const HavokPairContactCleanup* live_pair_contact_cleanup=nullptr;
+thread_local const HavokModelConstraintRemoval* live_model_constraint_removal=nullptr;
 constexpr std::uint32_t havok_allocator_global=0x48c938u;  // allocator object, vtable 0x45F4CC
 constexpr std::uint32_t array_allocate_method=0x149da0u,array_release_method=0x149e00u;
 constexpr std::uint32_t pool_allocate_method=0x233250u,pool_release_method=0x233420u;
@@ -159,13 +162,17 @@ NativeTu15ArrayAllocatorServices pool_services(M& m) {
     NativeTu15PoolMemory pool(m,r.receiver);
     return native_tu15_pool_allocate(pool,r.bytes);
   };
-  heap.release_owner=[&m](const NativeTu15ArrayReleaseRequest& r,HavokFp&) {
+  heap.release_owner=[&m](const NativeTu15ArrayReleaseRequest& r,HavokFp& fp) {
+    if(r.owner==0x232d20u) {
+      native_tu15_release_bound_main_heap_allocation(m,r,fp,0u);
+      return;
+    }
     if(r.owner!=pool_release_method)refuse("149E00","heap release method "+hex(r.owner));
     if(std::bit_cast<std::int32_t>(r.bytes)>0x2000)refuse("233420","a pool release above 0x2000 bytes (import free)");
     NativeTu15PoolMemory pool(m,r.receiver);
     native_tu15_pool_release(pool,r.data,r.bytes);
   };
-  heap.default_heap=[](HavokFp&)->std::uint32_t{refuse("149930","the lazy default Havok heap");};
+  heap.default_heap=[&m](HavokFp&){return native_tu15_require_published_default_heap(m);};
   return heap;
 }
 }
@@ -221,12 +228,12 @@ NativeTu15IslandActivationServices activation_services(M& m) {
 
 std::uint32_t motion_kind(const M&,std::uint32_t body,const char* caller);
 
-void destroy_reference_base(M& m,std::uint32_t object) {
+void destroy_reference_base(M& m,std::uint32_t object,HavokFp& fp) {
   const auto flags=r16(m,object+4u);
   w32(m,object,0x45eddcu);
   if(flags&0x8000u) {
     w16(m,object+4u,flags&0x7fffu);
-    refuse("B4150","base lock release 2E12A0");
+    native_tu15_release_base_lock(m,object,fp);
   }
   w32(m,object,0x45edf0u);
 }
@@ -250,7 +257,7 @@ void destroy_body_shape(M& m,std::uint32_t shape,HavokFp& fp) {
     const auto child=r32(m,shape+0xcu);
     w16(m,child+6u,std::uint16_t(r16(m,child+6u)-1u));
     if(!r16(m,child+6u))destroy_body_shape(m,child,fp);
-    destroy_reference_base(m,shape);
+    destroy_reference_base(m,shape,fp);
     havok_array_release(m,shape,0x50u,0x22u,fp);
     return;
   }
@@ -281,7 +288,7 @@ void destroy_body_shape(M& m,std::uint32_t shape,HavokFp& fp) {
   } else if(owner!=0x24dc20u) {
     refuse("315400","shape destructor "+hex(owner));
   }
-  destroy_reference_base(m,shape);
+  destroy_reference_base(m,shape,fp);
   havok_array_release(m,shape,r16(m,shape+4u),0x22u,fp);
 }
 
@@ -313,7 +320,10 @@ void notify_body_deletion(M& m,std::uint32_t body) {
 
 void destroy_gameplay_policy(M& m,std::uint32_t policy,HavokFp& fp) {
   NativeTu15GameplayPolicyDestructionServices services{havok_allocator(m),
-      [](std::uint32_t,std::uint32_t,HavokFp&){refuse("1D9C80","a flagged record allocation (2E12A0)");}};
+      [&m](std::uint32_t object,std::uint32_t flags,HavokFp& state){
+        if(flags)refuse("1D9C80","base lock release flags "+hex(flags));
+        native_tu15_release_base_lock(m,object,state);
+      }};
   native_tu15_destroy_gameplay_body_policy(m,policy,1u,fp,services);
 }
 
@@ -335,9 +345,9 @@ void destroy_rigid_body(M& m,std::uint32_t body,HavokFp& fp) {
     else if(owner==body_policy_destructor) {
       NativeTu15BodyPolicyServices services;
       services.allocation=havok_allocator(m);
-      services.release_base_lock=[&m](std::uint32_t object,std::uint32_t flags,HavokFp&) {
+      services.release_base_lock=[&m](std::uint32_t object,std::uint32_t flags,HavokFp& state) {
         if(flags)refuse("31E7F0","base lock release flags "+hex(flags));
-        native_tu15_release_unregistered_base_lock(m,object);
+        native_tu15_release_base_lock(m,object,state);
       };
       native_tu15_destroy_body_policy_31e7f0(m,policy,1u,fp,services);
     } else refuse("315FA0","body policy destructor "+hex(owner));
@@ -352,7 +362,7 @@ void destroy_rigid_body(M& m,std::uint32_t body,HavokFp& fp) {
     destroy_body_shape(m,shape,fp);
   if(const auto capacity=r32(m,body+0x38u);s32(capacity)>=0)
     havok_array_release(m,r32(m,body+0x30u),(capacity&0x7fffffffu)*8u,0x12u,fp);
-  destroy_reference_base(m,body);
+  destroy_reference_base(m,body,fp);
   havok_array_release(m,body,r16(m,body+4u),0x28u,fp);
 }
 }
@@ -1547,9 +1557,14 @@ void havok_component_remove(M& base,std::uint32_t component,HavokFp& fp,std::uin
     }
     if(r32(m,component+0x94u))refuse("1D9510","the attached object wake (+94, BBBC0)");
     if(r8(m,component+4u)&1u) {
-      if(const auto datum=r32(m,component+0x20u);datum!=detail::none &&
-          r16(m,r32(m,r32(m,0x52d690u)+0x44u)+(datum&0xffffu)*0x40u+2u))
-        refuse("1D9510","model constraint removal 22D0A0");
+      // 1D9740 rereads the list after 22D0A0 consumes its first constraint.
+      for(auto list=r32(m,component+0x20u);list!=detail::none;list=r32(m,component+0x20u)) {
+        const auto row=r32(m,r32(m,0x52d690u)+0x44u)+(list&0xffffu)*0x40u;
+        if(!r16(m,row+2u))break;
+        if(!live_model_constraint_removal)refuse("1D9510","model constraint removal 22D0A0");
+        Frame scratch(m,0x200u);
+        (*live_model_constraint_removal)(m,r32(m,row+4u),scratch.at,fp);
+      }
       if(const auto capacity=r32(m,component+0x90u);s32(capacity)>=0)
         havok_array_release(m,r32(m,component+0x88u),(capacity&0x7fffffffu)*0x48u,0x12u,fp);
       w32(m,component+0x88u,0);w32(m,component+0x8cu,0);w32(m,component+0x90u,0x80000000u);
@@ -2033,14 +2048,18 @@ void havok_component_refresh(M& base,std::uint32_t datum,HavokFp& fp,
   });
 }
 
-HavokComponentRemovalScope::HavokComponentRemovalScope(const HavokPairContactCleanup* cleanup) noexcept
-    :previous_(live_component_removal),previous_cleanup_(live_pair_contact_cleanup) {
+HavokComponentRemovalScope::HavokComponentRemovalScope(const HavokPairContactCleanup* cleanup,
+    const HavokModelConstraintRemoval* remove_constraint) noexcept
+    :previous_(live_component_removal),previous_cleanup_(live_pair_contact_cleanup),
+     previous_constraint_removal_(live_model_constraint_removal) {
   live_component_removal=true;
   live_pair_contact_cleanup=cleanup;
+  live_model_constraint_removal=remove_constraint;
 }
 HavokComponentRemovalScope::~HavokComponentRemovalScope() {
   live_component_removal=previous_;
   live_pair_contact_cleanup=previous_cleanup_;
+  live_model_constraint_removal=previous_constraint_removal_;
 }
 void havok_component_state_flags(M& m,std::uint32_t object,std::uint32_t flags,HavokFp& fp,std::uint32_t sp) {
   NativeTu15ComponentStateServices s;

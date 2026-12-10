@@ -1,4 +1,6 @@
 #include "halo2/sound_object_request.hpp"
+#include "halo2/sound_direct_route_tu15.hpp"
+#include "halo2/source_loop_sound_request_tu15.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -243,5 +245,38 @@ bool source_sound_object_request(std::uint32_t owner,std::uint32_t sound,
   const auto original=word(location,3,1);
   store(location,3,original^((original^audible)&15),1,0x18e044,observe);
   return true;
+}
+
+std::optional<SourceAttachedSoundLocationTu15> source_attached_sound_location_tu15(
+    std::uint32_t owner,std::uint32_t sound,std::span<const std::byte,0x70> marker,
+    float control,std::uint8_t playback_flags,const SoundObjectRequestConstants &constants,
+    std::uint16_t source_fpcw,const SoundObjectRequestServices &services) {
+  if(!std::isfinite(control))throw FormatError("Invalid attached script sound control");
+  const auto &memory=services.memory;
+  auto associations=services.associations;
+  associations.object_parent=[&](auto datum){return u(memory,body(memory,datum)+0x14u);};
+  // 18C090 takes the local translation and forward vector from BAD60.
+  std::array<std::byte,40> request_marker{};
+  const auto node=word(marker,0,2);
+  request_marker[0]=std::byte(node==0xffffu?0u:node);
+  std::copy_n(marker.begin()+0x2c,12,request_marker.begin()+4);
+  std::copy_n(marker.begin()+8,12,request_marker.begin()+0x10);
+  const auto requested=std::uint8_t(1u+(playback_flags&1u));
+  const auto audible=source_sound_audibility(owner,requested,associations);
+  std::array<std::byte,68> location{};
+  location[3]=std::byte((requested<<4u)|(audible&15u));
+  source_sound_location_store_tu15(location,4,std::clamp(control,0.f,1.f));
+  if(!source_sound_object_request(owner,sound,request_marker,std::span(location).first<48>(),
+      constants,source_fpcw,services))return {};
+  const auto definition=services.associations.sound_definition(sound);
+  const auto cls=required(services.associations.sound_class,"Original script sound class unavailable")(
+      std::bit_cast<std::int8_t>(definition[2]));
+  const auto flags=source_sound_direct_location_flags_tu15(word(definition,0,2),word(cls,0xa,2));
+  location[0]=std::byte(flags);
+  location[1]=std::byte(flags>>8);
+  // 18F040 uses the retained 18F1A0 marker. The playback override for
+  // requested type 2 has its own location policy.
+  return SourceAttachedSoundLocationTu15{location,requested==1u &&
+      (std::to_integer<unsigned>(location[3])&15u)==1u?std::optional(request_marker):std::nullopt};
 }
 } // namespace halo2

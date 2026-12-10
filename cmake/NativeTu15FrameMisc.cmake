@@ -122,7 +122,20 @@ if(BUILD_TESTING)
         315190 2f20f0 1ddea0 168ca1 164ef0 164750 17bd40 13b6f0 154270 15e870 e79c0 1ae7f0 1adc90 1770c0 245060 c7dd0 113190 1f8710 17c370 1618b0 17ead0 14d790 cd4a0 1de8e0 1538b0 1700e0 14d410 1115d0 1adf60 1139d0 15d890 d2bd0 4a7b0
         4ac20 1efd60 1ddbf0 cad60 1e1010 19ae70 1ce8d0 e05d0
         106160 1ee3d0 2e56a0 1e14f0
-        116280 2e4350 24ffe0 10dfa0 13de70 b9460)
+        116280 2e4350 24ffe0 10dfa0 13de70 b9460
+        bd8b0 4efa0 307b50 20fbb0 185670 d05a0 e18d0
+        16b4e8 cdf30 185190 f8bd0 1ede60 1f9c80 bec50
+        1fa510 17c710 1d46a0 30a020 2b9f0 df880
+        135ea0 e6b30 e69a0 e5c50 e61e0 14fec0 e58d0
+        c3750 31f40 136030 20a0b0 20a630 20a780 209f40
+        20a6e0 20a5d0 20a830 17f8a0 20b620 20a9e0 20acc0
+        20cff0 1ea090 1e7880 1e9460 20beb0 20aea0 20a160
+        1e96a0 1e9560 29a9e0 29ab30 213d30 20d180 20d2d0
+        49790 2cbd0 c39b0 166c30 31b30 10b3d0 166c90
+        bd790 30e10 fce50 b3350 10fa30 219080 272200 1296e0
+        18b4c0 1c7f0 127d70 127e00 c3430 44c80 423b0
+        387a1a 21f960 228220 127b20 129470 12b1c0
+        1ecc80 20b980 324e60 324f80 179700 2aa360 16af0 1c190)
         add_test(NAME native_tu15_frame_misc_${owner}
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/run_test.py" --
             "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/validate_native_frame_misc_tu15.py"

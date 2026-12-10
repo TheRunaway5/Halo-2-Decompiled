@@ -188,6 +188,10 @@ SourceMatchAuthority::Prepared SourceMatchAuthority::prepare(const Checkpoint &s
 }
 SourceMatchAuthority::Prepared SourceMatchAuthority::prepare(const Checkpoint &saved,AuthorityDigest binding,
     std::span<const SourcePlayerAdmission> roster) {
+  return prepare(saved,binding,roster,{});
+}
+SourceMatchAuthority::Prepared SourceMatchAuthority::prepare(const Checkpoint &saved,AuthorityDigest binding,
+    std::span<const SourcePlayerAdmission> roster,const std::function<void()> &presentation_progress) {
   calls_.prepare();
   if(saved.version!=2)throw FormatError("Unknown coupled TU1.5 authority checkpoint");
   // Service bindings are process-local and cannot be repaired by importing
@@ -197,10 +201,13 @@ SourceMatchAuthority::Prepared SourceMatchAuthority::prepare(const Checkpoint &s
   Prepared p;p.impl_=std::make_unique<Prepared::Impl>();auto &n=*p.impl_;n.owner=this;
   n.staging=&calls_.staging;calls_.staging=true;
   n.world.emplace(world_.prepare_authority(saved.world));
+  if(presentation_progress)presentation_progress();
   validate_pair(saved.match,n.world->replacement_memory(),match_,match_.first_person_players_);
   if(!roster.empty())validate_source_players(saved.match,n.world->replacement_memory(),roster,true);
   const auto native_caller=n.world->replacement_caller();
-  n.match.emplace(match_.prepare_authority(saved.match,binding,&n.world->replacement_memory(),&native_caller));return p;
+  n.match.emplace(match_.prepare_authority(saved.match,binding,&n.world->replacement_memory(),&native_caller));
+  if(presentation_progress)presentation_progress();
+  return p;
 }
 SourceMatchAuthority::Prepared SourceMatchAuthority::prepare_with_local_views(const Checkpoint &saved,
     AuthorityDigest binding,std::span<const LocalPlayerAdmission> admitted,SourceMatchAuthority &workspace) {
@@ -267,7 +274,8 @@ SourceMatchAuthority::Prepared SourceMatchAuthority::prepare_with_local_views(co
 }
 void SourceMatchAuthority::import_presentation(const Checkpoint &saved,AuthorityDigest binding,
     std::span<const LocalPlayerAdmission> admitted,std::span<const SourcePlayerAdmission> roster,
-    std::span<const unsigned> producer_views,SourceMatchAuthority &displayed) {
+    std::span<const unsigned> producer_views,SourceMatchAuthority &displayed,
+    const std::function<void()> &presentation_progress) {
   if(&displayed==this || &displayed.match_==&match_ || &displayed.world_==&world_)
     throw FormatError("Native presentation staging must be a distinct private world");
   calls_.prepare();match_.authority_calls_.prepare();
@@ -303,10 +311,11 @@ void SourceMatchAuthority::import_presentation(const Checkpoint &saved,Authority
   // the displayed bank and its caller leases remain untouched on failure.
   calls_.fault=true;match_.authority_calls_.fault=true;
   match_.first_person_players_.assign(producer_views.begin(),producer_views.end());
-  auto prepared=prepare(saved,binding,roster);
+  auto prepared=prepare(saved,binding,roster,presentation_progress);
   prepared.retain_live_multiplayer_render_history_from(displayed);
   if(!commit(std::move(prepared)))
     throw FormatError("Native presentation staging could not commit its complete admitted world");
+  if(presentation_progress)presentation_progress();
   validate_source_players(saved.match,world_.memory(),admitted,false);
   match_.configure_local_views(locals,definitions);
   const auto completed=execution_boundary();

@@ -56,6 +56,31 @@ class NativePartitionTests(unittest.TestCase):
                     splitter.split(self.source, output, 2)
                 self.assertFalse(output.exists())
 
+    def test_native_wrapper_does_not_take_the_next_generated_body(self):
+        source = fixture(definitions=('run_a', 'run_b')).replace(
+            'namespace replay {using Count=int;}\n',
+            'namespace replay {using Count=int;}\n'
+            'namespace native_partition_fixture {template<class T> void add(T &s) {s.value += 2;}}\n')
+        wrapper = ('static void run_a(WorldState &s) {\n'
+                   '    halo2::native_partition_fixture::add(s);\n}\n')
+        source = source.replace(
+            'static void run_a(WorldState &s) {\n'
+            's.value += bump()*2;\nreturn;\n'
+            'throw std::runtime_error("Original solver fell outside authenticated CFG");\n}\n',
+            wrapper)
+        self.source.write_text(source)
+        output = self.root / 'parts'
+        report = splitter.split(self.source, output, 2)
+        self.assertTrue(report['body_bytes_unchanged'])
+        self.assertEqual(report['body_count'], 2)
+        entries = {row['entry']: row for row in report['entries']}
+        self.assertEqual(entries['run_a']['original_bytes'], len(wrapper))
+        self.assertIn(wrapper.removeprefix('static '),
+                      (output / f"body_{entries['run_a']['chunk']:03d}.cpp").read_text())
+        self.source.write_text(source.replace(wrapper, wrapper.removesuffix('}\n')))
+        with self.assertRaisesRegex(ValueError, 'body boundary'):
+            splitter.split(self.source, self.root / 'truncated', 2)
+
 
 if __name__ == '__main__':
     unittest.main()

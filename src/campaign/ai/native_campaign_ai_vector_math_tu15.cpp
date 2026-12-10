@@ -92,9 +92,12 @@ Scalar multiply(Scalar a,Scalar b){asm volatile("mulss %1,%0":"+x"(a):"x"(b):"me
 // Shared norm instruction sequence: x*x + y*y, then z*z. Keep the destination
 // operand order for NaN payload priority and the guest's x87 precision control.
 #define HALO2_NORMALIZE_LENGTH "fmul %%st(0),%%st\n\tfxch %%st(1)\n\tfmul %%st(0),%%st\n\tfaddp %%st,%%st(1)\n\tfxch %%st(1)\n\tfmul %%st(0),%%st\n\tfaddp %%st,%%st(1)\n\tfsqrt"
-template<class Input,class Sink> NativeTu15NormalizeOutcome normalize(const SourcePhysicsContactMemory &memory,
+struct IgnoreRoundedMagnitude {
+    void operator()(std::uint32_t)const {}
+};
+template<class Input,class Sink,class Magnitude=IgnoreRoundedMagnitude> NativeTu15NormalizeOutcome normalize(const SourcePhysicsContactMemory &memory,
     const Input &input,const Sink &sink,std::optional<std::uint32_t> prepared_epsilon={},
-    NativeTu15NormalizeConstants constants=native_tu15_normalize_tu15,bool resident=false) {
+    NativeTu15NormalizeConstants constants=native_tu15_normalize_tu15,bool resident=false,Magnitude magnitude={}) {
     NativeTu15NormalizeOutcome result;
     unsigned char too_small{},carry{},zero{},parity{};
     if(resident) {
@@ -114,7 +117,9 @@ template<class Input,class Sink> NativeTu15NormalizeOutcome normalize(const Sour
     asm volatile(HALO2_NORMALIZE_LENGTH
         :::"memory","st","st(1)","st(2)");
     (void)materialize_extended();
-    asm volatile("fsts %0\n\tfabs":"=m"(result.magnitude_bits)::"memory","st");
+    asm volatile("fsts %0":"=m"(result.magnitude_bits)::"memory","st");
+    magnitude(result.magnitude_bits);
+    asm volatile("fabs":::"st");
     const auto epsilon=prepared_epsilon?*prepared_epsilon:read(memory,constants.epsilon);
     asm volatile("flds %4\n\tfcomip %%st(1),%%st\n\tfstp %%st(0)\n\tseta %0\n\tsetb %1\n\tsete %2\n\tsetp %3"
         :"=qm"(too_small),"=qm"(carry),"=qm"(zero),"=qm"(parity):"m"(epsilon):"memory","cc","st","st(1)");
@@ -148,15 +153,19 @@ NativeCampaignAiDistancePublicationTu15 native_campaign_ai_publish_perception_di
     throw std::runtime_error("Exact native TU1.5 vector arithmetic backend unavailable");
 #endif
 }
-std::uint32_t native_campaign_ai_normalize_vector2_tu15(SourcePhysicsContactMemory &memory,
-    std::uint32_t vector,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
+namespace {
+NativeCampaignAiPlanarNormalizationTu15 normalize_planar(SourcePhysicsContactMemory &memory,
+    std::uint32_t vector,std::optional<std::uint32_t> magnitude_slot,NativeTu15PhysicsFrameFp &fp,
+    const SourcePhysicsContactRecordObserver &observe) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     std::uint32_t magnitude{},x_result{},y_result{};unsigned char too_small{};
     {
         ArithmeticEnvironment environment(fp);
         const auto y=read(memory,vector+4u),x=read(memory,vector);
-        asm volatile("flds %1\n\tflds %2\n\tfld %%st(0)\n\tfmul %%st(1)\n\tfld %%st(2)\n\tfmul %%st(3)\n\tfaddp\n\tfsqrt\n\tfstp %%st(2)\n\tfstp %%st(0)\n\tfsts %0\n\tfabs"
+        asm volatile("flds %1\n\tflds %2\n\tfld %%st(0)\n\tfmul %%st(1)\n\tfld %%st(2)\n\tfmul %%st(3)\n\tfaddp\n\tfsqrt\n\tfstp %%st(2)\n\tfstp %%st(0)\n\tfsts %0"
             :"=m"(magnitude):"m"(y),"m"(x):"memory","st","st(1)","st(2)","st(3)");
+        if(magnitude_slot)publish(memory,observe,0x2b3f6u,*magnitude_slot,magnitude);
+        asm volatile("fabs":::"st");
         const auto epsilon=read(memory,0x46a0ecu);
         asm volatile("flds %1\n\tfcomip %%st(1),%%st\n\tfstp %%st(0)\n\tseta %0"
             :"=qm"(too_small):"m"(epsilon):"memory","cc","st","st(1)");
@@ -166,12 +175,24 @@ std::uint32_t native_campaign_ai_normalize_vector2_tu15(SourcePhysicsContactMemo
             x_result=bits(multiply(vx,inverse));y_result=bits(multiply(inverse,scalar(read(memory,vector+4u))));
         }
     }
-    if(too_small)return 0;
-    publish(memory,observe,0x2b425u,vector,x_result);publish(memory,observe,0x2b429u,vector+4u,y_result);return magnitude;
+    if(too_small)return {magnitude,{},false};
+    publish(memory,observe,0x2b425u,vector,x_result);publish(memory,observe,0x2b429u,vector+4u,y_result);
+    return {magnitude,{x_result,y_result},true};
 #else
-    (void)memory;(void)vector;(void)fp;(void)observe;
+    (void)memory;(void)vector;(void)magnitude_slot;(void)fp;(void)observe;
     throw std::runtime_error("Exact native TU1.5 planar normalization unavailable");
 #endif
+}
+}
+std::uint32_t native_campaign_ai_normalize_vector2_tu15(SourcePhysicsContactMemory &memory,
+    std::uint32_t vector,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
+    const auto result=normalize_planar(memory,vector,std::nullopt,fp,observe);
+    return result.normalized?result.rounded:0u;
+}
+NativeCampaignAiPlanarNormalizationTu15 native_campaign_ai_normalize_vector2_frame_tu15(
+    SourcePhysicsContactMemory &memory,std::uint32_t vector,std::uint32_t magnitude_slot,NativeTu15PhysicsFrameFp &fp,
+    const SourcePhysicsContactRecordObserver &observe) {
+    return normalize_planar(memory,vector,magnitude_slot,fp,observe);
 }
 std::uint32_t native_campaign_ai_normalize_vector_tu15(SourcePhysicsContactMemory &memory,
     std::uint32_t vector,NativeTu15PhysicsFrameFp &fp,const SourcePhysicsContactRecordObserver &observe) {
@@ -186,6 +207,20 @@ NativeTu15NormalizeOutcome native_tu15_normalize_vector_30bd0(SourcePhysicsConta
         [&](unsigned axis,std::uint32_t value,std::uint32_t site){publish(memory,observe,site,vector+axis*4u,value);},{},constants);
 #else
     (void)memory;(void)vector;(void)fp;(void)observe;(void)constants;
+    throw std::runtime_error("Exact native TU1.5 vector arithmetic backend unavailable");
+#endif
+}
+NativeTu15NormalizeOutcome native_tu15_normalize_vector_frame_30bd0(SourcePhysicsContactMemory &memory,
+    std::uint32_t vector,std::uint32_t magnitude_slot,NativeTu15PhysicsFrameFp &fp,
+    const SourcePhysicsContactRecordObserver &observe) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    ArithmeticEnvironment environment(fp);
+    return normalize(memory,[&](unsigned axis){return read(memory,vector+axis*4u);},
+        [&](unsigned axis,std::uint32_t value,std::uint32_t site){publish(memory,observe,site,vector+axis*4u,value);},
+        {},native_tu15_normalize_tu15,false,
+        [&](std::uint32_t magnitude){publish(memory,observe,0x30bf1u,magnitude_slot,magnitude);});
+#else
+    (void)memory;(void)vector;(void)magnitude_slot;(void)fp;(void)observe;
     throw std::runtime_error("Exact native TU1.5 vector arithmetic backend unavailable");
 #endif
 }

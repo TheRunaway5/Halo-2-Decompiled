@@ -74,6 +74,9 @@ struct MenuWorldVertexCatalogEntry {
   std::string_view triangle_source_sha256, triangle_spirv_sha256;
   std::array<std::uint8_t,16> consumed_input_components{};
   std::uint32_t default_texture_w_mask{};
+  // This ordinary projected BSP module accepts the packed base clip/depth
+  // specialization at ID 5. The geometry-free module has no such variant.
+  bool packed_bsp_receiver_depth{};
 };
 // Offline analysis of the exact program. Runtime owners use this small table
 // without constructing GLSL or decoding register dependencies during a frame.

@@ -41,6 +41,15 @@ std::uint32_t native_campaign_ai_normalize_vector_tu15(SourcePhysicsContactMemor
 std::uint32_t native_campaign_ai_normalize_vector2_tu15(SourcePhysicsContactMemory &,
     std::uint32_t vector,NativeTu15PhysicsFrameFp &,
     const SourcePhysicsContactRecordObserver & = {});
+struct NativeCampaignAiPlanarNormalizationTu15 {
+    std::uint32_t rounded{};
+    std::array<std::uint32_t,2> published{};
+    bool normalized{};
+};
+// Retained-frame callers also publish the original 2B3F6 magnitude slot.
+NativeCampaignAiPlanarNormalizationTu15 native_campaign_ai_normalize_vector2_frame_tu15(
+    SourcePhysicsContactMemory &,std::uint32_t vector,std::uint32_t magnitude_slot,
+    NativeTu15PhysicsFrameFp &,const SourcePhysicsContactRecordObserver & = {});
 // Native private intermediate for composed algorithms. The same arithmetic
 // owns normalization; only actual global constants are read through memory.
 // No retained temporary address or guest/private stack is created.

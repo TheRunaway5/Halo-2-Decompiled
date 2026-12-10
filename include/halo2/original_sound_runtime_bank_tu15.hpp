@@ -25,6 +25,8 @@ struct OriginalSoundRuntimePrefixTu15 {
     std::shared_ptr<const void> owner;
     std::array<std::span<const std::byte>,11> tables;
     std::span<const std::byte> sound_classes;
+    std::uint32_t first_speech_geometry_offset{};
+    std::function<TagHandle(TagHandle)> gestalt_owner;
 };
 // Owned original-ABI tables and sector resources. This does not construct a
 // tag directory, SoundSystem, source clock, voice, device or readiness flag.
@@ -62,5 +64,7 @@ public:
     // its current first8 bytes must match this admitted original resource.
     // It neither consumes nor supplies the runtime cache handle at+8.
     std::vector<std::byte> read_cache_resource(const SourceSoundCacheReadTu15&)const;
+    std::optional<std::vector<std::byte>> read_speech_geometry(
+        std::uint32_t encoded_offset,std::uint32_t bytes)const;
 };
 }

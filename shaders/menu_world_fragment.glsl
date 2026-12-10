@@ -35,6 +35,9 @@ MenuWorldPixelProgramView menuWorldPixelProgram;
 #ifndef MENU_WORLD_RASTER_OFFSET
 #define MENU_WORLD_RASTER_OFFSET() vec2(0)
 #endif
+#ifndef MENU_WORLD_RECEIVER_DEPTH
+#define MENU_WORLD_RECEIVER_DEPTH(depth) (depth)
+#endif
 #ifndef MENU_WORLD_ALPHA_COMPARE
 #define MENU_WORLD_ALPHA_COMPARE(alpha,comparison,reference) sourceAlphaTestPass(alpha,comparison,reference)
 #endif
@@ -79,7 +82,7 @@ vec4 menuWorldFragment(vec4 front0,vec4 front1,vec4 p0,vec4 p1,vec4 p2,float slo
     vec4 clip=MENU_WORLD_CLIP_RANGE();
     if(MENU_WORLD_W_CLIP_MODE()==16u)depth=clamp(depth,clip.z,clip.w);
     else if(depth<clip.z || depth>clip.w)demote;
-    gl_FragDepth=MENU_WORLD_ENCODE_DEPTH(depth);
+    gl_FragDepth=MENU_WORLD_ENCODE_DEPTH(MENU_WORLD_RECEIVER_DEPTH(depth));
 #ifdef H2_PROJECTED_DEPTH_QUAD
     if(projectedQuadMode==2u) {
         bool mayMatch=!helperInvocationEXT();

@@ -140,6 +140,7 @@ void cinematic_shadow_control(NativeCampaignScriptBank&,std::uint8_t enabled,std
     std::uint32_t marker,std::uint32_t radius);                                                         // 30E10
 // Seven REAL bits: near/far/blur triples of the original 1FC10 inputs.
 void cinematic_depth_of_field(NativeCampaignScriptBank&,std::span<const std::uint32_t,7>);            // 1FC10
+void cinematic_set_near_clip_distance(NativeCampaignScriptBank&,std::uint32_t distance);               // 2B5100
 void camera_set_field_of_view(NativeCampaignScriptBank&,std::uint32_t degrees,std::uint16_t ticks);     // 16F5A0
 void cinematic_stop(NativeCampaignScriptBank&);                                                         // 13F560
 // 10FB70: interpolated value (REAL bits) and slot of an object's scripted
@@ -190,6 +191,9 @@ std::uint32_t ai_vehicle_get(const NativeCampaignScriptBank&,std::uint32_t refer
 std::uint32_t object_get_ai(const NativeCampaignScriptBank&,std::uint32_t object);
 std::uint16_t ai_spawn_count(const NativeCampaignScriptBank&,std::uint32_t reference);
 std::uint16_t ai_combat_status(const NativeCampaignScriptBank&,std::uint32_t reference);
+void ai_dialogue_enable(NativeCampaignScriptBank&,std::uint8_t enabled);
+void ai_cannot_die(NativeCampaignScriptBank&,std::uint32_t reference,std::uint8_t enabled);
+void ai_force_active(NativeCampaignScriptBank&,std::uint32_t reference,std::uint8_t enabled);
 void ai_disposable(NativeCampaignScriptBank&,std::uint32_t reference,std::uint8_t);
 void ai_set_blind(NativeCampaignScriptBank&,std::uint32_t reference,std::uint8_t);
 void ai_set_deaf(NativeCampaignScriptBank&,std::uint32_t reference,std::uint8_t);

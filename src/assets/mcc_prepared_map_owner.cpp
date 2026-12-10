@@ -1,4 +1,5 @@
 #include "halo2/mcc_prepared_map_owner.hpp"
+#include "halo2/prepared_cache_signing_data_tu15.hpp"
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -385,6 +386,14 @@ void original_sounds(MccPreparedMapOwner& out,const Json& provenance,const Json&
 }
 }
 
+std::shared_ptr<const PreparedCacheSigningDataTu15> admit_prepared_cache_signing_data_tu15(
+    std::span<const std::byte> raw) {
+    require(raw.size() == PreparedCacheSigningDataTu15::archive_size &&
+            digest(raw) == PreparedCacheSigningDataTu15::archive_sha256,
+            "prepared TU1.5 cache signing data fingerprint differs");
+    return std::shared_ptr<const PreparedCacheSigningDataTu15>(new PreparedCacheSigningDataTu15(raw));
+}
+
 std::optional<MccPreparedMapOwner> admit_mcc_prepared_map_owner(const fs::path& map_input,
     const fs::path& shared_input, std::span<const std::byte> encoded,
     std::optional<fs::path> explicit_root) {
@@ -480,6 +489,11 @@ std::optional<MccPreparedMapOwner> admit_mcc_prepared_map_owner(const fs::path& 
                 scalar(out, out.binding->bank_directory.lexically_relative(root).generic_string() + "/function-tables.bin", true);
             else if (out.binding->mode == MccNativeBankMode::AuthenticatedHudBootstrap)
                 scalar(out, out.binding->bootstrap_dependency.lexically_relative(root).generic_string() + "/function-tables.bin", true);
+            const std::string signing_name(PreparedCacheSigningDataTu15::relative_path);
+            if (out.binding->role == MccCacheRole::Scenario && fs::exists(fs::symlink_status(root / signing_name))) {
+                const auto signing = read(out, signing_name);
+                out.cache_signing_data_tu15 = admit_prepared_cache_signing_data_tu15(bytes(signing));
+            }
         }
         original_sounds(out,provenance,index);
         return out;

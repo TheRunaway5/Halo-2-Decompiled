@@ -47,6 +47,13 @@ Json run(const Json& reference,bool interrupt_callback=false) {
         const auto value=std::uint64_t(relative);operation(0x38cbb9,channel,{4,std::uint32_t(value),std::uint32_t(value>>32),0});
         check(timed.state().armed&&timed.state().due_time>116444736000000000ull,"Original timed wrapper did not arm the actual shared timer");
     };
+    const auto dispatch=[&] {operation(0x38901d,0,{apu+0x510,apu,0,0},true);};
+    const auto consumed=[&] {
+        std::vector<std::uint32_t> records;
+        for(const auto& store:operations.back().at("stores"))
+            if(store.at(0)==0x388c84u)records.push_back(store.at(1).get<std::uint32_t>()-8u);
+        return records;
+    };
     const auto expire=[&] {
         pollfd fd{timed.state().timer_descriptor,POLLIN,0};check(poll(&fd,1,2000)==1&&(fd.revents&POLLIN),"Actual kernel sound timer did not expire");
         check(timed.collect_due()&&!timed.state().armed,"Actual kernel timer expiration was not consumed");
@@ -62,7 +69,7 @@ Json run(const Json& reference,bool interrupt_callback=false) {
             (remaining.it_value.tv_sec||remaining.it_value.tv_nsec),"Rejected duplicate timer owner cancelled the first owner's actual armed kernel timer");}
     };
     check(!timed.collect_due()&&!e.frontend->pending_dpc(),"Unarmed timer fabricated an actual source callback");
-    arm(0x19010000,-300000);duplicate(false);expire();duplicate(true);operation(0x38901d,0,{apu+0x510,apu,0,0},true);
+    arm(0x19010000,-300000);duplicate(false);expire();duplicate(true);dispatch();
     check(!e.frontend->pending_dpc()&&timed.state().completed==1,"Whole original timed thunk did not retire its actual queued callback");
     // A pending native expiry can be cancelled by the complete original
     // wrapper before its callback executes. No inspection-only dequeue occurs.
@@ -77,6 +84,34 @@ Json run(const Json& reference,bool interrupt_callback=false) {
     operation(0x38cbe8,0x19010200,{4});check(!timed.state().armed&&!timed.collect_due(),"Cancelled kernel timer retained a fabricated expiry");
     // Zero-time requests really execute the original rejection path.
     operation(0x38cbb9,0x19010000,{4,0,0,0});check(!timed.state().armed&&!e.f.abi.gp[0],"Original zero-time path armed an actual timer");
+
+    // Replacing a queued head crosses the nested exclusion path. A DPC
+    // consumes the new head and re-arms the still-future second record.
+    constexpr std::uint32_t first=0x19010000,second=0x19010200;
+    arm(first,-600000000);arm(second,-900000000);arm(first,-5000000);
+    expire();dispatch();
+    check(consumed()==std::vector{first+0x108u}&&timed.state().armed&&
+        operations.back().at("platform").back().at("instruction")==0x388cb8u,
+        "Timed DPC failed to re-arm the still-future head after removing its due record");
+    operation(0x38cbe8,second,{4});
+
+    // Equal deadlines preserve insertion order and both records are
+    // consumed by one actual expiry, with no second pending callback.
+    arm(second,-8000000);const auto equal=timed.state().due_time;
+    operation(0x38cbb9,first,{4,std::uint32_t(equal),std::uint32_t(equal>>32),3});
+    check(e.f.abi.gp[0]==1&&timed.state().due_time==equal,"Equal deadline failed to join the existing native timer");
+    expire();dispatch();const auto equal_order=consumed();
+    check(equal_order==std::vector{second+0x108u,first+0x108u}&&!timed.state().armed&&!e.frontend->pending_dpc(),
+        "Equal timed deadlines changed FIFO order or left an actual callback pending");
+    const auto expired=equal-10000000u;
+    operation(0x38cbb9,first,{4,std::uint32_t(expired),std::uint32_t(expired>>32),0});
+    check(!e.f.abi.gp[0]&&!timed.state().armed,"Expired absolute deadline armed a native timer");
+
+    arm(first,-600000000);const auto kept=timed.state().due_time;
+    arm(second,-900000000);operation(0x38cbe8,second,{4});
+    check(timed.state().due_time==kept&&operations.back().at("platform").empty(),
+        "Removing a later timed record touched the existing kernel deadline");
+    operation(0x38cbe8,first,{4});
     bool foreign=false,foreign_fence=false;const auto control=e.reset.control_lease();
     std::thread thread([&]{try{timed.state();}catch(const std::exception&){foreign=true;}
         try{control.fence_retirement();}catch(const std::exception&){foreign_fence=true;}});thread.join();
@@ -109,7 +144,8 @@ Json run(const Json& reference,bool interrupt_callback=false) {
         timed.retire_generation();port.retire_generation();e.retire();return Json{{"interrupted_callback",true},{"queued_diagnostic_retained",true}};
     }
     Json result{{"fill",reference.at("case").at("fill")},{"operations",std::move(operations)},{"actual_expirations",timed.state().expirations},{"completed",timed.state().completed},
-        {"same_event_port_timer",true},{"foreign_thread_rejected",foreign},{"queued_expiry_cancelled_without_callback",true},{"exclusive_timer_owner_verified",true}};
+        {"same_event_port_timer",true},{"foreign_thread_rejected",foreign},{"queued_expiry_cancelled_without_callback",true},
+        {"exclusive_timer_owner_verified",true},{"equal_deadline_order",equal_order}};
     timed.retire_generation();port.retire_generation();e.retire();return result;
 }
 void foreign_destructor(const Json& reference) {
@@ -132,5 +168,5 @@ int main(int argc,char** argv){try{
     const auto interrupted=run(reference.at("cases").at(0),true);
     std::ofstream output(argv[2]);output<<Json{{"passed",true},{"interruption_guard",interrupted},{"scope","Actual native shared timer/clock and unchanged whole original inactive index4 timed notification execution; original differential follows separately"},{"cases",std::move(cases)}}.dump(2)<<'\n';
     check(bool(output),"Failed to preserve actual native timed input/report");
-    std::cout<<"Actual shared timerfd expiry, whole source38901D virtual callback, queued cancellation and source head re-arm passed for three fills\n";return 0;
+    std::cout<<"Native timed callbacks passed real timer expiry, cancel, replacement, re-arm and equal-deadline FIFO for three fills\n";return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

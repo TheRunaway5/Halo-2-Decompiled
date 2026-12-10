@@ -138,11 +138,12 @@ void GamePauseMenu::bind(SDL_Window *window,DesktopSession &desktop,Renderer &re
   int w{},h{};SDL_GetWindowSize(window_,&w,&h);
   state_->adopt_controller_settings(desktop.controller_settings);
   auto initial_display=desktop.display_settings;
-  if(!desktop.upscaling_preferences_initialized) {
+  if(!desktop.display_preferences_initialized) {
     initial_display.upscaler=state_->pc_display_settings().upscaler;
     initial_display.upscaling_quality=state_->pc_display_settings().upscaling_quality;
+    initial_display.framerate_counter=state_->pc_display_settings().framerate_counter;
   }
-  desktop.upscaling_preferences_initialized=true;
+  desktop.display_preferences_initialized=true;
   state_->adopt_pc_settings(desktop.keyboard_settings,initial_display,
       {unsigned(w),unsigned(h),unsigned(desktop_->fullscreen_mode())});
   state_->set_pc_display_adapter([this](const DisplaySettings &settings) {
@@ -276,6 +277,8 @@ bool GamePauseMenu::event(const SDL_Event &e) {
     case SDLK_DOWN:state_->move(1);break;
     case SDLK_LEFT:state_->navigate(-1,0);break;
     case SDLK_RIGHT:state_->navigate(1,0);break;
+    case SDLK_PAGEUP:state_->switch_video_settings_tab(-1);break;
+    case SDLK_PAGEDOWN:state_->switch_video_settings_tab(1);break;
     case SDLK_RETURN:case SDLK_KP_ENTER:state_->accept();break;
     case SDLK_x:state_->auxiliary();break;
     case SDLK_BACKSPACE:
@@ -290,6 +293,8 @@ bool GamePauseMenu::event(const SDL_Event &e) {
     case SDL_CONTROLLER_BUTTON_DPAD_DOWN:state_->move(1);break;
     case SDL_CONTROLLER_BUTTON_DPAD_LEFT:state_->navigate(-1,0);break;
     case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:state_->navigate(1,0);break;
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:state_->switch_video_settings_tab(-1);break;
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:state_->switch_video_settings_tab(1);break;
     case SDL_CONTROLLER_BUTTON_X:state_->auxiliary();break;
     default:break;
     }
@@ -301,7 +306,9 @@ bool GamePauseMenu::event(const SDL_Event &e) {
   } else if(e.type==SDL_MOUSEMOTION) {
     const auto target=pointer(e.motion.x,e.motion.y);
     if(hand_cursor_)SDL_SetCursor(target?hand_cursor_:previous_cursor_);
-    if(target && target->action==FrontendPointerAction::Entry)state_->select(target->index);
+    if (target && (target->action == FrontendPointerAction::Entry ||
+                   target->action == FrontendPointerAction::SoundVolume))
+      state_->select(target->action == FrontendPointerAction::SoundVolume ? 0 : target->index);
   } else if(e.type==SDL_MOUSEWHEEL) {
     if(state_->capturing_binding() && e.wheel.y!=0)state_->bind_pc_input(pc_wheel_up);
     else state_->mouse_wheel(e.wheel.y);

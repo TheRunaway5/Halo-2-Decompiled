@@ -1,4 +1,5 @@
 #pragma once
+#include "gameplay/multiplayer/source_objective_output_tu15_internal.hpp"
 
 namespace halo2::source_objective_native_tu15_detail {
 template<class State,class Dispatch>void neutral_indicator(State& s,Dispatch&& dispatch) {
@@ -103,7 +104,10 @@ template<class State,class Dispatch>void allied_indicators(State& s,Dispatch&& d
             if(registered) {
                 s.gp[5]=read(s,0x24b1f9u,s.gp[1]);push(s,0x24b1fbu,s.gp[0]);push(s,0x24b1fcu,s.gp[2]);const auto relationship=read(s,0x24b1fdu,s.gp[5]+0x6cu);call(s,dispatch,relationship,0x24b1fdu,0x24b200u);s.flags.logic(s.reg(0,1,0),1);if(s.reg(0,1,0))return;
             }
-            push(s,0x24b208u,s.gp[6]);s.gp[0]=s.gp[4]+0x54u;call(s,dispatch,0x164fd0u,0x24b20du,0x24b212u);s.flags.logic(s.reg(0,1,0),1);if(!s.reg(0,1,0))return;
+            push(s,0x24b208u,s.gp[6]);s.gp[0]=s.gp[4]+0x54u;
+            if(!source_objective_output_tu15_detail::ctf_ally_waypoint(s))
+                call(s,dispatch,0x164fd0u,0x24b20du,0x24b212u);
+            s.flags.logic(s.reg(0,1,0),1);if(!s.reg(0,1,0))return;
             push(s,0x24b216u,1);s.gp[0]=s.gp[6];call(s,dispatch,0x1a8fd0u,0x24b21au,0x24b21fu);s.gp[6]=s.gp[0];s.flags.minus(s.gp[6],s.gp[3],4);
             bool objective=s.gp[6]!=s.gp[3];
             if(objective) {

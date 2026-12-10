@@ -43,7 +43,11 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESS
     # Sources the publication closure adds to any 1BBEE0 test target.
     set(HALO2_CAMPAIGN_AI_PUBLICATION_SOURCES
         src/campaign/ai/native_campaign_ai_publication_tu15.cpp
+        src/campaign/ai/native_campaign_ai_vehicle_movement_scale_tu15.cpp
         src/campaign/ai/native_campaign_ai_movement_resume_tu15.cpp
+        src/campaign/ai/native_campaign_ai_movement_link_parameters_tu15.cpp
+        src/campaign/ai/native_campaign_ai_movement_link_transition_tu15.cpp
+        src/campaign/ai/native_campaign_ai_movement_jump_tu15.cpp
         src/campaign/ai/native_campaign_ai_route_tu15.cpp
         src/campaign/ai/native_campaign_ai_route_special_link_tu15.cpp
         src/campaign/ai/native_campaign_ai_route_segments_tu15.cpp

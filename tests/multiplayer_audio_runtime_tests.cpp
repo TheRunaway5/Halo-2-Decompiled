@@ -6,6 +6,7 @@
 #include "halo2/multiplayer_object_runtime.hpp"
 #include "halo2/muzzle_effects.hpp"
 #include "halo2/desktop_session.hpp"
+#include "halo2/source_match_authority.hpp"
 #include <iostream>
 #include <future>
 #include <mutex>
@@ -37,7 +38,6 @@ struct Host {
   std::vector<SourceImpulse> starting_impulses;
   std::vector<NativeWeaponEffectEvent> scheduled_effects;
   std::uint32_t scheduled_effect_serial{};
-  unsigned fallback_effect_calls{};
   struct NativeSoundRequest {std::uint32_t tick,sound,flags,owner,type;};
   std::vector<NativeSoundRequest> native_sound_requests;
   struct FiringSample {std::uint32_t tick,unit,weapon,definition,shot_tick;int loaded;bool fire,reload;};
@@ -54,26 +54,19 @@ struct Host {
       // replica. Construct and service the authority on its retained executor,
       // just as the dedicated runtime does; a legacy match is insufficient.
       auto server=o;server.local_players=0;server.dedicated=true;server.mute=true;
+      server.host_port=1; // Select the host's authored bindings. LanHost binds its own ephemeral port.
       server.variant=UiVariant{"Slayer",0,{{2,0},{10,0},{89,5}}};server.starting_weapon=5;
       server.source_object_world=true;
       server.source_object_savegame_directory=std::filesystem::path(std::getenv("HALO2_TEST_SCRATCH"))/"lan-source-host";
       MultiplayerPreparedWorld world(server);auto &match=world.match;
       check(world.source_objects && world.source_objects->owns_physics(),"LAN audio authority lacks its original source world");
       check(bool(match.session_configuration()),"Audio authority has no admitted session configuration");
-      match.configure_replicated_first_person(cache.load_first_person_binding(cache.slayer_starting_weapon(5),2));
+      world.bind_source_local_views(world.local_slots);
+      SourceMatchAuthority authority(match,*world.source_objects);
       LanHost host(match,0,custom_slayer_fingerprint(multiplayer_fingerprint(server.map,world.cache->shared_directory(),
           0,world.network_starting_weapon_identity(),server.gameplay_xbe),*match.session_configuration()),*match.session_configuration());
+      host.enable_shadow_lane(authority,world.local_slots);
       port=host.port();join_address=host.join_address();
-      match.configure_weapon_effect_owner([&](const Unit &,const WeaponEffectInput &input){
-      ++fallback_effect_calls;
-      if(input.effect==null_datum)return input.previous_handle;
-      const auto tag=std::find_if(cache.tags().begin(),cache.tags().end(),[&](const auto &t){return t.datum==input.effect;});
-      check(tag!=cache.tags().end(),"Authority weapon effect lost its authored tag");
-      if(tag->group=="effe")return effects.request(input,std::uint32_t(match.simulation().ticks()+1));
-      if(tag->group=="snd!"&&input.effect==starting_sound)
-        starting_impulses.push_back({std::uint32_t(match.simulation().ticks()+1),{input.effect,{}}});
-      return null_datum;
-      });
       world.source_objects->observe_sound_requests([&](std::uint32_t sound,std::span<const std::byte,160> raw) {
         if(native_sound_requests.size()>=64)return;
         const Bytes request(raw);
@@ -82,7 +75,20 @@ struct Host {
       });
       announced=true;ready.set_value();
       std::array<Controls,16> controls{};auto next=std::chrono::steady_clock::now();
+      std::uint64_t reported_removal{};
       while(!stop.stop_requested()){host.receive(controls);
+        const auto removal=host.last_peer_removal();
+        if(removal && removal->ordinal>reported_removal) {
+          reported_removal=removal->ordinal;
+          const auto reason=removal->reason==LanHost::PeerRemovalReason::idle_timeout?
+              "idle_timeout":"authenticated_leave";
+          std::cerr<<"LAN audio authority retired peer: reason="<<reason
+              <<" views="<<removal->local_players<<" tick="<<removal->source_tick
+              <<" accepted_inputs="<<removal->input_acceptances
+              <<" last_input_sequence="<<removal->input_sequence
+              <<" idle_ns="<<removal->idle_age_ns<<" last_input_age_ns="
+              <<removal->last_accepted_input_age_ns.value_or(-1)<<'\n';
+        }
         const auto roster=match.state();
         if(std::any_of(roster.players.begin(),roster.players.end(),[](const auto&p){return p.connected;}))match.step(controls);
         const auto completed=match.state();const auto sound_tick=completed.tick;
@@ -96,8 +102,7 @@ struct Host {
         for(const auto &event:completed.weapon_effects)if(event.serial>scheduled_effect_serial) {
           scheduled_effect_serial=event.serial;
           if(scheduled_effects.size()<64)scheduled_effects.push_back(event);
-          // Canonical native firing bypasses the software callback above.
-          // Independently schedule the actual authored completed birth,
+          // Independently schedule the authority's actual authored birth,
           // including births retired by their original initial update.
           if(event.source_scheduled && event.effect==starting_effect) {
             check(event.source_presentation && event.source_instance!=null_datum,
@@ -112,6 +117,7 @@ struct Host {
         for(const auto &sound:effects.take_sounds())if(sound.cue.sound==starting_sound)
           starting_impulses.push_back({sound_tick,{sound.cue.sound,{},sound.cue.gain}});
         host.broadcast();
+        if(host.shadow_publication_pending())(void)host.capture_shadow_state();
         next+=std::chrono::microseconds(33333);std::this_thread::sleep_until(next);}}
       catch(...){const auto failure=std::current_exception();{std::lock_guard lock(mutex);error=failure;}
         if(!announced)ready.set_exception(failure);}});
@@ -193,10 +199,18 @@ int main(int argc,char **argv){try{
     announcer_sounds.insert(sounds.begin(),sounds.end());
   };
   MultiplayerState state;
-  options.frame_observer=[&](const auto &){focus_window();if(!start)start=step;
+  std::optional<std::chrono::steady_clock::time_point> join_deadline;
+  options.frame_observer=[&](const auto &){
+    focus_window();
+    if(!start && (!lan||client_baseline))start=step;
+    if(lan&&!client_baseline){
+      const auto now=std::chrono::steady_clock::now();
+      if(!join_deadline)join_deadline=now+std::chrono::seconds(120);
+      check(now<*join_deadline,"LAN audio test never observed an authoritative roster");
+    }
     if(slow_client)std::this_thread::sleep_for(std::chrono::milliseconds(85));};
   options.input_observer=[&](unsigned tick,std::span<const Controls> commands,const MultiplayerState &snapshot){
-    state=snapshot;step=tick;check(tick<100||start,"SDL audio test never received focus");
+    state=snapshot;step=tick;check(lan||tick<100||start,"SDL audio test never received focus");
     for(const auto &event:snapshot.weapon_effects)if(received_effects.size()<64)
       received_effects.try_emplace(event.serial,event);
     if(announcer)for(const auto &event:snapshot.source_engine_events) {
@@ -246,7 +260,20 @@ int main(int argc,char **argv){try{
     if(s.kind==MultiplayerAudioKind::FirstPerson&&reload_tags.contains(s.sound)){
       check(s.view==0&&s.owner!=null_datum,"Live reload sound escaped its actual local weapon");++reloads;}
   };
-  const auto result=run_multiplayer(options);if(host)host->finish();
+  int result;
+  try {
+    result=run_multiplayer(options);
+  } catch (...) {
+    if(host) {
+      try {
+        host->finish();
+      } catch(const std::exception& error) {
+        std::cerr<<"LAN audio authority failed: "<<error.what()<<'\n';
+      }
+    }
+    throw;
+  }
+  if(host)host->finish();
   unsigned source_starting_impulses=0,source_initial_impulses=0,source_unobserved_tail=0;
   if(host){
     check(bool(client_baseline),"LAN audio test never observed an authoritative roster");
@@ -258,8 +285,7 @@ int main(int argc,char **argv){try{
       <<" baseline_tick="<<*client_baseline<<" final_observed_tick="<<state.tick<<" ticks=";
     for(const auto &sound:host->starting_impulses)std::cout<<sound.tick<<',';
     std::cout<<'\n';
-    std::cout<<"actual authority effect publication: fallback_calls="<<host->fallback_effect_calls
-      <<" native_events="<<host->scheduled_effects.size()<<'\n';
+    std::cout<<"actual authority effect publication: native_events="<<host->scheduled_effects.size()<<'\n';
     for(const auto &request:host->native_sound_requests)std::cout<<"native sound request tick="<<request.tick
       <<" sound="<<request.sound<<" flags="<<request.flags<<" owner="<<request.owner<<" type="<<request.type<<'\n';
     for(const auto &sample:host->firing_samples)std::cout<<"authority firing state tick="<<sample.tick

@@ -41,8 +41,8 @@ void source_object_cinematic_collision(PhysicsLiveWorldTu15 &world,std::uint32_t
     abi.gp[0]=object;world.run_actual(0xbe130,abi);
 }
 void source_ai_force_active(PhysicsLiveWorldTu15 &world,std::uint32_t reference,bool enabled) {
-    auto abi=world.prepare_source_call(std::array{std::uint32_t(enabled)});
-    abi.gp[0]=reference;world.run_actual(0x27f760,abi);
+    auto bank=native_campaign_script_bank(world);
+    native_campaign_script_tu15::ai_force_active(bank,reference,std::uint8_t(enabled));
 }
 void source_unit_set_enterable_by_player(PhysicsLiveWorldTu15 &world,std::uint32_t unit,bool enabled) {
     if(unit!=0xffffffffu)(void)world.source_object_body(unit);

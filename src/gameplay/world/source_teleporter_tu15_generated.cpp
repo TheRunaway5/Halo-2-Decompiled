@@ -2,6 +2,7 @@
 // Complete authenticated bodies compile to native arithmetic and static calls.
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "halo2/source_teleporter_tu15.hpp"
+#include "campaign/native_campaign_locale_loader_tu15.hpp"
 #include "halo2/physics_live_support_tu15.hpp"
 #include "halo2/source_projectile_effect_observer.hpp"
 #include "halo2/source_object_attachment_tu15.hpp"
@@ -950,85 +951,11 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_1a9df0(WorldState &s) {
-if(s.services.instruction){s.services.instruction(0x1a9df0u);} s.set(2,r(s.memory,(0x4f2cf0u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9df6u);} s.set(1,r(s.memory,(0x8u+s.gp[7]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9df9u);} s.set(0,r(s.memory,(0x4f2d10u+s.gp[2]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e00u);} s.push(0x1a9e00u,s.reg(3,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e01u);} s.push(0x1a9e01u,s.reg(5,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e02u);} s.set(5,r(s.memory,(0x4f2cfcu+s.gp[2]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e09u);} s.push(0x1a9e09u,s.reg(6,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e0au);} s.set(1,(0xfffu+s.gp[1]*8u),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e11u);} s.set(6,(0x4f2d10u+s.gp[2]*4u),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e18u);} s.set(1,s.flags.logic((s.reg(1,4,0))&(0xfffff000u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e1eu);} s.set(0,s.flags.minus(s.reg(0,4,0),s.reg(1,4,0),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e20u);} s.set(3,s.flags.logic((s.reg(3,4,0))^(s.reg(3,4,0)),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e22u);} s.flags.minus(s.reg(0,4,0),s.reg(5,4,0),4);
-if(s.services.instruction){s.services.instruction(0x1a9e24u);} if(s.flags.sf!=s.flags.of)goto L1a9e40;
-if(s.services.instruction){s.services.instruction(0x1a9e26u);} s.flags.logic((s.reg(0,4,0))&(s.reg(0,4,0)),4);
-if(s.services.instruction){s.services.instruction(0x1a9e28u);} w(s.memory,s.observe,0x1a9e28u,(0x0u+s.gp[6]),4,s.reg(0,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e2au);} s.set(3,s.reg(0,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e2cu);} if(s.flags.zf)goto L1a9e40;
-if(s.services.instruction){s.services.instruction(0x1a9e2eu);} s.set(0,s.flags.logic((s.reg(0,4,0))|(0x80000000u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e33u);} s.set(3,s.reg(0,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e35u);} if(s.flags.zf)goto L1a9e40;
-if(s.services.instruction){s.services.instruction(0x1a9e37u);} s.push(0x1a9e37u,0x4u);
-if(s.services.instruction){s.services.instruction(0x1a9e39u);} s.push(0x1a9e39u,s.reg(1,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e3au);} s.push(0x1a9e3au,s.reg(3,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e3bu);} {const auto target=0x2db4cau;s.push(0x1a9e3bu,0x1a9e40u);dispatch(s,target,0x1a9e3bu,false);}
-L1a9e40: if(s.services.instruction){s.services.instruction(0x1a9e40u);} s.set(6,r(s.memory,(0x8u+s.gp[7]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e43u);} s.set(6,s.flags.shift(s.reg(6,4,0),0x3u,4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e46u);} s.flags.logic((s.reg(6,4,0))&(0x1ffu),4);
-if(s.services.instruction){s.services.instruction(0x1a9e4cu);} w(s.memory,s.observe,0x1a9e4cu,(0x0u+s.gp[7]),4,s.reg(3,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e4eu);} if(s.flags.zf)goto L1a9e57;
-if(s.services.instruction){s.services.instruction(0x1a9e50u);} s.set(6,s.flags.logic((s.reg(6,4,0))|(0x1ffu),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e56u);} s.set(6,s.flags.increment(s.reg(6,4,0),4,false),4,0);
-L1a9e57: if(s.services.instruction){s.services.instruction(0x1a9e57u);} s.set(0,r(s.memory,(0x10u+s.gp[7]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e5au);} s.push(0x1a9e5au,s.reg(0,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e5bu);} s.push(0x1a9e5bu,0xffffffffu);
-if(s.services.instruction){s.services.instruction(0x1a9e5du);} s.set(2,s.reg(3,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e5fu);} {const auto target=0x125870u;s.push(0x1a9e5fu,0x1a9e64u);dispatch(s,target,0x1a9e5fu,false);}
-if(s.services.instruction){s.services.instruction(0x1a9e64u);} s.set(2,r(s.memory,(0x4f2cf0u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e6au);} s.set(1,r(s.memory,(0xcu+s.gp[7]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e6du);} s.set(0,r(s.memory,(0x4f2d10u+s.gp[2]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e74u);} s.set(5,r(s.memory,(0x4f2cfcu+s.gp[2]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e7bu);} s.set(1,s.flags.plus(s.reg(1,4,0),0xfffu,4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e81u);} s.set(6,(0x4f2d10u+s.gp[2]*4u),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e88u);} s.set(1,s.flags.logic((s.reg(1,4,0))&(0xfffff000u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e8eu);} s.set(0,s.flags.minus(s.reg(0,4,0),s.reg(1,4,0),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e90u);} s.set(3,s.flags.logic((s.reg(3,4,0))^(s.reg(3,4,0)),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e92u);} s.flags.minus(s.reg(0,4,0),s.reg(5,4,0),4);
-if(s.services.instruction){s.services.instruction(0x1a9e94u);} if(s.flags.sf!=s.flags.of)goto L1a9eb0;
-if(s.services.instruction){s.services.instruction(0x1a9e96u);} s.flags.logic((s.reg(0,4,0))&(s.reg(0,4,0)),4);
-if(s.services.instruction){s.services.instruction(0x1a9e98u);} w(s.memory,s.observe,0x1a9e98u,(0x0u+s.gp[6]),4,s.reg(0,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9e9au);} s.set(3,s.reg(0,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9e9cu);} if(s.flags.zf)goto L1a9eb0;
-if(s.services.instruction){s.services.instruction(0x1a9e9eu);} s.set(0,s.flags.logic((s.reg(0,4,0))|(0x80000000u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9ea3u);} s.set(3,s.reg(0,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9ea5u);} if(s.flags.zf)goto L1a9eb0;
-if(s.services.instruction){s.services.instruction(0x1a9ea7u);} s.push(0x1a9ea7u,0x4u);
-if(s.services.instruction){s.services.instruction(0x1a9ea9u);} s.push(0x1a9ea9u,s.reg(1,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9eaau);} s.push(0x1a9eaau,s.reg(3,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9eabu);} {const auto target=0x2db4cau;s.push(0x1a9eabu,0x1a9eb0u);dispatch(s,target,0x1a9eabu,false);}
-L1a9eb0: if(s.services.instruction){s.services.instruction(0x1a9eb0u);} s.set(6,r(s.memory,(0xcu+s.gp[7]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9eb3u);} s.flags.logic((s.reg(6,4,0))&(0x1ffu),4);
-if(s.services.instruction){s.services.instruction(0x1a9eb9u);} w(s.memory,s.observe,0x1a9eb9u,(0x4u+s.gp[7]),4,s.reg(3,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9ebcu);} if(s.flags.zf)goto L1a9ec5;
-if(s.services.instruction){s.services.instruction(0x1a9ebeu);} s.set(6,s.flags.logic((s.reg(6,4,0))|(0x1ffu),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9ec4u);} s.set(6,s.flags.increment(s.reg(6,4,0),4,false),4,0);
-L1a9ec5: if(s.services.instruction){s.services.instruction(0x1a9ec5u);} s.set(1,r(s.memory,(0x14u+s.gp[7]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9ec8u);} s.push(0x1a9ec8u,s.reg(1,4,0));
-if(s.services.instruction){s.services.instruction(0x1a9ec9u);} s.push(0x1a9ec9u,0xffffffffu);
-if(s.services.instruction){s.services.instruction(0x1a9ecbu);} s.set(2,s.reg(3,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9ecdu);} {const auto target=0x125870u;s.push(0x1a9ecdu,0x1a9ed2u);dispatch(s,target,0x1a9ecdu,false);}
-if(s.services.instruction){s.services.instruction(0x1a9ed2u);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9ed3u);} s.set(0,0x1u,1,0);
-if(s.services.instruction){s.services.instruction(0x1a9ed5u);} s.set(5,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9ed6u);} w(s.memory,s.observe,0x1a9ed6u,(0x18u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x1a9ed9u);} s.set(3,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x1a9edau);} s.pop();s.gp[4]+=0u;return;
-throw std::runtime_error("Original solver fell outside authenticated CFG");
+    auto provider=[](auto &state,std::uint32_t target,std::uint32_t site) {
+        dispatch(state,target,site,false);
+    };
+    native_campaign_locale_loader_tu15::LocaleLoader(s,provider).run();
 }
-
 static void run_24eee0(WorldState &s) {
 if(s.services.instruction){s.services.instruction(0x24eee0u);} s.set(4,s.flags.minus(s.reg(4,4,0),0xcu,4),4,0);
 if(s.services.instruction){s.services.instruction(0x24eee3u);} s.xmm[2]=_mm_set_ss(f(r(s.memory,(0x4u+s.gp[0]),4)));

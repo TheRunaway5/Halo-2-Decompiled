@@ -1,5 +1,6 @@
 #pragma once
 #include "halo2/source_runtime_sound_dma_resources.hpp"
+#include "halo2/source_runtime_sound_reset_resources.hpp"
 #include <array>
 #include <memory>
 #include <span>
@@ -58,9 +59,10 @@ public:
         RingState state(unsigned fifo) const;
     private:
         friend class SourceRuntimeSoundEpOutputResources;
-        CallbackLease(std::shared_ptr<Core>,std::uint64_t);
+        CallbackLease(std::shared_ptr<Core>,std::uint64_t,bool stereo_writer);
         std::shared_ptr<Core> core_;
         const std::uint64_t generation_;
+        const bool stereo_writer_;
         bool registered_{};
     };
     // Read-only prepared bytes, distinct from the generic circular queue.
@@ -83,6 +85,27 @@ public:
         std::shared_ptr<PreparedState> state_;
         const std::uint64_t generation_;
         const std::thread::id thread_=std::this_thread::get_id();
+    };
+    // A complete stereo EP0 ring held in physical descriptor order. The
+    // registered codec consumer accounts the ring only after its Success
+    // receipt and original source interrupt return.
+    class StereoDescriptorLease final {
+    public:
+        ~StereoDescriptorLease();
+        StereoDescriptorLease(const StereoDescriptorLease&)=delete;
+        StereoDescriptorLease& operator=(const StereoDescriptorLease&)=delete;
+    private:
+        friend class SourceRuntimeSoundEpOutputResources;
+        friend class SourceRuntimeSoundAc97ChannelReset;
+        friend class SourceRuntimeSoundColdAnalogStart;
+        friend class SourceRuntimeSoundPcmBuffers;
+        StereoDescriptorLease(std::shared_ptr<Core>,std::uint64_t);
+        void require(const SourceRuntimeSoundEpOutputResources&,NativeRuntimeAddress) const;
+        void account();
+        std::shared_ptr<Core> core_;
+        const std::uint64_t generation_;
+        const std::thread::id thread_=std::this_thread::get_id();
+        bool held_{};
     };
     SourceRuntimeSoundEpOutputResources(SourceRuntimeMemory&,
         std::shared_ptr<SourceRuntimeSoundDmaResources>,std::shared_ptr<SdlSoundPlatform>);
@@ -109,12 +132,20 @@ public:
     };
 private:
     friend class SourceRuntimeSoundPcmPreparedRange;
+    friend class SourceRuntimeSoundPcmBuffers;
+    friend class SourceRuntimeSoundEpStereoOutput;
+    friend class SourceRuntimeSoundAc97ChannelReset;
+    friend class SourceRuntimeSoundColdAnalogStart;
+    friend class SourceRuntimeSoundCodecEventPort;
     SourceRuntimeMemory& memory_;
     const std::thread::id thread_=std::this_thread::get_id();
     std::shared_ptr<Core> core_;
     void require_thread() const;
     void require_live() const;
     void fault_scope() noexcept;
+    std::shared_ptr<CallbackLease> acquire_transport(bool stereo_writer);
+    std::shared_ptr<CallbackLease> acquire_stereo_transport(const SourceRuntimeSoundResetResources::ControlLease&);
+    std::shared_ptr<StereoDescriptorLease> try_claim_stereo_descriptor(NativeRuntimeAddress);
     std::shared_ptr<PreparedRangeLease> acquire_prepared_range(NativeRuntimeAddress,std::uint32_t,std::uint32_t);
     void cancel_prepared_range();
 };

@@ -58,6 +58,10 @@ Case author(std::mt19937 &rng,unsigned n) {
     return c;
 }
 bool native(WorldState &s){return kind::bridge(s,[](auto &v){original::native_frame_misc_reference_1062a0(v);});}
+bool native_with_observation(WorldState &s) {
+    kind::run_native<false>(s);
+    return true;
+}
 void reference(WorldState &s){original::run_1062a0(s);}
 }
 int main(int argc,char **argv)try {
@@ -66,11 +70,16 @@ int main(int argc,char **argv)try {
     set_mode(mode,"HALO2_VERIFY_ENTRY_KIND");
     std::mt19937 rng(0x1062a0u+(census_mode?1u:0u)+(mode=="verify"?2u:0u));
     Totals t;
+    std::set<std::uint32_t> visited;
     for(unsigned n=0;n<cases;++n) {
-        const auto c=author(rng,n);
-        if(!compare(n,c,native,reference,t))return 1;
+        auto c=author(rng,n);
+        if(mode=="full-observation") {
+            if(!compare_instruction_interruptions(n,c,native_with_observation,reference,t,visited))return 1;
+        } else if(!compare(n,c,native,reference,t))return 1;
     }
-    if(!census_mode)check_refusals(author(rng,1),native);
+    if(mode=="full-observation") {
+        if(cases>=120 && visited.size()!=33)throw std::runtime_error("Incomplete entry-kind instruction coverage");
+    } else if(!census_mode)check_refusals(author(rng,1),native);
     report(cases,t,kind::coverage().load(),unsigned(kind::branch_count),mode);
     return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}

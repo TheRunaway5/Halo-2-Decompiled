@@ -253,6 +253,26 @@ std::uint32_t object_new(M& world,std::uint32_t request,const ObjectFactoryServi
   return object;
 }
 
+void object_new_at_cinematic_clone_call(M& memory,SourcePhysicsWorldRuntimeAbi& abi,
+    const ObjectFactoryServices& providers) {
+  const auto sp=abi.gp[4];
+  if(sp<0xf8u || sp>none-0xf0u || r32(memory,sp)!=0x13f03cu ||
+     (abi.eflags&0x400u) || abi.active_mmx || !abi.floating_point)
+    throw std::runtime_error("Cinematic object birth requires the actual 13F037 call frame");
+  const auto request=r32(memory,sp+4u);
+  if(request!=sp+0x2cu || request!=abi.gp[6] || request>none-0xc4u)
+    throw std::runtime_error("Cinematic object birth requires the selected weapon request frame");
+  const auto definition=r32(memory,request);
+  if(definition==none || definition_object_type(memory,definition)!=2u)
+    throw std::runtime_error("Cinematic object birth requires the selected weapon request");
+  auto services=providers;
+  services.x87_control=abi.floating_point->x87_control_word;
+  services.mxcsr=abi.floating_point->mxcsr;
+  services.entry_stack=sp;
+  abi.gp[0]=object_new(memory,request,services);
+  abi.gp[4]+=8u;
+}
+
 void object_place_variant_children(M& world,std::uint32_t object,const ObjectFactoryServices& services) {
   Locals m(world,0x100);
   const auto offset=(object&0xffffu)*12u;

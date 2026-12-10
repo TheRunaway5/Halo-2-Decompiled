@@ -34,12 +34,12 @@ template<class State>bool reset_objects(State &s){
     position(s,0x12f040u);native_tu15_reset_physical_object_epochs(s.memory,phases,s.observe,&activity().kernel);
     position(s,0x12f08eu);g[3]=s.pop();position(s,0x12f08fu);s.pop();return true;
 }
-template<class State>bool rebase_pages(State &s){
-    if(reference_mode()||!native_partition_temporary_detail::admitted(s))return false;
+template<class State,class Before,class Push,class Pop>
+void rebase_pages_admitted(State &s,Before before,Push push,Pop pop){
     using Phase=NativeTu15PhysicalEpochPhase;auto &g=s.gp;const auto pool=g[0];
-    NativeTu15PhysicalEpochPhases phases;phases.before_memory=[&](auto pc){position(s,pc);};phases.observe=[&](auto phase,const auto &data){
+    NativeTu15PhysicalEpochPhases phases;phases.before_memory=before;phases.observe=[&](auto phase,const auto &data){
         switch(phase){
-        case Phase::begin:position(s,0x13fd10u);s.push(0x13fd10u,g[5]);position(s,0x13fd11u);s.push(0x13fd11u,g[6]);position(s,0x13fd12u);s.push(0x13fd12u,g[7]);break;
+        case Phase::begin:push(0x13fd10u,g[5]);push(0x13fd11u,g[6]);push(0x13fd12u,g[7]);break;
         case Phase::array:g[7]=data.array;break;
         case Phase::iteration_begin:g[0]=s.flags.logic(0xffffffffu,4);break;
         case Phase::index_advance:g[0]=s.flags.increment(g[0],4,false);if(data.scan)s.flags.minus(g[0],g[6],4);break;
@@ -56,8 +56,14 @@ template<class State>bool rebase_pages(State &s){
         default:break;
         }
     };
-    position(s,0x13fd10u);native_tu15_rebase_physical_page_epochs(s.memory,pool,phases,s.observe,&activity().kernel);
-    position(s,0x13fd4bu);g[7]=s.pop();position(s,0x13fd4cu);g[6]=s.pop();position(s,0x13fd4du);g[5]=s.pop();position(s,0x13fd4eu);s.pop();return true;
+    native_tu15_rebase_physical_page_epochs(s.memory,pool,phases,s.observe,&activity().kernel);
+    g[7]=pop(0x13fd4bu);g[6]=pop(0x13fd4cu);g[5]=pop(0x13fd4du);pop(0x13fd4eu);
+}
+template<class State>bool rebase_pages(State &s){
+    if(reference_mode()||!native_partition_temporary_detail::admitted(s))return false;
+    rebase_pages_admitted(s,[&](auto pc){position(s,pc);},[&](auto pc,auto value){position(s,pc);s.push(pc,value);},
+        [&](auto pc){position(s,pc);return s.pop();});
+    return true;
 }
 template<class State,class Call>bool tick(State &s,Call call){
     if(reference_mode()||!native_partition_temporary_detail::admitted(s))return false;

@@ -20,6 +20,7 @@
 #include "halo2/source_game_variant.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
 #include "halo2/source_process_heap_platform.hpp"
+#include "halo2/physics_world_runtime.hpp"
 #include "halo2/source_runtime_image.hpp"
 #include "halo2/source_damage_runtime.hpp"
 #include "halo2/unit_damage.hpp"
@@ -36,6 +37,7 @@
 #include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/original_data.hpp"
 #include "physics/physics_live_entries_tu15.hpp"
+#include <bit>
 #include <algorithm>
 #include <atomic>
 #include <atomic>
@@ -283,6 +285,18 @@ struct MultiplayerObjectRuntime::Impl {
     };
     return s;
   }
+  SourcePhysicsContactRuntimeServices heap_services(SourceUnitAnimationRuntimeAbi &caller) {
+    SourcePhysicsContactRuntimeServices joined;
+    joined.instruction=services().runtime.instruction;
+    joined.required_owner=[this,&caller](auto &memory,const auto &call,auto &state,const auto &observer) {
+      auto nested=caller;
+      static_cast<SourcePhysicsContactRuntimeAbi&>(nested)=state;
+      try { required(memory,call,nested,observer); }
+      catch(...) {state=static_cast<SourcePhysicsContactRuntimeAbi&>(nested);throw;}
+      state=static_cast<SourcePhysicsContactRuntimeAbi&>(nested);
+    };
+    return joined;
+  }
   void required(SourcePhysicsContactMemory &m,const SourceUnitAnimationRuntimeCall &request,
       SourceUnitAnimationRuntimeAbi &a,const SourcePhysicsContactRecordObserver &o) {
     if(source_damage_owns_entry_1_1(request.target)) {
@@ -291,18 +305,62 @@ struct MultiplayerObjectRuntime::Impl {
     }
     if(source_try_native_process_heap_memory_call(bank,request,a,SourcePhysicsContactImage::MapPack11,virtual_memory))return;
     if(source_try_native_physics_lock_call(m,request,a,SourcePhysicsContactImage::MapPack11,locks,lock_services()))return;
+    if((request.target==0x2da409u || request.target==0x2db3d9u) &&
+        source_try_native_mappack11_heap_call(bank,m,request,a,a.floating_point.value_or(fp),
+            heap_services(a),virtual_memory,locks,lock_services(),o))return;
     const auto sp=a.gp[4];
+    constexpr std::array heap_children{
+      std::array{0x2dac68u,0x326b74u,0x2dac6du},
+      std::array{0x2db384u,0x2db3c6u,0x2db389u},
+      std::array{0x2db3b5u,0x326bafu,0x2db3bau},
+      std::array{0x2db217u,0x2d9d19u,0x2db21cu},
+    };
+    for(const auto &child:heap_children) {
+      if(request.instruction!=child[0] || request.target!=child[1])continue;
+      if(&m!=&bank || request.tail || word(bank,sp)!=child[2])
+        throw FormatError("MapPack11 heap child lost its native caller frame");
+      const auto joined=heap_services(a);
+      const auto control=a.floating_point.value_or(fp);
+      if(request.target==0x2d9d19u)
+        source_run_process_heap_with_native_platform(bank,request.target,a,SourcePhysicsContactImage::MapPack11,
+            control,joined,virtual_memory,locks,lock_services(),o);
+      else
+        source_run_physics_world_runtime(bank,request.target,a,SourcePhysicsContactImage::MapPack11,
+            control,joined,o);
+      return;
+    }
+    if(request.instruction==0x2dadeeu && request.target==0x2dd1d0u) {
+      if(&m!=&bank || request.tail || word(bank,sp)!=0x2dadf3u)
+        throw FormatError("MapPack11 heap bitmap call lost its native caller frame");
+      const auto observe=services().runtime.instruction;
+      if(observe)observe(0x2dd1d0u);
+      constexpr auto zero_flag=0x40u;
+      if(a.gp[1]) {
+        a.gp[0]=std::countr_zero(a.gp[1]);
+        a.eflags&=~zero_flag;
+      } else a.eflags|=zero_flag;
+      if(observe)observe(0x2dd1d3u);
+      (void)word(bank,a.gp[4]);
+      a.gp[4]+=4;
+      return;
+    }
     if(request.tail && request.instruction==0x336983u && request.target==0x80000080u) {
       if(word(m,sp)!=0x32804cu)throw FormatError("Original system-time thunk caller differs");
       const auto output=word(m,sp+4);const auto value=clock.system_time();
       put(m,output,std::uint32_t(value));put(m,output+4,std::uint32_t(value>>32u));
       a.gp[4]+=8;return;
     }
-    if(request.instruction==0x2db3b0u && request.target==allocation_callback && !request.tail) {
-      if(std::this_thread::get_id()!=main_thread || word(m,sp)!=0x2db3b3u || word(m,sp+4)!=10u)
-        throw FormatError("Native allocation notification caller/thread differs");
+    const bool allocation_notice=request.instruction==0x2db3b0u;
+    const bool release_notice=request.instruction==0x2db424u;
+    if((allocation_notice || release_notice) && request.target==allocation_callback) {
+      if(&m!=&bank || request.tail || std::this_thread::get_id()!=main_thread ||
+          word(m,sp)!=(allocation_notice?0x2db3b3u:0x2db427u) || word(m,sp+4)!=(allocation_notice?10u:11u))
+        throw FormatError("Native heap notification caller/thread differs");
       const auto record=word(m,sp+8);
-      allocations.push_back({word(m,record),word(m,record+4),word(m,record+8)});
+      const Allocation notice{word(m,record),word(m,record+4),word(m,record+8)};
+      if(allocation_notice)allocations.push_back(notice);
+      else if(!notice.payload || notice.requested_bytes || notice.flags)
+        throw FormatError("Native heap release notification record differs");
       a.gp[4]+=12;return;
     }
     if(request.instruction==0x32ebd3u && request.target==0x80000123u && !request.tail) {

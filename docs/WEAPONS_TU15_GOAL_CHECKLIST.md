@@ -374,6 +374,288 @@ or one successful weapon sequence does not complete an entire weapon.
 
 ## Completed and bounded milestones
 
+- [x] Replace TU1.5 melee action update `EC620` and interruption `EC750` with
+  native C++ under the original type-27 callback. The original `E8D80` action
+  dispatcher runs both the continuing update and a genuine restart decline.
+  GCC and Clang compare 17 physical cases and 165 ordered stores, including
+  signed progress, the authored lunge thresholds and rounding, cancellation,
+  and exact impact/restart handoff frames. The production partition and its
+  linkage checks pass. Positive restart, actual `D18C0` contact geometry and
+  delivered melee damage remain open.
+  [Physical comparison](../build/test-results/native-melee-action-ec620-20261126/report.json),
+  [production partition](../build/test-results/native-melee-action-ec620-20261126/cmake/report.json).
+
+- [x] Bind native `D18C0` impact setup and per-ray submission under the same
+  melee callback. GCC and Clang match 34 physical stages and 464 ordered
+  stores across the unarmed, armed, and basis cases. The unchanged
+  original runs all 25 collision calls and returns to the action dispatcher
+  in a declared empty BSP. The native code passes the original pose and
+  collision provider frames. The full production combat object compiles with
+  the same specialization. The subsequent contact selection milestone
+  covers positive rays. Damage delivery remains open.
+  [Physical comparison](../build/test-results/native-melee-impact-d18c0-20261126/report.json),
+  [production object build](../build/test-results/native-melee-impact-d18c0-20261126/production/report.json).
+
+- [x] Bind native `D1B89` contact selection and 5×5 ray-grid progression
+  through `D1CF8` in the production melee impact callback. GCC and Clang
+  match exact state and 862 ordered stores across 125 physical original rays.
+  The cases include a static BSP surface, a posed collider whose target
+  promotes to its parent, direct and unparented targets, and empty space.
+  All five original action callbacks return. The production combat object
+  compiles from the same specialization. A positive kind-3 instanced
+  collision, delivered damage, and melee presentation still need live coverage.
+  [Physical comparison](../build/test-results/native-melee-contact-d1b89-20261126/report.json),
+  [production object build](../build/test-results/native-melee-contact-d1b89-20261126/production/report.json),
+  [impact regression](../build/test-results/native-melee-contact-d1b89-20261126/rechecked-impact.json).
+
+- [x] Bind the native `D1CF8` armed damage-reference selector in the
+  production melee impact callback. The installed branch matches 13
+  physical cases and 16 ordered stores on GCC and Clang, including authored
+  Lockout SMG strike and smash pairs and weapon and unit fallbacks. The
+  Release combat object compiles from the same generated source. Six
+  unchanged original callbacks reach local submission `D2180` with the
+  selected damage datum and promoted target.
+  [Physical comparison](../build/test-results/native-melee-damage-reference-d1cf8-20261126/report.json),
+  [production object build](../build/test-results/native-melee-damage-reference-d1cf8-20261126/production/report.json).
+
+- [x] Bind native hit-record staging at `D1E3B` and `D1E44` through
+  `D1F23` in the production melee impact callback. GCC and Clang match
+  15 original cases and 102 ordered stores, including strength clamps,
+  absent references and targets, static BSP descriptor 35, seat permission,
+  and caller suppression. The unchanged original reaches nine local
+  `D2180` calls, one replicated `B3490` call, and the mode-4 exit when
+  the attacker has no player. The Release combat object compiles from the
+  same generated source.
+  [Physical comparison](../build/test-results/native-melee-hit-record-d1e3b-20261127/rechecked-current.json),
+  [production object build](../build/test-results/native-melee-hit-record-d1e3b-20261127/production/report.json).
+
+- [x] Bind the native `D1F23` authority decision and exact local and
+  replicated call frames. The melee caller now uses native selector-zero
+  `B18B0` and `B1900` logic. GCC and Clang match eight original physical
+  cases and 77 ordered writes. The cases reach three `D2180` and three
+  `B3490` calls and two mode-4 refusals. One original `B3490` call returns
+  after target admission fails and continues at `D1F40`. The Release combat
+  object compiles from the same generated source.
+  [Physical comparison](../build/test-results/native-melee-damage-routing-d1f23-20261127/report.json),
+  [production object build](../build/test-results/native-melee-damage-routing-d1f23-20261127/production/report.json).
+
+- [x] Bind native `B3490` replicated melee staging through its
+  `B8050` publication handoff. GCC and Clang match eight original stages
+  and 142 ordered writes. Three original events carry opcode `0x17`, two
+  object references and a 28-byte payload for a live object reference, a BSP
+  descriptor, or a linked selector-one player. The original also returns on
+  missing authority or target admission and resumes after an inactive-world
+  `B8050` return. The Release combat object compiles from the same generated
+  source.
+  [Physical comparison](../build/test-results/native-melee-replication-b3490-20261127/report.json),
+  [production object build](../build/test-results/native-melee-replication-b3490-20261127/production/report.json).
+
+- [x] Bind the native `D2180` local damage caller and its existing damage,
+  collision, and bookkeeping providers. GCC and Clang match eight original
+  cases and 316 ordered writes from the installed specialization. The
+  original runs the object and BSP route decisions, equipment notification,
+  and authored no-model object return through `DA0D0` and `C7C20`. The
+  Release combat object compiles from the same generated source.
+  [Physical comparison](../build/test-results/native-melee-local-damage-d2180-20261127/production-physical.json),
+  [production object build](../build/test-results/native-melee-local-damage-d2180-20261127/production/report.json).
+
+- [x] Bind native `B8050` active-world publication through the shared
+  `8F310` packet caller. GCC and Clang match nine original `B3490` event
+  cases and 324 ordered writes. Active world modes 4 and 5 remap the
+  references and return with empty sessions. A ready channel reaches the
+  original `8DC00` allocator with the 28-byte melee payload intact. The
+  comparison also covers peer exclusion and refusal without an attacker
+  entity. The Release partition containing `B8050` compiles from the same
+  generated source.
+  [Physical comparison](../build/test-results/native-game-event-publisher-b8050-20261127/report.json),
+  [production object build](../build/test-results/native-game-event-publisher-b8050-20261127/production/report.json).
+
+- [x] Verify native `8DC00` record allocation and pending-list linkage for
+  two original melee events. The genuine call at `8DC12` requests 44
+  bytes through boot vtable slot `+14` and returns from `3343C0`. GCC and
+  Clang match 126 ordered writes, including head insertion, append after
+  the first allocated record, and allocator exception-chain restoration.
+  The two Release objects containing these functions compile from the
+  compared specialization.
+  [Physical comparison](../build/test-results/native-melee-event-record-8dc00-20261127/report.json),
+  [production object build](../build/test-results/native-melee-event-record-8dc00-20261127/production/report.json).
+
+- [x] Verify native `8F310` melee packet staging through the `8EEF0` payload
+  allocation and `8DD30` handoff. GCC and Clang match two original cases
+  and 329 ordered writes. The object-hit and BSP-descriptor packets use
+  genuine boot-prewarmed 44-byte and 28-byte blocks, preserve all payload
+  bytes, and call registered descriptor method `A5E80`. Both Release
+  objects compile from the compared specialization.
+  [Physical comparison](../build/test-results/native-melee-event-payload-8eef0-20261127/report.json),
+  [production object build](../build/test-results/native-melee-event-payload-8eef0-20261127/production/report.json).
+
+- [x] Verify native melee event `0x17` queue acceptance through `8DD30`.
+  GCC and Clang match three original cases and 517 ordered writes. Object
+  and BSP events return with the correct subscriber mask, backlog update,
+  and timestamp. A requested slot with no subscriber reaches original
+  cleanup `8F2A0`; the unchanged original then reclaims both blocks. The
+  queue and clock Release objects compile from the compared specialization.
+  [Physical comparison](../build/test-results/native-melee-event-queue-8dd30-20261127/report.json),
+  [production object build](../build/test-results/native-melee-event-queue-8dd30-20261127/production/report.json).
+
+- [x] Qualify native melee send-candidate selection at `A10F0` and the
+  registered melee branch of `8F0F0`. GCC and Clang match six physical
+  TU1.5 cases and 12 ordered stores. The original `680C0` startup sets
+  the 5,000 ms lifetime and priority used by both actual published
+  Lockout events. The comparisons cover object and BSP candidates,
+  absent and flagged recipient mappings, zero capacity, and last-subscriber
+  expiry through the `8F2A0` call boundary.
+  [Physical comparison](../build/test-results/native-melee-send-candidates-a10f0-20261127/report.json).
+
+- [ ] Bind the candidate selector in the live host send route and verify
+  native encoding, transmission, and recipient application. On the same
+  physical fixture, original `A1280 → 8F0C0 → A95A0` encodes 78 object
+  bits and 90 BSP bits, updates the in-flight state, and hands off to
+  `A1700/A1710 → A1730` on the declared host result. Acknowledgment
+  releases the event, payload, and two sequence records. Retry releases
+  the sequence records and preserves the queued event. Recipient decoding
+  begins at `A1500`. The original registration at `85FCD` binds opcode
+  `0x17` to descriptor `485FD0` and shared callback `A5E80`.
+  [Original sender and result callbacks](../build/test-results/native-melee-send-candidates-a10f0-20261127/report.json),
+  [Original event registration](../build/test-results/native-game-event-publisher-b8050-20261127/next-boundary-registration.json).
+
+- [x] Bind the live Support `DA0D0` object damage entry through `DA180`.
+  GCC and Clang match eight physical cases, 129 ordered stores, and 66
+  ordered reads across all 50 entry instructions. The cases include the
+  original `D2180` call, single-target and ancestry routes, an absent
+  target, and a declared model with damage information. All 16 `DC0B0`
+  and `D80A0` provider calls return. Every case reaches the original
+  `DA180` continuation. The corresponding Support Release shard builds.
+  [Installed physical comparison](../build/test-results/native-object-damage-entry-da0d0-20261127/production-physical.json),
+  [continuation reference](../build/test-results/native-object-damage-entry-da0d0-20261127/support-before-full-continuation.json),
+  [production object build](../build/test-results/native-object-damage-entry-da0d0-20261127/production/report.json).
+
+- [x] Bind the paired `DC0B0` fixed-bound amount and shared scaling stages.
+  GCC and Clang match 16 physical Map Pack 1.1 and TU1.5 cases, 32 ordered
+  stores, and 128 ordered reads in both observer modes. TU1.5 cases enter
+  through the original `DA119` call. Six unequal or unordered cases run the
+  original x87 sampler before rejoining the native scaling stage. The
+  exact specialized Damage Release object builds.
+  [Installed physical comparison](../build/test-results/native-damage-amount-dc0b0-20261127/production-physical.json),
+  [production object build](../build/test-results/native-damage-amount-dc0b0-20261127/production/report.json).
+
+- [x] Bind the paired `DC0C7` x87 sampler into the native `DC113` scaling
+  stage. GCC and Clang match 18 physical cases, 82 ordered writes, and 252
+  ordered reads across both images and observer modes. Genuine dispatcher
+  frames use the authored Cairo marine and bugger melee tags. The proof
+  covers live x87 lanes, alternate rounding, masked exceptions, and a
+  hardware protection fault on the RNG write in each image. The exact
+  specialized Damage Release object builds.
+  [Installed physical comparison](../build/test-results/native-damage-sampler-dc0c7-20261127/production-physical.json),
+  [production object build](../build/test-results/native-damage-sampler-dc0c7-20261127/production/report.json).
+
+- [x] Bind the paired `DC145` attacker modifier through the `DC1E7`
+  handoff. GCC and Clang match 32 physical Map Pack 1.1 and TU1.5 cases,
+  280 ordered writes, and 746 ordered reads across both observer modes.
+  The original melee caller supplies the attribution frame. The comparison
+  covers datum lookup, controller selection, actor scaling, and campaign
+  suppression with both actual provider bodies. Earlier amount stages
+  and the `DC1E7` continuation match their previous production hashes.
+  [Installed physical comparison](../build/test-results/native-damage-attacker-dc145-20261127/production-physical.json),
+  [production object build](../build/test-results/native-damage-attacker-dc145-20261127/production/report.json).
+
+- [x] Bind the paired `DC1E7` engine and campaign amount stage through its
+  return to the damage dispatcher. GCC and Clang match 24 physical cases,
+  192 ordered writes, and 720 ordered reads across both images and observer
+  modes. Original TU1.5 melee requests exercise the registered Slayer
+  player callbacks and Cairo's authored difficulty row. Same-team damage
+  clears the request byte, opposing-team damage applies the original player
+  scale, and campaign difficulty publishes the output byte on its original
+  branch. The preceding `DC145` comparison also passes with this binding.
+  [Installed physical comparison](../build/test-results/native-damage-engine-dc1e7-20261127/production-physical.json),
+  [attacker regression](../build/test-results/native-damage-engine-dc1e7-20261127/prior-attacker-regression.json),
+  [production object build](../build/test-results/native-damage-engine-dc1e7-20261127/production/report.json).
+
+- [x] Bind the paired `DA179` model policy and `DA1C0` per-target
+  vitality setup through `DA271`. The actual `D80A0` lookup resolves
+  Cairo's marine and Chief damage information and the SMG zero-count
+  model. GCC and Clang match 20 physical cases, including both original
+  ancestor-loop backedges and empty epilogues, with 458 ordered writes
+  and 450 ordered reads. Each nonempty case clears 13 DWORDs in order.
+  [Installed physical comparison](../build/test-results/native-damage-vitality-da180-20261127/production-physical.json),
+  [damage amount regression](../build/test-results/native-damage-vitality-da180-20261127/prior-engine-amount-regression.json),
+  [production object build](../build/test-results/native-damage-vitality-da180-20261127/production/report.json).
+
+- [x] Bind the paired `DA271` model lane, section and amount gates up to
+  the `DA427` vitality or `DA777` report handoff. The original melee
+  caller and Cairo's authored marine and Chief models exercise default
+  and selected material and section records. GCC and Clang match 42
+  physical cases, 236 ordered writes, and 827 ordered reads, including
+  finite, zero, and unordered amount gates and the genuine `15F7D0`
+  counter's no-engine return.
+  [Installed physical comparison](../build/test-results/native-damage-lane-da271-20261127/production-physical.json),
+  [model setup regression](../build/test-results/native-damage-lane-da271-20261127/prior-vitality-setup-regression.json),
+  [production object build](../build/test-results/native-damage-lane-da271-20261127/production/report.json).
+
+- [x] Bind the paired `DA427` attribution publication through its
+  `DA4A2` handoff. GCC and Clang match 26 physical cases, 136 ordered
+  writes, and 460 ordered reads. The original melee path supplies the
+  receiver and damage frame. Declared team controls exercise the actual
+  `1E7810` provider, campaign relationship bitmap, and registered Slayer
+  callback, including the original no-team and nonunit guards.
+  [Installed physical comparison](../build/test-results/native-damage-attribution-da427-20261127/production-physical.json),
+  [model lane regression](../build/test-results/native-damage-attribution-da427-20261127/prior-lane-regression.json),
+  [production object build](../build/test-results/native-damage-attribution-da427-20261127/production/report.json).
+
+- [x] Bind the paired `DA4A2` direction and follow-on team checks through
+  `DA538`. GCC and Clang match 34 physical cases, 460 ordered writes,
+  and 1,258 ordered reads. The stock Lockout melee effect and Cairo
+  receiver definitions reach the actual `CE4F0` animation and direction
+  checks, the reversed campaign `1E7810` relationship lookup, and the
+  registered Slayer callback. The TU1.5 native animation provider also
+  matches the original frame and writes with instruction tracing disabled.
+  [Installed physical comparison](../build/test-results/native-damage-expansion-da4a2-20261127/production-physical.json),
+  [attribution regression](../build/test-results/native-damage-expansion-da4a2-20261127/prior-attribution-regression.json),
+  [production object build](../build/test-results/native-damage-expansion-da4a2-20261127/production/report.json).
+
+- [x] Bind the paired `DA538` ancestor amount transform through `DA55E`.
+  GCC and Clang match 26 physical cases, 154 ordered writes, and 798
+  ordered reads. The actual `DE780` and `D80A0` providers resolve Cairo
+  Warthog seat rows and apply the original two multiplications. The cases
+  use the real incoming melee amount and include the stock zero transfer,
+  declared rider topology, and authored Boarding and SMG damage scalars.
+  [Installed physical comparison](../build/test-results/native-damage-ancestor-da538-20261127/production-physical.json),
+  [direction regression](../build/test-results/native-damage-ancestor-da538-20261127/prior-expansion-regression.json),
+  [production object build](../build/test-results/native-damage-ancestor-da538-20261127/production/report.json).
+
+- [x] Bind the paired `DA55E` shield and vitality branch through
+  `DA5D7`. GCC and Clang match 12 physical cases, 136 ordered writes,
+  and 248 ordered reads. The positive cases use the original Marine and
+  Chief expansion and declared mode-4 state with the shield notification
+  already set. They exercise both `D8FC0` calls, `D8D50`, and `BABA0`,
+  and verify the ordered receiver clears and result flags. All four
+  guards return without writes.
+  [Installed physical comparison](../build/test-results/native-damage-shield-da55e-20261127/production-physical.json),
+  [ancestor amount regression](../build/test-results/native-damage-shield-da55e-20261127/prior-ancestor-regression.json),
+  [production object build](../build/test-results/native-damage-shield-da55e-20261127/production/report.json).
+
+- [x] Bind the paired `DA5D7` vitality and passenger dispatch through
+  `DA681`. GCC and Clang match 28 physical cases, 406 ordered writes,
+  and 942 ordered reads. The actual `DB660` consumes the authored melee
+  amount and resolves Marine shield depletion and spill alongside the
+  protected and bypass states. The actual `DD760`, `D80A0`, and `D2B00`
+  traverse an empty Cairo Warthog and a Warthog with an unassigned
+  Marine child, preserving the 34-dword request copy in each call.
+  Six more paired cases pass 28 ordered writes and 104 ordered reads
+  on a second lane, including `DB660` selecting the authored Chief
+  ancestor and the `DA617` and `DA61C` guard exits.
+  [Installed physical comparison](../build/test-results/native-damage-vitality-dispatch-da5d7-20261127/production-physical.json),
+  [second-lane comparison](../build/test-results/native-damage-force-ancestor-production-20261127/report.json),
+  [shield regression](../build/test-results/native-damage-vitality-dispatch-da5d7-20261127/prior-shield-regression.json),
+  [lane regression](../build/test-results/native-damage-vitality-dispatch-da5d7-20261127/prior-lane-regression.json),
+  [attribution regression](../build/test-results/native-damage-vitality-dispatch-da5d7-20261127/prior-attribution-regression.json),
+  [production object build](../build/test-results/native-damage-vitality-dispatch-da5d7-20261127/production/report.json).
+
+- [ ] Complete native melee damage and presentation. Qualify fresh shield
+  notification and live death effects, recursive damage to seated
+  passengers, the `DA681` damage continuation, `DA777` reporting,
+  the active multiplayer counter callbacks, and `D1F60` material response.
+
 - [x] Correct the three original dual-class operands against the exact MCC name.
   Pass namespace guards and all25 binding cases;both actual source SMG loops
   complete mechanical,pose,drop-publication and bounded LAN comparisons.

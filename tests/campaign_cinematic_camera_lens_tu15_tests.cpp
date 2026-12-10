@@ -1,5 +1,6 @@
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include "halo2/source_campaign_camera_lens_tu15.hpp"
+#include "halo2/cinematic_earth_matte.hpp"
 #include "halo2/cinematic_letterbox.hpp"
 #include "halo2/source_view_projection.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -29,10 +30,46 @@ glm::mat4 raster(const Camera &c,unsigned w,unsigned h) {
     p[2][0]-=c.projection_clip_offset.x;p[2][1]+=c.projection_clip_offset.y;
     return p;
 }
+void earth_corner(bool extend) {
+    // Tick5000 from the retained 16:9 native submission. These are the posed
+    // matte corners and its actual view/projection rows, without W scaling.
+    const std::array<ShaderVector,4> clip{{
+        {1.54679535f,1.135269459f,1.131952754e-05f,-1154.901668f},
+        {.001318380043f,-.001830292713f,3.411023849f,-57.6455374f},
+        {-.5916952176f,.8061799037f,.001204175389f,-71.76379032f},
+        {-.5916861892f,.8061676025f,.001204157015f,-71.74707031f}}};
+    const std::array<Vertex,4> vertices{{
+        {{428.0692444f,486.5758667f,54.3117638f},{},{.9994999766f,.0004990101f}},
+        {{368.9588623f,435.8139648f,36.4079170f},{},{.0005000234f,.0005000234f}},
+        {{439.2651367f,500.9910889f,-23.5227222f},{},{.9994999766f,.9994999766f}},
+        {{380.1547546f,450.2291870f,-41.4265709f},{},{.0005000234f,.9995009899f}}}};
+    std::vector<Vertex> draw;
+    for(auto index:{0,1,2,2,1,3,0,2,1,1,2,3})draw.push_back(vertices[index]);
+    const auto edge_top=[&](Vec3 a,Vec3 b) {
+        const auto evaluate=[&](std::size_t row,Vec3 v) {
+            return dot({clip[row][0],clip[row][1],clip[row][2]},v)+clip[row][3];
+        };
+        const auto ay=evaluate(1,a)-evaluate(3,a),by=evaluate(1,b)-evaluate(3,b);
+        const auto hit=a+(b-a)*(ay/(ay-by));
+        return evaluate(0,hit)/evaluate(3,hit);
+    };
+    const auto original=edge_top(draw[0].position,draw[2].position);
+    check(original>.97f && original<.99f,"Earth fixture lost the exposed upper-right texture edge");
+    extend_cinematic_earth_matte(draw,clip,640,480);
+    check(draw.size()==12,"Earth continuation changed the standard authored camera shape");
+    if(extend)extend_cinematic_earth_matte(draw,clip,2560,1440);
+    check(draw.size()==24,"The PC Earth matte still exposes the upper-right edge");
+    check(edge_top(draw[14].position,draw[16].position)>1.f,"Earth continuation still misses the view corner");
+    check(edge_top(draw[0].position,draw[2].position)==original &&
+          equal_vec(draw[14].uv,draw[0].uv) && equal_vec(draw[16].uv,draw[2].uv),
+          "Earth continuation changed the authored border mapping");
+}
 }
 int main(int argc,char **argv)try {
     const bool legacy=argc==2 && std::string(argv[1])=="--legacy-cinematic-full-rectangle";
-    check(argc==1 || legacy,"unexpected lens-test argument");
+    const bool legacy_matte=argc==2 && std::string(argv[1])=="--legacy-earth-matte";
+    check(argc==1 || legacy || legacy_matte,"unexpected lens-test argument");
+    earth_corner(!legacy_matte);
     for(float progress:{0.f,.25f,.5f,.75f,1.f}) {
         const auto standard=cinematic_letterbox_program(progress,640,480,1.3333333730697632f);
         check(equal_bits(standard[6],progress*.125f)&&equal_bits(standard[7],progress),

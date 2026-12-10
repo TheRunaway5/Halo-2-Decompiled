@@ -28,6 +28,7 @@
 
 namespace halo2::native_aim_clusters_detail {
 using native_object_tick_detail::Trace;
+using native_object_tick_detail::sx16;
 using namespace native_object_tick_detail::boundary;
 namespace logic=halo2::native_aim_clusters;
 inline bool reference_mode() {
@@ -217,5 +218,252 @@ template<class State,class Reference> bool bridge(State &s,Reference reference) 
     native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Flood<State>(v,c,t);});
     return true;
+}
+
+// CombatAction's observed flood keeps the intermediate register file live
+// across callbacks, including the scalar cone test and clipped output count.
+template<class State, bool LiteralCallbacks>
+class ObservedFlood : Port<State, true, LiteralCallbacks> {
+    using Base = Port<State, true, LiteralCallbacks>;
+
+    static constexpr std::uint32_t frame_size = 0x410u;
+
+    std::uint32_t stack(std::uint32_t offset) const { return this->gp[esp] + offset; }
+    std::uint32_t word(std::uint32_t pc, std::uint32_t address) { return this->read(pc, address, 4u); }
+    std::uint32_t half(std::uint32_t pc, std::uint32_t address) { return this->read(pc, address, 2u); }
+    void put(std::uint32_t pc, std::uint32_t address, std::uint32_t value) { this->store(pc, address, 4u, value); }
+    __m128 scalar(std::uint32_t pc, std::uint32_t address) { return lane0_only(word(pc, address)); }
+    void reg_word(std::uint32_t pc, unsigned reg, std::uint32_t value) {
+        this->at(pc);
+        this->gp[reg] = value;
+    }
+
+    void begin() {
+        auto &g = this->gp;
+        auto &f = this->flags;
+        this->at(0x14d200u);
+        g[esp] = f.minus(g[esp], frame_size, 4u);
+        this->push(0x14d206u, g[ebx]);
+        this->push(0x14d207u, g[ebp]);
+        this->push(0x14d208u, g[esi]);
+        g[esi] = word(0x14d209u, logic::globals::visit_stamp);
+        this->at(0x14d20fu);
+        g[eax] = f.logic(0u, 4u);
+        this->at(0x14d211u);
+        g[esi] = f.increment(g[esi], 4u, false);
+        reg_word(0x14d212u, ecx, sx16(g[edx]));
+        reg_word(0x14d215u, ebx, 1u);
+        this->push(0x14d21au, g[edi]);
+        put(0x14d21bu, logic::globals::visit_stamp, g[esi]);
+        this->store(0x14d221u, logic::globals::flood_active, 1u, g[ebx] & 0xffu);
+        const auto stamp = logic::globals::cluster_stamps + g[ecx] * 4u;
+        this->compare32(word(0x14d227u, stamp), g[esi]);
+        this->at(0x14d22eu);
+        if (!f.zf) put(0x14d230u, stamp, g[esi]);
+        this->store(0x14d237u, stack(0x20u), 2u, g[edx] & 0xffffu);
+        this->at(0x14d23cu);
+    }
+
+    void visit_cluster() {
+        auto &g = this->gp;
+        auto &f = this->flags;
+        g[edx] = word(0x14d240u, logic::globals::structure_bsp);
+        g[ebp] = word(0x14d246u, g[edx] + offsetof(logic::StructureBsp, clusters.elements));
+        this->at(0x14d24cu);
+        g[ebx] = f.increment(g[ebx], 4u, true);
+        reg_word(0x14d24du, ecx, sx16(g[ebx]));
+        const auto cluster = half(0x14d250u, stack(0x20u) + g[ecx] * 2u);
+        g[edi] = (g[edi] & 0xffff0000u) | cluster;
+        reg_word(0x14d255u, ecx, sx16(g[edi]));
+        this->at(0x14d258u);
+        g[ecx] = f.product(g[ecx], sizeof(logic::Cluster));
+        this->at(0x14d25eu);
+        g[ecx] = f.plus(g[ecx], g[ebp], 4u);
+        f.minus(g[eax] & 0xffffu, half(0x14d260u, stack(0x434u)), 2u);
+        this->at(0x14d268u);
+        if (f.sf != f.of) {
+            g[ebp] = word(0x14d26au, stack(0x438u));
+            reg_word(0x14d271u, esi, sx16(g[eax]));
+            this->store(0x14d274u, g[ebp] + g[esi] * 2u, 2u, g[edi] & 0xffffu);
+        }
+        g[esi] = word(0x14d279u, g[ecx] + offsetof(logic::Cluster, portals.count));
+        this->at(0x14d27fu);
+        g[eax] = f.increment(g[eax], 4u, false);
+        this->at(0x14d280u);
+        this->test32(g[esi]);
+        put(0x14d282u, stack(0x18u), g[eax]);
+        put(0x14d286u, stack(0x10u), 0u);
+        put(0x14d28eu, stack(0x14u), g[esi]);
+    }
+
+    bool unvisited_portal() {
+        auto &g = this->gp;
+        g[ecx] = sx16(half(0x14d2b0u, g[ebp] + g[ecx] * 2u));
+        reg_word(0x14d2b5u, eax, g[ecx] * (sizeof(logic::ClusterPortal) / 4u));
+        g[ecx] = word(0x14d2b8u, stack(0x1cu));
+        const auto portal = g[ecx] + g[eax] * 4u;
+        g[edx] = (g[edx] & 0xffff0000u) | half(0x14d2bcu, portal);
+        this->at(0x14d2c0u);
+        this->flags.minus(g[edx] & 0xffffu, g[edi] & 0xffffu, 2u);
+        reg_word(0x14d2c3u, ecx, portal);
+        this->at(0x14d2c6u);
+        if (this->flags.zf) g[edx] = (g[edx] & 0xffff0000u) | half(0x14d2c8u, portal + 2u);
+        g[eax] = word(0x14d2ccu, logic::globals::visit_stamp);
+        reg_word(0x14d2d1u, esi, sx16(g[edx]));
+        this->compare32(word(0x14d2d4u, logic::globals::cluster_stamps + g[esi] * 4u), g[eax]);
+        this->at(0x14d2dbu);
+        return !this->flags.zf;
+    }
+
+    bool inside_cone() {
+        auto &g = this->gp;
+        auto &x = this->s.xmm;
+        g[eax] = word(0x14d2e1u, stack(0x424u));
+        x[2] = scalar(0x14d2e8u, g[ecx] + 8u);
+        x[2] = _mm_sub_ss(x[2], scalar(0x14d2edu, g[eax]));
+        x[3] = scalar(0x14d2f1u, g[ecx] + 0xcu);
+        x[3] = _mm_sub_ss(x[3], scalar(0x14d2f6u, g[eax] + 4u));
+        x[4] = scalar(0x14d2fbu, g[ecx] + 0x10u);
+        x[4] = _mm_sub_ss(x[4], scalar(0x14d300u, g[eax] + 8u));
+        g[eax] = word(0x14d305u, stack(0x428u));
+        x[0] = scalar(0x14d30cu, g[eax] + 4u);
+        x[6] = scalar(0x14d311u, g[eax] + 8u);
+        x[1] = scalar(0x14d316u, g[ecx] + 0x14u);
+        this->at(0x14d31bu);
+        x[6] = _mm_mul_ss(x[6], x[4]);
+        this->at(0x14d31fu);
+        x[0] = _mm_mul_ss(x[0], x[3]);
+        this->at(0x14d323u);
+        x[0] = _mm_add_ss(x[0], x[6]);
+        x[6] = scalar(0x14d327u, g[eax]);
+        this->at(0x14d32bu);
+        x[6] = _mm_mul_ss(x[6], x[2]);
+        this->at(0x14d32fu);
+        x[0] = _mm_add_ss(x[0], x[6]);
+        this->at(0x14d333u);
+        x[6] = _mm_setzero_ps();
+        this->at(0x14d336u);
+        x[6] = _mm_sub_ss(x[6], x[1]);
+        this->at(0x14d33au);
+        this->flags.scalar_compare(x[0], x[6], false);
+        this->at(0x14d33du);
+        if (this->flags.cf) return false;
+        this->at(0x14d33fu);
+        x[6] = x[1];
+        x[6] = _mm_add_ss(x[6], scalar(0x14d342u, stack(0x42cu)));
+        this->at(0x14d34bu);
+        this->flags.scalar_compare(x[6], x[0], false);
+        this->at(0x14d34eu);
+        if (this->flags.cf) return false;
+
+        this->at(0x14d350u);
+        x[6] = x[1];
+        x[6] = _mm_mul_ss(x[6], scalar(0x14d353u, stack(0x430u)));
+        x[6] = _mm_mul_ss(x[6], scalar(0x14d35cu, logic::globals::cone_slope));
+        this->at(0x14d364u);
+        x[6] = _mm_add_ss(x[6], x[0]);
+        this->at(0x14d368u);
+        x[6] = _mm_mul_ss(x[6], x[0]);
+        this->at(0x14d36cu);
+        x[0] = x[1];
+        this->at(0x14d36fu);
+        x[0] = _mm_mul_ss(x[0], x[1]);
+        this->at(0x14d373u);
+        x[6] = _mm_add_ss(x[6], x[0]);
+
+        this->at(0x14d377u);
+        x[0] = x[2];
+        this->at(0x14d37au);
+        x[0] = _mm_mul_ss(x[0], x[2]);
+        this->at(0x14d37eu);
+        x[1] = x[3];
+        this->at(0x14d381u);
+        x[1] = _mm_mul_ss(x[1], x[3]);
+        this->at(0x14d385u);
+        x[0] = _mm_add_ss(x[0], x[1]);
+        this->at(0x14d389u);
+        x[1] = x[4];
+        this->at(0x14d38cu);
+        x[1] = _mm_mul_ss(x[1], x[4]);
+        this->at(0x14d390u);
+        x[0] = _mm_add_ss(x[0], x[1]);
+        this->at(0x14d394u);
+        x[0] = _mm_mul_ss(x[0], x[5]);
+        this->at(0x14d398u);
+        x[0] = _mm_mul_ss(x[0], x[5]);
+        this->at(0x14d39cu);
+        this->flags.scalar_compare(x[6], x[0], false);
+        this->at(0x14d39fu);
+        return !this->flags.cf;
+    }
+
+    void visit_portals() {
+        auto &g = this->gp;
+        auto &f = this->flags;
+        g[edx] = word(0x14d298u, g[edx] + offsetof(logic::StructureBsp, cluster_portals.elements));
+        g[ebp] = word(0x14d29bu, g[ecx] + offsetof(logic::Cluster, portals.elements));
+        this->at(0x14d2a1u);
+        g[ecx] = f.logic(0u, 4u);
+        put(0x14d2a3u, stack(0x1cu), g[edx]);
+        this->at(0x14d2a7u);
+        do {
+            if (unvisited_portal() && inside_cone()) {
+                g[ecx] = word(0x14d3a1u, logic::globals::visit_stamp);
+                reg_word(0x14d3a7u, eax, sx16(g[ebx]));
+                put(0x14d3aau, logic::globals::cluster_stamps + g[esi] * 4u, g[ecx]);
+                this->store(0x14d3b1u, stack(0x20u) + g[eax] * 2u, 2u, g[edx] & 0xffffu);
+                this->at(0x14d3b6u);
+                g[ebx] = f.increment(g[ebx], 4u, false);
+            }
+            g[eax] = word(0x14d3b7u, stack(0x10u));
+            this->at(0x14d3bbu);
+            g[eax] = f.increment(g[eax], 4u, false);
+            reg_word(0x14d3bcu, ecx, sx16(g[eax]));
+            put(0x14d3bfu, stack(0x10u), g[eax]);
+            this->compare32(g[ecx], word(0x14d3c3u, stack(0x14u)));
+            this->at(0x14d3c7u);
+        } while (f.sf != f.of);
+        g[eax] = word(0x14d3cdu, stack(0x18u));
+    }
+
+public:
+    explicit ObservedFlood(State &s) : Base(s, nullptr, nullptr, {}) {}
+
+    void run() {
+        auto &g = this->gp;
+        auto &f = this->flags;
+        begin();
+        do {
+            visit_cluster();
+            this->at(0x14d292u);
+            if (!f.zf && f.sf == f.of) visit_portals();
+            this->at(0x14d3d1u);
+            f.logic(g[ebx] & 0xffffu, 2u);
+            this->at(0x14d3d4u);
+        } while (!f.zf && f.sf == f.of);
+
+        g[ecx] = word(0x14d3dau, stack(0x43cu));
+        this->at(0x14d3e1u);
+        this->test32(g[ecx]);
+        g[edi] = this->pop(0x14d3e3u);
+        g[esi] = this->pop(0x14d3e4u);
+        g[ebp] = this->pop(0x14d3e5u);
+        this->store(0x14d3e6u, logic::globals::flood_active, 1u, 0u);
+        g[ebx] = this->pop(0x14d3edu);
+        this->at(0x14d3eeu);
+        if (!f.zf) this->store(0x14d3f0u, g[ecx], 2u, g[eax] & 0xffffu);
+        g[ecx] = word(0x14d3f3u, stack(0x424u));
+        this->at(0x14d3fau);
+        f.minus(g[eax] & 0xffffu, g[ecx] & 0xffffu, 2u);
+        this->at(0x14d3fdu);
+        if (!f.zf && f.sf == f.of) reg_word(0x14d3ffu, eax, (g[eax] & 0xffff0000u) | (g[ecx] & 0xffffu));
+        this->at(0x14d402u);
+        g[esp] = f.plus(g[esp], frame_size, 4u);
+        this->ret(0x14d408u, 0x1cu);
+    }
+};
+
+template<bool LiteralCallbacks, class State> void run_native(State &s) {
+    ObservedFlood<State, LiteralCallbacks>(s).run();
 }
 } // namespace halo2::native_aim_clusters_detail

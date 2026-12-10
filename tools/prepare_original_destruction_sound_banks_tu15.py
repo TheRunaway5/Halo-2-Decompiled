@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import struct
 from pathlib import Path
 
 from inspect_multiplayer import Cache, ROOT
@@ -30,12 +31,32 @@ def entry(rows, index):
     return rows[index]
 
 
+def speech_extra_info(cache, row, gestalt_datum, resource):
+    literal = bytes(cache.data[row:row+44])
+    count, pointer, location, size, section, payload_size, resources = struct.unpack_from('<7I', literal)
+    require(count == pointer == 0 and section == 16 and resources == 2 and
+            size == section + payload_size + 12 and size <= 128 * 1024,
+            'Original speech block has an unsupported external geometry layout')
+    require(struct.unpack_from('<IhBBI', literal, 32) == (int(gestalt_datum, 16), -8, 0, 1, 0xffffffff),
+            'Original speech block has a foreign gestalt or initial geometry state')
+    descriptors = [bytes(cache.data[p:p+16]) for p in cache.block(row+24, 16)]
+    require(len(descriptors) == resources, 'Original speech resource descriptors are incomplete')
+    bank = location >> 30
+    path = cache.path if bank == 0 else ROOT/'assets/disc/maps'/('', 'mainmenu.map', 'shared.map', 'single_player_shared.map')[bank]
+    block = resource(path, location & 0x3fffffff, size)
+    require(len(block) == size and block[:8] == struct.pack('<II', 0x626c6b68, payload_size) and
+            block[-4:] == struct.pack('<I', 0x626c6b66), 'Original speech resource block is truncated or invalid')
+    return dict(literal_hex=literal.hex(), descriptors_hex=[d.hex() for d in descriptors],
+                block_hex=block.hex()), dict(literal=row, path=str(path.resolve()),
+                    offset=location & 0x3fffffff, bytes=size, sha256=hashlib.sha256(block).hexdigest())
+
+
 def prepare(cache, tag, tables, resource, destination, payloads, expected, origin):
     g, classes, playbacks, scales, imports, intervals, ranges, permutations, flags, chunks, promotions = tables
     at = tag['offset']
     raw = lambda p, size: bytes(cache.data[p:p+size]).hex()
     root = bytes.fromhex(raw(at, 20))
-    require(root[13] == 255 and cache.h(at+14) == -1, 'Original custom/extra sound owner needs explicit support')
+    require(root[13] == 255, 'Original custom playback owner needs explicit support')
     playback, scale = entry(playbacks, cache.h(at+6)), entry(scales, root[11])
     cls = entry(classes, root[2])
     normalized = dict(flags=int.from_bytes(root[:2], 'little'), sound_class=root[2],
@@ -110,6 +131,11 @@ def prepare(cache, tag, tables, resource, destination, payloads, expected, origi
         normalized['promotion'] = dict(literal_hex=raw(p, 28), rules_hex=[raw(r, 16) for r in rules],
                                        counters_hex=[raw(c, 4) for c in counters])
         reference['promotion'] = dict(literal=p, rules=rules, counters=counters)
+    extra_info = cache.h(at+14)
+    if extra_info != -1:
+        row = entry(cache.block(g+80, 44), extra_info)
+        normalized['speech_extra_info'], reference['speech_extra_info'] = speech_extra_info(
+            cache, row, origin['gestalt_datum'], resource)
     digest = hashlib.sha256(payload).hexdigest()
     common = payloads/digest
     if not common.exists():

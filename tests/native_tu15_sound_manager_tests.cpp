@@ -114,10 +114,62 @@ void reference(SourcePhysicsContactMemory &m,std::uint32_t entry,SourcePhysicsCo
     else if(source_sound_sdk_tu15_owns_entry(entry))source_run_sound_sdk_tu15(m,entry,a,fp,services,o);
     else source_run_sound_scalar_tu15(m,entry,a,fp,services,o);
 }
+void clock_driven_promotion(Random &random) {
+    constexpr std::uint32_t clock_entry=0x129500u,promotion_entry=0x1299d0u;
+    constexpr std::uint32_t sound=0xe20d0098u;
+    constexpr std::uint32_t system=0x1000000u,cell=0x1001000u,output=0x1002000u;
+    constexpr std::uint32_t tags=0x1010000u,definition=0x1011000u,gestalt=0x1012000u;
+    constexpr std::uint32_t row=0x1013000u,rules=0x1014000u,counters=0x1015000u;
+    if(!native_tu15_sound_manager_calls_out(clock_entry) ||
+        !native_tu15_sound_manager_owns_entry(promotion_entry))
+        throw std::runtime_error("Clock-driven promotion fixture lost its native World owners");
+    for(const unsigned at:{2999u,3000u,3001u}) {
+        auto c=base_case(random);
+        auto& m=c.memory;
+        m.put32(0x41b774u,cell);m.put32(cell,0xccccccccu);
+        m.put32(0x4f2c50u,system);m.map(system,0x300u);m.put32(0x4f3218u,0u);
+        m.put32(0x4f0414u,tags);m.put32(tags+(sound&0xffffu)*16u+8u,definition);
+        m.put8(definition+0xcu,0u);m.put32(0x52d664u,gestalt);m.put32(gestalt+0x4cu,row);
+        m.put32(row,3u);m.put32(row+4u,rules);m.put32(row+8u,3u);m.put32(row+0xcu,counters);
+        m.put32(row+0x10u,0xffffffffu);m.map(counters,12u);m.put32(0x46a1dcu,0x447a0000u);
+        m.put32(output,0u);m.put32(stack+4u,output);
+        // Original Lockout glass-breakable rule words, in their authored order.
+        constexpr std::uint32_t glass[]{0x00050001u,0u,3823u,805u,
+            0x00050002u,0u,5538u,1166u,0u,0x40000000u,0u,1953u};
+        for(unsigned i=0;i<std::size(glass);++i)m.put32(rules+i*4u,glass[i]);
+        SourcePhysicsContactRuntimeServices services;
+        unsigned samples{};
+        std::uint32_t ticks=1000u;
+        services.instruction=[&](std::uint32_t site) {
+            if(site==0x33b595u){++samples;m.put32(cell,ticks);}
+        };
+        const auto clock=[&] {
+            auto abi=c.abi;
+            native_tu15_sound_manager_run(m,clock_entry,abi,c.fp,{},services);
+            if(m.get32(system+0x84u)!=ticks || m.get32(system+0x80u)!=ticks)
+                throw std::runtime_error("Registered clock did not consume its refreshed import");
+        };
+        const auto promote=[&] {
+            auto abi=c.abi;abi.gp[1]=sound;
+            native_tu15_sound_manager_run(m,promotion_entry,abi,c.fp);
+            return abi.gp[0];
+        };
+        clock();
+        for(unsigned i=0;i<25;++i)(void)promote();
+        if(m.get32(output)!=2u || m.get32(row+0x18u)!=3000u)
+            throw std::runtime_error("Lockout glass burst did not reach the original cooldown");
+        ticks=at;clock();
+        if(samples!=2 || promote()!=unsigned(at==2999u) || m.get32(output)!=0u)
+            throw std::runtime_error("Clock-driven promotion differs at the authored expiry boundary");
+    }
+    std::cout<<"PASS registered World clock refresh drives the original Lockout glass cooldown boundary\n";
+}
 } // namespace
 
 int main() try {
     Random r;unsigned compared=0,faults=0;
+    Random clock_random;
+    clock_driven_promotion(clock_random);
     for(const auto entry:{0x127e00u,0x127d70u,0x127b20u,0x228220u,0x21f960u,0x21fa80u,
         0x387baau,0x387bb5u,0x38a988u,0x38a993u}) {
         unsigned branches[3]{},ranges[3]{};

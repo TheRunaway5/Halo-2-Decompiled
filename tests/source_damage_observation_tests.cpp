@@ -39,6 +39,43 @@ void same(const Result&a,const Result&b){
  need(a.stores.size()==b.stores.size());
  for(unsigned i=0;i<a.stores.size();++i)need(a.stores[i].address==b.stores[i].address && a.stores[i].before==b.stores[i].before && a.stores[i].written==b.stores[i].written);
 }
+
+void check_object_lookup(SourcePhysicsContactImage image, bool selected) {
+ Result result;
+ auto &memory = result.memory;
+ // Distinct image roots and result pointers make an incorrect image
+ // selection observable even when both entries have the same salt and type.
+ for (bool tu15 : {false, true}) {
+  const std::uint32_t table = tu15 ? 0x51000u : 0x50000u;
+  const std::uint32_t data = tu15 ? 0x61000u : 0x60000u;
+  memory.word(tu15 ? 0x4ecbd0u : 0x4e78d0u, table);
+  memory.word(table + 0x24u, 12u);
+  memory.word(table + 0x38u, 2u);
+  memory.word(table + 0x44u, data);
+  memory.word(data + 12u, 0x11aau);
+  memory.word(data + 20u, tu15 ? 0x40100u : 0x40000u);
+ }
+ auto &abi = result.abi;
+ abi.gp[0] = 0x11aa0001u;
+ abi.gp[4] = 0x80000u;
+ abi.gp[6] = 0x11111111u;
+ abi.gp[7] = 0x22222222u;
+ abi.eflags = 0x202u;
+ SourcePhysicsContactRuntimeServices services;
+ services.instruction = [&](auto pc) { result.instructions.push_back(pc); };
+ const SourcePhysicsContactRecordObserver observe = [&](const auto &store) { result.stores.push_back(store); };
+ (selected ? source_run_damage_delivery_runtime_selected_observations : source_run_damage_delivery_runtime)(
+     memory, 0xbbcb0u, abi, image, {0x27f, 0x1f80}, services, observe);
+
+ const bool tu15 = image == SourcePhysicsContactImage::TitleUpdate15;
+ const std::uint32_t site_offset = tu15 && selected ? 0x1140u : 0u;
+ need(abi.gp[0] == (tu15 ? 0x40100u : 0x40000u));
+ need(abi.gp[4] == 0x80008u && abi.gp[6] == 0x11111111u && abi.gp[7] == 0x22222222u);
+ need(result.instructions.size() == 35u && result.instructions.front() == 0xbbcb0u + site_offset);
+ need(result.instructions.back() == 0xbbd08u + site_offset);
+ need(result.stores.size() == 2u && result.stores[0].instruction == 0xbbcb0u + site_offset &&
+     result.stores[1].instruction == 0xbbcb1u + site_offset);
+}
 }
 int main()try{
  for(bool nested:{false,true}){
@@ -57,5 +94,7 @@ int main()try{
    need(paired.notices[0]==((mask&1)?selected.stores.size():0) && paired.notices[1]==((mask&2)?selected.stores.size():0));
   }
  }
- std::cout<<"PASS: legacy/disc preservation, selected TU1.5 direct/nested PCs, identical writes/ABI, absent/caller/registered/combined store listeners exactly once\n";
+ for (auto image : {SourcePhysicsContactImage::MapPack11, SourcePhysicsContactImage::TitleUpdate15})
+  for (bool selected : {false, true}) check_object_lookup(image, selected);
+ std::cout<<"PASS: legacy/disc preservation, selected TU1.5 direct/nested PCs, identical writes/ABI, absent/caller/registered/combined store listeners exactly once, BBCB0 image roots and callback sites\n";
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

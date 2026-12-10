@@ -1,8 +1,25 @@
 #pragma once
 #include "halo2/native_tu15_physics_frame.hpp"
 #include <map>
+#include <stdexcept>
 
 namespace halo2 {
+inline constexpr std::uint32_t native_tu15_default_heap_entry=0x149930u;
+
+inline std::uint32_t native_tu15_published_default_heap(const SourcePhysicsContactMemory& memory) {
+    std::array<std::byte,4> bytes{};
+    memory.read(0x486074u,bytes);
+    std::uint32_t heap{};
+    for(unsigned i=0;i<bytes.size();++i) heap|=std::to_integer<std::uint32_t>(bytes[i])<<(i*8u);
+    return heap;
+}
+
+inline std::uint32_t native_tu15_require_published_default_heap(const SourcePhysicsContactMemory& memory) {
+    const auto heap=native_tu15_published_default_heap(memory);
+    if(!heap) throw std::runtime_error("Native TU1.5 allocator requires emergency heap initialization (149930)");
+    return heap;
+}
+
 enum class NativeTu15LazyHeapSlot {start_padding,start_high,finish_padding,finish_high,retries};
 class NativeTu15LazyHeapFrame {
 public:
@@ -50,4 +67,8 @@ struct NativeTu15LazyHeapStats {
 std::uint32_t native_tu15_lazy_default_heap(SourcePhysicsContactMemory&,NativeTu15LazyHeapFrame&,
     NativeTu15PhysicsFrameFp&,const NativeTu15LazyHeapServices&,const NativeTu15LazyHeapPhases& = {},
     const SourcePhysicsContactRecordObserver& = {},NativeTu15LazyHeapStats* = nullptr);
+// 149A55 joins after the selected physical backing has been published.
+std::uint32_t native_tu15_finish_default_heap(SourcePhysicsContactMemory&,std::uint32_t backing,
+    std::uint32_t requested_bytes,NativeTu15PhysicsFrameFp&,const NativeTu15LazyHeapServices&,
+    const NativeTu15LazyHeapPhases&,const SourcePhysicsContactRecordObserver&,NativeTu15LazyHeapStats*);
 } // namespace halo2

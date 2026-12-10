@@ -79,8 +79,15 @@ def main():
     image=Xbe(NEW_DEFAULT);assert hashlib.sha256(image.data).hexdigest()==NEW_PIN
     native=json.loads(args.native_report.read_text());assert native['passed'];executed={};cases=[]
     for row in native['cases']:
-        assert row['same_event_port_timer'] and row['actual_expirations']==2 and row['completed']==1
-        cases.append(dict(fill=row['fill'],operations=[run(image,operation,executed) for operation in row['operations']]))
+        assert row['same_event_port_timer']
+        if 'equal_deadline_order' in row:
+            assert row['actual_expirations']==4 and row['completed']==3
+            assert row['equal_deadline_order']==[0x19010308,0x19010108]
+        else:
+            assert row['actual_expirations']==2 and row['completed']==1
+        cases.append(dict(fill=row['fill'],operations=[run(image,operation,executed) for operation in row['operations']],
+                          actual_expirations=row['actual_expirations'],completed=row['completed'],
+                          equal_deadline_order=row.get('equal_deadline_order')))
     args.output.mkdir(parents=True,exist_ok=True)
     report=dict(passed=True,scope=__doc__,original_xbe_sha256=NEW_PIN,native_report_sha256=hashlib.sha256(args.native_report.read_bytes()).hexdigest(),tool_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),cases=cases,executed_instruction_bytes=executed,instruction_patches=[],production_replayed_platform_results=[],whole_configuration_or_gameplay_verified=False)
     (args.output/'report.json').write_text(json.dumps(report,indent=2)+'\n')

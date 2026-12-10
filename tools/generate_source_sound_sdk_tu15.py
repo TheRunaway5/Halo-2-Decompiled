@@ -15,10 +15,9 @@ class Code:
  def __init__(self,image):self.text=_Code(image,'.text');self.sound=_Code(image,'DSOUND')
  def inside(self,p):return self.text.inside(p)or self.sound.inside(p)
  def at(self,p):return(self.sound if self.sound.lo<=p<self.sound.hi else self.text).at(p)
-def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,default=Path('src/audio/source_sound_sdk_tu15_generated.cpp'));p.add_argument('--directory',type=Path,required=True);a=p.parse_args();assert sha(NEW_DEFAULT)==NEW_PIN
- x=Xbe(NEW_DEFAULT);code=Code(x);paired=json.loads(Path('analysis/multiplayer/integration/sound-capabilities-native/paired-v2/report.json').read_text())
- entries=sorted(set(CORE)|{int(row['u5'],16)for row in paired['owners']});assert len(paired['owners'])==27
+def emit_sdk(a,entries):
+ assert sha(NEW_DEFAULT)==NEW_PIN
+ x=Xbe(NEW_DEFAULT);code=Code(x)
  for row,entry in ((0x46d7e4,0x387baa),(0x46d7e8,0x387bb5),(0x46d7ec,0x38a988),(0x46d7f0,0x38a993)):
   assert int.from_bytes(x.read(row,4),'little')==entry
  a.directory.mkdir(parents=True,exist_ok=True);sites={};instructions={};addresses={};routines=[]
@@ -33,13 +32,52 @@ def main():
   (a.directory/f'{entry:08x}.asm').write_text(''.join(listing))
  correspondence=dict(image='English TU1.5',original_sha256=NEW_PIN,entries={f'{e:08x}':e for e in entries},body_sites=sites,instruction_map=instructions,address_map={f'{p:08x}':v for p,v in addresses.items()},routines=routines)
  path=a.directory/'bodies.json';path.write_text(json.dumps(correspondence,indent=2,sort_keys=True)+'\n')
- def required_platform_data(i):
+ def sdk_boundary(i):
+  mapping={0x388758:0x38a33a,0x38939b:0x38a37c}
+  if i.address in mapping:
+   site=i.address;target=mapping[site]
+   assert i.mnemonic=='call' and i.operands[0].type==2 and i.operands[0].imm==target and i.size==5
+   return (f's.push(0x{site:x}u,0x{site+5:x}u);'
+           f'if(static_cast<LiveState &>(s).route_mapping_pool_to_owner)s.required(0x{site:x}u,0x{target:x}u,false);'
+           f'else run_{target:x}(s);')
   if i.address!=0x37daba:return None
   assert i.mnemonic=='call'and i.operands[0].type==2 and i.operands[0].imm==0x33c29d and i.size==5
   # Preserve the full actual ABI at the data-dependent reader. Its complete
   # original body remains available, but no current boot-mode input is invented.
   return 's.push(0x37dabau,0x37dabfu);s.required(0x37dabau,0x33c29du,false);'
- generate(SimpleNamespace(output=a.output,manifest=a.directory/'generation.json',correspondence=path,additional_entries=Path(__file__)),correspondence,code_override=code,extra_instruction=required_platform_data)
- s=a.output.read_text().replace('tools/generate_physics_live_support_tu15.py','tools/generate_source_sound_sdk_tu15.py').replace('halo2/physics_live_support_tu15.hpp','halo2/source_sound_sdk_tu15.hpp').replace('source_run_physics_live_support_tu15','source_run_sound_sdk_tu15').replace('source_physics_live_support_tu15_owns_entry','source_sound_sdk_tu15_owns_entry');a.output.write_text(s)
- report=json.loads((a.directory/'generation.json').read_text());report.update(generated_cpp_sha256=sha(a.output),sdk_generator_sha256=sha(Path(__file__)),core_entries=list(CORE),required_platform_data_call=dict(instruction=0x37daba,target=0x33c29d,complete_reader_available=True,current_native_value_supplied=False),accounting_correspondence_sha256=sha(Path('analysis/multiplayer/integration/sound-capabilities-native/paired-v2/report.json')));(a.directory/'generation.json').write_text(json.dumps(report,indent=2,sort_keys=True)+'\n');print(json.dumps(dict(bodies=len(entries),instructions=len(instructions))))
+ generate(SimpleNamespace(output=a.output,manifest=a.directory/'generation.json',correspondence=path,additional_entries=Path(__file__)),correspondence,code_override=code,extra_instruction=sdk_boundary)
+ s=a.output.read_text().replace('tools/generate_physics_live_support_tu15.py','tools/generate_source_sound_sdk_tu15.py').replace('halo2/physics_live_support_tu15.hpp','halo2/source_sound_sdk_tu15.hpp').replace('source_run_physics_live_support_tu15','source_run_sound_sdk_tu15').replace('source_physics_live_support_tu15_owns_entry','source_sound_sdk_tu15_owns_entry')
+ s=s.replace('    using physics_world_runtime_detail::WorldState::WorldState;','    using physics_world_runtime_detail::WorldState::WorldState;\n    bool route_mapping_pool_to_owner{};',1)
+ signature='const SourcePhysicsContactRuntimeServices &services,const O &observe) {'
+ assert s.count(signature)==1
+ s=s.replace(signature,'const SourcePhysicsContactRuntimeServices &services,const O &observe,bool route_mapping_pool_to_owner) {')
+ loader='LiveState s{m,observe,services,image};s.load(abi);'
+ assert s.count(loader)==1
+ s=s.replace(loader,loader+'s.route_mapping_pool_to_owner=route_mapping_pool_to_owner;')
+ sdk_entry='void source_run_sound_sdk_tu15(M &m,std::uint32_t entry,'
+ assert s.count(sdk_entry)==1
+ s=s.replace(sdk_entry,'static void run_sound_sdk(M &m,std::uint32_t entry,')
+ lookup='bool source_sound_sdk_tu15_owns_entry('
+ assert s.count(lookup)==1
+ wrappers='''void source_run_sound_sdk_tu15(M &m,std::uint32_t entry,
+    SourcePhysicsContactRuntimeAbi &abi,FP fp,
+    const SourcePhysicsContactRuntimeServices &services,const O &observe) {
+    run_sound_sdk(m,entry,abi,fp,services,observe,false);
+}
+void source_run_sound_sdk_native_mapping_tu15(M &m,std::uint32_t entry,
+    SourcePhysicsContactRuntimeAbi &abi,FP fp,
+    const SourcePhysicsContactRuntimeServices &services,const O &observe) {
+    run_sound_sdk(m,entry,abi,fp,services,observe,true);
+}
+'''
+ s=s.replace(lookup,wrappers+lookup)
+ a.output.write_text(s)
+ return dict(bodies=len(entries),instructions=len(instructions))
+def main():
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,default=Path('src/audio/source_sound_sdk_tu15_generated.cpp'));p.add_argument('--directory',type=Path,required=True);a=p.parse_args()
+ paired_path=Path('analysis/multiplayer/integration/sound-capabilities-native/paired-v2/report.json')
+ paired=json.loads(paired_path.read_text())
+ entries=sorted(set(CORE)|{int(row['u5'],16)for row in paired['owners']});assert len(paired['owners'])==27
+ counts=emit_sdk(a,entries)
+ report=json.loads((a.directory/'generation.json').read_text());report.update(generated_cpp_sha256=sha(a.output),sdk_generator_sha256=sha(Path(__file__)),core_entries=list(CORE),required_platform_data_call=dict(instruction=0x37daba,target=0x33c29d,complete_reader_available=True,current_native_value_supplied=False),accounting_correspondence_sha256=sha(paired_path));(a.directory/'generation.json').write_text(json.dumps(report,indent=2,sort_keys=True)+'\n');print(json.dumps(counts))
 if __name__=='__main__':main()

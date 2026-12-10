@@ -1,8 +1,11 @@
 #include "halo2/native_threads.hpp"
 #include <atomic>
+#include <chrono>
 #include <future>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using namespace halo2;
@@ -11,6 +14,52 @@ void require(bool condition,const char *message) {
 }
 void joined(const NativeThreadServices &threads,std::uint32_t handle) {
   require(!threads.join(handle),"Real native worker could not be joined");
+}
+
+void exercise_close(const NativeSynchronizationServices &sync,std::uint32_t semaphore) {
+  NativeThreads owner({0x43000000u,0x43000100ull});
+  const auto services=owner.services();
+  const auto worker=services.create([&](std::stop_token stop) {
+    acquire_native_synchronization(sync,semaphore,0xffffffffu,stop,2);
+  });
+  require(worker.handle&&!worker.error,"Unable to create worker for retirement");
+  require(owner.close_joined(worker.handle)==std::errc::device_or_resource_busy && owner.worker_count()==1,
+          "Running worker was retired");
+  require(!sync.release_semaphore(semaphore,1).error,"Unable to release retirement worker");
+  const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+  while(services.outcome(worker.handle).state==NativeThreadState::Running &&
+        std::chrono::steady_clock::now()<deadline)std::this_thread::yield();
+  require(services.outcome(worker.handle).state==NativeThreadState::Returned &&
+          owner.close_joined(worker.handle)==std::errc::device_or_resource_busy,
+          "Completed worker was retired before join");
+  joined(services,worker.handle);
+  require(!owner.close_joined(worker.handle) && owner.worker_count()==0 &&
+          owner.close_joined(worker.handle)==std::errc::bad_file_descriptor &&
+          services.join(worker.handle)==std::errc::bad_file_descriptor &&
+          services.request_stop(worker.handle)==std::errc::bad_file_descriptor,
+          "Retired worker handle remained reachable");
+
+  // Keep a stop callback registered after the worker has joined. The callback
+  // then holds a real request_stop operation open on the joined worker alias.
+  std::promise<void> entered_continue,allow_callback;
+  auto entered=entered_continue.get_future(),proceed=allow_callback.get_future();
+  using Callback=std::stop_callback<std::function<void()>>;
+  std::unique_ptr<Callback> callback;
+  const auto leased=services.create([&](std::stop_token stop) {
+    callback=std::make_unique<Callback>(stop,[&] {
+      entered_continue.set_value();
+      proceed.wait();
+    });
+  });
+  require(leased.handle==worker.handle+1 && !leased.error,"Retired worker alias was reused");
+  joined(services,leased.handle);
+  auto stopper=std::async(std::launch::async,[&]{return services.request_stop(leased.handle);});
+  entered.wait();
+  const auto with_lease=owner.close_joined(leased.handle);
+  allow_callback.set_value();
+  require(!stopper.get() && with_lease==std::errc::device_or_resource_busy &&
+          owner.worker_count()==1 && !owner.close_joined(leased.handle) && owner.worker_count()==0,
+          "Joined worker was retired while a native service leased its alias");
 }
 }
 int main() {
@@ -114,9 +163,10 @@ int main() {
     bool unavailable=false;
     try{NativeThreads invalid({0,100});}catch(const std::invalid_argument &){unavailable=true;}
     require(unavailable,"Missing native thread namespace was accepted");
-    std::cout<<"realWorkers=6 realPermitConsumptions=2 postWaitStores=2 "
+    exercise_close(sync,semaphore.handle);
+    std::cout<<"realWorkers=8 originalWaitCasesPermitConsumptions=2 postWaitStores=2 "
              <<"blockedStopAndFailure=noSourceStores retainedServices=yes finalOwner=stopAndJoin "
-             <<"sourceThreadTlsPriorityAndNtStatus=separate\n";
+             <<"joinedWorkerCloseAndAliasLease=yes sourceThreadTlsPriorityAndNtStatus=separate\n";
     return 0;
   }catch(const std::exception &error){std::cerr<<error.what()<<'\n';return 1;}
 }

@@ -14,8 +14,18 @@ share_immutable_words(memory,0x46a390u,std::array{
     0x3c430c31u,0x3d2f8af9u,0x3c1c09c1u,0x3b1c09c1u,0x3b9c09c1u,0x3c9c09c1u,0x3d6a0ea1u,0x3caf8af9u,0x3cea0ea1u,0x3cc30c31u,0xbcc30c31u,0x3bea0ea1u,0x3ddb6db7u,0x3d924925u,0x3d124925u,0x3c6a0ea1u,0x00000000u,0x401c0000u,0x00000000u,0x40350000u,0x00000000u,0x405a4000u,0x00000000u,0x40418000u,0x3e088889u},
     "native TU1.5 authored model-render fixed readonly operands");
 share_immutable_words(memory,0x46a3f8u,std::array{
-    0x00000000u,0x402e0000u,0x00000000u,0x40140000u,0x00000000u,0x40000000u,0xbe000000u},
-    "native TU1.5 authored model-render fixed readonly operands");
+    0x00000000u,0x402e0000u},
+    "native TU1.5 authored model-render square-root operand 15.0");
+share_immutable_words(memory,0x46a400u,std::array{
+    0x00000000u,0x40140000u},
+    "native TU1.5 authored model-render square-root operand 5.0");
+// The SDK may already own this exact double.
+share_immutable_words(memory,0x46a408u,std::array{
+    0x00000000u,0x40000000u},
+    "native TU1.5 authored model-render square-root operand 2.0");
+share_immutable_words(memory,0x46a410u,std::array{
+    0xbe000000u},
+    "native TU1.5 authored model-render fixed readonly scalar operand");
 share_immutable_words(memory,0x46a418u,std::array{
     0x00000000u,0x40080000u,0x60000000u,0x400921fbu},
     "native TU1.5 authored model-render fixed readonly operands");

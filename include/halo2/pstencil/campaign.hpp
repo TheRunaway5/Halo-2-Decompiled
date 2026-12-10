@@ -16,7 +16,7 @@ class CampaignShadows {
 public:
     bool add(PhysicsLiveWorldTu15&,std::uint32_t object,float lighting_metric,
         std::span<const Vertex> posed_vertices,std::optional<Vec3> sun={},
-        float sun_extrusion=sun_shadow_far_distance);
+        float sun_extrusion=sun_shadow_far_distance,bool cinematic_sun_override=false);
     std::span<const LightmapCaster> casters()const{return casters_;}
     std::span<const CampaignShadowOwner> owners()const{return owners_;}
     std::size_t attempted()const{return attempted_.size();}

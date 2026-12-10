@@ -12,6 +12,7 @@
 #include <exception>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <thread>
 
 namespace {
@@ -443,6 +444,76 @@ void radio_parent_retirement(const std::shared_ptr<const Cache>& cache,std::uint
   std::cout<<"PASS authored Lockout radio companion admission, movement, stop and bit-exact checkpoint replay\n";
 }
 
+void attached_radio_descriptor(const std::shared_ptr<const Cache>& cache,std::uint32_t sound){
+  const auto track=radio_track(cache,lockout_effect_collection,12,"radio_default_out");
+  std::vector<MultiplayerAudioSubmission> submitted;
+  std::vector<SdlSoundCompletion> completions;
+  MultiplayerAudio audio(cache,0x5821b36du,manual,[&](const auto& packet){submitted.push_back(packet);});
+  audio.listeners(std::array<Vec3,1>{{{0,0,0}}});
+  const auto request=effect_request(0x105u,global_effect(12),Vec3{1,0,0});
+  SourceAttachedSoundLocationTu15 attachment{};
+  std::copy_n(request.begin()+0xc,attachment.location.size(),attachment.location.begin());
+  attachment.location[3]=std::byte{0x11};
+  attachment.marker.emplace().at(0)=std::byte{7};
+  const auto clock=audio.make_script_sound_clock();
+  auto prepared=audio.prepare_script_impulse(clock,sound,policy(),{},fp);
+  need(bool(prepared),"Attached radio fixture lost script admission");
+  constexpr std::uint32_t emitter=0x87650007u;
+  const auto parent=audio.play_prepared_script_impulse(*prepared,1.f,MultiplayerAudioKind::Impulse,emitter,
+      0,{},0,[&](const auto& done){completions.push_back(done);},
+      MultiplayerAudioEffect{lockout_effect_collection,12},attachment);
+  need(parent && submitted.size()==2 && submitted[1].sound==track.loop,
+      "Attached controller did not publish the authored group");
+  const auto companion=submitted[1].voice;
+  const auto audible=[&]{return std::ranges::any_of(audio.voice_parameters(companion).routes,
+      [](const auto& route){return route.linear_gain>0.f;});};
+  need(audible(),"Attached controller companion starts outside its authored distance");
+
+  unsigned calls{};
+  const auto refresh=[&](auto requested_sound,auto owner,auto marker,auto where){
+    need(requested_sound==sound && owner==emitter && std::ranges::equal(marker,*attachment.marker),
+        "Phase 1 lost its retained descriptor or full object identity");
+    const Bytes before(where);
+    constexpr std::array previous{1.f,9.f,4.f};
+    constexpr std::array proposed{9.f,4.f,12.f};
+    const float expected=previous.at(calls);
+    need(before.f32(0xc)==expected,"Descriptor refresh did not receive its previous location");
+    const auto write=[&](std::size_t offset,float value){
+      const auto bits=std::bit_cast<std::uint32_t>(value);
+      for(unsigned i=0;i<4;++i)where[offset+i]=std::byte(bits>>(8*i));
+    };
+    write(0xc,proposed.at(calls));
+    write(0x1c,20.f);
+    ++calls;
+    return calls<=2;
+  };
+  audio.object_loop_frame(1.f/30,refresh);
+  need(calls==1 && !audible(),"Companion phase 1 did not consume its refreshed parent location");
+  audio.object_loop_frame(1.f/30,refresh);
+  need(calls==2 && audible(),"Companion phase 1 did not retain the restored spatial route");
+  audio.object_loop_frame(1.f/30,refresh);
+  need(calls==3 && !audio.voice_active(companion) && audio.voice_active(*parent),
+      "The failed phase-1 frame did not retire its untouched nonretained companion");
+  const auto previous_packets=submitted.size();
+  audio.object_loop_frame(1.f/30,refresh);
+  need(submitted.size()>previous_packets,"Latched phase 1 did not restart the companion");
+  const auto& restarted=submitted[previous_packets];
+  need(restarted.sound==track.loop && restarted.position && restarted.position->x==4.f &&
+      restarted.voice!=companion && audio.voice_active(restarted.voice),
+      "Latched phase 1 did not restart the companion at the last admitted location");
+  need(calls==3 && audio.voice_active(*parent),"The failed saved descriptor was called again or retired its parent");
+  for(unsigned block=0;block<512 && audio.voices();++block){
+    (void)audio.render(1024);
+    audio.object_loop_frame(1024.f/48000,refresh);
+    audio.update();
+  }
+  const auto exit=std::ranges::find(submitted,track.end,&MultiplayerAudioSubmission::sound);
+  need(audio.voices()==0 && completions.size()==1 && completions[0].status==SdlSoundCompletionStatus::Success &&
+      exit!=submitted.end() && std::ranges::count(submitted,track.end,&MultiplayerAudioSubmission::sound)==1 &&
+      exit->owner==emitter && exit->position && exit->position->x==4.f,
+      "Natural phase 2 lost its saved descriptor location, original exit, or single completion");
+}
+
 void delta_radio_schedule(const std::shared_ptr<const Cache>& cache){
   constexpr auto sound=0xfc6b1a37u;
   constexpr auto collection=0x84602213u;
@@ -492,6 +563,110 @@ void delta_radio_schedule(const std::shared_ptr<const Cache>& cache){
     audio.stop();
   }
   std::cout<<"PASS authored Delta radio voices share one onset even when the mixer renders during submission\n";
+}
+
+void attached_campaign_radio_descriptor(const std::filesystem::path& maps){
+  const auto cache=std::make_shared<const Cache>(maps/"03a_oldmombasa.map",maps);
+  const auto* sound=cache->query_tag({.group=TagGroup{"snd!"},
+      .name="sound\\dialog\\levels\\03_earthcity\\cinematic\\c03_1080_mrs",.require_address=true});
+  const auto* collection=cache->query_tag({.group=TagGroup{"sfx+"},.name="sound\\global_fx",.require_address=true});
+  need(sound && collection,"Old Mombasa attached radio fixture lost its authored definitions");
+  const auto definition=cache->load_sound_variation(sound->datum,0);
+  const Bytes cls(definition.sound_class);
+  need(std::to_integer<unsigned>(definition.sound[2])==48 && cls.u16(8)==0x00e7 && cls.u16(0xa)==0x0288,
+      "Old Mombasa attached radio fixture lost its forced sound class");
+
+  MultiplayerAudio audio(cache,0x5821b36du,manual);
+  audio.listeners(std::array<Vec3,1>{{{0,0,0}}});
+  constexpr unsigned row=11;
+  const auto request=effect_request(0x12du,global_effect(row),Vec3{1,0,0});
+  SourceAttachedSoundLocationTu15 attachment{};
+  std::copy_n(request.begin()+0xc,attachment.location.size(),attachment.location.begin());
+  attachment.location[3]=std::byte{0x11};
+  attachment.marker.emplace();
+  const auto clock=audio.make_script_sound_clock();
+  auto prepared=audio.prepare_script_impulse(clock,sound->datum,policy(),{},fp);
+  need(bool(prepared),"Old Mombasa attached radio fixture lost script admission");
+  const auto parent=audio.play_prepared_script_impulse(*prepared,1.f,MultiplayerAudioKind::Impulse,0x87650007u,
+      0,{},0,{},MultiplayerAudioEffect{collection->datum,row},attachment);
+  need(parent && audio.voices()>1,"Old Mombasa attached radio fixture lost its companion");
+
+  unsigned calls{};
+  const auto reject=[&](auto,auto,auto,auto where){
+    ++calls;
+    where[0xf]=std::byte{0x41};
+    return false;
+  };
+  need(SDL_setenv("HALO2_NATIVE_PLAYBACK_EFFECT_TRACE","1",1)==0,"Could not enable the phase dispatch trace");
+  const auto frame=[&]{
+    std::ostringstream trace;
+    struct RestoreOutput {
+      std::streambuf* output;
+      ~RestoreOutput(){std::cout.rdbuf(output);}
+    } restore{std::cout.rdbuf(trace.rdbuf())};
+    audio.object_loop_frame(1.f/30,reject);
+    return trace.str();
+  };
+  const auto failed=frame();
+  const auto latched=frame();
+  need(failed.find(" phase=1 ")==std::string::npos,"Forced class dispatched phase 1 on the failed descriptor frame");
+  need(calls==1 && latched.find(" phase=1 ")!=std::string::npos &&
+      latched.find(" position=1,0,0")!=std::string::npos && audio.voice_active(*parent),
+      "Latched phase 1 lost its last accepted location, active parent, or descriptor latch");
+  std::cout<<"PASS Old Mombasa forced class skips only the failed phase-1 frame and retains the admitted location\n";
+}
+
+void restored_campaign_radio(const std::filesystem::path& maps){
+  struct Cue {const char* map;const char* sound;unsigned row,spatial_row;};
+  for(const auto& fixture:std::array{
+      Cue{"01b_spacestation.map","sound\\dialog\\levels\\01_spacestation\\cinematic\\x02_0360_ahp",0,2},
+      Cue{"04a_gasgiant.map","sound\\dialog\\levels\\04_gasgiant\\cinematic\\c04_1200_soc",8,10}}){
+    const auto cache=std::make_shared<const Cache>(maps/fixture.map,maps);
+    const auto* sound=cache->query_tag({.group=TagGroup{"snd!"},.name=fixture.sound,.require_address=true});
+    const auto* collection=cache->query_tag({.group=TagGroup{"sfx+"},.name="sound\\global_fx",.require_address=true});
+    need(sound && collection && cache->load_sound(sound->datum,0,0).channels==1,
+        "Original radio control lost its authored mono sound");
+    const auto definitions=std::make_shared<const MccSoundEffectDefinitions>(cache);
+    const auto classic=definitions->classic_radio_effect(collection->handle(),fixture.row);
+    need(classic.has_value(),"Removed MCC radio row did not resolve to the original profile");
+    const auto track=cache->load_looping_sound(classic->companion.loop.value).tracks.at(0);
+    std::vector<MultiplayerAudioSubmission> submitted;
+    MultiplayerAudio audio(cache,0x5821b36du,manual,[&](const auto& packet){submitted.push_back(packet);});
+    const auto parent=audio.schedule_impulse(sound->datum,1024,1.f,MultiplayerAudioKind::Impulse,none,0,{},
+        MultiplayerAudioEffect{collection->datum,fixture.row});
+    need(parent && submitted.size()==3 && submitted[0].voice==*parent && submitted[1].sound==track.start &&
+        submitted[2].sound==track.loop,"Restored campaign radio did not submit its authored parent and both opening clips");
+    need(submitted[1].pcm_sample_rate==44100 && submitted[2].pcm_sample_rate==44100,
+        "Compatible radio phases lost their original 44.1 kHz voice storage");
+    const auto parameters=audio.voice_parameters(*parent);
+    const auto& filter=parameters.voice_filter;
+    need(parameters.effect && filter && filter->mode==SdlSoundFilterMode::Dls2ParaEq &&
+        filter->parametric_q==1 && filter->coefficients==std::array<std::uint16_t,4>{0xd540,0x5a9d,0xa546,0xdffa},
+        "Restored campaign radio parent lost the original voice filter or DSP send");
+    need(peak(audio.render(1024))==0 && peak(audio.render(4096))>0,"Restored campaign radio lost its scheduled audible playback");
+    for(const auto& packet:submitted)
+      need(audio.playback_position(packet.voice).first_presentation_frame==1024,"Restored radio clips disagreed on the first frame");
+    audio.stop();submitted.clear();
+
+    audio.listeners(std::array<Vec3,1>{{{0,0,0}}});
+    auto request=effect_request(0x105u,global_effect(fixture.spatial_row),Vec3{1,0,0});
+    request[0xd]|=std::byte{1}; // Filter control scales by sqrt(1 - spatial gain).
+    request[0x26]=std::byte{0x20};request[0x27]=std::byte{0x80}; // Packed source forward toward the listener.
+    const auto spatial=audio.source_impulse(sound->datum,request,MultiplayerAudioKind::Impulse,0);
+    need(spatial && submitted.size()==3,"Restored spatial radio did not admit the raw source group");
+    const auto near=audio.voice_parameters(*spatial);
+    need(near.effect && near.effect->parameters.gain.bits==0 && near.voice_filter &&
+        near.voice_filter->coefficients==std::array<std::uint16_t,4>{0,0x8000,0xa546,0},
+        "Near radio did not use the original spatial gain and initial filter control");
+    audio.emitter(*spatial,{4,0,0});
+    const auto away=audio.voice_parameters(*spatial);
+    need(away.effect && away.effect->parameters.gain!=near.effect->parameters.gain && away.voice_filter &&
+        away.voice_filter->coefficients!=near.voice_filter->coefficients,
+        "Spatial radio did not refresh its DSP and hardware filter when the emitter moved");
+    audio.stop();
+  }
+  std::cout<<"PASS Cairo and Gas Giant restored original radio sends, filter words, companion onsets and spatial control changes\n";
+  attached_campaign_radio_descriptor(maps);
 }
 
 void same_parameters(const SdlSoundVoiceParameters&a,const SdlSoundVoiceParameters&b){
@@ -771,8 +946,9 @@ void callback_owner_retirement(const std::shared_ptr<const Cache>&cache,std::uin
 }
 int main(int argc,char**argv){try{
   if(argc==2 && std::string_view(argv[1])=="--owner-preflight"){preflight();std::cout<<"PASS Core rejects null retaining owner before SDL\n";return 0;}
-  need(argc==3,"Use --owner-preflight, --mcc LOCKOUT_MAP, --radio-lockout LOCKOUT_MAP or --radio-delta DELTA_MAP");
+  need(argc==3,"Use --owner-preflight, --mcc LOCKOUT_MAP, --radio-lockout LOCKOUT_MAP, --radio-delta DELTA_MAP or --radio-campaign MAPS");
   const std::string_view mode=argv[1];
+  if(mode=="--radio-campaign"){restored_campaign_radio(argv[2]);return 0;}
   need(mode=="--mcc" || mode=="--radio-lockout" || mode=="--radio-delta","Unknown Core test mode");
   const std::filesystem::path map=argv[2];need(map.is_absolute() && std::filesystem::is_regular_file(map),"Explicit MCC map must be an existing absolute file");
   auto cache=std::make_shared<const Cache>(map);need(cache->is_mcc(),"Core fixture requires MCC-only runtime resources");
@@ -782,6 +958,7 @@ int main(int argc,char**argv){try{
   if(mode=="--radio-lockout"){
     stage("radio parent admission",[&]{radio_parent_admission(cache,sound);});
     stage("radio parent retirement",[&]{radio_parent_retirement(cache,sound);});
+    stage("attached radio descriptor",[&]{attached_radio_descriptor(cache,sound);});
     return 0;
   }
   owners(map,cache);legacy_and_enrollment(cache,sound);

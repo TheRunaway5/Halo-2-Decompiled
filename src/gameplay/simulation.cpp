@@ -352,22 +352,29 @@ void Simulation::replicate_prop_removals(std::span<const PropRemoval> rows){
 }
 void Simulation::request_bsp(int target) {
   NativeAuthorityBoundary::Call active(authority_calls_);
-  // Original 0x12B850: invalid targets are ignored; requesting the current
-  // BSP cancels an earlier pending transition. Both HS forms compile ordinals.
-  if (target < 0 || std::size_t(target) >= content_.bsp_count)
+  // Original 12E360: script and authored-volume requests share the same
+  // queue. Both HS forms compile BSP ordinals.
+  if (target < 0 || std::size_t(target) >= content_.bsp_count || target > 0x7fff)
     return;
   ++authority_calls_.mutations;
+  if(source_campaign_) {
+    source_campaign_->request_bsp(std::int16_t(target));
+    pending_bsp_.reset();
+    return;
+  }
   if (std::size_t(target) == bsp_)
     pending_bsp_.reset();
   else
     pending_bsp_ = std::size_t(target);
 }
 void Simulation::commit_bsp() {
-  if (!pending_bsp_)
+  const auto source_request=source_campaign_?source_campaign_->pending_bsp_request():std::nullopt;
+  if (!source_request && !pending_bsp_)
     return;
   if (!bsp_loader_)
     throw FormatError("campaign BSP loader unavailable");
-  const auto target = *pending_bsp_;
+  const auto target=source_request?std::size_t(*source_request):*pending_bsp_;
+  if(target>=content_.bsp_count)throw FormatError("Queued campaign BSP lies outside the authored scenario");
   auto next = std::make_shared<BspWorld>(bsp_loader_(target));
   if(source_campaign_)source_campaign_->switch_bsp(target);
   for (auto &actor : actors_) {
@@ -389,6 +396,7 @@ void Simulation::commit_bsp() {
   if(source_campaign_)source_campaign_->publish(*this);
   synchronize_props(true);
   player_.bsp = int(target);
+  if(source_request)source_campaign_->complete_bsp_request();
   pending_bsp_.reset();
   ++bsp_revision_;
   for (auto &actor : actors_) {
@@ -2384,7 +2392,11 @@ ScriptValue Simulation::host(const std::string &name,
           multiplayer_script_lists_->roots(roots);return multiplayer_script_lists_->allocate();},
         [this](std::uint32_t list,std::uint32_t object){multiplayer_script_lists_->append(list,object);},
         player_.source_datum,
-        [&world](std::uint32_t object,std::uint32_t line){return world.play_line_on_object_tu15(object,line);}};
+        [&world](std::uint32_t object,std::uint32_t line){return world.play_line_on_object_tu15(object,line);},
+        [&world](std::uint32_t reference,std::int16_t order){world.set_campaign_ai_orders_tu15(reference,order);},
+        [&world](std::uint32_t parent,std::uint32_t parent_marker,std::uint32_t child_marker){
+          world.clone_campaign_players_weapon_tu15(parent,parent_marker,child_marker);
+        }};
     if(const auto value=native_campaign_script_builtin_tu15(name,args,services))return *value;
   }
   auto arity = [&](std::size_t count) {
@@ -3010,9 +3022,7 @@ ScriptValue Simulation::host(const std::string &name,
   }
   if(name=="game_safe_to_save") {
     arity(0);
-    // Native checkpoint admission: the complete owned state is copied at
-    // the tick boundary. Retail226190's Havok/animation/effect danger checks
-    // are a separate original-world service, not fabricated by this backend.
+    if(source_campaign_)return ScriptValue::numeric(source_campaign_->game_safe_to_save(),5);
     return ScriptValue::numeric(player_.exists && !player_.vitality.dead && !revert_pending_ && !pending_bsp_,5);
   }
   // 2B3990/2B39F0/2B3A30 differ only in the original request priority. The

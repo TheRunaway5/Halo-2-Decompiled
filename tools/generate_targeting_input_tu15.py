@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import native_frame_misc_replacements as frame_misc
 from oracle_smg_firing_1_1 import Xbe, _Code, _trace
 from research_mp_sandbox_update_functions import NEW_DEFAULT, NEW_PIN
 from generate_physics_live_support_tu15 import generate, sha
@@ -15,11 +16,42 @@ ENTRIES = (0x1ad4f0, 0x1af490)
 BODY_INSTRUCTIONS = (208, 129)
 
 
+def install_native_targeting(source):
+    dispatch_child = (
+        '[](WorldState &state, std::uint32_t target, std::uint32_t site, bool tail) {\n'
+        '            dispatch(state, target, site, tail);\n'
+        '        }'
+    )
+    calls = {
+        '1ad4f0': (
+            'native_targeting_input_update_detail::run_native(s,\n'
+            f'        {dispatch_child}, run_1af490)'
+        ),
+        '1af490': (
+            'native_biped_targeting_velocity_detail::run_native(s,\n'
+            f'        {dispatch_child})'
+        ),
+    }
+    includes = []
+    replacements = []
+    for name, call in calls.items():
+        if not frame_misc.admitted(source, name):
+            raise ValueError(f'Original TU1.5 targeting body {name} differs from its native adapter pin')
+        found = frame_misc.body(source, name)
+        includes.append(frame_misc.OWNERS[name]['include'])
+        replacements.append((found, f'static void run_{name}(WorldState &s) {{\n    {call};\n}}'))
+    for found, body in sorted(replacements, key=lambda replacement: replacement[0].start(), reverse=True):
+        source = source[:found.start()] + body + source[found.end():]
+    return ''.join(includes) + source
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path,
         default=Path('src/gameplay/units/source_targeting_input_tu15_generated.cpp'))
     parser.add_argument('--directory', type=Path, required=True)
+    parser.add_argument('--translated-reference', action='store_true',
+                        help='Emit the original lowering for offline comparison')
     args = parser.parse_args()
     assert sha(NEW_DEFAULT) == NEW_PIN
     image = Xbe(NEW_DEFAULT)
@@ -56,6 +88,14 @@ def main():
     source = source.replace('halo2/physics_live_support_tu15.hpp', 'halo2/source_targeting_input_tu15.hpp')
     source = source.replace('source_run_physics_live_support_tu15', 'source_run_targeting_input_tu15')
     source = source.replace('source_physics_live_support_tu15_owns_entry', 'source_targeting_input_tu15_owns_entry')
+    source = source.replace(
+        '#include "halo2/source_projectile_effect_observer.hpp"\nnamespace halo2 {',
+        '#include "halo2/source_projectile_effect_observer.hpp"\n'
+        '#include "halo2/source_object_attachment_tu15.hpp"\nnamespace halo2 {',
+        1,
+    )
+    if not args.translated_reference:
+        source = install_native_targeting(source)
     temporary = args.output.with_name(args.output.name + '.tmp')
     temporary.write_text(source)
     os.replace(temporary, args.output)

@@ -34,6 +34,22 @@ struct NativeThreads::State {
     const auto found=workers.find(alias);
     return found==workers.end()?nullptr:found->second;
   }
+  std::error_code close_joined(std::uint32_t alias) {
+    std::unique_lock registry(mutex);
+    const auto found=workers.find(alias);
+    if(found==workers.end())return std::make_error_code(std::errc::bad_file_descriptor);
+    const auto busy=std::make_error_code(std::errc::device_or_resource_busy);
+    // Hold the alias registry so no service can acquire a new worker lease.
+    if(found->second.use_count()!=1)return busy;
+    {
+      std::lock_guard joined(found->second->join_mutex);
+      if(found->second->thread.joinable())return busy;
+    }
+    const auto retired=std::move(found->second);
+    workers.erase(found);
+    registry.unlock();
+    return {};
+  }
   NativeThreadCreation create(NativeThreadTask task) {
     if(!task)throw std::invalid_argument("Native worker task unavailable");
     std::lock_guard lock(mutex);
@@ -84,6 +100,9 @@ NativeThreadServices NativeThreads::services() const {
       std::lock_guard lock(worker->outcome_mutex);return worker->outcome;
     }
   };
+}
+std::error_code NativeThreads::close_joined(std::uint32_t handle) {
+  return state_->close_joined(handle);
 }
 std::size_t NativeThreads::worker_count() const {
   std::lock_guard lock(state_->mutex);return state_->workers.size();

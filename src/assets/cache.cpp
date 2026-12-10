@@ -132,6 +132,7 @@ Cache::Cache(const std::filesystem::path& path, const std::filesystem::path& sha
         source_file_size_=storage_.size();mcc_=true;
         if(!original_data_)original_data_=OriginalData::native_tu15();
         initialize_mcc(owner?&*owner:nullptr);
+        if(owner)prepared_cache_signing_data_tu15_=owner->cache_signing_data_tu15;
         if(owner && owner->original_sound_catalog) {
             const auto& admitted=*owner->original_sound_catalog;
             original_sound_catalog_=PreparedOriginalSoundCatalogTu15::load(admitted.directory,admitted.sha256)->bind(*this);

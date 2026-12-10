@@ -67,6 +67,7 @@
 !/tests/fixtures/native_campaign_ai_count_family_tu15.json
 !/tests/fixtures/native_campaign_ai_fighting_count_tu15.json
 !/tests/fixtures/native_campaign_ai_order_script_assignment_tu15.json
+!/tests/fixtures/native_campaign_ai_group_orders_tu15.json
 !/tests/fixtures/native_campaign_ai_order_camouflage_tu15.json
 !/tests/fixtures/native_campaign_ai_behavior_reset_tu15.json.gz
 !/tests/fixtures/native_campaign_ai_area_tu15.json.gz

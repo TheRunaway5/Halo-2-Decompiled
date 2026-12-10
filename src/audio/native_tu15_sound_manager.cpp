@@ -3,6 +3,39 @@
 // retail functions' arithmetic under the caller's x87 control word and MXCSR.
 #include "audio/native_tu15_sound_kernel.hpp"
 #include "audio/native_campaign_audio_stop_callback_adapter.hpp"
+#include "audio/native_tu15_sound_eligibility.hpp"
+#include "audio/native_tu15_sound_pcm_codec.hpp"
+#include "audio/native_tu15_sound_pcm_configuration.hpp"
+#include "audio/native_tu15_sound_pcm_asf_input.hpp"
+#include "audio/native_tu15_sound_pcm_bit_reader.hpp"
+#include "audio/native_tu15_sound_pcm_channel_history.hpp"
+#include "audio/native_tu15_sound_pcm_channel_unpack.hpp"
+#include "audio/native_tu15_sound_pcm_coefficients.hpp"
+#include "audio/native_tu15_sound_pcm_decode_step.hpp"
+#include "audio/native_tu15_sound_pcm_decoder.hpp"
+#include "audio/native_tu15_sound_pcm_driver.hpp"
+#include "audio/native_tu15_sound_pcm_frame_decode.hpp"
+#include "audio/native_tu15_sound_pcm_frame_output.hpp"
+#include "audio/native_tu15_sound_pcm_media_factory.hpp"
+#include "audio/native_tu15_sound_pcm_metadata.hpp"
+#include "audio/native_tu15_sound_pcm_output.hpp"
+#include "audio/native_tu15_sound_pcm_packet_prepare.hpp"
+#include "audio/native_tu15_sound_pcm_parser.hpp"
+#include "audio/native_tu15_sound_pcm_quantizer.hpp"
+#include "audio/native_tu15_sound_pcm_scalar_render.hpp"
+#include "audio/native_tu15_sound_pcm_stream_properties.hpp"
+#include "audio/native_tu15_sound_pcm_stereo_render.hpp"
+#include "audio/native_tu15_sound_pcm_subframe.hpp"
+#include "audio/native_tu15_sound_pcm_transform.hpp"
+#include "audio/native_tu15_sound_pcm_vlc.hpp"
+#include "audio/native_tu15_sound_pcm_window_geometry.hpp"
+#include "audio/native_tu15_sound_pcm_workspace.hpp"
+#include "audio/native_tu15_sound_source_stop.hpp"
+#include "audio/native_tu15_sound_sdk_buffer_callbacks.hpp"
+#include "audio/native_tu15_sound_sdk_packet.hpp"
+#include "audio/native_tu15_sound_sdk_packet_dma.hpp"
+#include "audio/native_tu15_sound_sdk_stop.hpp"
+#include "audio/native_tu15_sound_sdk_stream_lifecycle.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -11,6 +44,112 @@
 
 namespace halo2::native_tu15_sound {
 namespace {
+// 1299D0: resolve the sound's numeric promotion selector, age its shared
+// counters, and return whether the existing cooldown suppresses the submit.
+void promote_sound(M &m,Abi &a,FP fp,const O &o,const Services &) {
+    auto &[eax,ecx,edx,ebx,esp,ebp,esi,edi]=a.gp;
+    const auto push=[&](std::uint32_t site,std::uint32_t value) {
+        esp-=4u;
+        store(m,o,site,esp,value);
+    };
+    const auto pop=[&] {
+        const auto value=u32(m,esp);
+        esp+=4u;
+        return value;
+    };
+    const auto signed_word=[](std::uint32_t value){return std::bit_cast<std::int32_t>(value);};
+    Flags flags;
+    const auto finish=[&] {
+        a.eflags=(a.eflags&~0x8d5u)|flags.bits();
+        pop_return(m,a,4u);
+    };
+
+    edx=u32(m,tag_instances);
+    const auto definition=u32(m,edx+((ecx&0xffffu)<<4u)+8u);
+    const auto promotion=u8(m,definition+0xcu);
+    push(0x1299e6u,esi);
+    esi=eax=0;
+    flags.minus(promotion,0xffu,1u);
+    push(0x1299eeu,edi);
+    std::uint32_t row=0;
+    if(promotion!=0xffu) {
+        edx=u32(m,sound_gestalt);
+        edi=u32(m,edx+0x4cu);
+        const auto index=std::bit_cast<std::int8_t>(promotion);
+        row=flags.plus(std::uint32_t(std::int32_t(index)*0x1c),edi,4u);
+    }
+    if(!row) {
+        ecx=u32(m,esp+0xcu);
+        edi=pop();
+        store(m,o,0x129b0eu,ecx,0xffffffffu);
+        esi=pop();
+        finish();
+        return;
+    }
+
+    ecx=row;
+    const auto deadline=u32(m,row+0x18u);
+    push(0x129a0fu,ebx);
+    ebx=u32(m,0x4f2c50u);
+    const auto clock=ebx+0x84u;
+    if(signed_word(deadline)<=signed_word(u32(m,clock))) {
+        store(m,o,0x129a1eu,row+0x10u,0xffffffffu);
+        store(m,o,0x129a25u,row+0x18u,0u);
+    }
+    const auto now=u32(m,clock);
+    const auto elapsed=now-u32(m,row+0x14u);
+    auto counter_count=u32(m,row+8u);
+    push(0x129a38u,ebp);
+    for(std::uint32_t i=0;signed_word(i)<signed_word(counter_count);++i) {
+        const auto counter=u32(m,row+0xcu)+i*4u;
+        const auto aged=u32(m,counter)-elapsed;
+        store(m,o,0x129a53u,counter,aged);
+        store(m,o,0x129a58u,counter,signed_word(aged)<0?0u:aged);
+        counter_count=u32(m,row+8u);
+    }
+
+    for(auto rule_count=u32(m,row);signed_word(esi)<signed_word(rule_count);++esi) {
+        const auto counter=u32(m,row+0xcu)+esi*4u;
+        const auto rule=u32(m,row+4u)+esi*0x10u;
+        const auto increment=u32(m,rule+0xcu);
+        store(m,o,0x129a7du,counter,u32(m,counter)+increment);
+        const auto accumulated=u32(m,counter);
+        if(signed_word(s16(m,rule+2u))<=0 || signed_word(accumulated)<signed_word(u32(m,rule+8u)) ||
+            signed_word(esi)>=signed_word(u32(m,row)-1u))break;
+        store(m,o,0x129a96u,counter,0u);
+        rule_count=u32(m,row);
+    }
+
+    const auto output=u32(m,esp+0x14u);
+    store(m,o,0x129aaau,output,esi);
+    const auto previous=u32(m,row+0x10u);
+    ebp=pop();
+    eax=signed_word(esi)<=signed_word(previous) && signed_word(u32(m,clock))<signed_word(u32(m,row+0x18u));
+    flags.minus(esi,previous,4u);
+    if(signed_word(esi)>=signed_word(previous)) {
+        flags.logic(eax,4u);
+        if(!eax) {
+            const auto rules=u32(m,row+4u);
+            store(m,o,0x129ad3u,row+0x10u,esi);
+            Floating floating(a,fp);
+            const auto current_time=_mm_cvtsi32_ss(xmm(a,1),signed_word(u32(m,clock)));
+            set_xmm(a,1,current_time);
+            const auto offset=flags.shift(esi,4u,4u);
+            auto time=_mm_set_ss(f32(m,rules+offset+4u));
+            time=_mm_mul_ss(time,_mm_set_ss(f32(m,0x46a1dcu)));
+            time=_mm_add_ss(time,current_time);
+            set_xmm(a,0,time);
+            store(m,o,0x129af7u,row+0x18u,std::uint32_t(_mm_cvttss_si32(time)));
+        }
+    }
+    edx=u32(m,clock);
+    ebx=pop();
+    edi=pop();
+    store(m,o,0x129b02u,row+0x14u,edx);
+    esi=pop();
+    finish();
+}
+
 // 127E00: a random value between a playback row's signed 16-bit bounds
 // (+0x18 lower, +0x1A upper). EAX: sound definition; ECX: seed pointer.
 // Returns the value on the x87 stack.
@@ -260,6 +399,7 @@ constexpr Kernel manager_kernels[]{
     {0x387bb5u,sdk_static<0x387bb5u,0x3912a0u,0x390bc4u>},
     {0x38a988u,sdk_static<0x38a988u,0x391350u,0x390bc8u>},
     {0x38a993u,sdk_static<0x38a993u,0x39134cu,0x390bccu>},
+    {0x1299d0u,promote_sound},
     {0x127e00u,random_bounds},
     {0x127d70u,random_gain},
     {0x127b20u,playback_scalar},
@@ -287,7 +427,18 @@ const Kernel *find(std::uint32_t entry) {
         std::map<std::uint32_t,const Kernel *> t;
         for(const auto group:{sound_manager_kernels(),gain_kernels(),properties_kernels(),listener_kernels(),
                 resource_kernels(),startup_kernels(),object_loop_kernels(),campaign_audio_kernels(),
-                campaign_stop_callback_kernels(),unit_speech_kernels()})
+                campaign_stop_callback_kernels(),unit_speech_kernels(),source_eligibility_kernels(),source_stop_kernels(),
+                sdk_stop_kernels(),sdk_packet_kernels(),sdk_packet_dma_kernels(),sdk_stream_lifecycle_kernels(),
+                sdk_buffer_callback_kernels(),
+                pcm_media_release_kernels(),pcm_media_factory_kernels(),pcm_decoder_kernels(),
+                pcm_parser_kernels(),pcm_stream_properties_kernels(),pcm_metadata_kernels(),pcm_codec_kernels(),
+                pcm_configuration_kernels(),pcm_workspace_kernels(),pcm_quantizer_kernels(),
+                pcm_output_kernels(),pcm_decode_step_kernels(),pcm_asf_packet_kernels(),
+                pcm_asf_input_kernels(),pcm_bit_reader_kernels(),pcm_packet_prepare_kernels(),
+                pcm_frame_decode_kernels(),pcm_frame_output_kernels(),pcm_channel_history_kernels(),
+                pcm_coefficients_kernels(),pcm_subframe_kernels(),pcm_window_geometry_kernels(),
+                pcm_vlc_kernels(),pcm_channel_unpack_kernels(),pcm_transform_kernels(),
+                pcm_stereo_render_kernels(),pcm_scalar_render_kernels(),pcm_driver_kernels()})
             for(const auto &kernel:group)if(!t.emplace(kernel.entry,&kernel).second)
                 throw FormatError("Native sound kernel entry registered twice");
         return t;

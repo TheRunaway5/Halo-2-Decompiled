@@ -11,7 +11,7 @@ inline constexpr std::uint32_t maximum_offset = 0x204u;
 enum class Access {
     objects, headers, one, weapon, tag, definitions, definition, level_count,
     store_fraction, minimum, store_minimum, maximum, store_maximum,
-    ratio_maximum, ratio_minimum, ratio_fraction, result_minimum, store_result, result
+    ratio_maximum, ratio_minimum, ratio_fraction, result_minimum, result
 };
 enum class Local : std::uint32_t { minimum = 0, maximum = 4, fraction = 8 };
 
@@ -50,8 +50,7 @@ void compute(Memory &memory, Frame &frame, std::uint32_t handle, std::uint32_t l
     frame.push_float(memory.load32(ratio_fraction, frame.local(Local::fraction)));
     frame.raise_ratio();
     frame.multiply_by(memory.load32(result_minimum, frame.local(Local::minimum)));
-    memory.store32(store_result, frame.local(Local::fraction), frame.round_result());
-    frame.pop_result();
+    frame.spill_result();
     (void)memory.load32(result, frame.local(Local::fraction));
 }
 } // namespace halo2::native_weapon_magnification

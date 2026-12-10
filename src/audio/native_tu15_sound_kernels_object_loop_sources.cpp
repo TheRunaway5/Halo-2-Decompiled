@@ -12,6 +12,7 @@
 // natively through object_loop_invoke; the core-game helpers and the two
 // 220C60 loop-sound requests run through the live world (call_out / the
 // group resolver's required_owner route).
+#include "audio/native_tu15_linked_loop_owner.hpp"
 #include "audio/native_tu15_sound_object_loop.hpp"
 
 namespace halo2::native_tu15_sound {
@@ -226,93 +227,11 @@ void run_190460(LoopContext &c,Abi &a){
 }
 
 // ===========================================================================
-// 18FFB0 (75 instrs): map a loop-sound pool slot to its live object-record
-// datum (16EA60 picks the first slot; then scan the matching object-component
-// bitfield for a slot whose owner differs). RET 4. Returns EAX (datum or -1).
+// 18FFB0 uses the same native owner search as campaign map retirement.
 void run_18ffb0(LoopContext &c,Abi &a){
-    auto &m=c.m;auto &g=a.gp;
-    g[4]-=4;store(m,c.o,0x18ffb0u,g[4],g[5]);            // push ebp
-    g[5]=u32(m,loop_pool_g);                             // ebp = loop pool
-    g[2]=0u;                                             // xor edx,edx
-    g[1]=g[5];                                           // ecx = ebp
-    object_loop_invoke(c,a,0x18ffc0u,0x16ea60u);         // call 16ea60 -> eax
-    g[1]=g[0];                                           // ecx = eax
-    g[0]=0xffffffffu;                                    // eax |= -1
-    if(g[1]!=0xffffffffu){                               // cmp ecx,-1; jnz
-        g[0]=u32(m,g[5]+0x24u);                          // eax = [0x24+ebp]
-        g[2]=u32(m,g[5]+0x44u);                          // edx = [0x44+ebp]
-        g[0]=std::uint32_t(simul(g[0],g[1]));            // imul eax,ecx
-        g[0]=sx16(u16(m,g[0]+g[2]));                     // movsx eax,word[eax+edx]
-        g[0]<<=16;
-        g[0]|=g[1];
-    }
-    // L18ffdc
-    if(g[0]==0xffffffffu){                               // cmp eax,-1; jz L190079
-        g[5]=u32(m,g[4]);g[4]+=4;pop_return(m,a,4);return;
-    }
-    g[4]-=4;store(m,c.o,0x18ffe5u,g[4],g[3]);            // push ebx
-    g[4]-=4;store(m,c.o,0x18ffe6u,g[4],g[6]);            // push esi
-    g[4]-=4;store(m,c.o,0x18ffe7u,g[4],g[7]);            // push edi
-    for(;;){                                             // L18fff0
-        g[2]=u32(m,g[5]+0x44u);                          // edx = rows
-        g[7]=u32(m,g[4]+0x14u);                          // edi = arg0
-        g[1]=g[0]&0xffffu;                               // ecx = eax & 0xffff
-        g[6]=g[1]+g[1]*2u;                               // esi = ecx*3
-        g[2]=g[2]+g[6]*8u;                               // edx = rows + esi*8
-        g[6]=u32(m,g[2]+0xcu);                           // esi = [0xc+edx]
-        bool to_190076=false;
-        if(g[6]==g[7]){                                  // cmp esi,edi; jz
-            g[2]=lo8(g[2],u8(m,g[2]+4u));                // dl = [4+edx]
-            g[2]=lo8(g[2],(g[2]&0xffu)>>5);              // shr dl,5
-            if((g[2]&1u)!=0u)to_190076=true;             // test dl,1; jnz L190076
-        }
-        if(!to_190076){
-            // L190017
-            if(g[0]==0xffffffffu)g[0]=0u;                // eax==-1 -> xor eax,eax
-            else g[0]=1u+g[1];                           // else eax = 1+ecx
-            g[2]=0xffffffffu;                            // edx |= -1
-            bool to_190053=false;
-            if(std::int32_t(g[0])<0)to_190053=true;      // test eax; js L190053
-            if(!to_190053){
-                g[7]=u32(m,g[5]+0x38u);                  // edi = [0x38+ebp]
-                if(std::int32_t(g[0])>=std::int32_t(g[7]))to_190053=true; // cmp eax,edi; jge
-            }
-            if(!to_190053){
-                g[6]=u32(m,g[5]+0x48u);                  // esi = [0x48+ebp]
-                for(;;){                                 // L190034
-                    g[1]=g[0]&0x1fu;
-                    g[3]=1u<<(g[1]&31u);                 // ebx = 1<<cl
-                    g[1]=std::uint32_t(std::int32_t(g[0])>>5); // ecx = eax>>5 (arith)
-                    if((u32(m,g[6]+g[1]*4u)&g[3])!=0u){  // test [esi+ecx*4],ebx; jnz
-                        g[2]=g[0];                        // L190051: edx = eax
-                        break;
-                    }
-                    g[0]+=1u;                             // inc eax
-                    if(std::int32_t(g[0])>=std::int32_t(g[7]))break; // cmp eax,edi; jge L190053
-                }
-            }
-            // L190053
-            g[0]=0xffffffffu;                            // eax |= -1
-            if(g[2]!=0xffffffffu){                       // cmp edx,-1; jnz
-                g[1]=u32(m,g[5]+0x24u);                  // ecx = [0x24+ebp]
-                g[0]=u32(m,g[5]+0x44u);                  // eax = [0x44+ebp]
-                g[1]=std::uint32_t(simul(g[1],g[2]));    // imul ecx,edx
-                g[0]=sx16(u16(m,g[1]+g[0]));             // movsx eax,word[ecx+eax]
-                g[0]<<=16;
-                g[0]|=g[2];
-            }
-            // L19006d
-            if(g[0]!=0xffffffffu)continue;               // cmp eax,-1; jnz L18fff0
-        }
-        // L190076
-        g[7]=u32(m,g[4]);g[4]+=4;                        // pop edi
-        g[6]=u32(m,g[4]);g[4]+=4;                        // pop esi
-        g[3]=u32(m,g[4]);g[4]+=4;                        // pop ebx
-        break;
-    }
-    // L190079
-    g[5]=u32(m,g[4]);g[4]+=4;                            // pop ebp
-    pop_return(m,a,4);
+    find_linked_loop_owner(c.m,a.gp,[&](auto site,auto address,auto value) {
+        store(c.m,c.o,site,address,value);
+    },[&] {object_loop_call(c,a,0x16ea60u);});
 }
 
 // ===========================================================================

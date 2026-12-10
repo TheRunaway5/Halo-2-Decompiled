@@ -46,43 +46,7 @@ void run_228220(MathState &);
 void run_2e44d0(MathState &);
 void run_2e4650(MathState &);
 void run_bcdf0(MathState &s) {
- if(halo2::native_vehicle_object_lookup_owner_detail::bridge(s))return;
-if(s.services.instruction)s.services.instruction(0xbcdf0u); s.push(0xbcdf0u,s.reg(6,4,0));
-if(s.services.instruction)s.services.instruction(0xbcdf1u); s.push(0xbcdf1u,s.reg(7,4,0));
-if(s.services.instruction)s.services.instruction(0xbcdf2u); s.set(6,s.reg(0,4,0),4,0);
-if(s.services.instruction)s.services.instruction(0xbcdf4u); s.set(7,s.flags.logic((s.reg(7,4,0))^(s.reg(7,4,0)),4),4,0);
-if(s.services.instruction)s.services.instruction(0xbcdf6u); s.flags.minus(s.reg(6,4,0),0xffffffffu,4);
-if(s.services.instruction)s.services.instruction(0xbcdf9u); if(s.flags.zf)goto Lbce2d;
-if(s.services.instruction)s.services.instruction(0xbcdfbu); s.set(2,r(s.memory,(0x4ecbd0u),4),4,0);
-if(s.services.instruction)s.services.instruction(0xbce01u); s.set(0,r(s.memory,(0x38u+s.gp[2]),4),4,0);
-if(s.services.instruction)s.services.instruction(0xbce04u); s.set(1,s.reg(6,4,0),4,0);
-if(s.services.instruction)s.services.instruction(0xbce06u); s.set(1,s.flags.logic((s.reg(1,4,0))&(0xffffu),4),4,0);
-if(s.services.instruction)s.services.instruction(0xbce0cu); s.flags.minus(s.reg(1,4,0),s.reg(0,4,0),4);
-if(s.services.instruction)s.services.instruction(0xbce0eu); if(s.flags.sf==s.flags.of)goto Lbce2d;
-if(s.services.instruction)s.services.instruction(0xbce10u); s.set(0,r(s.memory,(0x24u+s.gp[2]),4),4,0);
-if(s.services.instruction)s.services.instruction(0xbce13u); s.set(0,s.flags.product(s.reg(0,4,0),s.reg(1,4,0)),4,0);
-if(s.services.instruction)s.services.instruction(0xbce16u); s.set(0,s.flags.plus(s.reg(0,4,0),r(s.memory,(0x44u+s.gp[2]),4),4),4,0);
-if(s.services.instruction)s.services.instruction(0xbce19u); s.set(1,r(s.memory,(0x0u+s.gp[0]),2),2,0);
-if(s.services.instruction)s.services.instruction(0xbce1cu); s.flags.logic((s.reg(1,2,0))&(s.reg(1,2,0)),2);
-if(s.services.instruction)s.services.instruction(0xbce1fu); if(s.flags.zf)goto Lbce2d;
-if(s.services.instruction)s.services.instruction(0xbce21u); s.set(1,sign_extend(s.reg(1,2,0),2),4,0);
-if(s.services.instruction)s.services.instruction(0xbce24u); s.set(6,s.flags.right(s.reg(6,4,0),0x10u,4,true),4,0);
-if(s.services.instruction)s.services.instruction(0xbce27u); s.flags.minus(s.reg(1,4,0),s.reg(6,4,0),4);
-if(s.services.instruction)s.services.instruction(0xbce29u); if(!s.flags.zf)goto Lbce2d;
-if(s.services.instruction)s.services.instruction(0xbce2bu); s.set(7,s.reg(0,4,0),4,0);
-Lbce2d: if(s.services.instruction)s.services.instruction(0xbce2du); s.set(0,s.flags.logic((s.reg(0,4,0))^(s.reg(0,4,0)),4),4,0);
-if(s.services.instruction)s.services.instruction(0xbce2fu); s.flags.logic((s.reg(7,4,0))&(s.reg(7,4,0)),4);
-if(s.services.instruction)s.services.instruction(0xbce31u); if(s.flags.zf)goto Lbce46;
-if(s.services.instruction)s.services.instruction(0xbce33u); s.set(1,r(s.memory,(0x3u+s.gp[7]),1),1,0);
-if(s.services.instruction)s.services.instruction(0xbce36u); s.set(2,0x1u,4,0);
-if(s.services.instruction)s.services.instruction(0xbce3bu); s.set(2,s.flags.shift(s.reg(2,4,0),s.reg(1,1,0),4),4,0);
-if(s.services.instruction)s.services.instruction(0xbce3du); s.flags.logic((r(s.memory,(0xcu+s.gp[4]),4))&(s.reg(2,4,0)),4);
-if(s.services.instruction)s.services.instruction(0xbce41u); if(s.flags.zf)goto Lbce46;
-if(s.services.instruction)s.services.instruction(0xbce43u); s.set(0,r(s.memory,(0x8u+s.gp[7]),4),4,0);
-Lbce46: if(s.services.instruction)s.services.instruction(0xbce46u); s.set(7,s.pop(),4,0);
-if(s.services.instruction)s.services.instruction(0xbce47u); s.set(6,s.pop(),4,0);
-if(s.services.instruction)s.services.instruction(0xbce48u); s.pop();s.gp[4]+=4u;return;
-throw std::runtime_error("TU1.5 contact state fell outside authenticated CFG");
+    halo2::native_vehicle_object_lookup_owner_detail::run(s);
 }
 
 void run_c6120(MathState &s) {

@@ -1,3 +1,4 @@
+#include "halo2/native_campaign_ai_movement_resume_tu15.hpp"
 #include "campaign/ai/native_campaign_ai_tick.hpp"
 #include "campaign/ai/native_campaign_ai_behavior_candidate.hpp"
 #include "campaign/ai/native_campaign_ai_behavior_search.hpp"
@@ -25211,7 +25212,7 @@ if(s.services.instruction){s.services.instruction(0x1eb85eu);} s.push(0x1eb85eu,
 if(s.services.instruction){s.services.instruction(0x1eb863u);} s.set(0,s.reg(3,4,0),4,0);
 if(s.services.instruction){s.services.instruction(0x1eb865u);} s.push(0x1eb865u,selected(0x1eb86au,s.image));run_1fb450(s);
 if(s.services.instruction){s.services.instruction(0x1eb86au);} s.set(0,s.reg(3,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x1eb86cu);} s.push(0x1eb86cu,selected(0x1eb871u,s.image));run_1fbb80(s);
+if(s.services.instruction){s.services.instruction(0x1eb86cu);} s.push(0x1eb86cu,selected(0x1eb871u,s.image));if(s.image==SourcePhysicsContactImage::TitleUpdate15 && s.services.required_owner && native_campaign_ai_ground_vehicle_waypoint_tu15_admits(s.memory,s.gp[0])){s.required(0x1eb86cu,0x1fbb80u,false);}else run_1fbb80(s);
 if(s.services.instruction){s.services.instruction(0x1eb871u);} s.set(0,s.reg(3,4,0),4,0);
 if(s.services.instruction){s.services.instruction(0x1eb873u);} s.push(0x1eb873u,selected(0x1eb878u,s.image));run_2a2080(s);
 if(s.services.instruction){s.services.instruction(0x1eb878u);} s.push(0x1eb878u,s.reg(3,4,0));

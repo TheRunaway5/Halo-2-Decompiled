@@ -25,13 +25,45 @@ template<class Callback> void require(const Callback &callback,std::uint32_t own
     if(callback)return;if(stats){++stats->unbound_services;++stats->unbound_owners[owner];}
     throw std::runtime_error("Native lazy heap requires actual owner="+std::to_string(owner));
 }
+
+std::uint32_t finish_default_heap(Memory &m,NativeTu15LazyHeapPhaseData &data,
+    NativeTu15PhysicsFrameFp &fp,const NativeTu15LazyHeapServices &services,
+    const NativeTu15LazyHeapPhases &phases,NativeTu15LazyHeapStats *stats) {
+    const auto notify=[&](Phase phase){if(phases.observe)phases.observe(phase,data);};
+    data.value=m.word(0x48605cu);notify(Phase::constructor_binding);
+    data.object=data.value+0x105440u;data.adjustment=((data.allocation+15u)&0xfffffff0u)-data.allocation;
+    notify(Phase::constructor_inputs);
+    if(data.object) {
+        if(stats)++stats->constructions;
+        m.store(0x149a6cu,data.object+4u,1);m.store(0x149a73u,data.object+8u,0);
+        m.store(0x149a76u,data.object+12u,0);m.store(0x149a79u,data.object+16u,0);
+        m.store(0x149a7cu,data.object+20u,0xffffffffu);
+        data.bytes=(data.bytes-data.adjustment)&0x0ffffffcu;notify(Phase::constructor_size);
+        m.store(0x149a8bu,data.object+24u,data.allocation);m.store(0x149a8eu,data.object+28u,data.bytes);
+        m.store(0x149a91u,data.object+32u,0);m.store(0x149a94u,data.object,0x46393cu);
+    }
+    notify(Phase::publish_binding);m.store(data.object?0x149a9cu:0x149ab4u,0x486074u,data.object);
+    require(services.trim,0x1cd130u,stats);if(stats)++stats->trims;services.trim(true,fp);
+    data.value=m.word(0x486074u);notify(Phase::returning);return data.value;
+}
+}
+std::uint32_t native_tu15_finish_default_heap(SourcePhysicsContactMemory &memory,std::uint32_t backing,
+    std::uint32_t requested_bytes,NativeTu15PhysicsFrameFp &fp,const NativeTu15LazyHeapServices &services,
+    const NativeTu15LazyHeapPhases &phases,const SourcePhysicsContactRecordObserver &observe,
+    NativeTu15LazyHeapStats *stats) {
+    Memory m(memory,observe);
+    NativeTu15LazyHeapPhaseData data;
+    data.slow=true;
+    data.allocation=backing;
+    data.bytes=requested_bytes;
+    return finish_default_heap(m,data,fp,services,phases,stats);
 }
 std::uint32_t native_tu15_lazy_default_heap(SourcePhysicsContactMemory &memory,NativeTu15LazyHeapFrame &frame,
     NativeTu15PhysicsFrameFp &fp,const NativeTu15LazyHeapServices &services,const NativeTu15LazyHeapPhases &phases,
     const SourcePhysicsContactRecordObserver &observe,NativeTu15LazyHeapStats *stats) {
     if(stats)++stats->calls;Memory m(memory,observe);NativeTu15LazyHeapPhaseData data;
     const auto notify=[&](Phase phase){if(phases.observe)phases.observe(phase,data);};
-    const auto initial=m.word(0x486074u);data.value=initial;notify(Phase::binding);
+    const auto initial=native_tu15_published_default_heap(memory);data.value=initial;notify(Phase::binding);
     if(initial){if(stats)++stats->initialized_returns;notify(Phase::returning);return initial;}
     data.slow=true;data.bytes=0x800000u;notify(Phase::slow_begin);
     for(;;) {
@@ -90,20 +122,6 @@ std::uint32_t native_tu15_lazy_default_heap(SourcePhysicsContactMemory &memory,N
         data.previous=data.bytes;data.bytes=std::uint32_t(signed_word(data.bytes)>>1);notify(Phase::reduce_request);
         if(signed_word(data.bytes)<0x100000)break;
     }
-    data.value=m.word(0x48605cu);notify(Phase::constructor_binding);
-    data.object=data.value+0x105440u;data.adjustment=((data.allocation+15u)&0xfffffff0u)-data.allocation;
-    notify(Phase::constructor_inputs);
-    if(data.object) {
-        if(stats)++stats->constructions;
-        m.store(0x149a6cu,data.object+4u,1);m.store(0x149a73u,data.object+8u,0);
-        m.store(0x149a76u,data.object+12u,0);m.store(0x149a79u,data.object+16u,0);
-        m.store(0x149a7cu,data.object+20u,0xffffffffu);
-        data.bytes=(data.bytes-data.adjustment)&0xfffffffcu;notify(Phase::constructor_size);
-        m.store(0x149a8bu,data.object+24u,data.allocation);m.store(0x149a8eu,data.object+28u,data.bytes);
-        m.store(0x149a91u,data.object+32u,0);m.store(0x149a94u,data.object,0x46393cu);
-    }
-    notify(Phase::publish_binding);m.store(data.object?0x149a9cu:0x149ab4u,0x486074u,data.object);
-    require(services.trim,0x1cd130u,stats);if(stats)++stats->trims;services.trim(true,fp);
-    data.value=m.word(0x486074u);notify(Phase::returning);return data.value;
+    return finish_default_heap(m,data,fp,services,phases,stats);
 }
 } // namespace halo2

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <system_error>
@@ -61,5 +62,16 @@ inline void rollback_commitment(void *host,std::size_t offset,std::size_t bytes,
         (void)::mprotect(static_cast<std::byte*>(host)+at,page,
                          retained?PROT_READ|PROT_WRITE:PROT_NONE);
     }
+}
+inline void discard(void *host,std::size_t offset,std::size_t bytes,
+                    const std::vector<bool> &committed) {
+    // The source bank owns the 4KiB holes. A host granule can straddle an
+    // adjacent live source page, so zero just the retired source bytes.
+    auto remaining=committed;
+    for(auto page=offset/0x1000,last=(offset+bytes)/0x1000;page<last;++page)
+        remaining[page]=false;
+    make_writable(host,offset,bytes);
+    std::memset(static_cast<std::byte*>(host)+offset,0,bytes);
+    rollback_commitment(host,offset,bytes,remaining);
 }
 }

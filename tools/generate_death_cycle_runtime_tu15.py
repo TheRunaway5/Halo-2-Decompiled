@@ -517,6 +517,22 @@ def main():
     if qualified is None:
         from native_death_cycle_flight_query_replacements import replace_death_cycle_flight_query
         source=replace_death_cycle_flight_query(source)
+    from native_biped_impulse_receiver_replacements import install as install_biped_impulse_receiver
+    source=install_biped_impulse_receiver(source)
+    from native_biped_attached_impulse_replacements import install as install_biped_attached_impulse
+    source=install_biped_attached_impulse(source)
+    from native_biped_impulse_component_replacements import install as install_biped_impulse_component
+    source=install_biped_impulse_component(source)
+    from native_biped_impulse_selection_replacements import install as install_biped_impulse_selection
+    source=install_biped_impulse_selection(source)
+    from native_biped_impulse_body_replacements import install as install_biped_impulse_body
+    source=install_biped_impulse_body(source)
+    from native_isotropic_motion_impulse_replacements import install as install_isotropic_motion_impulse
+    source=install_isotropic_motion_impulse(source)
+    from native_biped_marker_selection_replacements import install as install_biped_marker_selection
+    source=install_biped_marker_selection(source)
+    from native_biped_impulse_mass_replacements import install as install_biped_impulse_mass
+    source=install_biped_impulse_mass(source)
     args.output.write_text(source)
     report = json.loads((args.directory / 'generation.json').read_text())
     report['bounded_blocks'] = {'000dbd64': {'stop_before': '000dbfcc',

@@ -95,6 +95,10 @@ void cinematic_depth_of_field(Bank& bank,std::span<const std::uint32_t,7> a) {
   ramp(a[1],a[2],a[3],0xdcu);
   ramp(a[4],a[5],a[6],0xecu);
 }
+void cinematic_set_near_clip_distance(Bank& bank,std::uint32_t distance) {
+  if(const auto screen=bank.u32(0x515ec0u))
+    bank.store32(screen+0x190u,distance);
+}
 void camera_set_field_of_view(Bank& bank,std::uint32_t degrees,std::uint16_t ticks) {
   const auto& fp=bank.floating_point();const auto mx=fp.mxcsr;
   const auto director=bank.u32(0x51df6cu);

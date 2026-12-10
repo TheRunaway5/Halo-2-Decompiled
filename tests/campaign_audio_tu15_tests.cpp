@@ -132,6 +132,10 @@ int main(int argc, char **argv) try {
                     source_run_input_startup_tu15(m, call.target, a, {0x27f, 0x1f80}, services, o);
                     return;
                 }
+                if (call.target == 0x129500u && !external.contains(call.target)) {
+                    source_run_campaign_audio_tu15(m,call.target,a,{0x27f,0x1f80},services,o);
+                    return;
+                }
                 if (routing && source_physics_live_support_tu15_owns_entry(call.target)) {
                     source_run_physics_live_support_tu15(m,call.target,a,{0x27f,0x1f80},services,o);return;
                 }

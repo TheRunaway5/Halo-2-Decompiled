@@ -34,8 +34,7 @@ public:
         std::shared_ptr<Endpoint> endpoint_;
         const std::uint64_t generation_;
     };
-    // Exclusive native component consumer for one authenticated default
-    // analog descriptor. This does not admit source38F0AA or a DSP producer.
+    // Exclusive consumer for one authenticated default analog descriptor.
     class ConsumerLease final {
         struct Domain;
     public:
@@ -51,11 +50,14 @@ public:
     private:
         friend class SourceRuntimeSoundAc97ChannelReset;
         friend class SourceRuntimeSoundColdAnalogStart;
+        friend class SourceRuntimeSoundCodecEventPort;
+        bool prepare_registered_shutdown()const;
         explicit ConsumerLease(std::unique_ptr<Domain>);
         std::unique_ptr<Domain> domain_;
     };
     std::shared_ptr<ConsumerLease> claim_default_analog_consumer(
-        std::shared_ptr<SourceRuntimeSoundPcmBuffers>,std::shared_ptr<const std::vector<float>>);
+        std::shared_ptr<SourceRuntimeSoundPcmBuffers>,std::shared_ptr<const std::vector<float>>,
+        std::shared_ptr<SourceRuntimeSoundEpOutputResources::StereoDescriptorLease> = {});
     // Creating-thread cancellation before actual descriptor ownership drops.
     void cancel_native_consumer(Kind);
     struct EndpointState {
@@ -118,7 +120,9 @@ private:
     std::map<Kind,std::shared_ptr<Endpoint>> endpoints_;
     std::unique_ptr<CpuMemory> cpu_memory_;
     std::uint32_t pc_{};
-    bool running_{},fault_{};
+    bool running_{},fault_{},descriptor_control_{};
+    void run_cpu(std::uint32_t,SourcePhysicsWorldRuntimeAbi&,SourcePhysicsFactoryFloatingPoint,
+        const SourcePhysicsWorldRuntimeServices&,const SourcePhysicsContactRecordObserver&,bool descriptor_control);
     void require_thread()const;
     void require_live()const;
     std::shared_ptr<Endpoint> at_address(std::uint32_t,unsigned)const;

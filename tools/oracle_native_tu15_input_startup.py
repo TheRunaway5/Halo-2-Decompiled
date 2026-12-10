@@ -17,10 +17,12 @@ from research_mp_sandbox_update_functions import NEW_DEFAULT,NEW_PIN
 
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def main():
- ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--native-observation',type=Path,required=True);ap.add_argument('--output',type=Path,required=True);a=ap.parse_args()
+ ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--native-observation',type=Path,required=True);ap.add_argument('--output',type=Path,required=True)
+ ap.add_argument('--body-manifest',type=Path,default=ROOT/'analysis/asset-setup/mcc-native-20261014/native-startup/input-startup/input-startup-bodies.json')
+ a=ap.parse_args()
  native=json.loads(a.native_observation.read_text());assert native['schema']=='H2_NATIVE_TU15_INPUT_NATIVE_V1' and not native['runtime_active']
  assert sha(NEW_DEFAULT)==NEW_PIN;image=Xbe(NEW_DEFAULT)
- body_path=ROOT/'analysis/asset-setup/mcc-native-20261014/native-startup/input-startup/input-startup-bodies.json'
+ body_path=a.body_manifest
  bodies=json.loads(body_path.read_text());assert bodies['original_sha256']==NEW_PIN
  allowed=set(bodies['instruction_map'].values());registers=[getattr(R,'UC_X86_REG_'+n)for n in ('EAX','ECX','EDX','EBX','ESP','EBP','ESI','EDI')]
  cases=[]

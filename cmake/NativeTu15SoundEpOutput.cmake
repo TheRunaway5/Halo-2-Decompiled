@@ -1,5 +1,6 @@
-# Prerequisite byte resources only; source frontend/AC97/DSP remains required.
-target_sources(halo2_systems PRIVATE src/audio/runtime/source_runtime_sound_ep_output_resources.cpp)
+# EP DMA byte resources and the prepared stereo encoder's FIFO writer.
+target_sources(halo2_systems PRIVATE src/audio/runtime/source_runtime_sound_ep_output_resources.cpp
+    src/audio/runtime/source_runtime_sound_ep_stereo_output.cpp)
 if(BUILD_TESTING)
     add_executable(native_tu15_sound_ep_output_tests
         tests/native_tu15_sound_ep_output_tests.cpp src/audio/runtime/source_runtime_sound_ep_output_resources.cpp

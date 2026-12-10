@@ -727,7 +727,7 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
     if(error.empty()) {
       if(audio_state.engine)if(auto failure=audio_state.engine->speaker_layout(value.speakers);!failure.empty())return failure;
       desktop->display_settings=value;
-      desktop->upscaling_preferences_initialized=true;
+      desktop->display_preferences_initialized=true;
     }
     return error;
   });
@@ -1381,6 +1381,11 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
       if(event.type==SDL_KEYDOWN && state.joining_controller() && state.frame().screen!=167)continue;
       if (event.type == SDL_KEYDOWN && !event.key.repeat) {
         const auto key = event.key.keysym.sym;
+        if ((key == SDLK_PAGEUP || key == SDLK_PAGEDOWN) &&
+            state.switch_video_settings_tab(key == SDLK_PAGEUP ? -1 : 1)) {
+          sound(FrontendUiSound::Cursor);
+          continue;
+        }
         if(state.frame().screen!=167 && (key==SDLK_F9 || key==SDLK_F10) && state.act_invite_notice(key==SDLK_F9))continue;
         if(state.party_invite_picker() && (key==SDLK_PAGEUP || key==SDLK_PAGEDOWN) && state.switch_invite_tab(key==SDLK_PAGEUP?-1:1))continue;
         if(key==SDLK_TAB && state.review_online_postgame())continue;
@@ -1452,11 +1457,13 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
           if(state.act_invite_notice(false))sound(FrontendUiSound::Back);
           break;
         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-          if(state.review_online_postgame())sound(FrontendUiSound::Forward);
+          if(state.switch_video_settings_tab(-1))sound(FrontendUiSound::Cursor);
+          else if(state.review_online_postgame())sound(FrontendUiSound::Forward);
           else if(!state.switch_pcr_tab(-1) && state.switch_invite_tab(-1))sound(FrontendUiSound::Cursor);
           break;
         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-          if(!state.switch_pcr_tab(1) && state.switch_invite_tab(1))sound(FrontendUiSound::Cursor);
+          if(state.switch_video_settings_tab(1) ||
+              (!state.switch_pcr_tab(1) && state.switch_invite_tab(1)))sound(FrontendUiSound::Cursor);
           break;
         case SDL_CONTROLLER_BUTTON_A:
           accept();
@@ -1509,9 +1516,11 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
             event.button.button == SDL_BUTTON_RIGHT)
           back();
         else if (target) {
-          if (event.type == SDL_MOUSEMOTION && target->action == FrontendPointerAction::Entry) {
+          if (event.type == SDL_MOUSEMOTION &&
+              (target->action == FrontendPointerAction::Entry ||
+               target->action == FrontendPointerAction::SoundVolume)) {
             const auto previous = state.frame().selected;
-            state.select(target->index);
+            state.select(target->action == FrontendPointerAction::SoundVolume ? 0 : target->index);
             if (state.frame().selected != previous) sound(FrontendUiSound::Cursor);
           } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT &&
                      state.activate_pointer(*target)) {

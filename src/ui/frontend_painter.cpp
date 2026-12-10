@@ -1242,6 +1242,133 @@ struct FrontendPainter::Impl {
       return {};
     return bounds;
   }
+  std::string_view video_settings_tab_prompt() const {
+    return prompt_device == PromptDevice::KeyboardMouse
+        ? "[PgUp/PgDn] TABS   " : "\xee\x84\x84 \xee\x84\x85 TABS   ";
+  }
+  void video_settings_tabs(const UiScreen &screen, const MenuFrame &frame,
+                           UiText label, float left, float right, float top,
+                           float height, bool interactive) {
+    constexpr std::array tabs{"Display", "Graphics", "View"};
+    const float bottom = top + height;
+    const float width = (right - left) / tabs.size();
+    const float line = 1.f / layout_scale();
+    quad(left, bottom - line, right - left, line, white, {.8f, .21f, .35f, .48f});
+    label.flags = 0;
+    label.animation = label.delay = 0;
+    for (unsigned i = 0; i < tabs.size(); ++i) {
+      const auto x = left + float(i) * width;
+      const bool selected = i == frame.context;
+      if (selected)
+        quad(x, bottom - 2 * line, width, 2 * line, white, {1, .57f, .8f, .97f});
+      label.bounds = {240 - top, x - 320, 240 - bottom, x + width - 320};
+      label.color = screen.color;
+      text(label, tabs[i], {}, selected ? 1.f : .65f);
+      if (interactive)
+        hits.push_back({x, top, x + width, bottom, i, FrontendPointerAction::SettingsTab});
+    }
+  }
+  void pause_video_panel(const UiScreen &screen, const MenuFrame &frame,
+                         const MenuState &state, bool interactive) {
+    // Use the pause painter's PC coordinates. The enclosing projection scales
+    // the complete panel and its input rectangles onto the centered canvas.
+    constexpr float width = 640.f, inset = 20.f;
+    constexpr float header_height = 56.f, tab_height = 48.f;
+    constexpr float row_height = 44.f, footer_height = 56.f;
+    constexpr UiColor border{.9f, .25f, .45f, .62f};
+    constexpr UiColor accent{1.f, .58f, .83f, .98f};
+    const auto &list = screen.panes.front().lists.front();
+    const auto &skin = content.skins.at(list.skin);
+    const auto first = frame.first_visible;
+    const auto count = std::min(list.visible, unsigned(frame.entries.size()) - first);
+    const float height = header_height + tab_height + count * row_height + footer_height;
+    const float left = 320.f - width / 2.f, right = left + width;
+    // Center the default six-row page and keep the tabs in place across pages.
+    constexpr float top = 240.f - (header_height + tab_height + 6.f * row_height + footer_height) / 2.f;
+    const float bottom = top + height;
+    const float tabs_top = top + header_height;
+    const float rows_top = tabs_top + tab_height;
+    const float footer_top = rows_top + count * row_height;
+
+    quad(left, top, width, height, white, {.97f, .026f, .067f, .117f});
+    quad(left, top, width, 2.f, white, border);
+    quad(left, top, 2.f, height, white, border);
+    quad(right - 2.f, top, 2.f, height, white, border);
+    quad(left, bottom - 2.f, width, 2.f, white, border);
+    quad(left, top, 128.f, 3.f, white, accent);
+    quad(left + 2.f, top + 3.f, width - 4.f, header_height - 3.f, white,
+         {1.f, .061f, .135f, .211f});
+
+    const auto bounds = [](float x, float y, float end_x, float end_y) {
+      return UiRect{240.f - y, x - 320.f, 240.f - end_y, end_x - 320.f};
+    };
+    UiText title;
+    title.font = content.header_fonts[3];
+    title.flags = 1;
+    title.bounds = bounds(left + inset, top + 9.f, right - inset, tabs_top);
+    title.color = content.color;
+    text(title, state.expand(frame.title.empty() ? content.localized(screen, screen.header) :
+                                                  frame.title), {}, 1, false, true);
+    auto row_text = skin.texts.front();
+    row_text.animation = row_text.delay = 0;
+    video_settings_tabs(screen, frame, row_text, left + inset, right - inset,
+                        tabs_top + 4.f, tab_height - 4.f, interactive);
+
+    const float row_left = left + inset, row_right = right - inset;
+    const float value_left = row_right - 286.f;
+    for (unsigned i = 0; i < count; ++i) {
+      const auto index = first + i;
+      const bool selected = index == frame.selected;
+      const float y = rows_top + i * row_height;
+      if (selected) {
+        quad(row_left, y + 2.f, row_right - row_left, row_height - 4.f, white,
+             {1.f, .115f, .24f, .36f});
+        quad(row_left, y + 2.f, 4.f, row_height - 4.f, white, accent);
+      }
+      quad(row_left, y + row_height - 1.f, row_right - row_left, 1.f, white,
+           {.55f, .16f, .28f, .385f});
+      row_text.flags = 1;
+      row_text.color = selected ? UiColor{1.f, .92f, .97f, 1.f}
+                                : UiColor{1.f, .72f, .82f, .91f};
+      row_text.bounds = bounds(row_left + 12.f, y + 5.f, value_left - 14.f, y + row_height);
+      text(row_text, state.expand(frame.entries[index].label));
+      row_text.flags = 2;
+      row_text.color = selected ? accent : UiColor{1.f, .64f, .77f, .87f};
+      row_text.bounds = bounds(value_left, y + 5.f, row_right - 12.f, y + row_height);
+      text(row_text, state.pc_value_label(frame, index));
+      if (interactive)
+        hits.push_back({row_left, y, row_right, y + row_height, index});
+    }
+
+    UiText footer;
+    footer.color = screen.color;
+    footer.bounds = bounds(row_left, footer_top + 13.f, row_right, bottom - 2.f);
+    text(footer, state.expand(std::string(video_settings_tab_prompt()) + button_key(screen.button_key)),
+         {}, 1, false, false, &frame, nullptr, screen_prompts(interactive));
+  }
+  void sound_volume_meter(const Hit &row, float value_right, unsigned volume,
+                          float opacity, bool interactive) {
+    // A short mute marker precedes the ten cyan steps. Each step takes a
+    // complete cell, including the gap, so selection stays easy at any scale.
+    const float scale = layout_scale();
+    const float pitch = (content.gameplay_overlay ? 7.f : 11.f) / scale;
+    const float left = value_right - (content.gameplay_overlay ? 112.f : 165.f) / scale;
+    const float center_y = (row.top + row.bottom) * .5f;
+    for (unsigned step = 0; step <= 10; ++step) {
+      const float x = left + float(step) * pitch;
+      const bool lit = step ? step <= volume : !volume;
+      const float inset = step ? 1.f / scale : pitch / 3.f;
+      const float height = (step ? 8.f : 4.f) / scale;
+      const UiColor fill = lit ? UiColor{opacity, .44f, .71f, .9f}
+                               : UiColor{opacity, .13f, .22f, .32f};
+      quad(x + inset, center_y - height * .5f, pitch - 2 * inset, height, white, fill);
+      if (lit)
+        quad(x + inset, center_y - height * .5f, pitch - 2 * inset, 1.f / scale,
+             white, {opacity, .69f, .88f, 1.f});
+      if (interactive)
+        hits.push_back({x, row.top, x + pitch, row.bottom, step, FrontendPointerAction::SoundVolume});
+    }
+  }
   void profile_group(const UiSkin &skin, Vec2 p, float opacity,
                      const MenuEntry &entry,
                      const std::optional<FrontendAppearance> &appearance,
@@ -1434,6 +1561,10 @@ struct FrontendPainter::Impl {
   void pane(const UiScreen &screen, const UiPane &pane, const MenuFrame &frame,
             const MenuState &state, bool interactive) {
     const bool network_browser = state.screen_layout(frame) == vista_menu(13);
+    const bool video_settings = is_vista_settings(frame.screen, 256);
+    const bool sound_settings = is_vista_settings(frame.screen, 257);
+    const bool settings_overview = video_settings || sound_settings;
+    const bool compact_settings = settings_overview && content.gameplay_overlay;
     // 22E9C6/2538F5 read each widget's own animation offset/scale. A pane
     // starts its descendants' animations but does not transform their bounds.
     // Grid/list origins below are explicit placement, not inherited animation.
@@ -2090,12 +2221,12 @@ struct FrontendPainter::Impl {
       const auto &skin = content.skins.at(list.skin);
       const bool profile_skin = is_profile_skin(skin);
       const auto profile_bounds = profile_skin ? skin_bounds(skin) : UiRect{};
-      const bool settings_boxes = interactive && !profile_skin &&
+      const bool settings_boxes = settings_overview || (interactive && !profile_skin &&
           (frame.multiplayer_options() || screen.name.find("\\settings_screen\\") != std::string::npos ||
            skin.name.starts_with("ui\\list_skins\\setting_lists\\") ||
            std::ranges::any_of(state.stack(), [](const MenuFrame &f) {
              return f.screen == 19 || is_vista_settings(f.screen, 19) || is_vista_settings(f.screen, 259);
-           }));
+           })));
       float row = 0;
       for (const auto &t : skin.texts)
         row = std::max(row, t.bounds.top - t.bounds.bottom);
@@ -2114,6 +2245,29 @@ struct FrontendPainter::Impl {
         const auto bounds = profile_skin ? profile_bounds : skin_bounds(skin);
         row = bounds.top - bounds.bottom;
       }
+      Vec2 list_position = list.position;
+      const float scale = layout_scale();
+      const float settings_width_extra = compact_settings ? 64.f / scale : 0.f;
+      if (settings_overview) {
+        const auto bounds = skin_bounds(skin);
+        if (compact_settings)
+          list_position.x -= 24.f / scale;
+        const float left = 320 + list_position.x + bounds.left;
+        const float right = 320 + list_position.x + bounds.right + settings_width_extra;
+        list_position.y = (240 - (compact_settings ? 206.f : 112.f)) / scale - bounds.top;
+        row = (compact_settings ? 18.f : 28.f) / scale;
+        if (video_settings && !skin.texts.empty())
+          video_settings_tabs(screen, frame, skin.texts.front(), left, right,
+                              240.f + (72.f - 240.f) / scale, 22.f / scale, interactive);
+        if (!frame.description.empty() && !skin.texts.empty()) {
+          auto help = skin.texts.front();
+          help.flags = 1;
+          help.animation = help.delay = 0;
+          help.bounds = {(240 - (compact_settings ? 298.f : 370.f)) / scale, left - 320,
+                         (240 - (compact_settings ? 330.f : 417.f)) / scale, right - 320};
+          text(help, frame.description, {}, .85f);
+        }
+      }
       const unsigned first = frame.first_visible;
       const unsigned count =
           std::min(list.visible, unsigned(frame.entries.size()) - first);
@@ -2127,7 +2281,7 @@ struct FrontendPainter::Impl {
         if(skin.animations.empty())return UiKey{selected ? 1.f : .5f, {}};
         const auto idle=std::min(2u,unsigned(skin.animations.size()-1));
         auto focus=interpolate(skin.animations.at(selected?0:idle),1000);
-        if(detail::mcc_frontend_content(content) && !original_profile_focus) {
+        if(settings_overview || (detail::mcc_frontend_content(content) && !original_profile_focus)) {
           // Hover changes emphasis, while the row and its hit rectangle stay
           // at the authored resting anchor. Moving the hit rectangle with
           // focus makes neighboring options slide under a stationary cursor.
@@ -2151,7 +2305,10 @@ struct FrontendPainter::Impl {
       for (unsigned i = 0; i < count; ++i) {
         const auto index = first + i;
         const bool selected = index == frame.selected;
-        Vec2 p{list.position.x, list.position.y - float(i) * row};
+        Vec2 p{list_position.x, list_position.y - float(i) * row};
+        const bool settings_reset = settings_overview && index + 1 == frame.entries.size();
+        if (settings_reset)
+          p.y -= (compact_settings ? 5.f : 8.f) / scale;
         const auto focus = row_focus(selected);
         p.x += focus.position.x;
         p.y += focus.position.y;
@@ -2176,8 +2333,16 @@ struct FrontendPainter::Impl {
           // List skin anchors are bottom-left (screen bitmap anchors are
           // top-left). The original tags deliberately use different origins.
           if (content.images.contains(b.datum) &&
-              !content.images.at(b.datum).images.empty())
-            b.position.y += content.images.at(b.datum).images.front().height;
+              !content.images.at(b.datum).images.empty()) {
+            const auto &image = content.images.at(b.datum).images.front();
+            b.position.y += image.height;
+            // The pause dialog uses the one-column default skin. Extend its
+            // flat row body to fit both columns and retain the original cap.
+            if (compact_settings && !(b.flags & 1)) {
+              const float width = image.width * (b.scale.x ? b.scale.x : 1.f);
+              b.scale.x = (width + settings_width_extra) / image.width;
+            }
+          }
           const auto first_bitmap = output.vertices.size();
           bitmap(b, p, opacity,matchmaking_speaker?int(*matchmaking_speaker):
                  (b.flags & 2) ? (drawing_exit ? 1 : selected ? 0
@@ -2203,6 +2368,11 @@ struct FrontendPainter::Impl {
               option_box->right = std::max(option_box->right, b_corner.x);
             }
           }
+        }
+        if (settings_reset && option_box) {
+          quad(option_box->left, option_box->top - (compact_settings ? 3.f : 6.f) / scale,
+               option_box->right - option_box->left, 1.f / scale, white,
+               {.8f, .21f, .35f, .48f});
         }
         if (profile_skin && !(wide_social_page(frame))) {
           const auto appearance = state.profile_entry_appearance(frame, index);
@@ -2275,7 +2445,8 @@ struct FrontendPainter::Impl {
                     }
                 });
         }
-        for (unsigned j = 0; j < skin.texts.size(); ++j) {
+        const auto columns = compact_settings && skin.texts.size() == 1 ? 2 : skin.texts.size();
+        for (unsigned j = 0; j < columns; ++j) {
           // 2517E2 hides outer text0 for actual players; their name belongs
           // to group0. 251703 shows it only for an anonymous matched slot.
           if(frame.screen==210 && content.original_matchmaking_layout &&
@@ -2289,7 +2460,17 @@ struct FrontendPainter::Impl {
           // 24A09B hides the outer Create New name field for a saved row.
           if (profile_skin && frame.entries[index].destination == -3)
             continue;
-          auto t = skin.texts[j];
+          auto t = skin.texts[std::min(std::size_t(j), skin.texts.size() - 1)];
+          if (compact_settings && j == 1) {
+            t.bounds.left = (t.bounds.left + t.bounds.right) * .5f;
+            t.bounds.right += settings_width_extra;
+          }
+          if (settings_overview && j == 1) {
+            t.flags = (t.flags & ~1u) | 2u;
+            if (sound_settings && index == 0 && option_box)
+              sound_volume_meter(*option_box, 320 + p.x + t.bounds.right,
+                  state.pc_display_settings().volume, std::max(opacity, .72f), interactive);
+          }
           if (frame.screen == 210 && j == 0 && state.online_matchmaking_team_colors()) {
             // TU1.5 2517E2 ->2AFEAE: a team row's name follows its team
             // color once the countdown exists; team NONE keeps the default.
@@ -2327,7 +2508,8 @@ struct FrontendPainter::Impl {
           }
           text(t,
                (state.online_clan_screen(frame) || state.online_party_screen(frame) || state.online_friends_screen(frame) || frame.screen == 20 || frame.screen == 186 || frame.screen == 167 || frame.screen == 210 || frame.screen == 219 || frame.screen == 237) ? value : state.expand(value),
-               p, opacity, false, false, nullptr, nullptr, PromptText::None, roster_fonts);
+               p, settings_overview ? std::max(opacity, .72f) : opacity,
+               false, false, nullptr, nullptr, PromptText::None, roster_fonts);
         }
         if (interactive && opacity > 0 &&
             !(is_vista_settings(frame.screen, 253) && frame.entries[index].value == -2)) {
@@ -2373,25 +2555,32 @@ struct FrontendPainter::Impl {
         UiBitmap b;
         b.datum = skin.arrows;
         b.position = skin.arrow_up;
-        if(is_vista_settings(frame.screen,256) || (is_vista_settings(frame.screen,272) &&
-            (frame.context==video_fov_context || frame.context==video_vehicle_fov_context))) {
+        if (compact_settings) {
+          const auto bounds = skin_bounds(skin);
+          b.position = {bounds.right + settings_width_extra + 4.f / scale, bounds.top};
+        } else if(is_vista_settings(frame.screen,272) &&
+            (frame.context==video_fov_context || frame.context==video_vehicle_fov_context)) {
           const auto bounds=skin_bounds(skin);
           if(content.images.contains(b.datum) && !content.images.at(b.datum).images.empty())
             b.position.y=bounds.top+float(content.images.at(b.datum).images.front().height)+4.f;
         }
-        bitmap(b, {parent.x + list.position.x, parent.y + list.position.y});
+        bitmap(b, {parent.x + list_position.x, parent.y + list_position.y});
       }
       if (first + count < frame.entries.size()) {
         UiBitmap b;
         b.datum = skin.arrows;
         b.position = skin.arrow_down;
-        if(is_vista_settings(frame.screen,256) || (is_vista_settings(frame.screen,272) &&
-            (frame.context==video_fov_context || frame.context==video_vehicle_fov_context)))
+        if (compact_settings) {
+          const auto bounds = skin_bounds(skin);
+          b.position = {bounds.right + settings_width_extra + 4.f / scale,
+                        bounds.top - float(count - 1) * row};
+        } else if(is_vista_settings(frame.screen,272) &&
+            (frame.context==video_fov_context || frame.context==video_vehicle_fov_context))
           b.position.y=skin_bounds(skin).bottom-float(count-1)*row-4.f;
         if (wide_social_page(frame))
           b.position.y -= social_footer_offset();
         b.frame = 1;
-        bitmap(b, {parent.x + list.position.x, parent.y + list.position.y});
+        bitmap(b, {parent.x + list_position.x, parent.y + list_position.y});
       }
     }
   }
@@ -2489,9 +2678,9 @@ struct FrontendPainter::Impl {
       vista->seconds = seconds;
       vista->ui_clock_ms = ui_clock_ms;
       vista->screen(frame, state, interactive, override_pane);
-      // PC65E191 ->664979 supplies height/1200 to UI raster state. The
-      // native renderer scales its centered480-high canvas to the window.
-      constexpr float scale = 480.f / 1200.f;
+      // Title settings retain the authored PC raster scale. In gameplay,
+      // use a larger centered layout so pause text and targets read at a glance.
+      const float scale = 480.f / (content.gameplay_overlay ? 960.f : 1200.f);
       const auto first_vertex=output.vertices.size();
       for (auto vertex : vista->output.vertices) {
         vertex.position.x = 320 + (vertex.position.x - 320) * scale;
@@ -2524,6 +2713,10 @@ struct FrontendPainter::Impl {
         frame.screen==14&&!state.online_party_screen(frame)&&other_lobby?*other_lobby:
         mcc_browser && layout == vista_menu(13)?*mcc_browser:
         frame.screen==5&&original_goal_background&&goal_owner()?*original_goal_background:content.screen(layout);
+    if (content.gameplay_overlay && is_vista_settings(frame.screen, 256)) {
+      pause_video_panel(s, frame, state, interactive);
+      return;
+    }
     const auto lobby = frame.screen == 14 ? state.lobby_view() : std::nullopt;
     const auto setup = frame.screen == 23 ? state.lobby_view() : std::nullopt;
     const bool dialog = s.flags & (1 | 8 | 16);
@@ -2589,7 +2782,9 @@ struct FrontendPainter::Impl {
       if (frame.screen == 167)
         keyboard_widget(first, 32767, 6, 0);
     }
-    if (!frame.description.empty() && !is_vista_settings(frame.screen, 253) && frame.screen != 167 &&
+    if (!frame.description.empty() && !is_vista_settings(frame.screen, 253) &&
+        !is_vista_settings(frame.screen, 256) && !is_vista_settings(frame.screen, 257) &&
+        frame.screen != 167 &&
         !((frame.screen == 20 || frame.screen == 186) && !s.panes.empty() && !s.panes.front().texts.empty()) &&
         frame.screen != 223 &&
         (!dialog || s.panes.empty() || s.panes.front().texts.empty())) {
@@ -2614,6 +2809,12 @@ struct FrontendPainter::Impl {
                             : (s.flags & 16) ? 1
                                              : 0;
       t.bounds = (shell_owner ? shell_owner->content : content).header_bounds[type * 2 + 1];
+      const bool video_settings = is_vista_settings(frame.screen, 256);
+      const bool sound_settings = is_vista_settings(frame.screen, 257);
+      if (content.gameplay_overlay && sound_settings) {
+        t.bounds.left = std::min(t.bounds.left, -325.f);
+        t.bounds.right = std::max(t.bounds.right, 310.f);
+      }
       const auto first = output.vertices.size();
       const auto pcr_footer=[&] {
         if(!frame.vista_pcr)return std::string{};
@@ -2623,6 +2824,15 @@ struct FrontendPainter::Impl {
         const auto details=frame.vista_pcr->input.details_available();
         return pcr_utf8(vista_pcr_footer(VistaPcrPane(frame.context),frame.screen==vista_menu(185),
             host,details,frame.vista_pcr->rows.localized));
+      };
+      const auto settings_footer = [&] {
+        std::string controls;
+        const bool keyboard = prompt_device == PromptDevice::KeyboardMouse;
+        if (video_settings)
+          controls = video_settings_tab_prompt();
+        else if (sound_settings && frame.selected == 0)
+          controls = keyboard ? "[Left/Right] ADJUST   " : "\xee\x84\x8a \xee\x84\x8b ADJUST   ";
+        return controls + button_key(s.button_key);
       };
       shell_text(t, frame.vista_pcr?pcr_footer():state.expand(lobby
           ? detail::frontend_compiled_localized(content,s,frontend_lobby_presentation(lobby->input).subtitle_string)
@@ -2634,7 +2844,7 @@ struct FrontendPainter::Impl {
               ? "\xee\x84\x80 REFRESH  \xee\x84\x81 BACK  \xee\x84\x82 REFRESH"
               : "\xee\x84\x80 DETAILS  \xee\x84\x81 BACK  \xee\x84\x82 REFRESH")
           : frame.screen == 237 ? "\xee\x84\x81 BACK"
-          : button_key(s.button_key)), false, &frame, screen_prompts(interactive), shell_owner);
+          : settings_footer()), false, &frame, screen_prompts(interactive), shell_owner);
       if (frame.screen == 167)
         keyboard_widget(first, 32767, 6, 0);
     }

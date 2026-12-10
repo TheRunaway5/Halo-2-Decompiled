@@ -1649,7 +1649,15 @@ if(s.services.instruction){s.services.instruction(0x1ec89fu);} s.set(0,r(s.memor
 if(s.services.instruction){s.services.instruction(0x1ec8a3u);} s.push(0x1ec8a3u,s.reg(0,4,0));
 if(s.services.instruction){s.services.instruction(0x1ec8a4u);} s.set(0,s.reg(5,4,0),4,0);
 if(s.services.instruction){s.services.instruction(0x1ec8a6u);} w(s.memory,s.observe,0x1ec8a6u,(selected(0x223u,s.image)+s.gp[6]),1,s.reg(3,1,0));
-if(s.services.instruction){s.services.instruction(0x1ec8acu);} s.push(0x1ec8acu,selected(0x1ec8b1u,s.image));run_1eb590(s);
+if(s.services.instruction){s.services.instruction(0x1ec8acu);} s.push(0x1ec8acu,selected(0x1ec8b1u,s.image));
+// The published World owns this call. 1EC8B1 reloads AL before using it.
+if(const auto* cursor=s.immutable_cursor.cursor;
+    cursor && s.image==SourcePhysicsContactImage::TitleUpdate15 &&
+    !s.active_mmx && !s.observe && !(s.other_flags&0x400u) && s.services.required_owner &&
+    !(cursor->first_trace && *cursor->first_trace) && !(cursor->second_trace && *cursor->second_trace) &&
+    native_required_owner_policy_detail::preserves_instruction_policy(s.services))
+    s.required(0x1ec8acu,selected(0x1eb590u,s.image),false);
+else run_1eb590(s);
 if(s.services.instruction){s.services.instruction(0x1ec8b1u);} s.set(0,r(s.memory,(selected(0x224u,s.image)+s.gp[6]),1),1,0);
 if(s.services.instruction){s.services.instruction(0x1ec8b7u);} s.set(7,s.flags.logic((s.reg(7,4,0))|(selected(0xffffffffu,s.image)),4),4,0);
 if(s.services.instruction){s.services.instruction(0x1ec8bau);} s.flags.logic((s.reg(0,1,0))&(s.reg(0,1,0)),1);
@@ -2725,7 +2733,15 @@ if(s.services.instruction){s.services.instruction(0x20b27cu);} s.push(0x20b27cu,
 if(s.services.instruction){s.services.instruction(0x20b27du);} {const auto target=selected(0x20c710u,s.image);s.push(0x20b27du,selected(0x20b282u,s.image));dispatch(s,target,0x20b27du,false);}
 L20b282: if(s.services.instruction){s.services.instruction(0x20b282u);} s.push(0x20b282u,s.reg(5,4,0));
 if(s.services.instruction){s.services.instruction(0x20b283u);} s.set(0,s.reg(3,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x20b285u);} s.push(0x20b285u,selected(0x20b28au,s.image));run_29b450(s);
+if(s.services.instruction){s.services.instruction(0x20b285u);} s.push(0x20b285u,selected(0x20b28au,s.image));
+// 20B28A consumes only retained state. Keep traced runs on the literal path.
+if(const auto* cursor=s.immutable_cursor.cursor;
+    cursor && s.image==SourcePhysicsContactImage::TitleUpdate15 &&
+    !s.active_mmx && !s.observe && s.services.required_owner &&
+    !(cursor->first_trace && *cursor->first_trace) && !(cursor->second_trace && *cursor->second_trace) &&
+    native_required_owner_policy_detail::preserves_instruction_policy(s.services))
+    s.required(0x20b285u,selected(0x29b450u,s.image),false);
+else run_29b450(s);
 if(s.services.instruction){s.services.instruction(0x20b28au);} s.set(0,r(s.memory,(selected(0x20u,s.image)+s.gp[7]),2),2,0);
 if(s.services.instruction){s.services.instruction(0x20b28eu);} s.flags.minus(s.reg(0,2,0),selected(0xffffu,s.image),2);
 if(s.services.instruction){s.services.instruction(0x20b292u);} if(!s.flags.zf)goto L20b2ac;

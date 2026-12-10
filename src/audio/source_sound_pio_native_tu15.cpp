@@ -71,9 +71,11 @@ public:
             {0x38e140,0xfe8202a4},{0x38e145,0xfe8202b0},{0x38e14a,0xfe8202a0},{0x38e14f,0xfe8202a8},{0x38e154,0xfe8202ac}}};
         for(const auto& row:tracking){at(row[0]);action(row[0],row[1],g[0]);}
     }
-    void suffix(){
+    void bind_input(){
         at(0x38e159);action(0x38e159,0xfe820804,0x7ff);
         at(0x38e163);g[0]=read(0x391414);at(0x38e168);action(0x38e168,0xfe820808,g[0]);
+    }
+    void route_hrtf(){
         // Pack the four currently selected HRTF routing bytes. Loads and
         // cached operands preserve the source's mutable-read ordering.
         at(0x38e16d);g[0]=read(0x38f988);at(0x38e172);g[2]=read(g[0]+24u);
@@ -89,13 +91,19 @@ public:
     }
 };
 }
-bool source_sound_pio_native_tu15_owns_entry(std::uint32_t entry){return entry==0x38e0ce||entry==0x38e159;}
+bool source_sound_pio_native_tu15_owns_entry(std::uint32_t entry){
+    return entry==0x38e0ce||entry==0x38e159||entry==0x38e16d;
+}
 void source_run_sound_pio_native_tu15(SourcePhysicsContactMemory& memory,std::uint32_t entry,
     SourcePhysicsWorldRuntimeAbi& abi,SourcePhysicsFactoryFloatingPoint,
     const SourcePhysicsWorldRuntimeServices& services,const SourcePhysicsContactRecordObserver& observer){
     if(!source_sound_pio_native_tu15_owns_entry(entry))throw std::invalid_argument("Unsupported native sound PIO entry");
     Owner owner(memory,abi,services,observer);
-    try{if(entry==0x38e0ce)owner.prefix();owner.suffix();}catch(...){owner.save(abi);throw;}
+    try {
+        if(entry==0x38e0ce)owner.prefix();
+        if(entry!=0x38e16d)owner.bind_input();
+        owner.route_hrtf();
+    } catch(...) {owner.save(abi);throw;}
     owner.save(abi);
 }
 }

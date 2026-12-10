@@ -1,6 +1,8 @@
 #pragma once
 
+#include "halo2/source_physics_store_observers_tu15.hpp"
 #include "physics/runtime/native_tu15_mopp_ray_scale_tail.hpp"
+#include "physics/runtime/native_tu15_mopp_ray_setup_frame.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 
 namespace halo2::native_mopp_ray_setup_detail {
@@ -154,6 +156,27 @@ public:
     }
 };
 #endif
+
+template<class State,class Dispatch>
+bool observed_setup_provider(State &s,Dispatch dispatch) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    if(reference_setup() || s.image!=SourcePhysicsContactImage::TitleUpdate15 ||
+       !s.observe || !source_physics_store_observer_is_read_only_tu15(s.observe) ||
+       s.fp.count>=8u || !native_raw_x87_detail::supported(s))return false;
+    const auto *cursor=native_mopp_ray_scale_tail_detail::admitted_cursor(s);
+    if(!s.services.instruction || !cursor)return false;
+    for(const auto pc:cursor->service_sites)if(0x30b890u<=pc && pc<=0x30b95cu)return false;
+    // The observer receives its ordinary preimage and store events, including
+    // both halves of each packed store and the source x87 spill order.
+    auto before=[](auto &state,std::uint32_t pc){state.instruction_literal(pc);};
+    native_mopp_ray_caller_detail::HostedMemory hosted{before};
+    run_private(s,hosted,dispatch);
+    return true;
+#else
+    (void)s;(void)dispatch;
+    return false;
+#endif
+}
 
 template<class State,class Child,class Spill>
 std::uint32_t setup_provider(State &s,Child child,Spill spill) {

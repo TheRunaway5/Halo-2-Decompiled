@@ -109,7 +109,7 @@ public:
   void set_loading_update_service(std::function<void()>);
   void set_network_transition_audio_services(DesktopNetworkTransitionAudioServices);
   DisplaySettings display_settings;
-  bool upscaling_preferences_initialized{};
+  bool display_preferences_initialized{};
   PcKeyboardSettings keyboard_settings;
   ControllerSettings controller_settings;
 

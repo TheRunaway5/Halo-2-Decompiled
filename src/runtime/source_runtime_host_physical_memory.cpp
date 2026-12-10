@@ -201,6 +201,44 @@ void SourceRuntimeHostPhysicalMemory::protect(std::uint32_t address,
       found->first,protected_begin,protected_end,protection==2,state->read_only,next);
   state->replace(next);
 }
+SourceRuntimeHostPhysicalMemory::RetainedRange::RetainedRange(const SourceRuntimeMemory &memory,
+    std::uint32_t allocation,std::uint32_t source,std::uint32_t bytes,
+    std::shared_ptr<SourceRuntimeMemoryBacking> backing)
+    :memory_(&memory),backing_(std::move(backing)),allocation_(allocation),source_(source),bytes_(bytes){}
+bool SourceRuntimeHostPhysicalMemory::RetainedRange::matches(const SourceRuntimeMemory &memory,
+    std::uint32_t source,std::uint32_t bytes) const noexcept {
+  return memory_==&memory && source_==source && bytes_==bytes && backing_ && memory.has_backing(allocation_,backing_);
+}
+void SourceRuntimeHostPhysicalMemory::RetainedRange::validate() const {
+  if(!backing_ || !memory_->has_backing(allocation_,backing_))
+    throw std::runtime_error("Native physical byte range lost its original backing");
+}
+std::uint32_t SourceRuntimeHostPhysicalMemory::RetainedRange::physical_address(std::uint32_t source) const {
+  validate();
+  if(source<source_ || source-source_>=bytes_)
+    throw std::out_of_range("Native physical translation escapes the retained byte range");
+  return source&0x7fffffffu;
+}
+void SourceRuntimeHostPhysicalMemory::RetainedRange::read(std::uint32_t physical,
+    std::span<std::byte> output) const {
+  validate();
+  const auto first=source_&0x7fffffffu;
+  if(physical<first || physical-first>=bytes_ || output.size()>bytes_-(physical-first))
+    throw std::out_of_range("Native physical read escapes the retained byte range");
+  memory_->read(physical|0x80000000u,output);
+}
+SourceRuntimeHostPhysicalMemory::RetainedRange SourceRuntimeHostPhysicalMemory::retain_range(
+    std::uint32_t source,std::uint32_t bytes) const {
+  const auto state=protection_of(this);std::lock_guard lock(state->mutex);
+  auto found=allocations_.upper_bound(source);
+  if(found==allocations_.begin() || !bytes)
+    throw std::invalid_argument("Native physical byte range has no allocation");
+  --found;
+  const auto offset=std::uint64_t(source)-found->first;
+  if(offset+bytes>found->second.bytes || !memory_.has_backing(found->first,found->second.backing))
+    throw std::invalid_argument("Native physical byte range is outside its original backing");
+  return {memory_,found->first,source,bytes,found->second.backing};
+}
 struct SourceRuntimeHostPhysicalMemory::PreparedOwnership::Impl {
   const SourceRuntimeHostPhysicalMemory *owner;
   std::shared_ptr<PhysicalProtection> protection;
@@ -283,7 +321,9 @@ SourceRuntimeHostPhysicalMemory::PreparedOwnership SourceRuntimeHostPhysicalMemo
       }
     }
     source_runtime_detail::physical_pages::restore_protection(backing->bytes(),allocation.base,allocation.read_only);
-    replacement.bind_backing(*region,std::move(backing));
+    // A retained snapshot already passed byte admission in prepare_snapshot_backing.
+    // Its mounted owner and contents survive the staged protection changes.
+    if(!retained)replacement.bind_backing(*region,std::move(backing));
   }
   return prepared;
 }

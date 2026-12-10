@@ -16,19 +16,9 @@ bool native_campaign_ai_damage_stun_tu15_try_run(SourcePhysicsContactMemory &mem
         call.target != entry || (call.instruction != 0xcb8d4u && call.instruction != 0xcca54u))
         return false;
 
-    const auto active = abi.floating_point.value_or(fp);
-    FpScope scope(active.x87_control_word, active.mxcsr);
-    Frame s(memory, image, services, observe);
+    FpScope scope(abi.floating_point.value_or(fp));
+    Frame s(memory, observe, services, image);
     s.load(abi);
-    const auto restore = [&] {
-        if (services.restore_host_fp) services.restore_host_fp();
-    };
-    const auto finish_frame = [&] {
-        abi = s.save();
-        if (!abi.floating_point) abi.floating_point = active;
-        abi.floating_point->mxcsr = _mm_getcsr();
-        restore();
-    };
 
     try {
         s.gp[1] = s.read(entry, 0x5020a8u);
@@ -37,7 +27,7 @@ bool native_campaign_ai_damage_stun_tu15_try_run(SourcePhysicsContactMemory &mem
         s.at(0x1d20cbu);
         if (s.flags.zf) {
             s.finish(0x1d20f1u, 0xcca59u);
-            finish_frame();
+            abi = s.save();
             return true;
         }
         s.at(0x1d20cdu); s.gp[0] = s.flags.logic(s.gp[0] & 0xffffu, 4);
@@ -50,7 +40,7 @@ bool native_campaign_ai_damage_stun_tu15_try_run(SourcePhysicsContactMemory &mem
         s.at(0x1d20eau);
         if (s.flags.zf) {
             s.finish(0x1d20f1u, 0xcca59u);
-            finish_frame();
+            abi = s.save();
             return true;
         }
         s.at(0x1d20ecu); // tail jmp 0x1eab60
@@ -103,13 +93,10 @@ bool native_campaign_ai_damage_stun_tu15_try_run(SourcePhysicsContactMemory &mem
         }
         s.gp[6] = s.pop_word(0x1eabdcu);
         s.finish(0x1eabddu, 0xcca59u);
-        finish_frame();
+        abi = s.save();
         return true;
     } catch (...) {
         abi = s.save();
-        if (!abi.floating_point) abi.floating_point = active;
-        abi.floating_point->mxcsr = _mm_getcsr();
-        restore();
         throw;
     }
 }

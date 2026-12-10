@@ -31,14 +31,18 @@ inline std::int32_t signed_word(std::uint32_t value) {
     return std::bit_cast<std::int16_t>(std::uint16_t(value));
 }
 
-template<class State, class Power>
-struct Adapter : Port<State> {
+template<class State, class Power, bool PublishInstructions=false, bool LiteralCallbacks=true>
+struct Adapter : Port<State,PublishInstructions,LiteralCallbacks> {
     Power &power;
     bool single{};
     bool use_minimum{};
 
     Adapter(State &s, std::uint32_t *cursor, Trace<State> *trace, Power &child)
-        : Port<State>(s, cursor, trace, {}), power(child) {}
+        : Port<State,PublishInstructions,LiteralCallbacks>(s, cursor, trace, {}), power(child) {}
+
+    void observe_instruction(std::uint32_t pc) {
+        if constexpr(PublishInstructions)this->at(pc);
+    }
 
     std::uint32_t local(Local slot) const { return this->gp[esp] + std::uint32_t(slot); }
     std::uint32_t instruction(Access access, std::uint32_t) {
@@ -49,12 +53,14 @@ struct Adapter : Port<State> {
         case headers: return 0x106166u;
         case one: return 0x106169u;
         case weapon:
-            gp[eax] = 3u * this->flags.logic(gp[eax] & logic::layout::handle_mask, 4);
+            observe_instruction(0x106171u);gp[eax]=this->flags.logic(gp[eax]&logic::layout::handle_mask,4);
+            observe_instruction(0x106176u);gp[eax]*=3u;
             return 0x106179u;
         case tag: return 0x10617du;
         case definitions: return 0x10617fu;
         case definition:
-            gp[edx] = this->flags.shift(this->flags.logic(gp[edx] & logic::layout::handle_mask, 4), 4u, 4);
+            observe_instruction(0x106184u);gp[edx]=this->flags.logic(gp[edx]&logic::layout::handle_mask,4);
+            observe_instruction(0x10618au);gp[edx]=this->flags.shift(gp[edx],4u,4);
             return 0x10618du;
         case level_count: return 0x10619du;
         case store_fraction: return single ? 0x1061cdu : 0x1061c5u;
@@ -66,7 +72,6 @@ struct Adapter : Port<State> {
         case ratio_minimum: return 0x106206u;
         case ratio_fraction: return 0x106209u;
         case result_minimum: return 0x106212u;
-        case store_result: return 0x106215u;
         case result: return 0x106219u;
         }
         return 0;
@@ -90,49 +95,76 @@ struct Adapter : Port<State> {
         default: break;
         }
     }
-    void stored(Access, std::uint32_t, std::uint32_t) {}
+    void stored(Access access, std::uint32_t, std::uint32_t) {
+        if constexpr(PublishInstructions) {
+            if(access==Access::store_fraction && !single)observe_instruction(0x1061cbu);
+            if(access==Access::store_minimum && use_minimum)observe_instruction(0x1061e5u);
+        }
+    }
 
-    void reserve_locals() { this->gp[esp] = this->flags.minus(this->gp[esp], 12u, 4); }
+    void reserve_locals() {
+        observe_instruction(0x106191u);
+        this->gp[esp] = this->flags.minus(this->gp[esp], 12u, 4);
+    }
     bool level_is_negative(std::uint32_t level) {
+        observe_instruction(0x106194u);
         this->flags.logic(level, 2);
+        observe_instruction(0x106197u);
         if (this->flags.sf) this->reached(negative_level);
         return this->flags.sf;
     }
     bool level_is_available(std::uint32_t level, std::uint32_t count) {
+        observe_instruction(0x1061a4u);
         this->flags.minus(level, count, 2);
+        observe_instruction(0x1061a7u);
         const bool valid = this->flags.sf != this->flags.of;
         if (!valid) this->reached(unavailable_level);
         return valid;
     }
     std::uint32_t fraction(std::uint32_t level, std::uint32_t count) {
         auto &x = this->s.xmm;
+        observe_instruction(0x1061a9u);
         this->flags.minus(count, 1u, 2);
+        observe_instruction(0x1061adu);
         x[1] = _mm_setzero_ps();
+        observe_instruction(0x1061b0u);
         single = this->flags.zf || this->flags.sf != this->flags.of;
         this->reached(single ? single_level : multiple_levels);
         if (single) return 0;
         auto &gp = this->gp;
+        observe_instruction(0x1061b2u);
+        gp[edx] = std::uint32_t(signed_word(count));
+        observe_instruction(0x1061b5u);
         gp[ecx] = std::uint32_t(signed_word(level));
-        gp[edx] = this->flags.increment(std::uint32_t(signed_word(count)), 4, true);
+        observe_instruction(0x1061b8u);
+        gp[edx] = this->flags.increment(gp[edx], 4, true);
+        observe_instruction(0x1061b9u);
         x[2] = _mm_cvtsi32_ss(x[2], signed_word(level));
+        observe_instruction(0x1061bdu);
         x[3] = _mm_cvtsi32_ss(x[3], fp_math::si(gp[edx]));
+        observe_instruction(0x1061c1u);
         x[2] = _mm_div_ss(x[2], x[3]);
         return word(x[2]);
     }
-    bool endpoint_is_positive() {
+    bool endpoint_is_positive(std::uint32_t compare_site) {
         const auto &x = this->s.xmm;
+        observe_instruction(compare_site);
         this->flags.scalar_compare(x[2], x[1], false);
+        observe_instruction(compare_site+3u);
         return !this->flags.cf && !this->flags.zf;
     }
     bool minimum_is_positive() {
-        use_minimum = endpoint_is_positive();
+        use_minimum = endpoint_is_positive(0x1061dbu);
         this->reached(use_minimum ? minimum_positive : minimum_default);
         return use_minimum;
     }
     std::uint32_t maximum_or_default(std::uint32_t maximum, std::uint32_t default_scale) {
-        const bool use_maximum = endpoint_is_positive();
+        const bool use_maximum = endpoint_is_positive(0x1061f4u);
         this->reached(use_maximum ? maximum_positive : maximum_default);
-        if (use_maximum) this->s.xmm[0] = this->s.xmm[2];
+        if (use_maximum) {
+            observe_instruction(0x1061f9u);
+            this->s.xmm[0] = this->s.xmm[2];
+        }
         return use_maximum ? maximum : default_scale;
     }
 
@@ -148,7 +180,6 @@ struct Adapter : Port<State> {
     }
     std::uint32_t round_result() {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
-        this->at(0x106215u);
         auto &fp = this->s.fp;
         const auto rounded = native_live_support::x87::store_single(fp.st(0));
         fp.status = (fp.status & ~0x200u) | (rounded.rounded_up ? 0x200u : 0u);
@@ -157,16 +188,30 @@ struct Adapter : Port<State> {
         throw std::runtime_error("Required TU1.5 FSTP32 backend unavailable");
 #endif
     }
-    void pop_result() { this->s.fp.pop(); }
+    void spill_result() {
+        constexpr std::uint32_t site=0x106215u;
+        this->at(site);
+        const auto rounded=round_result();
+        if constexpr(PublishInstructions)
+            fp_math::w(this->s.memory,this->s.observe,site,local(Local::fraction),4u,rounded);
+        else
+            this->store(site,local(Local::fraction),4u,rounded);
+        this->s.fp.pop();
+    }
 
     void run() {
         Memory<Adapter> memory{*this};
         logic::compute(memory, *this, this->gp[eax], this->gp[ecx] & 0xffffu);
+        observe_instruction(0x10621fu);
         this->gp[esp] = this->flags.plus(this->gp[esp], 12u, 4);
         this->ret(0x106222u, 0);
         this->publish(0x106222u);
     }
 };
+
+template<bool LiteralCallbacks=true,class State,class Power> void run_native(State &s,Power power) {
+    Adapter<State,Power,true,LiteralCallbacks>{s,nullptr,nullptr,power}.run();
+}
 
 // The power helper consumes ST(0) and ST(1), leaving its result on ST(0).
 // Keep that call on its original route and spill the result with source rounding.

@@ -9,4 +9,8 @@ void source_run_sound_sdk_tu15(SourcePhysicsContactMemory &,std::uint32_t,
     SourcePhysicsWorldRuntimeAbi &,SourcePhysicsFactoryFloatingPoint,
     const SourcePhysicsWorldRuntimeServices &,
     const SourcePhysicsContactRecordObserver & = {});
+void source_run_sound_sdk_native_mapping_tu15(SourcePhysicsContactMemory &,std::uint32_t,
+    SourcePhysicsWorldRuntimeAbi &,SourcePhysicsFactoryFloatingPoint,
+    const SourcePhysicsWorldRuntimeServices &,
+    const SourcePhysicsContactRecordObserver & = {});
 }

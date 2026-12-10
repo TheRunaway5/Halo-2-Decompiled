@@ -8,13 +8,16 @@ layout(location=0) out float sourceDepth;
 layout(location=1) flat out uint sourceStipple;
 layout(location=2) flat out vec4 sourceWindow;
 void main() {
-    sourceStipple=stippleLevel;
+    // Preserve the alpha-stipple level in the low bits. Near-cap markers
+    // carry the receiver's depth arithmetic through the geometry shader.
+    bool interpolatedNearCap=point.w==-1.0;
+    sourceStipple=stippleLevel | (interpolatedNearCap?32u:point.w==-2.0?64u:0u);
     // May2003 program89/8F: normalize(light-position), then subtract
     // c[-76].w times that direction for each odd/extruded point.
     vec3 direction=camera.light.xyz-point.xyz;
     float squared=dot(direction,direction);
     vec3 position=point.xyz;
-    if(point.w!=0.0 && squared>0.0)
+    if(point.w>0.0 && squared>0.0)
         position-=direction*inversesqrt(squared)*camera.light.w;
     vec4 p=vec4(position,1);
     gl_Position=camera.matrix*p;
@@ -39,7 +42,7 @@ void main() {
         screen.xy=trunc(screen.xy*16.0)/16.0;
         clip.w=(clip.w<0.0?-1.0:1.0)*clamp(abs(clip.w),
             5.421010862427522e-20,1.8446744073709552e19);
-        sourceDepth=clip.w;
+        sourceDepth=interpolatedNearCap?dot(p,rows[3]):clip.w;
         sourceWindow=vec4(screen.xyz,clip.w);
         vec2 ndc=(screen.xy-camera.viewport.xy)*2.0/camera.viewport.zw-1.0;
         gl_Position=vec4(ndc*clip.w,(screen.z/16777215.0)*clip.w,clip.w);

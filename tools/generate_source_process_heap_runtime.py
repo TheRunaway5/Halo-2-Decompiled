@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from generate_physics_world_bootstrap_runtime_20261011 import generate, sha
 from oracle_smg_firing_1_1 import ROOT, Xbe, _Code, PIN
 from research_mp_sandbox_update_functions import NEW_DEFAULT, NEW_PIN
+from bind_native_crt_memmove import install_native_crt_memmove
+from bind_native_process_helpers import install_native_process_helpers
 
 BASE = ROOT / 'analysis/damage-shields-goal-20261011/overlay-pass/registration'
 
@@ -19,6 +21,9 @@ def main():
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--manifest', type=Path, required=True)
     ap.add_argument('--startup', action='store_true', help='Include complete installation/DPC/timer setup owners')
+    ap.add_argument('--translated-memmove', action='store_true', help='Emit the original copy for offline comparisons')
+    ap.add_argument('--translated-process-helpers', action='store_true',
+        help='Emit the original Process helpers for offline comparisons')
     a = ap.parse_args()
     reports = [BASE / 'process-heap-reserve-commit/paired-complete/report.json',
                BASE / 'process-heap-seh-copy/complete-report.json']
@@ -94,5 +99,14 @@ def main():
     normalized.write_text(json.dumps(paired, indent=2, sort_keys=True) + '\n')
     generate(SimpleNamespace(correspondence=normalized, output=a.output,
                               manifest=a.manifest), paired, process_heap=True)
+    source = a.output.read_text()
+    if not a.translated_memmove:
+        source = install_native_crt_memmove(source, 0x326e20)
+    if not a.translated_process_helpers:
+        source = install_native_process_helpers(source, include_startup=a.startup)
+    a.output.write_text(source)
+    report = json.loads(a.manifest.read_text())
+    report['generated_cpp_sha256'] = sha(a.output)
+    a.manifest.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
 
 if __name__ == '__main__': main()

@@ -10,10 +10,12 @@ sys.path.insert(0, str(ROOT / "tools"))
 from oracle_smg_firing_1_1 import Xbe, _Code, _trace
 from research_mp_sandbox_update_functions import NEW_DEFAULT, NEW_PIN
 from generate_physics_live_support_tu15 import generate, sha
+from bind_native_crt_memmove import install_native_crt_memmove
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--directory", type=Path, required=True)
 parser.add_argument("--output", type=Path, default=ROOT / "src/pstencil/native_light_portal_tu15_generated.cpp")
+parser.add_argument("--translated-memmove", action="store_true", help="Emit the original copy for offline comparisons")
 args = parser.parse_args()
 args.directory.mkdir(parents=True, exist_ok=True)
 assert sha(NEW_DEFAULT) == NEW_PIN
@@ -49,6 +51,8 @@ source = args.output.read_text().replace("tools/generate_physics_live_support_tu
     "halo2/physics_live_support_tu15.hpp", "halo2/pstencil/native_light_portal_tu15.hpp").replace(
     "source_run_physics_live_support_tu15", "pstencil_run_native_light_portal_tu15").replace(
     "source_physics_live_support_tu15_owns_entry", "pstencil_native_light_portal_tu15_owns_entry")
+if not args.translated_memmove:
+    source = install_native_crt_memmove(source, 0x32a990)
 args.output.write_text(source)
 report = json.loads(manifest.read_text())
 report.update(generated_cpp_sha256=sha(args.output), module_generator_sha256=sha(Path(__file__)),

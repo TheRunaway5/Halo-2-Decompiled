@@ -17,6 +17,16 @@ std::uint32_t ordered(std::uint32_t bits){
     return bits&0x80000000?~bits:bits|0x80000000;
 }
 bool mono(const Definitions::Name& name){return name.text&&*name.text=="sfx_mono_distortion";}
+std::uint32_t bounded_parameter(std::uint32_t bits,const Definitions::Component& parameter){
+    // 228F01 compares the lower bound first, then the upper bound. Infinities
+    // take the selected authored bound, and ordered zeros retain their sign.
+    if(!finite(bits)&&(bits&0x7fffffff)!=0x7f800000)
+        throw FormatError("NaN MCC mono input is unresolved");
+    const auto value=ordered(bits);
+    if(value<ordered(parameter.minimum_bits))return parameter.minimum_bits;
+    if(value>ordered(parameter.maximum_bits))return parameter.maximum_bits;
+    return bits;
+}
 void validate(const Definitions::Template& item){
     if(!mono(item.input)||item.components.size()!=7||!(Bytes(item.raw.bytes).u32(8)&1))
         throw FormatError("Unproved MCC mono-distortion template layout");
@@ -53,6 +63,25 @@ ConvertedMonoParameters CompiledMonoDefinition::instance_with_functions(const De
     if(context.fp.loaded_x87_control!=static_cast<std::uint16_t>(mode)||context.fp.mxcsr!=0x1f80)
         throw FormatError("Function and mono conversion require the same explicit proved FP context");
     return convert(select_override(value,override_index),mode,&context);
+}
+ConvertedMonoParameters CompiledMonoDefinition::classic_spatial_radio(
+    const Definitions::ClassicRadioMonoOverride& profile,float spatial_gain,FpMode mode)const{
+    const auto& function=profile.function;
+    const auto& words=function.curve_words;
+    if(profile.component_mask!=1 || profile.parameter_mask!=0x71 ||
+        profile.sources!=std::array<std::uint8_t,4>{1,0,2,4} || function.input!=3 ||
+        function.range_input!=0 || (words[0]&0xffffu)!=7)
+        throw FormatError("Unexpected Classic spatial radio override");
+    const tu15_effect_function::CubicParameterValues curve{function.input,function.range_input,
+        function.time_period_bits,words[1],words[2],0,{{{words[13],words[14],words[15],words[16]}, {}}}};
+    const tu15_effect_function::Inputs inputs{{0,0,0,std::bit_cast<std::uint32_t>(spatial_gain),0,0,0}};
+    const auto evaluated=tu15_effect_function::evaluate_cubic_unbounded_values(curve,inputs,-1,nullptr,
+        {static_cast<std::uint16_t>(mode),0x1f80});
+    const auto& components=template_->components;
+    std::array values{evaluated.value_bits,components[1].default_bits,components[2].default_bits,
+        components[3].default_bits,profile.constants[0],profile.constants[1],profile.constants[2]};
+    for(std::size_t i=0;i<values.size();++i)values[i]=bounded_parameter(values[i],components[i]);
+    return {values,convert_bounded_values(values,mode),shared_from_this()};
 }
 const Definitions::ComponentOverride* CompiledMonoDefinition::select_override(const Definitions::Instance& value,
     std::optional<std::size_t> override_index)const{
@@ -93,15 +122,7 @@ ConvertedMonoParameters CompiledMonoDefinition::convert(const Definitions::Compo
                 bits=override->constants[index].bits;
             }
         }
-        // Source COMISS/JBE bounds clamp signed infinities; unordered NaNs
-        // remain unresolved converter inputs after those original comparisons.
-        if(!finite(bits)&&(bits&0x7fffffff)!=0x7f800000)
-            throw FormatError("NaN MCC mono input is unresolved");
-        //228F01..228F1B compares lower first, then upper. The selected bounds
-        // are finite. Preserve the chosen float word, including signed zero.
-        const auto value=ordered(bits),low=ordered(p.minimum_bits),high=ordered(p.maximum_bits);
-        if(value<low)bits=p.minimum_bits;else if(value>high)bits=p.maximum_bits;
-        values[i]=bits;
+        values[i]=bounded_parameter(bits,p);
     }
     const auto parameters=convert_bounded_values(values,mode);
     return {values,parameters,shared_from_this()};

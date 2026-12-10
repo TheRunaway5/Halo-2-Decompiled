@@ -83,12 +83,13 @@ std::vector<Vec3> world_positions(const MenuWorldSourceBinding& binding,bool com
 }
 std::vector<Vec3> world_positions(const MenuWorldSourceBinding& binding) {return world_positions(binding,false);}
 std::vector<Vec3> complete_world_positions(const MenuWorldSourceBinding& binding) {return world_positions(binding,true);}
-void append_volume(std::vector<ShadowVertex>& output,const MenuWorldSourceBinding& binding,Vec3 light,unsigned stipple_level) {
+void append_volume(std::vector<ShadowVertex>& output,const MenuWorldSourceBinding& binding,Vec3 light,unsigned stipple_level,
+    NearCapDepth near_cap_depth) {
     const auto points=world_positions(binding);
     std::vector<std::array<std::uint16_t,3>> triangles;
     triangles.reserve(binding.draw().triangle_count());
     for(std::size_t i=0;i<binding.draw().triangle_count();++i)triangles.push_back(binding.draw().triangle(i));
-    append_volume(output,points,triangles,light,stipple_level);
+    append_volume(output,points,triangles,light,stipple_level,near_cap_depth);
 }
 } // namespace halo2::pstencil
 

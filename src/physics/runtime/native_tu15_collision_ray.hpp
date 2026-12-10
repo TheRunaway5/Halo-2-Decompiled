@@ -279,9 +279,9 @@ inline void capture(SourcePhysicsContactMemory &base,std::uint32_t window,const 
     std::fprintf(out,"]}\n");std::fflush(out);written.fetch_add(1);
 }
 
-template<class State> bool run_native(State &s,const Arguments &a,const SourcePhysicsContactRecordObserver &observe,
+inline bool run_native(SourcePhysicsContactMemory &memory,const Arguments &a,const SourcePhysicsContactRecordObserver &observe,
     std::uint32_t &eax,NativeTu15PhysicsFrameFp &fp,std::string &refusal) {
-    auto *bank=dynamic_cast<SourceRuntimeMemory*>(&s.memory);
+    auto *bank=dynamic_cast<SourceRuntimeMemory*>(&memory);
     if(!bank){refusal="memory is not the TU1.5 bank";return false;}
     const auto window=bank->find_unowned_range(0x61000000u,0x62000000u,scratch_bytes,0x10000u);
     if(!window){refusal="no unowned private window";return false;}
@@ -316,7 +316,7 @@ template<class State,class Reference> void verify(State &s,Reference reference,c
     std::uint16_t cw=control_word();
     NativeTu15PhysicsFrameFp fp{cw,s.fp.word(),_mm_getcsr()};
     std::uint32_t eax{};std::string refusal;
-    if(!run_native(s,a,mine,eax,fp,refusal)){summary().reason("verify: native refused: "+refusal);return;}
+    if(!run_native(s.memory,a,mine,eax,fp,refusal)){summary().reason("verify: native refused: "+refusal);return;}
     // Native stores are now in the bank; compare, then keep them.
     std::map<std::uint32_t,std::pair<std::byte,std::byte>> want,have;   // address -> (before, final)
     std::vector<std::pair<std::uint32_t,std::byte>> order_want,order_have;
@@ -411,7 +411,7 @@ template<class State,class Reference> bool bridge(State &s,Reference reference) 
     const auto started=stats_mode()?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
     NativeTu15PhysicsFrameFp fp{cw,s.fp.word(),mxcsr};
     std::uint32_t eax{};std::string refusal;
-    if(!run_native(s,a,s.observe,eax,fp,refusal)) {
+    if(!run_native(s.memory,a,s.observe,eax,fp,refusal)) {
         total.refused.fetch_add(1,std::memory_order_relaxed);total.reason("refused: "+refusal);
         return false;
     }

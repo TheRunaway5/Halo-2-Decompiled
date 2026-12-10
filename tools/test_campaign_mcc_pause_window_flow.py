@@ -56,10 +56,10 @@ def main():
     subprocess.run(compile_command, check=True)
     schedules = {
         'pause': '30:Escape',
-        # Campaign Settings is row3; Video is settings row3. The mode list
-        # starts on pStencil, so Up selects Original through its live adapter.
+        # Video opens on Display. Page Down opens Graphics, where Graphics
+        # Mode starts on pStencil and Up selects Original.
         'graphics': '30:Escape,40:Down,41:Down,42:Down,43:Return,'
-                    '50:Down,51:Down,52:Down,53:Return,60:Return,65:Up,66:Return',
+                    '50:Down,51:Down,52:Down,53:Return,58:PageDown,60:Return,65:Up,66:Return',
         'restart': '60:Escape,70:Down,71:Down,72:Return,80:Up,81:Return',
         # An explicitly supplied empty pack is invalid. Native MCC needs no
         # override (the positive cases above), but must not ignore a bad one.

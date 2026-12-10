@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <thread>
 #include <openssl/sha.h>
 #include <zlib.h>
 #ifndef _WIN32
@@ -62,6 +63,78 @@ struct Owner {
     }
     void step(const std::array<Controls,16> &input){clock->time+=33;++result_seconds;match->step(input);}
 };
+void replication_semaphore_roundtrip(Owner &owner) {
+    auto &world=owner.world->tu15_world();
+    const auto baseline=world.authority_checkpoint();
+    constexpr std::uint32_t lock=0x64100000u;
+    world.memory().mount(lock,std::vector<std::byte>(0x100),SourceRuntimeMemory::Access::ReadWrite,
+                          "replication semaphore source caller fixture");
+    auto construction=world.prepare_source_call(std::array{0x1000u,4u});
+    construction.gp[1]=lock;
+    world.run_actual(0x334f70u,construction);
+    const Bytes record(world.memory().view(lock,0x14u));
+    check(construction.gp[0]==lock && record.u32(0)==0x1000u && record.u32(4)==4u && !record.u32(8),
+          "World did not construct the original registered class lock");
+    auto creation=world.prepare_source_call();creation.gp[1]=lock;
+    world.run_actual(0x334fa0u,creation);
+    const auto handle=Bytes(world.memory().view(lock+8u,4)).u32(0);
+    check((creation.gp[0]&0xffu) && handle>=NativeTu15ReplicationPlatform::first_handle,
+          "World did not return from its native allocator semaphore creation");
+    auto release=world.prepare_source_call(std::array{handle,2u,0u});
+    world.run_actual(0x2e02c4u,release);
+    check(release.gp[0]==1u,"World did not release two native semaphore permits");
+
+    auto foreign_wait=world.prepare_source_call(std::array{handle,0u});
+    const auto prepared_wait=foreign_wait;
+    const auto permits_before=world.authority_checkpoint().replication_semaphores;
+    std::exception_ptr foreign_failure;
+    std::jthread foreign([&] {
+        try { world.run_actual(0x2e0478u,foreign_wait); }
+        catch (...) { foreign_failure=std::current_exception(); }
+    });
+    foreign.join();
+    bool executor_rejected=false;
+    if(foreign_failure) {
+        try { std::rethrow_exception(foreign_failure); }
+        catch(const FormatError &error) {
+            executor_rejected=std::string_view(error.what())==
+                "TU1.5 world mutation requires its available retained executor";
+        }
+    }
+    check(executor_rejected && foreign_wait.gp==prepared_wait.gp &&
+          foreign_wait.eflags==prepared_wait.eflags &&
+          world.authority_checkpoint().replication_semaphores==permits_before,
+          "World admitted a foreign semaphore caller or changed its pending permit state");
+
+    const auto saved=owner.authority->checkpoint(binding);
+    const auto decoded=decode_source_authority(encode_source_authority(saved));
+    const auto &replication=decoded.world.world.replication_semaphores;
+    check(replication==saved.world.world.replication_semaphores && replication &&
+          replication->handles.at(handle).slot==lock+8u,
+          "Authority archive lost separate allocator semaphore ownership");
+    const auto object=std::ranges::find(replication->synchronization.objects,handle,
+        &NativeSynchronization::ObjectCheckpoint::handle);
+    check(object!=replication->synchronization.objects.end() && object->count==2 && object->limit==4,
+          "Authority archive lost the real native semaphore count or capacity");
+    auto teardown=world.prepare_source_call();teardown.gp[1]=lock;
+    world.run_actual(0x335150u,teardown);
+    const auto retired=world.authority_checkpoint().replication_semaphores;
+    check(retired && !retired->handles.contains(handle),"World teardown retained its retired allocator semaphore");
+
+    auto prepared=world.prepare_authority(decoded.world.world);
+    check(world.commit_authority(std::move(prepared)),"World rejected its own allocator semaphore checkpoint");
+    for (unsigned expected : {0u,0u,0x102u}) {
+        auto wait=world.prepare_source_call(std::array{handle,0u});
+        world.run_actual(0x2e0478u,wait);
+        check(wait.gp[0]==expected,"Restored World consumed a different native semaphore count");
+    }
+    auto restore_baseline=world.prepare_authority(baseline);
+    check(world.commit_authority(std::move(restore_baseline)),"World could not restore the pre-semaphore checkpoint");
+    check(world.authority_checkpoint().replication_semaphores==baseline.replication_semaphores,
+          "Restored World retained allocator aliases from the later checkpoint");
+    std::cout<<"PASS World replication semaphore foreign executor rejection without permit mutation\n";
+    std::cout<<"PASS World replication semaphore creation, timeout, close and authority restore\n";
+}
 std::vector<std::byte> invalid_state_enum(const std::vector<std::byte> &frame){
     const auto get=[&](std::size_t at){std::uint64_t n{};for(unsigned i=0;i<8;++i)n|=std::to_integer<std::uint64_t>(frame[at+i])<<(8*i);return n;};
     std::vector<std::byte> raw(static_cast<std::size_t>(get(16)));uLongf n=raw.size();
@@ -296,5 +369,10 @@ int main(int argc,char **argv)try{
         std::cout<<std::unitbuf;receive(argv[2],argv[3],argv[4],argv[5]);return 0;
     }
     std::cout<<std::unitbuf;if((argc!=3&&argc!=4)||!std::filesystem::exists(argv[1])||!std::filesystem::exists(argv[2]))return 77;
+    if(argc==4&&std::string_view(argv[3])=="--replication-semaphores"){
+        Owner semaphore_world(argv[1],argv[2],1000);
+        replication_semaphore_roundtrip(semaphore_world);
+        return 0;
+    }
     run(argv[0],argv[1],argv[2],argc==4?argv[3]:nullptr);return 0;
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}

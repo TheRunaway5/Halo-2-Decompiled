@@ -111,11 +111,14 @@ public:
 private:
   friend class SourceNativePublication;
   friend class SourceShadowPresentationOwner;
+  Prepared prepare(const Checkpoint &,AuthorityDigest,std::span<const SourcePlayerAdmission>,
+      const std::function<void()> &presentation_progress);
   // Only the double-buffered presentation owner may consume this private
   // staging world. A failure can alter staging, never the displayed owner.
   void import_presentation(const Checkpoint &,AuthorityDigest,
       std::span<const LocalPlayerAdmission>,std::span<const SourcePlayerAdmission>,
-      std::span<const unsigned> producer_views,SourceMatchAuthority &displayed);
+      std::span<const unsigned> producer_views,SourceMatchAuthority &displayed,
+      const std::function<void()> &presentation_progress);
   // Only the coupled publication owner borrows these genuine counters, after
   // validating the complete native boundary and before taking exclusion.
   std::array<const std::uint64_t *,2> publication_call_counters()const {

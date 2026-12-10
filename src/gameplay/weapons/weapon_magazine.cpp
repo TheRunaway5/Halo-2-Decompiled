@@ -1,14 +1,12 @@
 #include "halo2/weapon_magazine.hpp"
+#include "weapon_magazine_semantics.hpp"
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <stdexcept>
 
 namespace halo2 {
 namespace {
-std::int16_t short_word(std::uint32_t value) {
-  return std::bit_cast<std::int16_t>(std::uint16_t(value));
-}
+using weapon_magazine_detail::short_word;
 void require(bool value,const char *message) {
   if(!value)throw std::runtime_error(message);
 }
@@ -56,8 +54,7 @@ void weapon_magazine_transfer(WeaponMagazineState &s,const WeaponMagazineDefinit
   require(bool(services.available),"Source magazine ammunition owner unavailable");
   const auto amount=std::min<std::int32_t>(d.reload_amount,services.available());
   const auto before=std::uint16_t(s.loaded);
-  auto after=std::uint32_t(before)+std::uint32_t(amount);
-  if(short_word(after)>d.capacity)after=std::uint32_t(std::int32_t(d.capacity));
+  const auto after=weapon_magazine_detail::cap_loaded(std::uint32_t(before)+std::uint32_t(amount),d.capacity);
   if(item_flags&8u) {
     require(bool(services.spend),"Source magazine ammunition spend owner unavailable");
     services.spend(std::int32_t(short_word(after))-std::int32_t(short_word(before)));
@@ -76,10 +73,7 @@ void weapon_magazine_transition(WeaponMagazineState &s,const WeaponMagazineDefin
     ticks=rounded>=-2147483648.f && rounded<2147483648.f
         ?std::int32_t(rounded):std::int32_t(-2147483647-1);
   } else if(requested>=1 && requested<=4) {
-    const bool empty=s.loaded==0;
-    if(requested==1)action=empty?7:8;
-    else if(requested==2)action=9;
-    else if(requested==3)action=empty?10:11;
+    action=weapon_magazine_detail::reload_activity(requested,s.loaded==0);
     if(action!=-1) {
       require(bool(services.activity_symbol) && bool(services.timing),
           "Source magazine animation lookup/timing owner unavailable");
@@ -97,7 +91,7 @@ void weapon_magazine_transition(WeaponMagazineState &s,const WeaponMagazineDefin
 }
 bool weapon_magazine_reload(WeaponMagazineState &s,const WeaponMagazineDefinition &d,
     std::int16_t weapon_type,unsigned magazine,std::int16_t tick_rate,const WeaponMagazineServices &services) {
-  const std::int16_t next=weapon_type==1?((s.mode==3 || s.mode==4)?3:2):1;
+  const auto next=weapon_magazine_detail::reload_mode(weapon_type,s.mode);
   if(s.mode!=0 && s.mode!=5 && !(s.mode==4 && next==3))return false;
   require(bool(services.idle),"Source reload idle owner unavailable");
   if(!services.idle())return false;
@@ -129,10 +123,8 @@ std::uint32_t weapon_magazine_activity_symbol(unsigned action) {
 std::optional<unsigned> weapon_magazine_observed_action(std::int16_t previous_mode,
     std::int16_t mode,std::int16_t loaded) {
   if(mode==previous_mode)return std::nullopt;
-  const bool empty=loaded==0;
-  if(mode==1)return empty?7u:8u;
-  if(mode==2)return 9u;
-  if(mode==3)return empty?10u:11u;
+  const auto action=weapon_magazine_detail::reload_activity(mode,loaded==0);
+  if(action>=0)return unsigned(action);
   // Step completes mode1 through mode0 into chamber mode5 within one tick
   // and announces action0 before the final stores; modes2/3 pass through4.
   if(previous_mode==1 && (mode==0 || mode==5))return 0u;

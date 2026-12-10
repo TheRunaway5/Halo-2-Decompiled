@@ -74,6 +74,56 @@ def inject_native_objective_owners(source):
         source=source.replace(marker,marker+guard,1)
         source=source.replace('#include "gameplay/multiplayer/source_objective_native_tu15_internal.hpp"\n',
             '#include "gameplay/multiplayer/source_objective_native_tu15_internal.hpp"\n#include "gameplay/multiplayer/source_objective_output_tu15_internal.hpp"\n',1)
+    marker='if(s.services.instruction){s.services.instruction(0x25c4dbu);}'
+    placement='if(source_objective_output_tu15_detail::waypoint_placement(s))goto L25c5a7;\n'
+    if marker in source and placement+marker not in source:
+        assert source.count(marker)==1
+        source=source.replace(marker,placement+marker,1)
+        join='if(s.services.instruction){s.services.instruction(0x25c5a7u);}'
+        assert source.count(join)==1
+        source=source.replace(join,'L25c5a7: '+join,1)
+    for site, rejoin, target, owner in ((0x25c5a7,0x25c5ac,0x306f0,'waypoint_view_point'),
+                                        (0x25c704,0x25c709,0x25c484,'waypoint_occlusion'),
+                                        (0x25c8c2,0x25c8c7,0x25c8f7,'waypoint_arrow'),
+                                        (0x25c8d8,0x25c8dd,0x25cbde,'waypoint_icons'),
+                                        (0x25c8eb,0x25c8f0,0x25d02c,'waypoint_meter')):
+        call=f's.push(0x{site:x}u,0x{rejoin:x}u);run_{target:x}(s);'
+        native_call=f'if(!source_objective_output_tu15_detail::{owner}(s)){{{call}}}'
+        if call in source and native_call not in source:
+            assert source.count(call)==1
+            source=source.replace(call,native_call,1)
+    marker='if(s.services.instruction){s.services.instruction(0x25c5acu);}'
+    geometry=('switch(source_objective_output_tu15_detail::waypoint_geometry(s)) {\n'
+              'case source_objective_output_tu15_detail::WaypointGeometryBranch::Occlusion:goto L25c704;\n'
+              'case source_objective_output_tu15_detail::WaypointGeometryBranch::Clamp:goto L25c782;\n'
+              'case source_objective_output_tu15_detail::WaypointGeometryBranch::Original:break;\n}\n')
+    if marker in source and geometry+marker not in source:
+        assert source.count(marker)==1
+        source=source.replace(marker,geometry+marker,1)
+        join='if(s.services.instruction){s.services.instruction(0x25c704u);}'
+        if 'L25c704: '+join not in source:
+            assert source.count(join)==1
+            source=source.replace(join,'L25c704: '+join,1)
+    marker='if(s.services.instruction){s.services.instruction(0x25c709u);}'
+    sight='if(source_objective_output_tu15_detail::waypoint_line_of_sight(s))goto L25c7e9;\n'
+    if marker in source and sight+marker not in source:
+        assert source.count(marker)==1
+        source=source.replace(marker,sight+marker,1)
+    marker='L25c782: if(s.services.instruction){s.services.instruction(0x25c782u);}'
+    if marker in source:
+        assert source.count(marker)==1
+        source=source.replace(marker,
+            'L25c782: if(source_objective_output_tu15_detail::waypoint_clamp(s))goto L25c7e9;\n'
+            'if(s.services.instruction){s.services.instruction(0x25c782u);}',1)
+    marker='L25c7e9: if(s.services.instruction){s.services.instruction(0x25c7e9u);}'
+    if marker in source:
+        assert source.count(marker)==1
+        source=source.replace(marker,
+            'L25c7e9: if(source_objective_output_tu15_detail::waypoint_anchor(s))goto L25c8c2;\n'
+            'if(s.services.instruction){s.services.instruction(0x25c7e9u);}',1)
+        join='if(s.services.instruction){s.services.instruction(0x25c8c2u);}'
+        assert source.count(join)==1
+        source=source.replace(join,'L25c8c2: '+join,1)
     for entry,name in [('231064','quad'),('13bda5','emblem'),('41480','goal'),('124eb0','font')]:
         marker=f'static void run_{entry}(WorldState &s) {{\n'
         guard=f'if(source_objective_output_tu15_detail::{name}(s))return;\n'

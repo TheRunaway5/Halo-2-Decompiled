@@ -67,7 +67,7 @@ void MccOriginalSoundRuntimeDeliveryTu15::require_plan(const MccSoundRuntimePlan
         "Original sound publication lineage or immutable native plan changed");
 }
 MccSoundRuntimePlan stage_mcc_original_sound_runtime_delivery_tu15(const MccSoundRuntimeSource& input,const MccSoundRuntimePlan& supplied,
-    const MccOriginalSoundRuntimeInputTu15& original,std::uint32_t available){
+    const MccOriginalSoundRuntimeInputTu15& original,std::uint32_t available,std::uint64_t file_bytes){
     require(!supplied.original&&!original.bindings.empty(),"Original sound publication requires one complete base plan and nonempty bindings");
     require(input.tags.size()<=65536,"Original sound publication directory exceeds its datum space");
     // Own all caller containers before copying any callable wrapper.
@@ -130,6 +130,23 @@ MccSoundRuntimePlan stage_mcc_original_sound_runtime_delivery_tu15(const MccSoun
         require(projected.address==parent.sounds[definitions.at(id)].native_root,"Original sound full native allocation and root relocation disagree");native_tags->push_back(std::move(projected));}
     for(const auto& b:state->bindings){require(b.bank&&definitions.contains(b.sound.value),"Original sound publication has an unbound target");const auto& t=tag(b.sound);
         require(t.name==b.bank->metadata().name&&!(Bytes(source.read(t.address,20)).u16(0)&0x800u),"Original sound publication has no exact Classic target");}
+    if(std::ranges::any_of(state->bindings,[](const auto& binding){return binding.bank->metadata().speech_extra_info.has_value();})){
+        require(file_bytes&&file_bytes<0x40000000ull,"Original speech publication needs the native file extent");
+        auto next=(file_bytes+511u)&~511ull;
+        const Bytes extra(prefix.tables[10]);
+        for(std::size_t row=0;row<extra.size();row+=44){
+            const auto bytes=extra.u32(row+12);
+            if(!bytes)continue;
+            const auto offset=extra.u32(row+8);
+            const auto end=std::uint64_t(offset)+((std::uint64_t(bytes)+511u)&~511ull);
+            require(offset>=file_bytes&&!(offset&511u)&&end<=0x40000000ull,
+                "MCC speech geometry overlaps the native file or exceeds its locator range");
+            next=std::max(next,end);
+        }
+        require(next<0x40000000ull,"MCC speech geometry exhausted the native file range");
+        prefix.first_speech_geometry_offset=std::uint32_t(next);
+        prefix.gestalt_owner=[&](TagHandle sound){return parent.sounds[definitions.at(sound.value)].gestalt;};
+    }
     const auto offset=(std::uint64_t(parent.bytes.size())+3u)&~3ull;require(offset<available,"Original sound append exhausts its reserved metadata range");
     auto graph=OriginalSoundRuntimeBankTu15::create(std::uint32_t(parent.address+offset),std::uint32_t(available-offset),native_tags,state->bindings,strings,prefix);
     MccSoundRuntimePlan result=parent;result.bytes.resize(std::size_t(offset));result.bytes.insert(result.bytes.end(),graph->bytes().begin(),graph->bytes().end());
@@ -154,6 +171,13 @@ MccSoundRuntimePlan stage_mcc_original_sound_runtime_delivery_tu15(const MccSoun
         resources.word(binding.sound.value);resources.text(metadata.name);resources.text(origin.map);resources.text(origin.map_sha256);
         resources.word(origin.sound.value);resources.word(origin.gestalt.value);resources.word(origin.classes.value);
         const auto sectors=binding.bank->sectors();resources.wide(sectors.size());resources.bytes(sectors);
+        if(metadata.speech_extra_info){
+            const auto& speech=*metadata.speech_extra_info;
+            resources.text("Halo 2 original speech geometry v1");
+            resources.bytes(speech.literal);
+            for(const auto& descriptor:speech.descriptors)resources.bytes(descriptor);
+            resources.wide(speech.block.size());resources.bytes(speech.block);
+        }
     }
     state->resources=resources.finish();
     result.original=std::shared_ptr<const MccOriginalSoundRuntimeDeliveryTu15>(new MccOriginalSoundRuntimeDeliveryTu15(std::move(state)));

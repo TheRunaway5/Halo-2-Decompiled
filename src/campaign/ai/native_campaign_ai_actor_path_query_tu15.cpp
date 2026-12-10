@@ -44,7 +44,7 @@ void position(const Port &p,SourcePhysicsWorldRuntimeAbi &abi,NativeTu15PhysicsF
         if(abi.gp[0]&255u) {
             abi.gp[0]=p.r32(row+0x26cu);if(abi.gp[0]==none)abi.gp[0]=p.r32(row+0x18u);
             push(p.memory,abi,0x275f0eu);
-            native_campaign_ai_object_aim_origin_tu15(p.memory,abi.gp[0],abi.gp[6],abi.gp[4],
+            abi.gp[0]=native_campaign_ai_object_aim_origin_tu15(p.memory,abi.gp[0],abi.gp[6],abi.gp[4],
                 abi.gp[3],abi.gp[7],fp,p.observe);
             abi.gp[4]+=4u;
         } else {

@@ -40,6 +40,10 @@ long double native_audio_integer_add(long double value,std::int32_t integer,std:
 '''
 def audio_instruction_factory(*,get,**unused):
  def emit(i):
+  if i.address==0x128715:
+   assert i.mnemonic=='call' and i.size==5 and i.operands[0].imm==0x129500
+   return ('s.push(0x128715u,0x12871au);if(s.services.required_owner){s.required(0x128715u,0x129500u,false);}'
+           'else run_129500(s);')
   if i.address!=0x2221bb:return None
   assert i.mnemonic=='fiadd' and i.bytes.hex()=='da8284000000'
   assert len(i.operands)==1 and i.operands[0].type==3 and i.operands[0].size==4

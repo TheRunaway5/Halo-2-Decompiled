@@ -24,28 +24,27 @@ namespace globals {inline constexpr std::uint32_t tag_instances=0x4f0414u;}
 inline constexpr std::uint32_t tag_address=8u,instance_shift=4u,slot_count=0x2c8u,slots=0x20cu,slot_size=0xcu,
     conditional_flag=0x294u;
 inline constexpr std::uint32_t conditional_kind=2u;
-constexpr bool always_active(std::uint32_t kind){return kind==3u || kind==7u || kind==5u || kind==6u;}
+inline constexpr std::uint32_t active_kinds[]{3u,7u,5u,6u};
 
 namespace slot_kinds {
 enum class Access {object_table,object_datums,object_address,object_tag,instances,tag,count,kind,conditional};
-// Frame:
-//   slot(kind, active)   one slot's comparisons ran
-template<class Memory,class Frame> bool any(Memory &memory,Frame &frame,std::uint32_t handle) {
+template<class Memory,class Frame> void any(Memory &memory,Frame &frame,std::uint32_t handle) {
     using enum Access;
     const auto object=object_of(memory,handle,object_table,object_datums,object_address);
     const auto tag_handle=memory.load32(object_tag,object);
     const auto instances_address=memory.load32(instances,globals::tag_instances);
     const auto tag_data=memory.load32(tag,at(((tag_handle&0xffffu)<<instance_shift)+instances_address,tag_address));
-    const auto count_value=memory.load32(count,at(tag_data,slot_count));
-    bool active=false;
-    if(std::int32_t(count_value)<=0)return active;
-    for(std::uint32_t k=0;k<count_value;++k) {
-        const auto kind_value=memory.load8(kind,at(object,slots+k*slot_size));
-        if(always_active(kind_value) ||
-           (kind_value==conditional_kind && memory.load16(conditional,at(tag_data,conditional_flag))!=0))active=true;
-        frame.slot(kind_value,active);
-    }
-    return active;
+    memory.load32(count,at(tag_data,slot_count));
+    if(!frame.has_slots())return;
+    frame.walking();
+    do {
+        const auto kind_value=memory.load8(kind,frame.slot_address());
+        if(frame.active_kind(kind_value))frame.activate();
+        else if(frame.conditional_kind(kind_value)) {
+            memory.load16(conditional,at(tag_data,conditional_flag));
+            if(frame.has_conditional_flag())frame.activate();
+        }
+    } while(frame.next_slot());
 }
 } // namespace slot_kinds
 } // namespace halo2::native_slot_kinds

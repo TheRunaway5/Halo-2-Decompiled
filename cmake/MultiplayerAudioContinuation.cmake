@@ -256,4 +256,11 @@ if(BUILD_TESTING)
             TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "SDL_AUDIODRIVER=dummy"
             LABELS "audio-continuation;mcc;component")
     endif()
+    if(HALO2_MCC_CLASSIC_RADIO_MAPS)
+        add_test(NAME native_mcc_restored_campaign_radio
+            COMMAND multiplayer_audio_continuation_tests --radio-campaign "${HALO2_MCC_CLASSIC_RADIO_MAPS}")
+        set_tests_properties(native_mcc_restored_campaign_radio PROPERTIES
+            TIMEOUT 90 RUN_SERIAL TRUE ENVIRONMENT "SDL_AUDIODRIVER=dummy"
+            LABELS "audio-continuation;mcc;component")
+    endif()
 endif()

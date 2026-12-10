@@ -19,11 +19,13 @@ std::vector<std::byte> copy_bytes(std::span<const std::byte> in){return{in.begin
 struct OriginalSoundRuntimeBankTu15::Impl {
     struct Sound {std::uint32_t root{};std::shared_ptr<const PreparedOriginalSoundBank> original;};
     struct Resource {std::uint32_t offset{},bytes{},sector_bytes{},flags{};};
+    struct SpeechGeometry {std::uint32_t bytes{};std::vector<std::byte> sector;};
     std::uint32_t base{},budget{},ugh{},classes{},resource_first{};
     std::vector<std::byte> data,resources;
     std::array<TagBlock,11> blocks{};
     std::map<std::uint32_t,Sound> sounds;
     std::vector<Resource> chunks;
+    std::map<std::uint32_t,SpeechGeometry> speech_geometry;
     std::shared_ptr<const std::vector<Tag>> tag_owner;
     std::shared_ptr<const void> string_owner,prefix_owner;
     std::span<const std::byte> read(std::uint32_t at,std::size_t n)const{
@@ -92,6 +94,8 @@ std::shared_ptr<OriginalSoundRuntimeBankTu15> OriginalSoundRuntimeBankTu15::crea
     struct Chunk {std::vector<std::byte> literal,sector;std::uint32_t size{};};
     std::map<std::uint32_t,Chunk> chunk_rows;
     std::map<std::uint32_t,PreparedOriginalSoundBank::Promotion> promotions;
+    struct Speech {const PreparedOriginalSoundBank::SpeechExtraInfo* info;TagHandle gestalt;};
+    std::map<std::uint32_t,Speech> speech;
     std::map<std::uint32_t,bool> used_storage;
     auto insert=[&](unsigned table,std::uint32_t index,std::span<const std::byte> value){
         auto [i,added]=rows[table].emplace(index,copy_bytes(value));require(added||std::ranges::equal(i->second,value),"Conflicting original table alias data");
@@ -126,6 +130,16 @@ std::shared_ptr<OriginalSoundRuntimeBankTu15> OriginalSoundRuntimeBankTu15::crea
         }
         if(m.promotion){const auto index=word(m.sound,12,1);auto [i,added]=promotions.emplace(index,*m.promotion);
             require(added||(i->second.literal==m.promotion->literal&&i->second.rules==m.promotion->rules&&i->second.counters==m.promotion->counters),"Conflicting original promotion alias data");}
+        if(m.speech_extra_info){
+            require(prefix.first_speech_geometry_offset&&!(prefix.first_speech_geometry_offset&511u)&&prefix.gestalt_owner,
+                "Original speech geometry needs a reserved file range and full-salt gestalt owner");
+            const auto gestalt=prefix.gestalt_owner(binding.sound);
+            require(!gestalt.is_null()&&gestalt.index()<0x8000u,"Original speech geometry has an invalid native gestalt");
+            const auto index=word(m.sound,14,2);
+            auto [i,added]=speech.emplace(index,Speech{&*m.speech_extra_info,gestalt});
+            require(added||(i->second.gestalt==gestalt&&*i->second.info==*m.speech_extra_info),
+                "Conflicting original speech geometry alias data");
+        }
     }
     const auto resolve=strings.resolve;const auto lookup=strings.lookup;
     std::map<std::uint32_t,std::string> import_names;
@@ -155,6 +169,27 @@ std::shared_ptr<OriginalSoundRuntimeBankTu15> OriginalSoundRuntimeBankTu15::crea
         std::vector<std::byte> rules,counters;for(const auto& r:p.rules)rules.insert(rules.end(),r.begin(),r.end());for(const auto& c:p.counters)counters.insert(counters.end(),c.begin(),c.end());
         auto raw=copy_bytes(p.literal);put(raw,4,out->append(rules));put(raw,12,out->append(counters));rows[9].emplace(old,std::move(raw));
     }
+    unsigned next_speech=prefix_counts[10];
+    auto next_geometry=std::uint64_t(prefix.first_speech_geometry_offset);
+    for(const auto& [old,source]:speech){
+        auto raw=source.info->literal;
+        const auto size=std::uint32_t(source.info->block.size());
+        const auto sector_size=(size+511u)&~511u;
+        require(next_geometry+sector_size<=0x40000000ull,
+            "Original speech geometry exceeds its native file range");
+        std::array<std::byte,32> descriptors;
+        std::ranges::copy(source.info->descriptors[0],descriptors.begin());
+        std::ranges::copy(source.info->descriptors[1],descriptors.begin()+16);
+        put(raw,8,std::uint32_t(next_geometry));
+        put(raw,28,out->append(descriptors));
+        put(raw,32,source.gestalt.value);
+        auto sector=source.info->block;
+        sector.resize(sector_size);
+        out->speech_geometry.emplace(std::uint32_t(next_geometry),Impl::SpeechGeometry{size,std::move(sector)});
+        next_geometry+=sector_size;
+        ordinal[10].emplace(old,next_speech++);
+        rows[10].emplace(old,copy_bytes(raw));
+    }
     for(unsigned table=0;table<11;++table)if(!rows[table].empty()||!prefix_rows[table].empty()){
         auto raw=std::move(prefix_rows[table]);for(const auto& [old,value]:rows[table]){(void)old;require(value.size()==strides[table],"Original native table has another stride");raw.insert(raw.end(),value.begin(),value.end());}
         require(std::uint64_t(prefix_counts[table])+rows[table].size()<=0x100000u,"Combined native sound table exceeds its count bound");
@@ -167,6 +202,7 @@ std::shared_ptr<OriginalSoundRuntimeBankTu15> OriginalSoundRuntimeBankTu15::crea
         put(raw,6,mapped(0,word(raw,6,2),16),2);put(raw,11,mapped(1,word(raw,11,1),8),1);
         const auto first=word(raw,8,2),count=word(raw,10,1);contiguous(4,first,count);put(raw,8,mapped(4,first,16),2);
         if(word(raw,12,1)!=255)put(raw,12,mapped(9,word(raw,12,1),8),1);
+        if(word(raw,14,2)!=0xffffu)put(raw,14,mapped(10,word(raw,14,2),16),2);
         out->sounds.emplace(binding.sound.value,Impl::Sound{out->append(raw),binding.bank});
     }
     return std::shared_ptr<OriginalSoundRuntimeBankTu15>(new OriginalSoundRuntimeBankTu15(std::move(out)));
@@ -222,5 +258,14 @@ std::vector<std::byte> OriginalSoundRuntimeBankTu15::read_cache_resource(const S
     require(request.encoded_offset==resource.offset&&request.size_flags==resource.flags&&request.bytes==resource.sector_bytes,
         "Original sound-cache read changed its admitted locator, flags or sector extent");
     std::vector<std::byte> result(request.bytes);read_resource(request.descriptor,0,result);return result;
+}
+std::optional<std::vector<std::byte>> OriginalSoundRuntimeBankTu15::read_speech_geometry(
+    std::uint32_t offset,std::uint32_t bytes)const{
+    const auto found=impl_->speech_geometry.find(offset);
+    if(found==impl_->speech_geometry.end())return std::nullopt;
+    const auto& resource=found->second;
+    require(bytes==resource.bytes||bytes==resource.sector.size(),
+        "Original speech read differs from its owned payload or sector extent");
+    return std::vector<std::byte>(resource.sector.begin(),resource.sector.begin()+bytes);
 }
 }

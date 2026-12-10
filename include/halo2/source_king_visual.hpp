@@ -2,6 +2,8 @@
 #include "halo2/source_king.hpp"
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
 
 namespace halo2 {
@@ -32,4 +34,9 @@ bool source_king_hill_marker(const SourceKingState&,std::int32_t marker_view,
     std::uint32_t marker_player,const SourceKingColorInput&,
     std::span<const SourceKingColor> authored_team_colors,const SourceKingPosition&,
     std::span<std::byte,0x90> caller_storage);
+// The live provider is called only if 2C8170 selects an authored team color.
+using SourceKingTeamColor = std::function<std::optional<SourceKingColor>(std::int8_t membership)>;
+bool source_king_hill_marker_with_team_color(const SourceKingState&,std::int32_t marker_view,
+    std::uint32_t marker_player,const SourceKingColorInput&,
+    const SourceKingTeamColor&,const SourceKingPosition&,std::span<std::byte,0x90> caller_storage);
 } // namespace halo2

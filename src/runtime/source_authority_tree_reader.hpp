@@ -104,8 +104,16 @@ public:
         else if constexpr(custom<T>)SourceAuthorityArchiveAccess::visit(*this,v);
         else if constexpr(std::is_aggregate_v<T>){
             constexpr auto names=boost::pfr::names_as_array<T>();const auto n=next(Record);
-            if(n.count!=names.size())throw FormatError("Authority archive schema extent differs");
-            boost::pfr::for_each_field(v,[&](auto &value,auto index){name(names[index]);add(value);});finish(n);
+            bool previous_world_record=false;
+            if constexpr(std::is_same_v<T,PhysicsLiveWorldTu15::AuthorityCheckpoint>) {
+                static_assert(names.back()=="replication_semaphores");
+                previous_world_record=n.count==names.size()-1u;
+                if(previous_world_record)v.replication_semaphores.reset();
+            }
+            if(n.count!=names.size() && !previous_world_record)throw FormatError("Authority archive schema extent differs");
+            boost::pfr::for_each_field(v,[&](auto &value,auto index){
+                if(index<n.count){name(names[index]);add(value);}
+            });finish(n);
             if constexpr(std::is_same_v<T,SourceRuntimeMemory::Checkpoint>)
                 claim(SourceRuntimeMemory::restore_storage_overhead(v),1,false);
         }else static_assert(unhandled<T>,"Add an explicit owning archive visitor for this state type");

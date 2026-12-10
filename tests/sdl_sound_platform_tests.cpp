@@ -285,13 +285,20 @@ void effect_send_bus() {
     stereo.push_back(value); stereo.push_back(value);
   }
   const auto source = std::make_shared<const std::vector<float>>(stereo);
-  const auto run = [&](std::optional<SdlSoundEffectSend> effect) {
+  const auto run = [&](std::optional<SdlSoundEffectSend> effect,
+                       std::optional<SdlSoundEffectSend> update = {}, bool staged = false) {
     SdlSoundPlatform device(configuration(SdlSoundPlatformConfiguration::Delivery::Manual));
     auto voice_parameters = parameters(1, -600, false);
     voice_parameters.effect = effect;
-    const auto voice = device.create_voice(0x301, voice_parameters);
+    const auto voice = staged ? device.create_voice_at(0x301, voice_parameters, SdlSoundPlatform::staged_start_frame) :
+        device.create_voice(0x301, voice_parameters);
     check(device.submit(voice, {source, 0, 96, 0x401}) == SdlSoundPlatform::Submission::Accepted,
           "Effect packet was not accepted");
+    if (update) {
+      voice_parameters.effect = update;
+      device.parameters(voice, voice_parameters);
+    }
+    if (staged) check(device.publish_voice_starts(std::span(&voice, 1)), "Effect voice did not publish its staged start");
     auto output = device.render(160);
     close_voice(device, voice);
     return output;
@@ -303,6 +310,12 @@ void effect_send_bus() {
   auto parameters_1 = tu15_sound_mono_distortion::authored_initial_parameters();
   parameters_1.gain = tu15_sound::Word24(0x200000);
   const auto wet = run(SdlSoundEffectSend{parameters_1});
+  auto silent_effect = parameters_1;
+  silent_effect.gain = tu15_sound::Word24(0);
+  check(run(SdlSoundEffectSend{silent_effect}) != wet, "Effect update control has identical wet output");
+  for (const bool staged : {false, true})
+    check(run(SdlSoundEffectSend{silent_effect}, SdlSoundEffectSend{parameters_1}, staged) == wet,
+          "Updated voice effect parameters did not reach the actual mixbin-13 return");
   // Independent expectation through the same record-1 arithmetic.
   tu15_sound_mono_distortion::State state{};
   auto installed = parameters_1;
@@ -310,6 +323,9 @@ void effect_send_bus() {
       false, tu15_sound_mono_distortion::AddressingMode::linear, tu15_sound_mono_distortion::AddressingMode::linear,
       tu15_sound_mono_distortion::AddressingMode::linear, tu15_sound_mono_distortion::AddressingMode::linear,
       tu15_sound_mono_distortion::AddressingMode::linear};
+  std::array<tu15_sound::Word24, 32> startup{};
+  auto startup_parameters = tu15_sound_mono_distortion::authored_initial_parameters();
+  tu15_sound_mono_distortion::process(controls, startup_parameters, state, startup, startup);
   std::vector<double> returned(160 + 32, 0.0);
   for (unsigned block = 0; block < 5; ++block) {
     std::array<tu15_sound::Word24, 32> words{};

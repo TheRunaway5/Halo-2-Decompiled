@@ -62,4 +62,22 @@ bool native_campaign_ai_orders_camouflage_tu15(SourcePhysicsContactMemory &m,
   (void)m;(void)actor;(void)enabled;(void)fp;throw std::runtime_error("Native AI order camouflage has no qualified source SSE policy on this architecture");
 #endif
 }
+
+void native_campaign_ai_order_reset_camouflage_tu15(SourcePhysicsContactMemory &memory,
+    SourcePhysicsWorldRuntimeAbi &abi) {
+  if(!abi.floating_point || (abi.eflags&0x400u) || read(memory,abi.gp[4])!=0x1ec8b1u)
+    throw std::invalid_argument("Native order camouflage lost its 1EC8AC caller");
+  const auto enabled=read(memory,abi.gp[4]+4u,1)!=0;
+  NativeCampaignAiOrdersFp fp{abi.floating_point->mxcsr};
+  bool active;
+  try {
+    active=native_campaign_ai_orders_camouflage_tu15(memory,abi.gp[0],enabled,fp);
+  } catch(...) {
+    abi.floating_point->mxcsr=fp.mxcsr;
+    throw;
+  }
+  abi.floating_point->mxcsr=fp.mxcsr;
+  abi.gp[0]=(abi.gp[0]&0xffffff00u)|std::uint32_t(active);
+  abi.gp[4]+=8u;
+}
 }

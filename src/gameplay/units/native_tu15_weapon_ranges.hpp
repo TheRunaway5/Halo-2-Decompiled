@@ -22,6 +22,7 @@ using native_small_queries_detail::VerifySummary;
 using native_small_queries_detail::run_owner;
 namespace logic=halo2::native_weapon_ranges;
 using Access=logic::weapon_ranges::Access;
+using Handle=logic::weapon_ranges::Handle;
 using Kept=logic::weapon_ranges::Kept;
 inline bool reference_mode(){static const bool v=flag("HALO2_REFERENCE_WEAPON_RANGES");return v;}
 inline bool verify_mode(){static const bool v=flag("HALO2_VERIFY_WEAPON_RANGES");return v;}
@@ -39,11 +40,16 @@ inline constexpr std::uint32_t sites[]{0x1adca7u,0x1adcadu,0x1adcb3u,0x1adcb7u,0
     0x1ade66u,0x1ade6fu,0x1ade75u,0x1ade7du,0x1ade82u,0x1ade85u,0x1ade92u,0x1ade95u,0x1adea9u,0x1adeaeu,0x1adebau,0x1adec7u,0x1adeccu,
     0x1aded4u,0x1adedfu,0x1adee7u,0u,0x1adf07u,0x1adf0fu,0x1adf2au,0x1adf44u,0x1adf49u};
 static_assert(sizeof(sites)/sizeof(sites[0])==unsigned(Access::none_second_store)+1u);
-template<class State,class Scale,class Melee,class Dispatch> struct Adapter : Port<State> {
+template<class State,class Scale,class Melee,class Dispatch,bool PublishInstructions=false,bool LiteralCallbacks=true>
+struct Adapter : Port<State,PublishInstructions,LiteralCallbacks> {
     Scale &scale_child;Melee &melee_child;Dispatch &dispatch;
-    unsigned slot_register{edx},larger{};unsigned final_exit{};
+    unsigned slot_register{edx},final_exit{};
     std::uint32_t exit{};
-    Adapter(State &s,std::uint32_t *c,Trace<State> *t,Scale &a,Melee &m,Dispatch &d):Port<State>(s,c,t,{}),scale_child(a),melee_child(m),dispatch(d){}
+    Adapter(State &s,std::uint32_t *c,Trace<State> *t,Scale &a,Melee &m,Dispatch &d)
+        : Port<State,PublishInstructions,LiteralCallbacks>(s,c,t,{}),scale_child(a),melee_child(m),dispatch(d) {}
+    void observe_instruction(std::uint32_t pc) {
+        if constexpr(PublishInstructions)this->at(pc);
+    }
     std::uint32_t local(std::uint32_t offset)const{return this->gp[esp]+offset;}
     void refresh(Kept &kept){kept={this->gp[ebx],this->gp[ebp],this->gp[esi],this->gp[edi]};}
     std::uint32_t instruction(Access a,std::uint32_t) {
@@ -73,105 +79,178 @@ template<class State,class Scale,class Melee,class Dispatch> struct Adapter : Po
         default:break;
         }
     }
-    void stored(Access,std::uint32_t,std::uint32_t){}
-    void framing(){auto &gp=this->gp;this->push(0x1adc90u,gp[ecx]);set_low_byte(gp[eax],this->flags.logic(0u,1));}   // PUSH ECX; XOR AL,AL
-    void compared(std::uint32_t a,std::uint32_t b){this->compare32(a,b);}
-    void saving_unit(std::uint32_t handle) {                                                             // PUSH EBP; AND ECX,FFFF; LEA EBP,[ECX+ECX*2]; PUSH EDI
+    void stored(Access role,std::uint32_t,std::uint32_t) {
+        if constexpr(PublishInstructions) {
+            if(role==Access::melee_range_store)observe_instruction(0x1addd1u);
+            if(role==Access::single_range_store)observe_instruction(0x1addf8u);
+        }
+    }
+    void framing() {
         auto &gp=this->gp;
-        this->push(0x1adc9cu,gp[ebp]);gp[ecx]=this->flags.logic(handle&logic::handle_mask,4);gp[ebp]=3u*gp[ecx];
+        this->push(0x1adc90u,gp[ecx]);
+        observe_instruction(0x1adc91u);set_low_byte(gp[eax],this->flags.logic(0u,1));
+    }
+    bool handle_present(std::uint32_t value,Handle handle) {
+        static constexpr std::uint32_t compare[]{0x1adc93u,0x1adcd4u,0x1ade36u};
+        static constexpr std::uint32_t branch[]{0x1adc96u,0x1adcd7u,0x1ade39u};
+        observe_instruction(compare[unsigned(handle)]);
+        this->compare32(value,logic::none);
+        observe_instruction(branch[unsigned(handle)]);
+        return !this->flags.zf;
+    }
+    void saving_unit(std::uint32_t handle) {
+        auto &gp=this->gp;
+        this->push(0x1adc9cu,gp[ebp]);
+        observe_instruction(0x1adc9du);gp[ecx]=this->flags.logic(handle&logic::handle_mask,4);
+        observe_instruction(0x1adca3u);gp[ebp]=3u*gp[ecx];
         this->push(0x1adca6u,gp[edi]);
     }
-    std::uint32_t unit_scaled(){return this->gp[ebp]=this->flags.shift(this->gp[ebp],2u,4);}           // SHL EBP,2
-    bool slot_valid(std::uint32_t slot_value,unsigned){this->flags.minus(sx8(slot_value)&0xffffu,0xffffu,2);return sx8(slot_value)!=logic::none;}   // CMP DX/AX,FFFF
-    void saving_weapon(){this->push(0x1adcccu,this->gp[ebx]);}                                         // PUSH EBX
-    std::uint32_t slot(std::uint32_t slot_value) {                                                       // MOVSX EDX,DX / ECX,AX
-        const unsigned target=slot_register==edx?edx:ecx;
-        return this->gp[target]=sx8(slot_value);
+    std::uint32_t unit_scaled() {
+        observe_instruction(0x1adcb0u);
+        return this->gp[ebp]=this->flags.shift(this->gp[ebp],2u,4);
     }
-    std::uint32_t indexed(std::uint32_t handle) {                                                       // MOV ECX,EBX; AND ECX,FFFF; LEA ECX,[ECX+ECX*2]
+    bool slot_valid(std::uint32_t slot_value,unsigned secondary) {
+        observe_instruction(secondary ? 0x1ade22u : 0x1adcbfu);
+        this->flags.minus(sx8(slot_value)&0xffffu,0xffffu,2);
+        observe_instruction(secondary ? 0x1ade26u : 0x1adcc3u);
+        return !this->flags.zf;
+    }
+    void saving_weapon(){this->push(0x1adcccu,this->gp[ebx]);}
+    std::uint32_t slot(std::uint32_t slot_value) {
+        const bool primary=slot_register==edx;
+        observe_instruction(primary ? 0x1adcc9u : 0x1ade2cu);
+        return this->gp[primary ? edx : ecx]=sx8(slot_value);
+    }
+    std::uint32_t indexed(std::uint32_t handle,bool secondary=false) {
         auto &gp=this->gp;
-        gp[ecx]=this->flags.logic(handle&logic::handle_mask,4);const auto index=gp[ecx];gp[ecx]=3u*index;
+        observe_instruction(secondary ? 0x1ade42u : 0x1adce0u);gp[ecx]=handle;
+        observe_instruction(secondary ? 0x1ade44u : 0x1adce2u);gp[ecx]=this->flags.logic(gp[ecx]&logic::handle_mask,4);
+        const auto index=gp[ecx];
+        observe_instruction(secondary ? 0x1ade4au : 0x1adce8u);gp[ecx]=3u*index;
         return index;
     }
-    std::uint32_t indexed_secondary(std::uint32_t handle){return indexed(handle);}                      // MOV ECX,EAX; AND; LEA
-    std::uint32_t tag_offset(std::uint32_t tag) {                                                       // AND EDX,FFFF; SHL EDX,4
-        auto &fl=this->flags;
+    std::uint32_t indexed_secondary(std::uint32_t handle){return indexed(handle,true);}
+    std::uint32_t tag_offset(std::uint32_t tag,bool secondary=false) {
+        auto &edx_value=this->gp[edx];
         static_assert((1u<<4)==logic::tag_size);
-        return this->gp[edx]=fl.shift(fl.logic(tag&logic::handle_mask,4),4u,4);
+        observe_instruction(secondary ? 0x1ade59u : 0x1adcf7u);edx_value=this->flags.logic(tag&logic::handle_mask,4);
+        observe_instruction(secondary ? 0x1ade5fu : 0x1adcfdu);edx_value=this->flags.shift(edx_value,4u,4);
+        return edx_value;
     }
-    std::uint32_t tag_offset_secondary(std::uint32_t tag){return tag_offset(tag);}
-    bool word_compared(std::uint32_t word){this->flags.minus(word&0xffffu,logic::any,2);return (word&0xffffu)==logic::any;}   // CMP CX,FFFF
-    bool unusable(std::uint32_t flags_value) {                                                           // SHR EDX,5; TEST DL,1
+    std::uint32_t tag_offset_secondary(std::uint32_t tag){return tag_offset(tag,true);}
+    bool word_compared(std::uint32_t word) {
+        observe_instruction(0x1add08u);this->flags.minus(word&0xffffu,logic::any,2);
+        observe_instruction(0x1add0cu);
+        return this->flags.zf;
+    }
+    bool unusable(std::uint32_t flags_value) {
         auto &gp=this->gp;
-        gp[edx]=this->flags.right(flags_value,logic::weapon::unusable_bit,4,false);this->flags.logic(gp[edx]&1u,1);
-        return gp[edx]&1u;
+        observe_instruction(0x1add14u);gp[edx]=this->flags.right(flags_value,logic::weapon::unusable_bit,4,false);
+        observe_instruction(0x1add17u);this->flags.logic(gp[edx]&1u,1);
+        observe_instruction(0x1add1au);
+        return !this->flags.zf;
     }
-    std::uint32_t scaled(Kept &kept) {                                                                   // MOV EAX,EBX; CALL 106160
-        this->gp[eax]=kept.weapon_handle;
+    void scaled(Kept &kept) {
+        observe_instruction(0x1add20u);this->gp[eax]=kept.weapon_handle;
         this->reached(Branch::armed);
         this->call(0x1add22u,0x1add27u,0x106160u,scale_child);
         refresh(kept);
-        return low(this->s.xmm[0]);
     }
-    void ranged_value(std::uint32_t value,std::uint32_t inverse) {                                      // DIVSS XMM1,XMM0; MULSS XMM2,...
-        this->s.xmm[1]=_mm_move_ss(this->s.xmm[1],lane0(inverse));this->s.xmm[2]=_mm_move_ss(this->s.xmm[2],lane0(value));
+    void primary_inverse() {
+        auto &x=this->s.xmm;
+        observe_instruction(0x1add37u);x[1]=_mm_div_ss(x[1],x[0]);
     }
-    bool widened(std::uint32_t widest,std::uint32_t first_range) {                                      // COMISS XMM0,[EDI+208]
-        this->flags.scalar_compare(lane0(widest),lane0(first_range),false);
-        return !(this->flags.cf||this->flags.zf);
+    std::uint32_t primary_range(unsigned index) {
+        static constexpr std::uint32_t sites[]{0x1add3bu,0x1add4bu,0x1add5cu,0x1add6du};
+        auto &x=this->s.xmm;
+        observe_instruction(sites[index]);x[2]=_mm_mul_ss(x[2],x[1u-(index&1u)]);
+        return low(x[2]);
     }
-    void widest_value(std::uint32_t widest){this->s.xmm[0]=_mm_move_ss(this->s.xmm[0],lane0(widest));}  // MULSS XMM0,XMM1
-    void kind_cleared(const Kept &kept){this->s.xmm[0]=_mm_setzero_ps();this->gp[eax]=kept.weapon_handle;}   // XORPS XMM0; MOV EAX,EBX
-    bool melee(Kept &kept) {                                                                             // CALL 1062A0; TEST AL,AL
-        auto &gp=this->gp;
+    bool widened(std::uint32_t first_range,Access phase) {
+        const auto branch=phase==Access::widest_against ? 0x1add85u :
+                          phase==Access::secondary_widest_against ? 0x1adedbu : 0x1adf16u;
+        this->flags.scalar_compare(this->s.xmm[0],lane0(first_range),false);
+        observe_instruction(branch);
+        const bool keep=!(this->flags.cf||this->flags.zf);
+        if(keep && phase!=Access::final_widest_against)observe_instruction(branch+2u);
+        return keep;
+    }
+    std::uint32_t primary_widest() {
+        auto &x=this->s.xmm;
+        observe_instruction(0x1add91u);x[0]=_mm_mul_ss(x[0],x[1]);
+        return low(x[0]);
+    }
+    void kind_cleared(const Kept &kept) {
+        observe_instruction(0x1adda0u);this->s.xmm[0]=_mm_setzero_ps();
+        observe_instruction(0x1adda3u);this->gp[eax]=kept.weapon_handle;
+    }
+    bool melee(Kept &kept) {
         this->call(0x1addb1u,0x1addb6u,0x1062a0u,melee_child);
         refresh(kept);
-        this->test8(gp[eax]);
-        if(gp[eax]&0xffu)this->reached(Branch::melee);
-        return gp[eax]&0xffu;
+        observe_instruction(0x1addb6u);this->test8(this->gp[eax]);
+        observe_instruction(0x1addb8u);
+        if(!this->flags.zf)this->reached(Branch::melee);
+        return !this->flags.zf;
     }
-    bool ranged(Kept &kept) {                                                                            // MOV EAX,EBX; CALL 106230; TEST AL,AL
+    bool ranged(Kept &kept) {
         auto &gp=this->gp;
-        gp[eax]=kept.weapon_handle;
+        observe_instruction(0x1addd3u);gp[eax]=kept.weapon_handle;
         auto child=[&](State &v){dispatch(v,0x106230u,0x1addd5u);};
         this->call(0x1addd5u,0x1adddau,0x106230u,child);
         refresh(kept);
-        this->test8(gp[eax]);
-        if(gp[eax]&0xffu)this->reached(Branch::ranged);
-        return gp[eax]&0xffu;
+        observe_instruction(0x1adddau);this->test8(gp[eax]);
+        observe_instruction(0x1adddcu);
+        if(!this->flags.zf)this->reached(Branch::ranged);
+        return !this->flags.zf;
     }
     std::uint32_t kind_word(std::uint32_t word){return word&0xffffu;}
-    bool kind_compared(std::uint32_t kind,std::uint32_t value){this->flags.minus(kind&0xffffu,value,2);return (kind&0xffffu)==value;}   // CMP word,value
-    std::uint32_t scaled_secondary(Kept &kept) {                                                         // CALL 106160
+    bool kind_compared(std::uint32_t kind,std::uint32_t value,bool melee_kind=false) {
+        if(!melee_kind)observe_instruction(value==1u ? 0x1adde5u : 0x1addfau);
+        this->flags.minus(kind&0xffffu,value,2);
+        const auto branch=melee_kind ? 0x1addc2u : value==1u ? 0x1adde9u : 0x1addfeu;
+        observe_instruction(branch);
+        return this->flags.zf;
+    }
+    void scaled_secondary(Kept &kept) {
         this->reached(Branch::secondary);
         this->call(0x1ade6au,0x1ade6fu,0x106160u,scale_child);
         refresh(kept);
-        return low(this->s.xmm[0]);
     }
-    void secondary_inverse(std::uint32_t inverse) {                                                      // DIVSS XMM1,XMM0; MOVAPS XMM2,XMM1
+    void secondary_inverse() {
         auto &x=this->s.xmm;
-        x[1]=_mm_move_ss(x[1],lane0(inverse));x[2]=x[1];
+        observe_instruction(0x1ade8bu);x[1]=_mm_div_ss(x[1],x[0]);
+        observe_instruction(0x1ade8fu);x[2]=x[1];
     }
-    bool kept_larger(std::uint32_t current,std::uint32_t widened_value) {                               // COMISS XMM3/XMM0,XMM1; (MOVAPS XMM1,...)
+    void scale_secondary_range(bool fourth) {
         auto &x=this->s.xmm;
-        x[1]=_mm_move_ss(x[1],lane0(widened_value));
-        auto &current_register=x[larger++==0u?3:0];
-        this->flags.scalar_compare(current_register,x[1],false);
+        observe_instruction(fourth ? 0x1adeb6u : 0x1ade9du);x[1]=_mm_mul_ss(x[1],x[fourth ? 0u : 2u]);
+    }
+    std::uint32_t larger_range(bool fourth) {
+        auto &x=this->s.xmm;
+        const auto current=fourth ? 0u : 3u;
+        observe_instruction(fourth ? 0x1adebfu : 0x1adea1u);this->flags.scalar_compare(x[current],x[1],false);
+        observe_instruction(fourth ? 0x1adec2u : 0x1adea4u);
+        if(!(this->flags.cf||this->flags.zf)) {
+            observe_instruction(fourth ? 0x1adec4u : 0x1adea6u);x[1]=x[current];
+        }
+        return low(x[1]);
+    }
+    bool kept_widest() {
+        auto &x=this->s.xmm;
+        observe_instruction(0x1adeedu);x[0]=_mm_mul_ss(x[0],x[2]);
+        observe_instruction(0x1adef1u);this->flags.scalar_compare(x[1],x[0],false);
+        observe_instruction(0x1adef4u);
         const bool keep=!(this->flags.cf||this->flags.zf);
-        if(keep)x[1]=current_register;
+        if(keep)this->reached(Branch::kept_widest);
         return keep;
     }
-    bool kept_widest(std::uint32_t kept_value,std::uint32_t widened_value) {                            // MULSS XMM0,XMM2; COMISS XMM1,XMM0
+    std::uint32_t final_value(bool widest) {
         auto &x=this->s.xmm;
-        x[0]=_mm_move_ss(x[0],lane0(widened_value));
-        this->flags.scalar_compare(x[1],x[0],false);
-        const bool keep=!(this->flags.cf||this->flags.zf);
-        if(keep){this->reached(Branch::kept_widest);(void)kept_value;}
-        return keep;
+        observe_instruction(widest ? 0x1adf1au : 0x1adf34u);x[0]=_mm_mul_ss(x[0],x[2]);
+        return low(x[0]);
     }
-    std::uint32_t final_value(std::uint32_t v){this->s.xmm[0]=_mm_move_ss(this->s.xmm[0],lane0(v));return v;}   // MULSS XMM0,XMM2
     std::uint32_t leftover()const{return low(this->s.xmm[0]);}
-    void answered(){set_low_byte(this->gp[eax],1u);}                                                     // MOV AL,1
+    void answered(){observe_instruction(0x1adf4eu);set_low_byte(this->gp[eax],1u);}
     void restoring(unsigned n) {
         auto &gp=this->gp;
         if(n>=3u)gp[ebx]=this->pop(0x1adf50u);                                                           // POP EBX
@@ -183,12 +262,12 @@ template<class State,class Scale,class Melee,class Dispatch> struct Adapter : Po
         static constexpr std::uint32_t pops[3]{0x1adef6u,0x1adf18u,0x1adf32u};
         final_exit=n;
         gp[ebx]=this->pop(pops[n]);gp[edi]=this->pop(pops[n]+1u);
-        if(n==0u)this->s.xmm[0]=this->s.xmm[1];
+        if(n==0u){observe_instruction(0x1adef8u);this->s.xmm[0]=this->s.xmm[1];}
     }
     void answered_final(unsigned n) {                                                                    // MOV AL,1; POP EBP; POP ECX
         auto &gp=this->gp;
         static constexpr std::uint32_t pops[3]{0x1adf02u,0x1adf25u,0x1adf3fu};
-        set_low_byte(gp[eax],1u);
+        observe_instruction(pops[n]-2u);set_low_byte(gp[eax],1u);
         gp[ebp]=this->pop(pops[n]);gp[ecx]=this->pop(pops[n]+1u);exit=pops[n]+2u;
     }
     void run() {
@@ -198,6 +277,10 @@ template<class State,class Scale,class Melee,class Dispatch> struct Adapter : Po
         this->ret(exit,4u);this->publish(exit);
     }
 };
+template<bool LiteralCallbacks=true,class State,class Scale,class Melee,class Dispatch>
+void run_native(State &s,Scale scale,Melee melee,Dispatch dispatch) {
+    Adapter<State,Scale,Melee,Dispatch,true,LiteralCallbacks>{s,nullptr,nullptr,scale,melee,dispatch}.run();
+}
 template<class State,class Reference,class Scale,class Melee,class Dispatch> bool bridge(State &s,Reference reference,Scale scale,Melee melee,Dispatch dispatch) {
     return run_owner(s,0x1adc90u,0x1adf54u,reference_mode(),verify_mode(),coverage(),summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Adapter<State,Scale,Melee,Dispatch>(v,c,t,scale,melee,dispatch);});

@@ -12,6 +12,9 @@ Track implementation and independent parity separately from runtime closure,
 performance and delivery in [the complete migration checklist](NATIVE_REPLACEMENT_CHECKLIST.md).
 The goal remains active until those completion gates are met.
 
+The active work queue and the December 8 production inventory are in the
+[native Linux runtime TODO](native_replacement/TODO.md).
+
 Latest coherent checkpoint R26 passes 258/258 components, the full engine and
 all eight exact-input 4K runtime/accounting workloads. Every frame hash matches
 R24, R21 and R14. It records 3,022,959 fewer literal observations than R24,

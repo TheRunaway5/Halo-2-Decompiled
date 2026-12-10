@@ -29,6 +29,21 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def bind_native_locale(source):
+    include = '#include "halo2/source_teleporter_tu15.hpp"\n'
+    entry = 'static void run_1a9df0(WorldState &s) {\n'
+    assert source.count(include) == source.count(entry) == 1
+    begin = source.index(entry)
+    end = source.index('\n}\n', begin) + 3
+    native = entry + '''    auto provider=[](auto &state,std::uint32_t target,std::uint32_t site) {
+        dispatch(state,target,site,false);
+    };
+    native_campaign_locale_loader_tu15::LocaleLoader(s,provider).run();
+}'''
+    return (source[:begin] + native + source[end:]).replace(
+        include, include + '#include "campaign/native_campaign_locale_loader_tu15.hpp"\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory', type=Path, required=True)
@@ -89,16 +104,16 @@ def main():
     generate(SimpleNamespace(output=args.output, manifest=manifest, correspondence=correspondence,
         additional_entries=Path(__file__)), paired, complete_listings=True, code_override=code,
         runtime_header='halo2/source_teleporter_tu15.hpp', runtime_function='source_run_teleporter_tu15')
-    args.output.write_text(args.output.read_text().replace(
+    args.output.write_text(bind_native_locale(args.output.read_text().replace(
         'source_physics_live_support_tu15_owns_entry', 'source_teleporter_tu15_owns_entry').replace(
-        'source_run_physics_live_support_tu15', 'source_run_teleporter_tu15'))
+        'source_run_physics_live_support_tu15', 'source_run_teleporter_tu15')))
     report = json.loads(manifest.read_text())
     report.update(generator_source_sha256=sha(__file__), generated_cpp_sha256=sha(args.output),
         generator_dependencies={name: sha(ROOT / 'tools' / name) for name in
             ('generate_multiplayer_engines_tu15.py', 'generate_physics_live_support_tu15.py')},
         instruction_listings=listings, reused_owner_source_hashes=reused,
         supplied_service_results=[],native_resource_boundaries=['00125870: actual local/shared cache file reads'],
-        scope='Whole original teleporter update/query/notice and locale-load bodies; live runtime acceptance remains required')
+        scope='Whole original teleporter update/query/notice and native hand-authored locale binding; live runtime acceptance remains required')
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')

@@ -1,6 +1,7 @@
 #include "halo2/multiplayer_world.hpp"
 #include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/source_objective_native_tu15.hpp"
+#include "halo2/source_objective_presentation_tu15.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <bit>
@@ -49,6 +50,8 @@ int main(int argc,char** argv)try {
   check(!win_flow || !overtime_flow,"Objective win and overtime cohorts are independent");
   check(!disable_overtime || overtime_flow,"Disabled overtime requires its objective time-limit cohort");
   const bool goal_flow=win_flow || arming_decay || std::getenv("HALO2_OBJECTIVE_GOAL_FLOW");
+  const bool oddball_waypoints=std::getenv("HALO2_ODDBALL_NATIVE_WAYPOINTS");
+  if(oddball_waypoints)report["scope"]="Stock Team Ball with real local allies and an opponent. Actual registered ball birth, pickup command and carry precede native HUD descriptor checks for every viewer. Only pickup approach uses the declared player position input.";
   report["goal_flow"]=goal_flow;report["winning_flow"]=win_flow;
   report["overtime_flow"]=overtime_flow;
   report["overtime_disabled_edit"]=disable_overtime;
@@ -64,6 +67,7 @@ int main(int argc,char** argv)try {
   unsigned index{},failures{};
   for(const auto& preset:fixture.at("variants")) {
     const auto type=preset.at("source_type").get<unsigned>();if(type!=1 && type!=3 && type!=9)continue;
+    if(oddball_waypoints && type!=3)continue;
     if(goal_flow && type==3 && !win_flow)continue;
     if(overtime_flow && type==3)continue;
     if(return_flow && type==3)continue;
@@ -73,7 +77,7 @@ int main(int argc,char** argv)try {
     Json row={{"name",name},{"source_type",type},{"passed",false},{"stage","construct"}};
     try {
       source_objective_native_tu15_stats={};
-      Files files(index++);MultiplayerOptions options;options.map=argv[1];options.local_players=2;
+      Files files(index++);MultiplayerOptions options;options.map=argv[1];options.local_players=oddball_waypoints?3:2;
       options.source_object_world=true;options.source_object_savegame_directory=files.path;
       options.variant={name,preset.at("frontend_engine").get<unsigned>(),{}};
       for(const auto& w:preset.at("writes"))options.variant.values.append(w[0].get<unsigned>(),w[1].get<int>());
@@ -111,7 +115,10 @@ int main(int argc,char** argv)try {
               (authored.bytes[n]&~2u):authored.bytes[n]),"Objective time/overtime edit changed an unrelated authored setting");
       }
       const auto variant=source_game_variant(options.variant);const bool teams=source_game_variant_get(variant,91)!=0;
-      if(teams)options.selected_teams={0,1};
+      if(oddball_waypoints) {
+        check(teams,"Oddball waypoint cohort requires a stock team preset");
+        options.selected_teams={0,0,1};
+      } else if(teams)options.selected_teams={0,1};
       MultiplayerPreparedWorld prepared(options);auto& match=prepared.match;auto& objects=*prepared.source_objects;
       auto& world=objects.tu15_world();auto& memory=world.memory();
       check(prepared.rules.requires_source_engine,"Objective flow selected a bounded adapter");
@@ -145,6 +152,25 @@ int main(int argc,char** argv)try {
         check(tag && tag->group=="weap","Original objective has no real weapon tag");
         row["items"].push_back({{"object",item},{"definition",tag->name}});
       }
+      const auto waypoint_records=[&](unsigned slot) {
+        std::vector<SourceObjectiveWaypointTu15> records;
+        source_append_objective_player_waypoints_tu15(memory,match.player(slot).source_datum,
+            std::nullopt,{0x27f,0x1f80},records);
+        return records;
+      };
+      if(oddball_waypoints) {
+        check(count==1 && word(memory,engine+0xc28u)==null_datum &&
+            half(memory,word(memory,0x4f3218u)+0x236u)==0,"Team Ball lacks its original loose ball and visible mode");
+        row["loose_waypoint_viewers"]=Json::array();
+        for(const auto slot:prepared.local_slots) {
+          const auto records=waypoint_records(slot);
+          check(std::ranges::count_if(records,[&](const auto& record) {
+            const Bytes data(record.bytes);
+            return data.u32(0x20)==items.front() && data.u32(0x44)==1 && data.u32(0x48)==5;
+          })==1,"Loose Oddball did not produce its actual native ball descriptor");
+          row["loose_waypoint_viewers"].push_back(match.player(slot).source_datum);
+        }
+      }
       std::array<Vec3,multiplayer_capacity> starts{};
       std::array<Controls,multiplayer_capacity> controls{};
       for(const auto slot:prepared.local_slots) {
@@ -153,6 +179,13 @@ int main(int argc,char** argv)try {
       }
       row["attempts"]=Json::array();std::uint32_t carried=null_datum;unsigned carrier{};
       const auto carrier_item=[&](unsigned slot) {
+        if(oddball_waypoints) {
+          const auto unit=match.player(slot).source_current_object;
+          const auto equipment=world.player_equipment(unit);
+          for(const auto item:items)if(std::ranges::find(equipment.weapons,item)!=equipment.weapons.end())
+            return item;
+          return null_datum;
+        }
         // Exact registered carrier contracts: Oddball queries subtype2;
         // the shared CTF/Assault callback queries subtype1.
         auto a=world.prepare_source_call(std::array{type==3?2u:1u});a.gp[0]=match.player(slot).source_datum;
@@ -183,6 +216,7 @@ int main(int argc,char** argv)try {
       }
       for(const auto item:items)for(const auto slot:prepared.local_slots) {
         if(carried!=null_datum)continue;
+        if(oddball_waypoints && match.player(slot).source_membership!=0)continue;
         row["stage"]="normal-pickup-command";
         const auto target=objects.object_transform(item).position;
         for(const auto other:prepared.local_slots)if(other!=slot)
@@ -279,6 +313,24 @@ int main(int argc,char** argv)try {
       }
       if(type==3)check(state.players[carrier].score!=before_score || state.finished,
           "Actual held Oddball did not reach its original periodic score owner");
+      if(oddball_waypoints) {
+        const auto carrier_datum=match.player(carrier).source_datum;
+        check(word(memory,engine+0xc28u)==carrier_datum,"Ordinary Oddball carry did not reach the original carrier registry");
+        row["carried_waypoints_by_view"]=Json::array();
+        for(const auto slot:prepared.local_slots) {
+          unsigned standalone{},ally_icon{};
+          for(const auto& record:waypoint_records(slot)) {
+            const Bytes data(record.bytes);
+            standalone+=data.u32(0x20)==carried && data.u32(0x44)==1 && data.u32(0x48)==5;
+            ally_icon+=data.u32(0x44)==2 && data.u32(0x48)==3 && data.u32(0x68)==carrier_datum &&
+                data.u32(0x6c)==5 && data.u32(0x8c)==null_datum;
+          }
+          const bool opponent=match.player(slot).source_membership!=match.player(carrier).source_membership;
+          check(standalone==unsigned(opponent) && ally_icon==unsigned(slot!=carrier && !opponent),
+              "Held Oddball did not distinguish the original enemy marker, ally ball icon and carrier");
+          row["carried_waypoints_by_view"].push_back({{"slot",slot},{"standalone",standalone},{"ally_icon",ally_icon}});
+        }
+      }
       if(goal_flow && type!=3) {
         row["stage"]="ordinary-authored-goal";
         const auto membership=match.player(carrier).source_membership;

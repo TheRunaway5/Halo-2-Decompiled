@@ -235,6 +235,16 @@
         {
           "source_map": "coagulation",
           "group": "stem",
+          "name": "shaders\\shader_templates\\hud\\waypoint_arrow"
+        },
+        {
+          "source_map": "coagulation",
+          "group": "stem",
+          "name": "shaders\\shader_templates\\hud\\waypoint_arrow_meter"
+        },
+        {
+          "source_map": "coagulation",
+          "group": "stem",
           "name": "shaders\\shader_templates\\opaque\\tex_bump_env_illum"
         }
       ],
@@ -320,6 +330,98 @@
               ]
             ],
             "references": [],
+            "strings": []
+          }
+        },
+        {
+          "source_map": "coagulation",
+          "record": {
+            "group": "spas",
+            "name": "shaders\\shader_passes\\hud\\waypoint_arrow",
+            "bytes": 536,
+            "payload": "b6b2279052710a3d2bed8aaca83c87082f5832b9c8ba5fbf0460065ff8541a1f.bin",
+            "fnv64": "2fe592f1227fce4e",
+            "pointers": [
+              [
+                32,
+                36
+              ],
+              [
+                40,
+                124
+              ],
+              [
+                48,
+                496
+              ],
+              [
+                56,
+                432
+              ],
+              [
+                64,
+                512
+              ],
+              [
+                96,
+                480
+              ]
+            ],
+            "references": [
+              [
+                380,
+                [
+                  "vrtx",
+                  "rasterizer\\vertex_shaders_xbox\\screen"
+                ]
+              ]
+            ],
+            "strings": []
+          }
+        },
+        {
+          "source_map": "coagulation",
+          "record": {
+            "group": "spas",
+            "name": "shaders\\shader_passes\\hud\\waypoint_arrow_meter",
+            "bytes": 536,
+            "payload": "5fcb4edd75787b22c762ad051453dcb987e7e4f3a13c7130c6c251e2b6f2eac2.bin",
+            "fnv64": "94e6a3e661cc8510",
+            "pointers": [
+              [
+                32,
+                36
+              ],
+              [
+                40,
+                124
+              ],
+              [
+                48,
+                496
+              ],
+              [
+                56,
+                432
+              ],
+              [
+                64,
+                512
+              ],
+              [
+                96,
+                480
+              ]
+            ],
+            "references": [
+              [
+                380,
+                [
+                  "vrtx",
+                  "rasterizer\\vertex_shaders_xbox\\screen"
+                ]
+              ]
+            ],
             "strings": []
           }
         },
@@ -2349,6 +2451,98 @@
                 [
                   "spas",
                   "shaders\\shader_passes\\hud\\text_flash"
+                ]
+              ]
+            ],
+            "strings": []
+          }
+        },
+        {
+          "source_map": "coagulation",
+          "record": {
+            "group": "stem",
+            "name": "shaders\\shader_templates\\hud\\waypoint_arrow",
+            "bytes": 232,
+            "payload": "57cbb6f8e582d843b112d198b607372b21939577fe6f933753ebc862e86f2a59.bin",
+            "fnv64": "0827825373b50ac0",
+            "pointers": [
+              [
+                92,
+                96
+              ],
+              [
+                100,
+                136
+              ],
+              [
+                108,
+                148
+              ],
+              [
+                116,
+                200
+              ],
+              [
+                124,
+                212
+              ],
+              [
+                132,
+                224
+              ]
+            ],
+            "references": [
+              [
+                204,
+                [
+                  "spas",
+                  "shaders\\shader_passes\\hud\\waypoint_arrow"
+                ]
+              ]
+            ],
+            "strings": []
+          }
+        },
+        {
+          "source_map": "coagulation",
+          "record": {
+            "group": "stem",
+            "name": "shaders\\shader_templates\\hud\\waypoint_arrow_meter",
+            "bytes": 228,
+            "payload": "41465bd7c73465158cd37ef7b859076b6ed63ae6cd96f07490ab8c1bf8df75b7.bin",
+            "fnv64": "569d92946dd209e4",
+            "pointers": [
+              [
+                92,
+                96
+              ],
+              [
+                100,
+                136
+              ],
+              [
+                108,
+                148
+              ],
+              [
+                116,
+                200
+              ],
+              [
+                124,
+                212
+              ],
+              [
+                132,
+                220
+              ]
+            ],
+            "references": [
+              [
+                204,
+                [
+                  "spas",
+                  "shaders\\shader_passes\\hud\\waypoint_arrow_meter"
                 ]
               ]
             ],
@@ -34321,6 +34515,16 @@
         {
           "source_map": "coagulation",
           "group": "stem",
+          "name": "shaders\\shader_templates\\hud\\waypoint_arrow"
+        },
+        {
+          "source_map": "coagulation",
+          "group": "stem",
+          "name": "shaders\\shader_templates\\hud\\waypoint_arrow_meter"
+        },
+        {
+          "source_map": "coagulation",
+          "group": "stem",
           "name": "shaders\\shader_templates\\opaque\\tex_bump_env_illum"
         },
         {
@@ -34412,6 +34616,98 @@
               ]
             ],
             "references": [],
+            "strings": []
+          }
+        },
+        {
+          "source_map": "coagulation",
+          "record": {
+            "group": "spas",
+            "name": "shaders\\shader_passes\\hud\\waypoint_arrow",
+            "bytes": 536,
+            "payload": "b6b2279052710a3d2bed8aaca83c87082f5832b9c8ba5fbf0460065ff8541a1f.bin",
+            "fnv64": "2fe592f1227fce4e",
+            "pointers": [
+              [
+                32,
+                36
+              ],
+              [
+                40,
+                124
+              ],
+              [
+                48,
+                496
+              ],
+              [
+                56,
+                432
+              ],
+              [
+                64,
+                512
+              ],
+              [
+                96,
+                480
+              ]
+            ],
+            "references": [
+              [
+                380,
+                [
+                  "vrtx",
+                  "rasterizer\\vertex_shaders_xbox\\screen"
+                ]
+              ]
+            ],
+            "strings": []
+          }
+        },
+        {
+          "source_map": "coagulation",
+          "record": {
+            "group": "spas",
+            "name": "shaders\\shader_passes\\hud\\waypoint_arrow_meter",
+            "bytes": 536,
+            "payload": "5fcb4edd75787b22c762ad051453dcb987e7e4f3a13c7130c6c251e2b6f2eac2.bin",
+            "fnv64": "94e6a3e661cc8510",
+            "pointers": [
+              [
+                32,
+                36
+              ],
+              [
+                40,
+                124
+              ],
+              [
+                48,
+                496
+              ],
+              [
+                56,
+                432
+              ],
+              [
+                64,
+                512
+              ],
+              [
+                96,
+                480
+              ]
+            ],
+            "references": [
+              [
+                380,
+                [
+                  "vrtx",
+                  "rasterizer\\vertex_shaders_xbox\\screen"
+                ]
+              ]
+            ],
             "strings": []
           }
         },
@@ -36565,6 +36861,98 @@
                 [
                   "spas",
                   "shaders\\shader_passes\\hud\\text_flash"
+                ]
+              ]
+            ],
+            "strings": []
+          }
+        },
+        {
+          "source_map": "coagulation",
+          "record": {
+            "group": "stem",
+            "name": "shaders\\shader_templates\\hud\\waypoint_arrow",
+            "bytes": 232,
+            "payload": "57cbb6f8e582d843b112d198b607372b21939577fe6f933753ebc862e86f2a59.bin",
+            "fnv64": "0827825373b50ac0",
+            "pointers": [
+              [
+                92,
+                96
+              ],
+              [
+                100,
+                136
+              ],
+              [
+                108,
+                148
+              ],
+              [
+                116,
+                200
+              ],
+              [
+                124,
+                212
+              ],
+              [
+                132,
+                224
+              ]
+            ],
+            "references": [
+              [
+                204,
+                [
+                  "spas",
+                  "shaders\\shader_passes\\hud\\waypoint_arrow"
+                ]
+              ]
+            ],
+            "strings": []
+          }
+        },
+        {
+          "source_map": "coagulation",
+          "record": {
+            "group": "stem",
+            "name": "shaders\\shader_templates\\hud\\waypoint_arrow_meter",
+            "bytes": 228,
+            "payload": "41465bd7c73465158cd37ef7b859076b6ed63ae6cd96f07490ab8c1bf8df75b7.bin",
+            "fnv64": "569d92946dd209e4",
+            "pointers": [
+              [
+                92,
+                96
+              ],
+              [
+                100,
+                136
+              ],
+              [
+                108,
+                148
+              ],
+              [
+                116,
+                200
+              ],
+              [
+                124,
+                212
+              ],
+              [
+                132,
+                220
+              ]
+            ],
+            "references": [
+              [
+                204,
+                [
+                  "spas",
+                  "shaders\\shader_passes\\hud\\waypoint_arrow_meter"
                 ]
               ]
             ],

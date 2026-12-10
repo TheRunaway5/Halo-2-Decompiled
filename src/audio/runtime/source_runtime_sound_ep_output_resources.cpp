@@ -36,7 +36,7 @@ struct SourceRuntimeSoundEpOutputResources::Core {
     std::span<std::byte> data;
     std::uint64_t generation=1;
     std::size_t leases{},active{};
-    bool retired{},faulted{};
+    bool retired{},faulted{},stereo_writer{},stereo_queued{},stereo_descriptor{};
     std::shared_ptr<PreparedState> prepared;
     Core(std::shared_ptr<SourceRuntimeSoundDmaResources> d,std::shared_ptr<SdlSoundPlatform> o,
         Layout l,std::span<std::byte> bytes)
@@ -153,14 +153,97 @@ void SourceRuntimeSoundEpOutputResources::apply_pending_cursor(std::uint32_t pc,
     core_->rings[index].source_cursor_observed=true;
 }
 std::shared_ptr<SourceRuntimeSoundEpOutputResources::CallbackLease> SourceRuntimeSoundEpOutputResources::acquire_native_byte_transport(){
-    require_live();std::uint64_t epoch;
-    {std::lock_guard lock(core_->mutex);if(core_->prepared)
-        throw std::runtime_error("Native EP circular transport conflicts with its retained prepared byte range");
+    return acquire_transport(false);
+}
+std::shared_ptr<SourceRuntimeSoundEpOutputResources::CallbackLease>
+SourceRuntimeSoundEpOutputResources::acquire_stereo_transport(const SourceRuntimeSoundResetResources::ControlLease& control) {
+    require_live();
+    control.require_bank(memory_);
+    control.require_output(*core_->output);
+    return acquire_transport(true);
+}
+std::shared_ptr<SourceRuntimeSoundEpOutputResources::CallbackLease>
+SourceRuntimeSoundEpOutputResources::acquire_transport(bool stereo_writer) {
+    require_live();
+    std::uint64_t epoch;
+    {
+        std::lock_guard lock(core_->mutex);
+        if(core_->prepared)
+            throw std::runtime_error("Native EP circular transport conflicts with its retained prepared byte range");
         if(!core_->rings[0].source_cursor_observed||!core_->rings[1].source_cursor_observed)
-        throw std::runtime_error("Native EP transport lacks its observed pending cursor requests");epoch=core_->generation;}
-    auto result=std::shared_ptr<CallbackLease>(new CallbackLease(core_,epoch));
-    {std::lock_guard lock(core_->mutex);core_->require_callback(epoch);result->registered_=true;++core_->leases;}
+            throw std::runtime_error("Native EP transport lacks its observed pending cursor requests");
+        epoch=core_->generation;
+    }
+    auto result=std::shared_ptr<CallbackLease>(new CallbackLease(core_,epoch,stereo_writer));
+    {
+        std::lock_guard lock(core_->mutex);
+        core_->require_callback(epoch);
+        const auto& ring=core_->rings[0];
+        if(stereo_writer&&(core_->stereo_writer||ring.queued||ring.write_cursor%4u))
+            throw std::runtime_error("Native stereo output requires an unclaimed, empty and sample-aligned EP0 FIFO");
+        if(stereo_writer)core_->stereo_writer=true;
+        result->registered_=true;
+        ++core_->leases;
+    }
     return result;
+}
+std::shared_ptr<SourceRuntimeSoundEpOutputResources::StereoDescriptorLease>
+SourceRuntimeSoundEpOutputResources::try_claim_stereo_descriptor(NativeRuntimeAddress address) {
+    require_live();
+    std::uint64_t generation;
+    {
+        std::lock_guard lock(core_->mutex);
+        if(!core_->stereo_writer&&!core_->stereo_queued)return {};
+        generation=core_->generation;
+    }
+    auto lease=std::shared_ptr<StereoDescriptorLease>(new StereoDescriptorLease(core_,generation));
+    {
+        std::lock_guard lock(core_->mutex);
+        core_->require_callback(generation);
+        const auto& ring=core_->rings[0];
+        if(address!=core_->layout.rings[0].native||core_->stereo_descriptor||!core_->stereo_queued||
+           ring.queued!=ring.capacity||ring.read_cursor!=ring.write_cursor||ring.read_cursor%4u)
+            throw std::runtime_error("Native analog descriptor requires a complete unclaimed stereo EP0 ring");
+        if(ring.native_bytes_read>std::numeric_limits<std::uint64_t>::max()-ring.capacity)
+            throw std::overflow_error("Native EP descriptor read accounting wraps64 bits");
+        core_->stereo_descriptor=true;
+        ++core_->leases;
+        lease->held_=true;
+    }
+    return lease;
+}
+SourceRuntimeSoundEpOutputResources::StereoDescriptorLease::StereoDescriptorLease(
+    std::shared_ptr<Core> core,std::uint64_t generation):core_(std::move(core)),generation_(generation){}
+SourceRuntimeSoundEpOutputResources::StereoDescriptorLease::~StereoDescriptorLease(){
+    if(std::this_thread::get_id()!=thread_)std::terminate();
+    std::lock_guard lock(core_->mutex);
+    if(held_){core_->stereo_descriptor=false;--core_->leases;}
+}
+void SourceRuntimeSoundEpOutputResources::StereoDescriptorLease::require(
+    const SourceRuntimeSoundEpOutputResources& ep,NativeRuntimeAddress address)const {
+    if(std::this_thread::get_id()!=thread_||ep.core_!=core_)
+        throw std::runtime_error("Analog descriptor requires its original native EP owner and executor");
+    std::lock_guard lock(core_->mutex);
+    core_->require_callback(generation_);
+    if(!held_||!core_->stereo_descriptor||address!=core_->layout.rings[0].native)
+        throw std::runtime_error("Analog descriptor lost its retained stereo FIFO");
+}
+void SourceRuntimeSoundEpOutputResources::StereoDescriptorLease::account(){
+    if(std::this_thread::get_id()!=thread_)
+        throw std::runtime_error("Analog descriptor completion requires its creating executor");
+    std::lock_guard lock(core_->mutex);
+    core_->require_callback(generation_);
+    auto& ring=core_->rings[0];
+    if(!held_||!core_->stereo_descriptor||!core_->stereo_queued||ring.queued!=ring.capacity)
+        throw std::runtime_error("Analog descriptor completion lost its full stereo FIFO");
+    // Consuming one complete ring wraps to the same byte cursor, regardless
+    // of the FIFO offset at which the encoder began producing the ring.
+    ring.native_bytes_read+=ring.capacity;
+    ring.queued=0;
+    core_->stereo_queued=false;
+    core_->stereo_descriptor=false;
+    --core_->leases;
+    held_=false;
 }
 std::shared_ptr<SourceRuntimeSoundEpOutputResources::PreparedRangeLease> SourceRuntimeSoundEpOutputResources::acquire_prepared_range(
     NativeRuntimeAddress native,std::uint32_t offset,std::uint32_t bytes){
@@ -221,24 +304,43 @@ void SourceRuntimeSoundEpOutputResources::fault_scope()noexcept{
 SourceRuntimeSoundEpOutputResources::CallScope::CallScope(SourceRuntimeSoundEpOutputResources* owner)
     :owner_(owner),exceptions_(std::uncaught_exceptions()){if(owner_){owner_->require_live();owner_->cancel_prepared_range();}}
 SourceRuntimeSoundEpOutputResources::CallScope::~CallScope(){if(owner_&&std::uncaught_exceptions()>exceptions_)owner_->fault_scope();}
-SourceRuntimeSoundEpOutputResources::CallbackLease::CallbackLease(std::shared_ptr<Core> core,std::uint64_t epoch)
-    :core_(std::move(core)),generation_(epoch){}
-SourceRuntimeSoundEpOutputResources::CallbackLease::~CallbackLease(){if(registered_){std::lock_guard lock(core_->mutex);--core_->leases;}}
+SourceRuntimeSoundEpOutputResources::CallbackLease::CallbackLease(std::shared_ptr<Core> core,std::uint64_t epoch,bool stereo_writer)
+    :core_(std::move(core)),generation_(epoch),stereo_writer_(stereo_writer){}
+SourceRuntimeSoundEpOutputResources::CallbackLease::~CallbackLease(){
+    if(registered_){
+        std::lock_guard lock(core_->mutex);
+        if(stereo_writer_)core_->stereo_writer=false;
+        --core_->leases;
+    }
+}
 bool SourceRuntimeSoundEpOutputResources::CallbackLease::write(unsigned fifo,std::span<const std::byte> input){
     require_fifo(fifo);Core::CallbackAccess access(*core_,generation_);
     if(SDL_GetAudioDeviceStatus(core_->device)!=SDL_AUDIO_PLAYING)throw std::runtime_error("Native EP byte callback lost its actual output");
     std::lock_guard lock(core_->mutex);core_->require_callback(generation_);auto& ring=core_->rings[fifo];
+    if(fifo==0u&&(core_->stereo_writer||core_->stereo_queued)&&!stereo_writer_)
+        throw std::runtime_error("Native EP0 writes belong to its claimed stereo encoder");
     if(input.size()>ring.capacity-ring.queued)return false;
     if(input.size()>std::numeric_limits<std::uint64_t>::max()-ring.native_bytes_written)throw std::overflow_error("Native EP byte accounting wraps64 bits");
-    core_->reject_alias(input.data(),input.size());if(!input.empty())core_->copy(fifo,const_cast<std::byte*>(input.data()),input.size(),true);return true;
+    core_->reject_alias(input.data(),input.size());
+    if(!input.empty()){
+        core_->copy(fifo,const_cast<std::byte*>(input.data()),input.size(),true);
+        if(fifo==0u&&stereo_writer_)core_->stereo_queued=true;
+    }
+    return true;
 }
 bool SourceRuntimeSoundEpOutputResources::CallbackLease::read(unsigned fifo,std::span<std::byte> output){
     require_fifo(fifo);Core::CallbackAccess access(*core_,generation_);
     if(SDL_GetAudioDeviceStatus(core_->device)!=SDL_AUDIO_PLAYING)throw std::runtime_error("Native EP byte callback lost its actual output");
     std::lock_guard lock(core_->mutex);core_->require_callback(generation_);auto& ring=core_->rings[fifo];
+    if(fifo==0u&&core_->stereo_descriptor)return false;
     if(output.size()>ring.queued)return false;
     if(output.size()>std::numeric_limits<std::uint64_t>::max()-ring.native_bytes_read)throw std::overflow_error("Native EP byte accounting wraps64 bits");
-    core_->reject_alias(output.data(),output.size());if(!output.empty())core_->copy(fifo,output.data(),output.size(),false);return true;
+    core_->reject_alias(output.data(),output.size());
+    if(!output.empty()){
+        core_->copy(fifo,output.data(),output.size(),false);
+        if(fifo==0u&&!ring.queued)core_->stereo_queued=false;
+    }
+    return true;
 }
 SourceRuntimeSoundEpOutputResources::RingState SourceRuntimeSoundEpOutputResources::CallbackLease::state(unsigned fifo)const{
     require_fifo(fifo);Core::CallbackAccess access(*core_,generation_);

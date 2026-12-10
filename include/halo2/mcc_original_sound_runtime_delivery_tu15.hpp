@@ -36,7 +36,8 @@ public:
     void require_plan(const MccSoundRuntimePlan&)const;
     friend MccSoundRuntimePlan stage_mcc_original_sound_runtime_delivery_tu15(
         const MccSoundRuntimeSource&,const MccSoundRuntimePlan&,
-        const MccOriginalSoundRuntimeInputTu15&,std::uint32_t available_bytes);
+        const MccOriginalSoundRuntimeInputTu15&,std::uint32_t available_bytes,
+        std::uint64_t file_bytes);
 };
 // Append original-ABI tables after the complete native prefix, update every
 // owning UGH root and only the named full-salt snd! targets, and rebase all
@@ -44,5 +45,6 @@ public:
 // intact. No caller input, Cache or live allocation is changed on failure.
 MccSoundRuntimePlan stage_mcc_original_sound_runtime_delivery_tu15(
     const MccSoundRuntimeSource&,const MccSoundRuntimePlan&,
-    const MccOriginalSoundRuntimeInputTu15&,std::uint32_t available_bytes);
+    const MccOriginalSoundRuntimeInputTu15&,std::uint32_t available_bytes,
+    std::uint64_t file_bytes=0);
 }

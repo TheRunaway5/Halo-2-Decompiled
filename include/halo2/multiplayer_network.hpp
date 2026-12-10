@@ -59,12 +59,14 @@ public:
   std::string join_address(const std::string &host_address = "127.0.0.1",unsigned destination_port = 0) const;
   void receive(std::array<Controls, multiplayer_capacity> &);
   void broadcast();
+  void broadcast_pregame(bool roster_admitted);
   // Dense presentation cuts use their own authenticated lane and native ACK.
   // This authority must outlive the host. No recovery/migration owner changes.
   void enable_shadow_lane(SourceMatchAuthority &,std::span<const unsigned> producer_views,
       std::span<const OnlineAdmission> accepted_roster={});
   bool shadow_publication_pending()const;
   bool capture_shadow_state();
+  bool initial_shadow_ready(bool wait_for_declarations);
   SourceShadowTransportStatistics shadow_transport_statistics()const;
   // Codec implementation hook; install once on the host's native executor.
   void bind_shadow_lane(std::unique_ptr<SourceShadowHostLane>);

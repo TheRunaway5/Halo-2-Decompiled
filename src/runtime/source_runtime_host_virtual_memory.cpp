@@ -40,18 +40,7 @@ SourceVirtualAllocationResult SourceRuntimeHostVirtualMemory::allocate(
     const auto limit = base + request.bytes;
     if (limit > std::numeric_limits<std::uint32_t>::max())
       throw std::runtime_error("Host original-address reservation space exhausted");
-    auto *host=source_runtime_detail::host_pages::reserve(request.bytes);
-    try {
-      memory_.reserve(std::uint32_t(base), request.bytes, page_bytes,
-                       reservation_owner);
-      try {
-        reservations_.emplace(std::uint32_t(base),
-            Reservation{host, request.bytes,
-                         std::vector<bool>(request.bytes / page_bytes, false)});
-      } catch (...) { memory_.release(std::uint32_t(base)); throw; }
-    } catch (...) { source_runtime_detail::host_pages::release(host,request.bytes); throw; }
-    next_ = std::uint32_t(limit);
-    return {0, std::uint32_t(base), request.bytes};
+    return reserve(std::uint32_t(base),request.bytes,false);
   }
   if (request.allocation_type != 0x1000 || !request.base ||
       request.base % page_bytes)
@@ -79,6 +68,59 @@ SourceVirtualAllocationResult SourceRuntimeHostVirtualMemory::allocate(
   // status behavior for any failed or differently shaped request.
   return {0, request.base, request.bytes};
 }
+SourceVirtualAllocationResult SourceRuntimeHostVirtualMemory::reserve(std::uint32_t base,
+                                                                      std::uint32_t bytes,bool committed) {
+  using namespace source_runtime_detail::host_pages;
+  auto *host=static_cast<std::byte*>(source_runtime_detail::host_pages::reserve(bytes));
+  try {
+    // Stage the map node before publishing source access. The final insertion
+    // transfers the node, so publishing cannot leave a bank without its owner.
+    decltype(reservations_) staged;
+    staged.emplace(base,Reservation{host,bytes,std::vector<bool>(bytes/page_bytes,committed)});
+    if(committed)make_writable(host,0,bytes);
+    memory_.reserve_pages(base,bytes,page_bytes,reservation_owner,
+        committed?std::span<const std::byte>(host,bytes):std::span<const std::byte>{});
+    reservations_.insert(staged.extract(base));
+  } catch(...) {
+    source_runtime_detail::host_pages::release(host,bytes);
+    throw;
+  }
+  next_=base+bytes;
+  return {0,base,bytes};
+}
+SourceVirtualAllocationResult SourceRuntimeHostVirtualMemory::reserve_and_commit(std::uint32_t bytes) {
+  constexpr std::uint32_t no_memory=0xc0000017;
+  constexpr std::uint32_t allocation_granularity=0x10000;
+  if(!bytes || bytes%page_bytes)unsupported();
+  const auto aligned=(std::uint64_t(next_)+allocation_granularity-1)&~std::uint64_t(allocation_granularity-1);
+  if(aligned+bytes>std::numeric_limits<std::uint32_t>::max())return {no_memory,0,bytes};
+  return reserve(std::uint32_t(aligned),bytes,true);
+}
+SourceVirtualAllocationResult SourceRuntimeHostVirtualMemory::decommit(std::uint32_t base,
+                                                                      std::uint32_t bytes) {
+  constexpr std::uint32_t invalid_parameter=0xc000000d, memory_not_allocated=0xc00000a0;
+  constexpr std::uint32_t unable_to_free_vm=0xc000001a;
+  const auto first=base&~(page_bytes-1);
+  const auto end=(std::uint64_t(base)+bytes+page_bytes-1)&~std::uint64_t(page_bytes-1);
+  if(end>0x100000000ull || end-first>0xffffffffu)
+    return {invalid_parameter,base,bytes};
+  auto found=reservations_.upper_bound(first);
+  if(found==reservations_.begin())return {memory_not_allocated,base,bytes};
+  --found;
+  const auto offset=first-found->first;
+  auto &reservation=found->second;
+  if(offset>=reservation.bytes)return {memory_not_allocated,base,bytes};
+  auto span=std::uint32_t(end-first);
+  if(!span && !offset)span=reservation.bytes;
+  if(!span || span>reservation.bytes-offset)return {unable_to_free_vm,base,bytes};
+
+  memory_.decommit(first,span,[&] {
+    source_runtime_detail::host_pages::discard(reservation.host,offset,span,reservation.committed);
+  });
+  for(std::size_t page=offset/page_bytes,last=(offset+span)/page_bytes;page<last;++page)
+    reservation.committed[page]=false;
+  return {0,first,span};
+}
 void SourceRuntimeHostVirtualMemory::release(std::uint32_t base,
                                              std::uint32_t bytes,
                                              std::uint32_t type) {
@@ -95,6 +137,35 @@ void SourceRuntimeHostVirtualMemory::release(std::uint32_t base,
     throw std::system_error(errno, std::generic_category(), "Host source reservation release");
   reservations_.erase(found);
 }
+
+SourceVirtualAllocationResult SourceRuntimeHostVirtualMemory::release_reservation(std::uint32_t base) {
+  constexpr std::uint32_t memory_not_allocated=0xc00000a0, free_vm_not_at_base=0xc000009f;
+  const auto found=reservations_.find(base);
+  if(found==reservations_.end())
+    return {query(base)?free_vm_not_at_base:memory_not_allocated,base,0};
+  const auto bytes=found->second.bytes;
+  release(base,bytes,0x8000u);
+  return {0,base,bytes};
+}
+
+std::optional<SourceRuntimeHostVirtualMemory::Region> SourceRuntimeHostVirtualMemory::query(
+    std::uint32_t address) const noexcept {
+  auto found = reservations_.upper_bound(address);
+  if (found == reservations_.begin()) return {};
+  --found;
+  const auto start = found->first;
+  const auto offset = address - start;
+  if (offset >= found->second.bytes) return {};
+
+  const auto &pages = found->second.committed;
+  const auto first_page = offset / page_bytes;
+  const bool committed = pages[first_page];
+  auto end_page = std::size_t(first_page) + 1;
+  while (end_page < pages.size() && pages[end_page] == committed) ++end_page;
+  return Region{start + first_page * page_bytes, start,
+                std::uint32_t((end_page - first_page) * page_bytes), committed};
+}
+
 struct SourceRuntimeHostVirtualMemory::PreparedOwnership::Impl {
   const SourceRuntimeHostVirtualMemory *owner{};
   std::uint32_t next{};

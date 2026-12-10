@@ -50,7 +50,7 @@ struct Fixture {
 }
 int main(int argc,char**argv)try {
     need(argc==2,"Expected literal shared character fixture");std::ifstream input(argv[1]);const auto fixture=Json::parse(input);
-    need(fixture.at("schema")=="H2_MCC_CHARACTER_SHARED_FIXTURE_V1"&&fixture.at("cases").size()==95,"Character fixture census changed");
+    need(fixture.at("schema")=="H2_MCC_CHARACTER_SHARED_FIXTURE_V1"&&fixture.at("cases").size()==97,"Character fixture census changed");
     unsigned rejects=0,banks_checked=0,curves_checked=0,words_checked=0;unsigned null_roles=0,named_null_controls=0,range_controls=0,nonzero_ranges=0;
     for(const auto& row:fixture.at("cases")) {
         Fixture value(row);const auto result=value.run();need(bool(result),"Actual shared character source was not admitted: "+value.shader.name);

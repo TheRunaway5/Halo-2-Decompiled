@@ -9,7 +9,9 @@
 // objects whose definitions list entries (indexes within and past their
 // counts, negative too), vehicles with every kind of seat (empty, the object
 // itself, other definitions, the same one) and the skip byte set or not;
-// one region removed injects a fault. Modes: <cases> [census|verify].
+// one region removed injects a fault. The production adapter also runs with
+// full instruction callbacks, including observer failures. Modes:
+// <cases> [census|verify].
 // Prints a JSON summary with branch coverage.
 #include "native_tu15_frame_misc_harness.hpp"
 #include "gameplay/units/native_tu15_seat_sum.hpp"
@@ -91,6 +93,10 @@ Case author(std::mt19937 &rng,unsigned n) {
     return c;
 }
 bool native(WorldState &s){return seats::bridge(s,[](auto &v){original::native_frame_misc_reference_1059c0(v);},[](auto &v){original::run_10b0f0(v);});}
+bool native_observed(WorldState &s){
+    seats::live(s,[](auto &v){original::run_10b0f0(v);});
+    return true;
+}
 void reference(WorldState &s){original::run_1059c0(s);}
 }
 int main(int argc,char **argv)try {
@@ -98,10 +104,16 @@ int main(int argc,char **argv)try {
     const std::string mode=argc>2?argv[2]:"";
     set_mode(mode,"HALO2_VERIFY_SEAT_SUM");
     std::mt19937 rng(0x1059c0u+(census_mode?1u:0u)+(mode=="verify"?2u:0u));
-    Totals t;
+    Totals t,observed;
     for(unsigned n=0;n<cases;++n) {
-        const auto c=author(rng,n);
+        auto c=author(rng,n);
         if(!compare(n,c,native,reference,t))return 1;
+        if(mode.empty() && n<256u) {
+            c.full_observation=true;
+            if(n%8u==1u)c.reject_instruction=0x1059e4u;
+            if(n%8u==2u)c.reject_after_store_pc=0x1059e7u;
+            if(!compare(n,c,native_observed,reference,observed,false,{},true))return 1;
+        }
     }
     if(!census_mode)check_refusals(author(rng,1),native);
     report(cases,t,seats::coverage().load(),unsigned(seats::branch_count),mode);

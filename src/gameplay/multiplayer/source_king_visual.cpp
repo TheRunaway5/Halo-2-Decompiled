@@ -19,9 +19,7 @@ SourceKingColor view_color(const SourceKingColorInput& in) {
   const auto kind=raw_player(in,in.local_player).appearance_type;
   return kind==1 || kind==3 ? view_alternate : view_default;
 }
-}
-SourceKingColor source_king_hill_color(const SourceKingColorInput& in,
-    std::span<const SourceKingColor> teams) {
+SourceKingColor hill_color(const SourceKingColorInput& in,const SourceKingTeamColor& team_color) {
   if(in.query==0xffffffffu)return view_color(in);
   const auto membership=raw_player(in,in.query).membership;
   bool same=false,different=false;
@@ -35,12 +33,26 @@ SourceKingColor source_king_hill_color(const SourceKingColorInput& in,
   }
   if(same==different)return neutral;
   if(!in.engine_present || !in.team_mode)return view_color(in);
-  if(last>=0 && std::size_t(last)<teams.size())return teams[std::size_t(last)];
-  return team_fallback;
+  return team_color(last).value_or(team_fallback);
+}
+std::optional<SourceKingColor> palette_color(std::span<const SourceKingColor> teams,std::int8_t membership) {
+  if(membership<0 || std::size_t(membership)>=teams.size())return {};
+  return teams[std::size_t(membership)];
+}
+}
+SourceKingColor source_king_hill_color(const SourceKingColorInput& in,std::span<const SourceKingColor> teams) {
+  return hill_color(in,[&](std::int8_t membership){return palette_color(teams,membership);});
 }
 bool source_king_hill_marker(const SourceKingState& state,std::int32_t marker_view,
     std::uint32_t marker_player,const SourceKingColorInput& color_input,
     std::span<const SourceKingColor> teams,const SourceKingPosition& position,
+    std::span<std::byte,0x90> storage) {
+  return source_king_hill_marker_with_team_color(state,marker_view,marker_player,color_input,
+      [&](std::int8_t membership){return palette_color(teams,membership);},position,storage);
+}
+bool source_king_hill_marker_with_team_color(const SourceKingState& state,std::int32_t marker_view,
+    std::uint32_t marker_player,const SourceKingColorInput& color_input,
+    const SourceKingTeamColor& team_color,const SourceKingPosition& position,
     std::span<std::byte,0x90> storage) {
   if(state.marker_count<4 || (state.marker_count&1))return false;
   float fade=1;
@@ -57,7 +69,7 @@ bool source_king_hill_marker(const SourceKingState& state,std::int32_t marker_vi
     }
   }
   auto query=color_input;query.query=marker_view==-1 ? 0xffffffffu : marker_player;
-  const auto rgb=source_king_hill_color(query,teams);
+  const auto rgb=hill_color(query,team_color);
   const auto word=[&](unsigned at,std::uint32_t value) {
     for(unsigned i=0;i<4;++i)storage[at+i]=std::byte((value>>(8*i))&255u);
   };

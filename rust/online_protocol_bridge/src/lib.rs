@@ -178,6 +178,7 @@ mod ffi {
         crt_filter: bool,
         vertical_split: bool,
         object_motion_blur: bool,
+        framerate_counter: bool,
         ray_samples: u32,
         bounce_depth: u32,
     }

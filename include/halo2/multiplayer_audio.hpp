@@ -91,6 +91,9 @@ struct MultiplayerLoopPacketTu15 {
   // A controller that owns one authored sound can keep that sound's native
   // PCM rate for the lifetime of its stream, including queued permutations.
   bool single_sound{};
+  // A phased controller can retain one physical sample rate when every
+  // reachable packet on the track has authored PCM at that rate.
+  std::uint32_t native_pcm_rate{};
 };
 
 // One pending actual-Audio/clock admission. Destruction only requests
@@ -287,7 +290,12 @@ public:
   // missing transition/detail/synchronization owners instead of substituting
   // a normal packet for a different authored controller.
   void object_loop_request(const SourceLoopSoundRequestTu15&);
-  void object_loop_frame(float elapsed);
+  // The World reads the saved object descriptor on the producer during the
+  // sound frame. The location starts with the voice's last admitted bytes.
+  // The refresh provider reads World state without reentering Audio.
+  using AttachedSoundRefresh=std::function<bool(std::uint32_t sound,std::uint32_t owner,
+      std::span<const std::byte,40> marker,std::span<std::byte,68> location)>;
+  void object_loop_frame(float elapsed,const AttachedSoundRefresh& refresh={});
   // 21A250's result for a request: a one-shot (lsnd 0x02) that has played
   // its last packet and has no voice still playing is finished, and its
   // caller frees the loop.
@@ -365,7 +373,9 @@ public:
       MultiplayerAudioKind=MultiplayerAudioKind::Impulse,
       std::uint32_t owner=0xffffffffu,unsigned view=0,
       std::optional<Vec3> position={},
-      std::optional<std::uint64_t> presentation_frame={},Completion={});
+      std::optional<std::uint64_t> presentation_frame={},Completion={},
+      std::optional<MultiplayerAudioEffect> effect={},
+      const std::optional<SourceAttachedSoundLocationTu15> &source_attachment={});
   // Initial FF selection uses the actual World's shared range/used/RNG
   // owners. The valid forced-selector path retains its existing bypass.
   // The capability is retained for this call. After a phase failure, quiesce
@@ -377,7 +387,8 @@ public:
       std::uint32_t owner=0xffffffffu,unsigned view=0,
       std::optional<Vec3> position={},
       std::optional<std::uint64_t> presentation_frame={},Completion={},
-      std::optional<MultiplayerAudioEffect> effect={});
+      std::optional<MultiplayerAudioEffect> effect={},
+      const std::optional<SourceAttachedSoundLocationTu15> &source_attachment={});
   void cancel_prepared_script_impulse(MultiplayerPreparedScriptImpulseTu15&);
   // Genuine128E70 playback-state request on this published script voice.
   // Uses the existing native Audio millisecond clock and300ms fade. Retired
@@ -448,7 +459,8 @@ private:
   std::optional<Voice> play_prepared_script_impulse_impl(
       MultiplayerPreparedScriptImpulseTu15&,const MccScriptSoundWorldAccess*,
       float,MultiplayerAudioKind,std::uint32_t,unsigned,std::optional<Vec3>,
-      std::optional<std::uint64_t>,Completion,std::optional<MultiplayerAudioEffect>);
+      std::optional<std::uint64_t>,Completion,std::optional<MultiplayerAudioEffect>,
+      const std::optional<SourceAttachedSoundLocationTu15> &);
   struct State;
   std::unique_ptr<State> state_;
 };

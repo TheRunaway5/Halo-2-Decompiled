@@ -13,7 +13,7 @@ from unittest import mock
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
-from instrument_native_execution import instrument,instrument_translation
+from instrument_native_execution import encode_manifest,instrument,instrument_translation
 from specialize_native_operands import install_leaves
 from native_execution_report import analyze
 from native_service_observations import NATIVE_SERVICE_OBSERVATIONS
@@ -140,6 +140,67 @@ class Accounting(unittest.TestCase):
                     instrument(source+reference.replace('0x100u','0x101u'),source,'src/fixture_generated.cpp')
                 with self.assertRaisesRegex(ValueError,'absent from canonical source'):
                     instrument(source+reference.replace('_reference_100','_reference_101'),source,'src/fixture_generated.cpp')
+
+    def test_live_support_native_wrappers_require_exact_specializer_provenance(self):
+        name='src/physics/physics_live_support_tu15_generated.cpp'
+        source=('static void run_100(WorldState &s) {s.instruction_literal(0x100u);}\n'
+                'void source_run_physics_live_support_tu15(WorldState &s) {run_100(s);}\n')
+        wrapper=('static void run_8f2a0(WorldState &s) {\n'
+                 '    halo2::native_event_world_cleanup_detail::EventWorldCleanup{s}.run();\n}\n')
+        reference='void native_fixture_reference_100(WorldState &s) {s.instruction_literal(0x100u);}\n'
+        prepared=source+reference+wrapper
+
+        def receipt(alias, owners=('8f2a0',)):
+            return dict(canonical_sha256=hashlib.sha256(source.encode()).hexdigest(),
+                        specialized_sha256=hashlib.sha256(alias.encode()).hexdigest(),
+                        native_spatial_owners=list(owners))
+
+        with mock.patch('specialize_native_operands.specialize',return_value=(prepared,receipt(prepared))) as specialize:
+            counted,manifest=instrument(prepared,source,name)
+            specialize.assert_called_once_with(source)
+            rows={row['symbol']:row for row in manifest['functions']}
+            added=rows['8f2a0']
+            self.assertEqual(added['source_body_semantics'],'generated_native_wrapper')
+            self.assertIsNone(added['canonical_body_sha256'])
+            self.assertEqual(added['input_body_sha256'],hashlib.sha256(wrapper.rstrip().encode()).hexdigest())
+            self.assertEqual(added['literal_sites'],0)
+            self.assertEqual(added['dynamic_instruction_forwarders'],[])
+            self.assertEqual(rows['native_fixture_reference_100']['canonical_reference_owner'],'100')
+            self.assertEqual(counted.count('::halo2::execution_accounting::record_literal('),2)
+            self.assertIn('"8f2a0",0u,0u',counted)
+            for changed in (prepared+'// stale alias\n', prepared.replace('Cleanup{s}.run()', 'Cleanup{s}.stop()')):
+                with self.subTest(changed=changed), self.assertRaisesRegex(ValueError,'failed complete operand specialization check'):
+                    instrument(changed,source,name)
+            with self.assertRaisesRegex(ValueError,'absent from canonical source'):
+                instrument(prepared,source,'src/unrelated_generated.cpp')
+
+        unregistered=source+wrapper
+        with mock.patch('specialize_native_operands.specialize',return_value=(unregistered,receipt(unregistered))):
+            with self.assertRaisesRegex(ValueError,'native wrapper failed complete operand specialization check'):
+                instrument(unregistered.replace('Cleanup{s}.run()', 'Cleanup{s}.stop()'),source,name)
+            translated='static void run_8f2a0(WorldState &s) {s.instruction_literal(0x8f2a0u);}\n'
+            with self.assertRaisesRegex(ValueError,'absent from canonical source'):
+                instrument(source+translated,source,name)
+        for metadata in (receipt(unregistered,()), receipt(unregistered,('8f2a0','8f2a0')),
+                         receipt(unregistered)|{'canonical_sha256':'0'*64},
+                         receipt(unregistered)|{'specialized_sha256':'0'*64}):
+            with self.subTest(metadata=metadata), mock.patch('specialize_native_operands.specialize',
+                     return_value=(unregistered,metadata)), self.assertRaisesRegex(ValueError,'no exact specializer registration'):
+                instrument(unregistered,source,name)
+        for callback in ('s.instruction_literal(0x8f2a0u);', 's.services.instruction(pc);'):
+            changed=source+wrapper.replace('\n}',f'\n    {callback}\n}}')
+            with self.subTest(callback=callback), mock.patch('specialize_native_operands.specialize',
+                     return_value=(changed,receipt(changed))), self.assertRaisesRegex(ValueError,'contains an instruction callback'):
+                instrument(changed,source,name)
+
+    def test_manifest_can_use_compact_json_without_exceeding_the_fixed_limit(self):
+        large={'functions':[{'symbol':'value'}]*34_000}
+        self.assertGreater(len(json.dumps(large,indent=2)),1_048_576)
+        encoded=encode_manifest(large)
+        self.assertLessEqual(len(encoded.encode()),1_048_576)
+        self.assertEqual(json.loads(encoded),large)
+        with self.assertRaisesRegex(ValueError,'exceeds bounded report size'):
+            encode_manifest({'value':'a'*1_048_576})
 
     def test_native_service_sites_require_exact_source_hash_without_rewriting_counts(self):
         name='src/native-service.hpp';source='inline void service(State &s){s.instruction_literal(0x33b590u);s.instruction_literal(0x33b595u);s.instruction_literal(0x33b597u);}\n'

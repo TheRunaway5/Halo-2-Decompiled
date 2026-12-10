@@ -2,6 +2,7 @@
 #include "halo2/physics_world_runtime.hpp"
 #include "halo2/source_runtime_host_physical_memory.hpp"
 #include "halo2/sdl_sound_platform.hpp"
+#include "halo2/source_runtime_sound_packet_pages.hpp"
 #include <thread>
 
 namespace halo2 {
@@ -28,7 +29,8 @@ public:
         NativeRuntimeAddress native{};
         bool locked{};
     };
-    SourceRuntimeSoundDmaResources(SourceRuntimeMemory&,std::shared_ptr<SdlSoundPlatform>);
+    SourceRuntimeSoundDmaResources(SourceRuntimeMemory&,std::shared_ptr<SdlSoundPlatform>,
+        SourceRuntimeSoundPacketPages::Retain={});
     ~SourceRuntimeSoundDmaResources();
     SourceRuntimeSoundDmaResources(const SourceRuntimeSoundDmaResources&)=delete;
     SourceRuntimeSoundDmaResources& operator=(const SourceRuntimeSoundDmaResources&)=delete;
@@ -78,13 +80,17 @@ public:
         SourceRuntimeSoundDmaResources* owner_;
         std::size_t count_;
         std::uint64_t gp_epoch_{};
+        std::uint64_t packet_revision_{};
         int exceptions_;
     };
 private:
+    friend class SourceRuntimeSoundPioResources;
+    std::uint32_t buffer_page_physical(std::uint32_t node,std::uint32_t apu,std::uint32_t slot) const;
     SourceRuntimeMemory& memory_;
     std::shared_ptr<SdlSoundPlatform> output_;
     std::uint32_t device_id_{};
     SourceRuntimeHostPhysicalMemory physical_;
+    std::optional<SourceRuntimeSoundPacketPages> packet_pages_;
     std::map<std::uint32_t,Allocation> allocations_;
     std::map<std::uint32_t,GpPoolAllocation> gp_pools_;
     std::optional<GpScratchBinding> gp_scratch_;

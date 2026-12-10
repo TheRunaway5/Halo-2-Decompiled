@@ -45,6 +45,7 @@ private:
     friend class SourceRuntimeSoundAc97ChannelReset;
     friend class SourceRuntimeSoundCodecEventPort;
     friend class SourceRuntimeSoundColdAnalogStart;
+    using StereoDescriptorLease=SourceRuntimeSoundEpOutputResources::StereoDescriptorLease;
     SourceRuntimeMemory& memory_;
     const std::thread::id thread_=std::this_thread::get_id();
     std::shared_ptr<SourceRuntimeSoundDmaResources> dma_;
@@ -59,8 +60,10 @@ private:
     std::map<Kind,std::weak_ptr<SourceRuntimeSoundEpOutputResources::PreparedRangeLease>> prepared_borrowers_;
     bool retired_{},fault_{};
     void require_thread()const;
-    void require_live()const;
-    const Binding& resolve(Kind)const;
+    void require_live(const StereoDescriptorLease* = nullptr)const;
+    const Binding& resolve(Kind,const StereoDescriptorLease* = nullptr)const;
+    View buffer(Kind,const StereoDescriptorLease*)const;
+    std::shared_ptr<StereoDescriptorLease> claim_analog_stereo_descriptor()const;
 };
 // Thread-safe ownership admission for the physical-page teardown adapter.
 // This queries a real live binding, never source hardware/ready state.

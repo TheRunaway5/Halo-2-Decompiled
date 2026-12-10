@@ -208,6 +208,8 @@ def authenticated_prefixes(root,path,text):
             owner=module.BODY.search(text)
             if not owner or owner[1]!=entry:continue
             prefix=module.prefix('actual'if module.prefix('actual')in owner[0]else'canonical')
+        elif name=='native_vehicle_object_lookup_replacements':
+            prefix=module.CALL
         elif name in('native_object_body_replacements','native_object_material_lookup_replacements','native_object_lookup_copies_replacements','native_object_lookup_canonical_replacements'):
             choices=[value for value in(module.prefix(False),module.prefix(True),module.PREFIX)if value in text]
             if not choices:continue
@@ -385,7 +387,9 @@ def authenticated_prefixes(root,path,text):
                     evidence['validation_dependency_sha256'][dependency]=hashlib.sha256((TOOL_ROOT/dependency).read_bytes()).hexdigest()
                 evidence['retained_fallback_scope']='Exact TU15 DeathCycle E0900 preserves all 76 boundaries, current fixed selector keys, fresh named symbol joins and both status spill policies. Primary is a distinct owner; other images and full runtime remain separate.'
             if name=='native_vehicle_object_lookup_replacements':
-                evidence['retained_fallback_scope']='Exact complete26-function VehicleEnvironment TU15 owner preserves all25 neighboring functions and public services-copy/load/save/FP/catch context. The childless raw view delivers all35 actual callbacks and preserves live source registers/flags/providers; finite actual public/opaqueMMX proofs remain scoped. Other owners/images, parent dependencies and full runtime/native-only/Original-frame closure remain separate.'
+                evidence['native_entry_unconditional']=True
+                evidence['retained_fallback_scope']=None
+                evidence['reference_scope']='The fixed TU1.5 VehicleEnvironment entry delivers all35 callback sites through the native lookup. The exact original body is an offline fixture.'
             if name=='native_object_material_lookup_replacements':
                 evidence['validation_dependency_sha256']['native_object_body_replacements.py']=hashlib.sha256((TOOL_ROOT/'native_object_body_replacements.py').read_bytes()).hexdigest()
                 evidence['retained_fallback_scope']='Exact object-material TU15 helper shares the childless lookup and retired-I/O continuations. Public18B4C0 parent, other lookup owners/images, opaque MMX and full runtime/descendant closure remain separate.'

@@ -4,6 +4,7 @@
 // tests/native_object_factory_deviceanim_kernels.cpp. Animation-graph
 // routines shared with the animation manager come from track "weapon".
 #include "halo2/native_object_factory_deviceanim_tu15.hpp"
+#include "halo2/detail/native_tu15_arithmetic_environment.hpp"
 #include "halo2/native_campaign_script_builtins_tu15.hpp"
 #include "halo2/native_object_factory_nodebuild_tu15.hpp"
 #include "halo2/native_object_factory_nodes_tu15.hpp"
@@ -140,14 +141,22 @@ std::uint32_t x87_half_root(std::uint32_t a,const std::uint32_t* b,const std::ui
   }
   return bits(r);
 }
-// RSQRTPS under the live MXCSR (the host's approximation, as the original runs).
-std::array<std::uint32_t,4> rsqrt4(const std::array<std::uint32_t,4>& v,std::uint32_t mxcsr) {
-  const auto mode=sse::sse_control(mxcsr);std::uint32_t saved{};
-  __m128 x=_mm_castsi128_ps(_mm_set_epi32(int(v[3]),int(v[2]),int(v[1]),int(v[0])));
-  asm volatile("stmxcsr %1\n\tldmxcsr %2\n\trsqrtps %0, %0\n\tldmxcsr %1":"+x"(x),"+m"(saved):"m"(mode));
-  alignas(16) std::array<std::uint32_t,4> out{};
-  _mm_store_ps(reinterpret_cast<float*>(out.data()),x);
-  return out;
+// 1E5BEF..1E5C28: unpack the signed pose components, end MMX, then
+// normalize the quaternion as a packed vector. The MMX conversion resets
+// x87 TOP, and the packed operations leave their actual MXCSR flags.
+std::array<std::byte,16> normalize_packed_pose(const std::array<std::byte,8>& input,NativeTu15PhysicsFrameFp& fp) {
+  halo2::detail::NativeTu15ArithmeticEnvironment environment(fp);
+  __m128 components,high,length,other;
+  asm volatile("movq %[input],%%mm3; pxor %%mm1,%%mm1; pxor %%mm2,%%mm2; "
+               "punpcklwd %%mm3,%%mm1; punpckhwd %%mm3,%%mm2; psrad $16,%%mm1; psrad $16,%%mm2; "
+               "cvtpi2ps %%mm1,%[q]; cvtpi2ps %%mm2,%[high]; emms; movlhps %[high],%[q]; "
+               "movaps %[q],%[length]; mulps %[q],%[length]; "
+               "movaps %[length],%[other]; shufps $0x4e,%[other],%[other]; addps %[other],%[length]; "
+               "movaps %[length],%[other]; shufps $0x11,%[other],%[other]; addps %[other],%[length]; "
+               "rsqrtps %[length],%[length]; mulps %[length],%[q]"
+       :[q]"=&x"(components),[high]"=&x"(high),[length]"=&x"(length),[other]"=&x"(other)
+       :[input]"m"(input):"memory","mm1","mm2","mm3","st","st(1)","st(2)","st(3)","st(4)","st(5)","st(6)","st(7)");
+  return std::bit_cast<std::array<std::byte,16>>(components);
 }
 #else
 [[noreturn]] void no_x87(){throw std::runtime_error("Exact native TU1.5 device animation x87 backend unavailable");}
@@ -158,7 +167,7 @@ bool x87_close(std::uint32_t,std::uint32_t,const Fp&){no_x87();}
 std::pair<std::uint32_t,bool> x87_frame(std::uint32_t,const Fp&){no_x87();}
 std::pair<std::uint32_t,bool> x87_length(std::uint32_t,std::uint32_t,std::uint32_t,const Fp&){no_x87();}
 std::uint32_t x87_half_root(std::uint32_t,const std::uint32_t*,const std::uint32_t*,const Fp&){no_x87();}
-std::array<std::uint32_t,4> rsqrt4(const std::array<std::uint32_t,4>&,std::uint32_t){no_x87();}
+std::array<std::byte,16> normalize_packed_pose(const std::array<std::byte,8>&,NativeTu15PhysicsFrameFp&){no_x87();}
 #endif
 bool missing(std::uint32_t handle){return std::uint16_t(handle>>16)==0xffffu;}
 void mark_for_update(M& m,std::uint32_t object) {
@@ -432,8 +441,20 @@ std::uint32_t codec_entry(const M& m,std::uint32_t manager,std::uint32_t handle)
   return animation_codec_entry(m,tag_data(m,r32(m,manager+0x68u)),handle);
 }
 
-bool static_pose(M& m,std::uint32_t graph,std::uint32_t handle,std::uint32_t out,const Fp& fp) {
-  const auto mx=fp.mxcsr;
+namespace {
+void pose_store(M& m,const SourcePhysicsContactRecordObserver& observer,std::uint32_t site,
+    std::uint32_t address,std::span<const std::byte> bytes) {
+  if(!observer){m.write(address,bytes);return;}
+  SourcePhysicsContactRecordStore event{site,address,std::vector<std::byte>(bytes.size()),{bytes.begin(),bytes.end()}};
+  m.read(address,event.before);
+  m.write(address,bytes);
+  observer(event);
+}
+bool static_pose_with_fp(M& m,std::uint32_t graph,std::uint32_t handle,std::uint32_t out,
+    NativeTu15PhysicsFrameFp& fp,const SourcePhysicsContactRecordObserver& observer) {
+  const auto store_word=[&](std::uint32_t site,std::uint32_t address,std::uint32_t value) {
+    pose_store(m,observer,site,address,std::bit_cast<std::array<std::byte,4>>(value));
+  };
   // 1E5B30: the owner graph and animation row of the handle.
   std::uint32_t owner=graph;
   if(std::uint16_t(handle)!=0xffffu) {
@@ -447,29 +468,40 @@ bool static_pose(M& m,std::uint32_t graph,std::uint32_t handle,std::uint32_t out
   const auto pose=r16(m,row+0x2cu);
   if(pose==0xffffu) {
     const auto identity=r32(m,identity_orientation);
-    for(std::uint32_t n=0;n<8u;++n)w32(m,out+4u*n,r32(m,identity+4u*n));
+    for(std::uint32_t n=0;n<8u;++n)store_word(0x1e5c6eu,out+4u*n,r32(m,identity+4u*n));
     return false;
   }
   const auto entry=sx16(pose)*24u+r32(m,owner+0xb8u);
-  std::array<std::uint32_t,4> q{},square{},sum{};
-  for(std::uint32_t n=0;n<4u;++n)q[n]=bits(float(std::int16_t(r16(m,entry+2u*n))));
-  for(std::uint32_t n=0;n<4u;++n)square[n]=mul(q[n],q[n],mx);
-  // MULPS, SHUFPS 0x4E + ADDPS, SHUFPS 0x11 + ADDPS, RSQRTPS, MULPS.
-  std::array<std::uint32_t,4> half{};
-  for(std::uint32_t n=0;n<4u;++n)half[n]=add(square[n],square[(n+2u)&3u],mx);
-  constexpr std::array<std::uint32_t,4> pick{1u,0u,1u,0u};
-  for(std::uint32_t n=0;n<4u;++n)sum[n]=add(half[n],half[pick[n]],mx);
-  const auto r=rsqrt4(sum,mx);
-  std::array<std::byte,16> packed{};
-  for(std::uint32_t n=0;n<4u;++n) {
-    const auto v=mul(q[n],r[n],mx);
-    for(std::uint32_t k=0;k<4u;++k)packed[4u*n+k]=std::byte(v>>(8u*k));
-  }
-  m.write(out,packed);  // one MOVAPS store
-  w32(m,out+0x10u,r32(m,entry+8u));w32(m,out+0x14u,r32(m,entry+0xcu));w32(m,out+0x18u,r32(m,entry+0x10u));
-  w32(m,out+0x1cu,r32(m,entry+0x14u));
+  std::array<std::byte,8> components{};
+  m.read(entry,components);
+  pose_store(m,observer,0x1e5c2bu,out,normalize_packed_pose(components,fp));
+  store_word(0x1e5c36u,out+0x10u,r32(m,entry+8u));
+  store_word(0x1e5c3bu,out+0x14u,r32(m,entry+0xcu));
+  store_word(0x1e5c41u,out+0x18u,r32(m,entry+0x10u));
+  store_word(0x1e5c4eu,out+0x1cu,r32(m,entry+0x14u));
   wa::graph_require_resident(m,graph,handle);
   return true;
+}
+}
+
+bool static_pose(M& m,std::uint32_t graph,std::uint32_t handle,std::uint32_t out,const Fp& fp) {
+  NativeTu15PhysicsFrameFp state{std::uint16_t(fp.x87_control_word|0x3fu),0,(fp.mxcsr|0x1f80u)&0xffc0u};
+  return static_pose_with_fp(m,graph,handle,out,state,{});
+}
+
+bool sample_static_root_orientation(M& m,std::uint32_t manager,std::uint32_t handle,std::uint32_t seconds,
+    std::uint32_t out,NativeTu15PhysicsFrameFp& fp,const SourcePhysicsContactRecordObserver& observer) {
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  bool still{};
+  {
+    halo2::detail::NativeTu15ArithmeticEnvironment environment(fp);
+    still=x87_frame(seconds,{fp.control_word,fp.mxcsr}).second;
+  }
+  return still && static_pose_with_fp(m,tag_data(m,r32(m,manager+0x68u)),handle,out,fp,observer);
+#else
+  (void)m;(void)manager;(void)handle;(void)seconds;(void)out;(void)fp;(void)observer;
+  no_x87();
+#endif
 }
 
 void sample_orientation(M& m,std::uint32_t manager,std::uint32_t handle,std::uint32_t seconds,std::uint32_t out,

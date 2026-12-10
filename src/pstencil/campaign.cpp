@@ -1,8 +1,10 @@
 #include "halo2/pstencil/campaign.hpp"
+#include "halo2/physics_live_world_tu15.hpp"
 #include <algorithm>
 namespace halo2::pstencil {
 bool CampaignShadows::add(PhysicsLiveWorldTu15& world,std::uint32_t object,
-    float metric,std::span<const Vertex> vertices,std::optional<Vec3> sun,float sun_extrusion) {
+    float metric,std::span<const Vertex> vertices,std::optional<Vec3> sun,float sun_extrusion,
+    bool cinematic_sun_override) {
     if(vertices.empty())return false;
     const auto [slot,first]=attempted_.try_emplace(object,declined);
     if(!first) {
@@ -13,6 +15,9 @@ bool CampaignShadows::add(PhysicsLiveWorldTu15& world,std::uint32_t object,
         owners_[slot->second].triangles+=vertices.size()/3;
         return true;
     }
+    // The exterior Banshee flyby can cast into its authored sky light even
+    // when layer 6 is disabled for the cinematic's baked shadows.
+    if(!(world.call_actual(0x335b0u)&255u) && !(cinematic_sun_override && sun))return false;
     if(sun) {
         // The sky-selected incident has the same layer-6 object eligibility
         // as a native surface sample; choosing the sun must not bypass it.

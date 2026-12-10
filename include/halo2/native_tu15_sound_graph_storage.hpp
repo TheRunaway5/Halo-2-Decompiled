@@ -58,6 +58,11 @@ public:
     std::span<Word24,6> unresolved_prefix() noexcept;
     std::span<const Word24,32> fanout_input()const noexcept;
     Block mixbin(unsigned);
+    // One complete frame of already accumulated VP submixes, ordered by the
+    // four selectors of the committed HRTF command. This replaces the four
+    // title chorus inputs. Other graph inputs keep their current values.
+    void publish_hrtf_submixes(const std::array<std::uint8_t,4>&,
+                             const std::array<std::array<Word24,32>,4>&);
     Block fanout_destination(unsigned);
     std::array<Block,8> fanout_routes();
     std::span<Word24,544> workspace() noexcept{return workspace_;}

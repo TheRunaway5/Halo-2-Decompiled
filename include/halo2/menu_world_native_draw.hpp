@@ -60,6 +60,8 @@ struct MenuWorldNativeDrawInput {
   // Original light depth candidates share a vertex bank and pipeline. The
   // fragment depth offsets -steps..-1,+1..+steps precede the base draw.
   unsigned depth_neighbour_steps{};
+  // Match the legacy packed BSP base depth for a projected pStencil receiver.
+  bool packed_bsp_receiver_depth{};
 };
 
 // Standalone Vulkan resource/submission seam; selects no owners, visibility,

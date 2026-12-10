@@ -7,7 +7,7 @@
 // Chunk rows (gestalt +0x44, 12 bytes) keep their cache handle at +8, -1 for
 // none. Cache entries (16 bytes) keep loaded (+2), used (+3), lock count (+4)
 // and a second retention byte (+5).
-#include "audio/native_tu15_sound_kernel.hpp"
+#include "audio/native_tu15_sound_binding_cache.hpp"
 #include "halo2/native_tu15_data_array_allocate_specific.hpp"
 #include "halo2/native_tu15_data_array_allocate.hpp"
 #include "halo2/native_tu15_data_array_delete.hpp"
@@ -87,26 +87,6 @@ void allocate_cache_chunk(M& m,Abi& a,FP,const O& o,const Services& s){
 // MOV r8,value: replaces only the register's low byte.
 std::uint32_t low_byte(std::uint32_t reg,std::uint32_t value){return (reg&~0xffu)|(value&0xffu);}
 
-// The chunk row a binding names: definition +8 (first pitch range) plus the
-// binding's range; that 12-byte range row's +8 (first permutation) plus its
-// permutation; that 16-byte permutation row's +0xC (first chunk) plus its
-// chunk. scaled is (first chunk + chunk)*3, which callers leave in a register.
-// chunk_first reads the binding's chunk index before the gestalt tables, as
-// 1293F0 does; 129470 and 128970 read it last.
-struct Chunk {std::uint32_t row,scaled;};
-Chunk binding_chunk(const M &m,std::uint32_t binding,std::uint32_t definition,bool chunk_first) {
-    const auto range=s16(m,definition+8u)+s8(m,binding+0x9cu);
-    const auto gestalt=u32(m,sound_gestalt);
-    const auto ranges=u32(m,gestalt+0x24u);
-    const auto permutation=s16(m,ranges+range*12u+8u)+s8(m,binding+0x9du);
-    std::uint32_t chunk=chunk_first?s16(m,binding+0x9eu):0u;
-    const auto permutations=u32(m,gestalt+0x2cu),chunks=u32(m,gestalt+0x44u);
-    const auto first=s16(m,(permutation<<4)+permutations+0xcu);
-    if(!chunk_first)chunk=s16(m,binding+0x9eu);
-    const auto scaled=(first+chunk)*3u;
-    return {chunks+scaled*4u,scaled};
-}
-
 // 129470 body: a binding (ECX) that holds a cache lock drops it: the entry's
 // lock count (+4) decrements and the binding's bit 1 of +4 clears. AL takes
 // the binding's +4 shifted right once; when the lock was held EAX ends as the
@@ -116,8 +96,9 @@ void release_lock(M &m,Abi &a,const O &o,std::uint32_t binding) {
     a.gp[0]=low_byte(a.gp[0],held);
     if(!(held&1u))return;
     const auto definition=tag_data(m,u32(m,binding+0xcu));
-    const auto chunk=binding_chunk(m,binding,definition,false);
-    const auto handle=u32(m,chunk.row+8u);
+    const auto range=binding_pitch_range(m,binding,definition);
+    const auto chunk=binding_chunk_row(m,binding,range,u32(m,sound_gestalt));
+    const auto handle=u32(m,chunk+8u);
     const auto cache=u32(m,sound_cache);
     const auto entry=((handle&0xffffu)<<4)+u32(m,cache+0x44u);
     const auto locks=std::uint8_t(u8(m,entry+4u)-1u);

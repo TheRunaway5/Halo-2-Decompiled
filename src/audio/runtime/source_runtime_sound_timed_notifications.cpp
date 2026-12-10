@@ -1,5 +1,5 @@
 #include "halo2/source_runtime_sound_timed_notifications.hpp"
-#include "halo2/source_sound_timed_notifications_tu15.hpp"
+#include "audio/native_tu15_sound_sdk_timed_notifications.hpp"
 #include "platform/native_event_resources.hpp"
 #include <array>
 #include <cerrno>
@@ -8,6 +8,8 @@
 #include <system_error>
 #include <thread>
 namespace halo2 {namespace {
+namespace timed = native_tu15_sound::sdk_timed_notifications;
+namespace stream = native_tu15_sound::sdk_stream_lifecycle;
 std::uint32_t word(const SourceRuntimeMemory& m,std::uint32_t p,unsigned n=4) {
     const auto bytes=m.view(p,n);std::uint32_t value{};
     for(unsigned i=0;i<n;++i)value|=std::to_integer<unsigned>(bytes[i])<<(8*i);return value;
@@ -119,16 +121,33 @@ struct SourceRuntimeSoundTimedNotifications::Impl {
         Memory view(*this);auto scoped=services;
         scoped.required_owner=[&](auto&,const auto& call,auto& state,const auto& observer){
             if(platform(call,state))return;
+            timed::Call native{view,state,observer,scoped};
+            if(call.instruction==0x38934d&&call.target==0x3891fa) {
+                timed::insert_timed_record(native);return;
+            }
+            if(call.instruction==0x389175&&call.target==0x388be7) {
+                timed::remove_timed_record(native);return;
+            }
             if(call.instruction==0x388c99&&call.target==0x38d1dd) {
                 frontend.require_timed_voice(state.gp[1],state.gp[1]+0x108);
-                source_run_sound_timed_notifications_tu15(view,call.target,state,fp,scoped,observer);return;
+                timed::dispatch_inactive_timed_voice(native);return;
             }
             if(services.required_owner){services.required_owner(memory,call,state,observer);return;}
             throw std::runtime_error("Unowned native timed voice callback remains required");
         };
         observe_platform=platform_observer;fs=abi.fs_base;executing=true;
-        try{source_run_sound_timed_notifications_tu15(view,entry,abi,fp,scoped,observe);
-            if(exclusion_depth)throw std::runtime_error("Native timed callback returned with unfinished actual exclusion");executing=false;observe_platform={};
+        try{
+            native_tu15_sound::FpScope scope(fp);
+            timed::Call native{view,abi,observe,scoped};
+            switch(entry) {
+            case 0x38cbb9u:stream::schedule_base_notification(native);break;
+            case 0x38cbe8u:stream::cancel_base_notification(native);break;
+            case 0x38901du:timed::dispatch_dpc(native);break;
+            default:throw std::invalid_argument("Native timed notification entry is unowned");
+            }
+            if(exclusion_depth)throw std::runtime_error("Native timed callback returned with unfinished actual exclusion");
+            executing=false;
+            observe_platform={};
         }catch(...){executing=false;observe_platform={};fault=true;try{cancel_timer();}catch(...){}port.fault_parent_call();throw;}
     }
 };

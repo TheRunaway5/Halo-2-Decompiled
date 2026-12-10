@@ -124,10 +124,19 @@ int main(int argc,char **argv)try {
             }
             const auto safe=match.state().players[slot].position;const auto before=reserve();
             world.set_object_position(unit,objects.object_transform(object).position);bool consumed{};
-            for(unsigned n=0;n<60 && !consumed;++n) {
+            std::vector<unsigned> deleted_rows;
+            for(unsigned n=0;n<60;++n) {
                 match.step(controls);const auto live=objects.live_objects();
-                consumed=std::none_of(live.begin(),live.end(),[&](const auto&o){return o.object==object;});
-                if(reserve()==maximum)break;
+                const auto retired=[&](std::uint32_t generation){
+                    return std::none_of(live.begin(),live.end(),[&](const auto &entry){return entry.object==generation;});
+                };
+                consumed=retired(object);
+                deleted_rows.clear();
+                for(const auto &[r,item]:original_rows)
+                    if(retired(item))deleted_rows.push_back(r);
+                // BA570 marks the generation pending and clears the row on pickup.
+                // The B9180 late object pass releases its datum on a subsequent step.
+                if(consumed || (reserve()==maximum && !deleted_rows.empty()))break;
             }
             const auto contact=match.state().players[slot].position;
             const auto table=Bytes(objects.memory().view(0x4f0414u,4)).u32(0);
@@ -140,9 +149,6 @@ int main(int argc,char **argv)try {
             if(!consumed){const auto point=objects.object_transform(object).position;
                 std::cout<<" item="<<point.x<<','<<point.y<<','<<point.z;}
             std::cout<<std::endl;
-            const auto remaining=objects.live_objects();std::vector<unsigned> deleted_rows;
-            for(const auto &[r,item]:original_rows)
-                if(std::none_of(remaining.begin(),remaining.end(),[&](const auto&o){return o.object==item;}))deleted_rows.push_back(r);
             check(!deleted_rows.empty() && reserve()==std::min(maximum,before+quantity*unsigned(deleted_rows.size())),
                 "Actual deleted ammo generations do not match the authored inventory transfer");
             if(!consumed)check(reserve()==maximum,"Non-full ammo contact retained its selected original item");

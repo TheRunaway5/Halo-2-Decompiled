@@ -32,3 +32,14 @@ def run_modes(run, binary, cases):
     if any(result['compared'] == 0 for result in results.values()):
         raise ValueError(f'A remap mode compared nothing: {results}')
     return results
+
+
+if __name__ == '__main__':
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('table', choices=('world_sites', 'vehicle_sites'))
+    args = parser.parse_args()
+    args.directory.mkdir(parents=True, exist_ok=True)
+    write(args.directory, args.table)

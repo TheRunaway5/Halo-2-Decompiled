@@ -12,18 +12,7 @@ inline std::uint32_t word(const SourcePhysicsContactMemory&memory,std::uint32_t 
 inline bool reference_mode() {
     static const bool enabled=[]{const auto*p=std::getenv("HALO2_REFERENCE_OBJECT_SCAN");return p&&*p;}();return enabled;
 }
-template<class State>bool bridge(State&state) {
-    if(reference_mode()||state.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
-    if constexpr(requires{state.selected_observation_pcs;})if(!state.selected_observation_pcs)return false;
-    if(native_census_detail::uncursored(state,0xbcee0u,0xbcf65u)) {
-        // Census diagnostic: full callbacks without a cursor.
-    } else if(state.services.instruction) {
-        if(!state.literal_service_sites||!state.instruction_cursor||!state.instruction_cursor->position)return false;
-        const auto*cursor=state.instruction_cursor;
-        if((cursor->first_trace&&*cursor->first_trace)||(cursor->second_trace&&*cursor->second_trace))return false;
-        if(state.observe&&!cursor->observation_only_stores)return false;
-        for(const auto site:cursor->service_sites)if(site>=0xbcee0u&&site<=0xbcf65u)return false;
-    }
+template<class State>void run_source_abi(State&state) {
     // The global, argument, rows and cursor reads straddle the four real PUSH
     // stores. Capturing them together after a host-side prologue loses aliases.
     auto&gp=state.gp;const auto stack=gp[4],pool=word(state.memory,0x4ecbd0u);
@@ -47,6 +36,21 @@ template<class State>bool bridge(State&state) {
     }
     gp[7]=state.pop();gp[6]=state.pop();gp[5]=state.pop();gp[3]=state.pop();
     if(state.instruction_cursor&&state.instruction_cursor->position)*state.instruction_cursor->position=final_pc;
-    state.pop();gp[4]+=4u;return true;
+    state.pop();gp[4]+=4u;
+}
+template<class State>bool bridge(State&state) {
+    if(reference_mode()||state.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
+    if constexpr(requires{state.selected_observation_pcs;})if(!state.selected_observation_pcs)return false;
+    if(native_census_detail::uncursored(state,0xbcee0u,0xbcf65u)) {
+        // Census diagnostic: full callbacks without a cursor.
+    } else if(state.services.instruction) {
+        if(!state.literal_service_sites||!state.instruction_cursor||!state.instruction_cursor->position)return false;
+        const auto*cursor=state.instruction_cursor;
+        if((cursor->first_trace&&*cursor->first_trace)||(cursor->second_trace&&*cursor->second_trace))return false;
+        if(state.observe&&!cursor->observation_only_stores)return false;
+        for(const auto site:cursor->service_sites)if(site>=0xbcee0u&&site<=0xbcf65u)return false;
+    }
+    run_source_abi(state);
+    return true;
 }
 } // namespace halo2::native_object_scan_detail

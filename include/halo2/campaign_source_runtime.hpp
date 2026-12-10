@@ -25,6 +25,9 @@ public:
   void set_team_allegiance(std::int16_t,std::int16_t,bool);
   void set_kill_volume_enabled(std::int16_t trigger,bool enabled);
   void switch_bsp(std::size_t);
+  void request_bsp(std::int16_t);
+  std::optional<std::int16_t> pending_bsp_request() const;
+  void complete_bsp_request();
   // Local renderer binding only; never serialized/checkpointed. Activation
   // follows genuine gameplay callbacks and precedes scenario factories.
   // Restore is a distinct resource-rebind notification, NOT an implicit
@@ -40,6 +43,7 @@ public:
       std::optional<std::int16_t> count={});
   // Return the source actor unit datum for the unmodified AI reference.
   std::uint32_t ai_object(std::uint32_t reference);
+  bool game_safe_to_save();
   // Native command and HS pools own execution, movement and completion.
   void run_command_script(std::uint32_t reference,std::int16_t script);
   bool command_script_running(std::uint32_t reference,std::int16_t script);

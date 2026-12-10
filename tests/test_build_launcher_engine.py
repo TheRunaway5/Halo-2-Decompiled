@@ -1803,6 +1803,40 @@ class EnginePromotionTests(unittest.TestCase):
         self.assertFalse(result['passed'])
         self.assertEqual(set(result['unexpected_unwired_sources']),{reference,production})
 
+    def test_settings_reference_requires_the_native_runtime_and_stays_offline(self):
+        native = 'src/platform/native_tu15_settings_runtime.cpp'
+        reference = 'src/platform/source_tu15_settings_runtime_generated.cpp'
+        for name in (native, reference):
+            source = self.root / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text('settings source')
+        graph = self.scratch / 'graph.txt'
+        targets = (f'default_settings|||{native}\n'
+                   f'tu15_settings_runtime_reference|||{reference}\n')
+        for links, passed in (('default_settings', True), ('', False),
+                              ('default_settings;tu15_settings_runtime_reference', False)):
+            with self.subTest(links=links):
+                graph.write_text(f'halo2_native|{links}||src/app/main.cpp\n' + targets)
+                result = engine.wiring(graph, self.root)
+                self.assertEqual(result['passed'], passed)
+                if passed:
+                    self.assertIn(reference, result['component_boundaries'])
+                elif links:
+                    self.assertEqual(result['unexpected_linked_references'], [reference])
+                else:
+                    self.assertIn(reference, result['unexpected_unwired_sources'])
+
+    def test_source_status_compares_the_frozen_companion_sources(self):
+        for name in ('multiplayer/master_server/example.py', 'tests/pstencil/example.cpp'):
+            source = self.root / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text('fixture source')
+        runtime = self.scratch / 'halo2_native'
+        (runtime.parent / 'source-hashes.json').write_text(json.dumps(engine.source_hashes(self.root)))
+        self.assertEqual(engine.source_status(self.root, runtime), 'Engine source: matches the selected runtime')
+        (self.root / 'multiplayer/master_server/example.py').write_text('changed source')
+        self.assertIn('1 files differ', engine.source_status(self.root, runtime))
+
     def test_unadmitted_decorator_components_keep_an_explicit_boundary(self):
         components = (
             'src/rendering/world/source_decorator_decals_tu15.cpp',
@@ -1910,8 +1944,6 @@ class EnginePromotionTests(unittest.TestCase):
 
     def test_allocator_and_accounting_stages_do_not_claim_runtime_delivery(self):
         names = ('src/physics/native_tu15_lazy_heap.cpp',
-                 'src/physics/native_tu15_physical_allocation.cpp',
-                 'src/physics/native_tu15_physical_callbacks.cpp',
                  'src/runtime/native_execution_accounting.cpp')
         for name in names:
             path = self.root/name
@@ -1937,23 +1969,23 @@ class EnginePromotionTests(unittest.TestCase):
 
     def test_allocator_boundaries_do_not_hide_a_lost_production_world_link(self):
         components = ('src/physics/native_tu15_lazy_heap.cpp',
-                      'src/physics/native_tu15_physical_allocation.cpp',
-                      'src/physics/native_tu15_physical_callbacks.cpp',
                       'src/runtime/native_execution_accounting.cpp')
-        production = 'src/physics/physics_live_world_tu15.cpp'
-        for name in (*components, production):
+        production = ('src/physics/physics_live_world_tu15.cpp',
+                      'src/physics/native_tu15_physical_allocation.cpp',
+                      'src/physics/native_tu15_physical_callbacks.cpp')
+        for name in (*components, *production):
             path = self.root/name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('separate component' if name in components else 'required World producer')
         graph = self.scratch/'graph.txt'
         graph.write_text('halo2_native|halo2_systems||src/app/main.cpp\n'
-                         f'halo2_systems|||{production}\n')
+                         f'halo2_systems|||{";".join(production)}\n')
         self.assertTrue(engine.wiring(graph, self.root)['passed'])
         graph.write_text('halo2_native|||src/app/main.cpp\n'
-                         f'halo2_systems|||{production}\n')
+                         f'halo2_systems|||{";".join(production)}\n')
         result = engine.wiring(graph, self.root)
         self.assertFalse(result['passed'])
-        self.assertEqual(result['unexpected_unwired_sources'], [production])
+        self.assertEqual(result['unexpected_unwired_sources'], sorted(production))
         self.assertEqual(set(result['component_boundaries']), set(components))
 
     def test_zoom_delivery_is_separate_only_in_an_explicit_selected_protocol_cohort(self):

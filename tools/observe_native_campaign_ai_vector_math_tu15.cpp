@@ -118,11 +118,26 @@ int main(int argc,char**argv){try{
    check(WSTOPSIG(status)==SIGTRAP,"Unexpected original geometry stop");for(const auto&r:pending_reads)reads.push_back(r);for(auto&w:pending_writes){w["written"]=hex(memory(child.pid,w.at("address").get<std::uint32_t>(),w.at("bytes").get<std::size_t>()));w.erase("bytes");writes.push_back(w);if(phase=="after_write"&&write_count==ordinal)boundary=J{{"phase",phase},{"instruction",pc},{"address",w.at("address")}};++write_count;}
    if(!boundary.is_null())break;
   }
-  check(finished||!boundary.is_null(),"Original geometry did not reach its declared boundary");if(!phase.empty())check(!finished&&boundary.at("phase")==phase,"Original geometry prefix did not stop");request(PTRACE_GETREGS,child.pid,nullptr,&regs);request(PTRACE_GETFPREGS,child.pid,nullptr,&fp);if(finished){check(fp.cwd==entry_fp.cwd&&((fp.swd^entry_fp.swd)&0x3800u)==0&&fp.ftw==entry_fp.ftw,"Original path start changed live x87 topology");for(unsigned n=0;n<depth;++n)check(!std::memcmp(reinterpret_cast<const std::byte*>(fp.st_space)+n*16,reinterpret_cast<const std::byte*>(entry_fp.st_space)+n*16,10),"Original path start changed a live x87 input");}
+  check(finished||!boundary.is_null(),"Original geometry did not reach its declared boundary");if(!phase.empty())check(!finished&&boundary.at("phase")==phase,"Original geometry prefix did not stop");request(PTRACE_GETREGS,child.pid,nullptr,&regs);request(PTRACE_GETFPREGS,child.pid,nullptr,&fp);
+  const bool sampled_pose=c.value("observe_static_pose_top_reset",false);
+  if(finished) {
+   if(sampled_pose)check(depth==0 && executed.contains(0x1e5c06u),"Original static-pose return did not execute EMMS with empty x87 inputs");
+   const auto top=sampled_pose?0u:(entry_fp.swd&0x3800u);
+   check(fp.cwd==entry_fp.cwd&&(fp.swd&0x3800u)==top&&fp.ftw==entry_fp.ftw,"Original path start changed live x87 topology");
+   for(unsigned n=0;n<depth;++n)check(!std::memcmp(reinterpret_cast<const std::byte*>(fp.st_space)+n*16,reinterpret_cast<const std::byte*>(entry_fp.st_space)+n*16,10),"Original path start changed a live x87 input");
+  }
   J banks=J::array();for(const auto&b:c.at("banks"))banks.push_back(J{{"address",b.at("address")},{"after",hex(memory(child.pid,b.at("address"),b.at("before").get_ref<const std::string&>().size()/2))}});
   const auto pending_values=c.value("pending_extended_sites",std::vector<std::uint32_t>{});const std::set<std::uint32_t> pending_extended_sites(pending_values.begin(),pending_values.end());
   J boundary_xmm=J::array();for(unsigned n=0;n<8;++n)boundary_xmm.push_back(J::array({fp.xmm_space[n*4],fp.xmm_space[n*4+1],fp.xmm_space[n*4+2],fp.xmm_space[n*4+3]}));
   result.push_back(J{{"calls",calls},{"boundary_xmm",boundary_xmm},{"boundary_eflags",std::uint32_t(regs.eflags)&~0x100u},{"id",c.at("id")},{"completed",finished},{"boundary",boundary},{"after_fp",J::array({fp.cwd,fp.swd,fp.mxcsr})},{"live_x87_unchanged",finished},{"boundary_gp",gp(regs)},{"result_bits",fp.xmm_space[0]},{"pending_extended",!finished&&!boundary.is_null()&&(boundary.value("instruction",0u)==0x266ef9u||pending_extended_sites.contains(boundary.value("instruction",0u)))&&(boundary.value("phase",std::string{})=="before_write"||boundary.value("phase",std::string{})=="actual_write_fault")?hex(std::span(reinterpret_cast<const std::byte*>(fp.st_space),10)):std::string{}},{"reads",reads},{"writes",writes},{"banks",banks},{"executed_sites",executed},{"original_instructions",steps}});if(c.contains("stop_before_entries"))result.back()["stopped_at"]=std::uint32_t(regs.rip);if(query)result.back()["query_joins"]=query_joins;total+=steps;
+  if(sampled_pose) {
+   result.back()["live_x87_unchanged"]=finished && ((fp.swd^entry_fp.swd)&0x3800u)==0;
+   result.back()["static_pose_x87_tags"]=fp.ftw;
+  }
+  if(const auto words=c.value("terminal_stack_words",0u);words) {
+   check(words<=16&&finished,"Original terminal stack observation requires a bounded completed case");
+   result.back()["terminal_stack"]=hex(memory(child.pid,std::uint32_t(regs.rsp),words*4u));
+  }
  }
  std::ofstream out(argv[4]);out<<J{{"cases",result},{"original_instructions",total},{"instruction_patches",J::array()},{"supplied_original_outcomes",false}}.dump()<<'\n';check(bool(out),"Original geometry report failed");std::cout<<result.size()<<" physical original geometry cases, "<<total<<" unchanged instructions\n";return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

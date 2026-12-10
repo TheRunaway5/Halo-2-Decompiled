@@ -30,7 +30,7 @@ def public_defects(source):
     }
 def prepare(scratch,require_binding=False):
     installed=(ROOT/UNIT).read_text();binding.authenticate(installed)
-    bound=binding.PREFIX in installed
+    bound=binding.DIRECT_BODY in installed
     if require_binding and(not bound or binding.installed_entries(installed)!=['bcdf0']):raise ValueError('Actual Vehicle public native source default is not installed')
     source=binding.remove_vehicle_object_lookup(installed)
     if binding.digest(source)!=binding.SOURCE_PIN or binding.INCLUDE in source:raise ValueError('Public probe requires exact canonical complete26-function unit')
@@ -38,9 +38,9 @@ def prepare(scratch,require_binding=False):
     if binding.remove_vehicle_object_lookup(candidate)!=source or binding.replace_vehicle_object_lookup(candidate)!=candidate or binding.installed_entries(candidate)!=['bcdf0']:raise ValueError('Vehicle candidate exact reversal/idempotence changed')
     if source.count(HOOK_SITE)!=1 or candidate.count(HOOK_SITE)!=1:raise ValueError('Unique actual public load/save/catch hook site drift')
     if len(re.findall(r'^void run_[0-9a-f]+\(MathState &s\) \{',source,re.M))!=26:raise ValueError('Complete Vehicle function count drift')
-    candidate=candidate.replace(HOOK_SITE,HOOK_SITE+HOOK,1).replace(binding.HEADER+binding.PREFIX,binding.HEADER+binding.PREFIX+COUNTER,1)
+    candidate=candidate.replace(HOOK_SITE,HOOK_SITE+HOOK,1)
     reference=source.replace(HOOK_SITE,HOOK_SITE+HOOK,1).replace(binding.HEADER,binding.HEADER+COUNTER,1).replace(API,REFERENCE)
-    if binding.remove_vehicle_object_lookup(candidate.replace(HOOK,'',1).replace(COUNTER,'',1))!=source:raise ValueError('Private candidate instrumentation changed unrelated unit bytes')
+    if binding.remove_vehicle_object_lookup(candidate.replace(HOOK,'',1))!=source:raise ValueError('Private candidate instrumentation changed unrelated unit bytes')
     if reference.replace(REFERENCE,API).replace(HOOK,'',1).replace(COUNTER,'',1)!=source:raise ValueError('Private reference instrumentation changed actual source')
     header=r'''#pragma once
 #include "halo2/physics_vehicle_environment_state.hpp"
@@ -59,13 +59,13 @@ inline void source_reference(SourcePhysicsContactMemory&m,std::uint32_t entry,So
 '''
     (scratch/'vehicle_object_lookup_public_proof.hpp').write_text(header)
     (scratch/'candidate.cpp').write_text(PROOF_INCLUDE+candidate);(scratch/'reference.cpp').write_text(PROOF_INCLUDE+reference)
-    return dict(whole_source_sha256=binding.SOURCE_PIN,whole_body_sha256=binding.BODY_PIN,functions=26,all25_other_bodies_and_public_context_preserved=True,actual_default_installed=bound,native_prefix_private_only=not bound,reference_API_symbol_only_renamed=REFERENCE,private_instrumentation='One uniquely authenticated post-MathState-load pointer-only hook in both real API copies plus fallback entry counter; real services copy, FpScope/load/save/catch unchanged',hook_site_sha256=binding.digest(HOOK_SITE),proof_header_sha256=binding.digest(header),candidate_sha256=sha(scratch/'candidate.cpp'),reference_sha256=sha(scratch/'reference.cpp'))
+    return dict(whole_source_sha256=binding.SOURCE_PIN,whole_body_sha256=binding.BODY_PIN,functions=26,all25_other_bodies_and_public_context_preserved=True,actual_default_installed=bound,native_candidate_private_only=not bound,reference_API_symbol_only_renamed=REFERENCE,private_instrumentation='One authenticated post-load hook in both API copies and an offline reference entry counter',hook_site_sha256=binding.digest(HOOK_SITE),proof_header_sha256=binding.digest(header),candidate_sha256=sha(scratch/'candidate.cpp'),reference_sha256=sha(scratch/'reference.cpp'))
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--compiler',action='append');p.add_argument('--sanitizers',action='store_true');p.add_argument('--controls-only',action='store_true');p.add_argument('--mutations',action='store_true');p.add_argument('--require-binding',action='store_true');a=p.parse_args()
     if not os.environ.get('HALO2_TEST_SCRATCH'):p.error('Use tools/run_test.py')
     if platform.system()!='Linux' or platform.machine().lower()not in('x86_64','amd64','i386','i686'):return 77
     scratch=Path(os.environ['HALO2_TEST_SCRATCH']);a.output.mkdir(parents=True,exist_ok=False)
-    names=[UNIT,TEST,OWNER,'src/gameplay/objects/native_tu15_object_body_raw_frame.hpp','include/halo2/native_tu15_object_body_kernel.hpp','tools/native_vehicle_object_lookup_replacements.py','tools/validate_native_object_body_frame_tu15.py',str(Path(__file__).relative_to(ROOT))];pending=list(names);seen=set(names)
+    names=[UNIT,TEST,OWNER,'src/gameplay/objects/native_tu15_object_body_raw_frame.hpp','include/halo2/native_tu15_object_body_kernel.hpp','tools/native_vehicle_object_lookup_replacements.py','tools/validate_native_object_body_frame_tu15.py',str(binding.REFERENCE.relative_to(ROOT)),str(Path(__file__).relative_to(ROOT))];pending=list(names);seen=set(names)
     while pending:
         current=ROOT/pending.pop()
         for h in re.findall(r'^#include "([^"\n]+)"',current.read_text(),re.M):
@@ -82,14 +82,9 @@ def main():
             if a.sanitizers:command+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
             built=subprocess.run(command,capture_output=True,text=True,timeout=600)
             if built.returncode:raise ValueError('Public Vehicle actual-unit compile failed: '+built.stderr[-12000:])
-            modes={}
-            for mode in('native','reference'):
-                env=os.environ.copy();env.pop('HALO2_REFERENCE_VEHICLE_OBJECT_LOOKUP',None)
-                if mode=='reference':env['HALO2_REFERENCE_VEHICLE_OBJECT_LOOKUP']='1'
-                done=subprocess.run([str(binary),str(fixture)]+(['--reference']if mode=='reference'else[])+(['--controls-only']if a.controls_only else[]),capture_output=True,text=True,env=env,timeout=1800)
-                if done.returncode:raise ValueError('Public Vehicle actual API differs '+mode+': '+(done.stdout+done.stderr)[-10000:])
-                modes[mode]=json.loads(done.stdout)
-            item=dict(compiler=compiler,command=command,modes=modes);report['compilers'].append(item)
+            done=subprocess.run([str(binary),str(fixture)]+(['--controls-only']if a.controls_only else[]),capture_output=True,text=True,timeout=1800)
+            if done.returncode:raise ValueError('Public Vehicle actual API differs: '+(done.stdout+done.stderr)[-10000:])
+            item=dict(compiler=compiler,command=command,modes={'native':json.loads(done.stdout)});report['compilers'].append(item)
             if a.mutations:
                 item['compiled_public_defects']={}
                 for name,text in public_defects((scratch/'candidate.cpp').read_text()).items():
@@ -97,8 +92,7 @@ def main():
                     bad_command=[str(mutated)if value==str(scratch/'candidate.cpp')else str(bad)if value==str(binary)else value for value in command]
                     built=subprocess.run(bad_command,capture_output=True,text=True,timeout=600)
                     if built.returncode:raise ValueError('Actual public defect failed compilation '+name+': '+built.stderr[-4000:])
-                    env=os.environ.copy();env.pop('HALO2_REFERENCE_VEHICLE_OBJECT_LOOKUP',None)
-                    rejected=subprocess.run([str(bad),str(fixture),'--controls-only'],capture_output=True,text=True,env=env,timeout=1800)
+                    rejected=subprocess.run([str(bad),str(fixture),'--controls-only'],capture_output=True,text=True,timeout=1800)
                     diagnostic=(rejected.stdout+rejected.stderr)[-4000:]
                     if rejected.returncode==0 or 'Vehicle public lookup differs'not in diagnostic:raise ValueError('Actual public defect did not produce an authentic comparison rejection '+name+': '+diagnostic)
                     item['compiled_public_defects'][name]=dict(rejected=True,source_sha256=binding.digest(text),diagnostic=diagnostic)

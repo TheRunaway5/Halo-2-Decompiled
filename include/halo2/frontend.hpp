@@ -445,7 +445,8 @@ struct FrontendLaunch {
 enum class FrontendLobbySessionAction { Start, Setup, Back, Auxiliary };
 // Native pointer actions share the menu's existing command handlers. Prompt
 // targets come from the actual clipped text layout, including Vista scaling.
-enum class FrontendPointerAction { Entry, Accept, Back, Auxiliary, Players, CommitText, ClearBinding, InviteAccept, InviteDismiss, InviteTab, PcrTab, PriorStats };
+enum class FrontendPointerAction { Entry, Accept, Back, Auxiliary, Players, CommitText, ClearBinding, InviteAccept, InviteDismiss, InviteTab, PcrTab, PriorStats, SettingsTab, SoundVolume };
+inline constexpr unsigned video_settings_tab_count = 3;
 struct FrontendInviteNotice { std::string id,name; bool accepting{},can_accept{}; };
 enum class GamePauseAction { Resume, Revert, Restart, Quit, EndMatch, ExitToDesktop };
 inline constexpr unsigned campaign_game_pause_context = 1;
@@ -565,6 +566,7 @@ public:
   FrontendLaunch selected_multiplayer_configuration() const;
   void vista_pcr_pane(unsigned);
   bool switch_pcr_tab(int direction);
+  bool switch_video_settings_tab(int direction);
   bool has_online_prior_stats() const;
   bool review_online_postgame();
   void close_online_prior_stats();
@@ -740,6 +742,9 @@ private:
   MenuFrame build_pc(unsigned, unsigned) const;
   bool build_shell_settings(MenuFrame &) const;
   void accept_pc();
+  bool select_video_settings_tab(unsigned);
+  bool adjust_sound_volume(unsigned);
+  bool apply_pc_display_settings(const DisplaySettings &);
   std::optional<unsigned> binding_action_;
   unsigned binding_slot_{};
   std::vector<std::pair<unsigned,unsigned>> pc_video_modes_;

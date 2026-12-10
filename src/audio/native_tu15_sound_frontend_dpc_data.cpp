@@ -32,7 +32,13 @@ void mount_native_tu15_sound_frontend_dpc_data(SourceRuntimeMemory& m) {
     constexpr std::array raw5{std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x01},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00},std::byte{0x00}};
     constexpr std::array raw6{std::byte{0x99},std::byte{0x00},std::byte{0x00},std::byte{0x80}};
     constexpr std::array raw7{std::byte{0x97},std::byte{0x00},std::byte{0x00},std::byte{0x80}};
-    const std::array rows{Literal{0x42122c,raw0},Literal{0x4212b0,raw1},Literal{0x421304,raw2},Literal{0x38f84c,raw3},Literal{0x38f99c,raw4},Literal{0x38fa3c,raw5},Literal{0x41b7f4,raw6},Literal{0x41b7b8,raw7}};
+    // The WMA decoder can already own the shared quantizer word. Keep the
+    // contiguous voice vtables and allow the original word to retain its backing.
+    const auto voice_operands=std::span(raw2);
+    const std::array rows{Literal{0x42122c,raw0},Literal{0x4212b0,raw1},
+        Literal{0x421304,voice_operands.first<0x58>()},Literal{0x42135c,voice_operands.subspan<0x58,4>()},
+        Literal{0x421360,voice_operands.last<4>()},Literal{0x38f84c,raw3},Literal{0x38f99c,raw4},
+        Literal{0x38fa3c,raw5},Literal{0x41b7f4,raw6},Literal{0x41b7b8,raw7}};
     std::array<bool,rows.size()> owned{};
     for(std::size_t i=0;i<rows.size();++i)owned[i]=present(m,rows[i]);
     std::array<std::uint32_t,rows.size()> added{};std::size_t count=0;

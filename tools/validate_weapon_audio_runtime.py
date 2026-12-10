@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -28,7 +29,9 @@ def main():
     parser.add_argument('--mcc-root', type=Path)
     parser.add_argument('--jobs', type=int, default=8)
     parser.add_argument('--maps', type=Path, required=True)
-    parser.add_argument('--image', type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--image', type=Path)
+    source.add_argument('--native-mcc', action='store_true', help='Use prepared MCC runtime inputs')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--wait-seconds', type=float, default=2400)
     defaults=('coagulation1','coagulation2','coagulation4','lockout1')
@@ -106,7 +109,9 @@ def main():
         before=sha(source);shutil.copy2(source,binary)
         if sha(binary)!=before:raise RuntimeError('Runtime test changed while copying')
         shutil.copytree(build/'shaders',shaders)
-        report.update(status='running', binary_sha256=before, image_sha256=sha(args.image))
+        runtime_input = 'native-mcc' if args.native_mcc else str(args.image.resolve())
+        report.update(status='running', binary_sha256=before, runtime_input=runtime_input,
+                      image_sha256=sha(args.image) if args.image else None)
         save()
         env=dict(os.environ,SDL_AUDIODRIVER='dummy',SDL_VIDEODRIVER='x11',
                  HALO2_TEST_SCRATCH=str(work),TMPDIR=str(work),TMP=str(work),TEMP=str(work))
@@ -125,7 +130,7 @@ def main():
             capture=[] if '--lan' in flags else ['--shaders',str(shaders)]
             command=['xvfb-run','-a','-s','-screen 0 800x600x24',str(binary),
                      str((args.maps/(map_name+'.map')).resolve()),str(args.maps.resolve()),
-                     str(args.image.resolve()),*flags,*([] if args.walking else ['--weapons']),
+                     runtime_input,*flags,*([] if args.walking else ['--weapons']),
                      *capture,'--cycles',str(args.cycles)]
             process=subprocess.Popen(command,env=env,stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT,text=True,start_new_session=True)
@@ -135,13 +140,17 @@ def main():
                 stop_process_tree(process);output,_=process.communicate();code=None
             finally:
                 stop_process_tree(process)
-            lines=output.splitlines()
-            selected=[line for line in lines if any(s in line.lower() for s in ('audio:', 'sound:', 'sound ', 'actual sdl audio:', 'pass actual', 'differs', 'regression failed'))]
+            lines=re.sub(r'(\b[\w.-]+:\d+#)\S+', r'\1<REDACTED>', output).splitlines()
+            selected=[line for line in lines if any(s in line.lower() for s in (
+                'audio:', 'sound:', 'sound ', 'actual sdl audio:', 'pass actual', 'differs',
+                'regression failed', 'lan ', 'native host configuration', 'authority ', '[shadow-transport]'))]
             row=dict(name=name,command=command,exit_code=code,passed=code==0,
                      audio_lines=selected[-100:],tail=lines[-8:])
             report['cases'].append(row);save();print(json.dumps(row),flush=True)
         report.update(passed=bool(report['cases']) and all(row['passed'] for row in report['cases']),status='complete',
                       walking_acceptance_verified=args.walking and bool(report['cases']) and all(row['passed'] for row in report['cases']))
+    except KeyboardInterrupt:
+        report.update(status='interrupted')
     except Exception as error:
         report.update(status='failed',error=str(error));print(str(error),flush=True)
     finally:

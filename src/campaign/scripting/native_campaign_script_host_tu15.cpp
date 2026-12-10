@@ -72,6 +72,8 @@ const std::map<std::string_view,Builtin>& table() {
       k::player_effect_set_max_rotation(c.bank,c.a[0],c.a[1],c.a[2]);return none();}}},
     {"player_effect_start",{{6,6},4,true,[](const Context& c){k::player_effect_start(c.bank,c.a[0],c.a[1]);return none();}}},
     {"player_effect_stop",{{6},4,true,[](const Context& c){k::player_effect_stop(c.bank,c.a[0]);return none();}}},
+    {"cinematic_set_near_clip_distance",{{6},4,false,[](const Context& c){
+      k::cinematic_set_near_clip_distance(c.bank,c.a[0]);return none();}}},
     {"pvs_set_object",{{50},4,false,[](const Context& c){k::pvs_set_object(c.bank,c.a[0]);return none();}}},
     {"pvs_clear",{{},4,false,[](const Context& c){k::pvs_clear(c.bank);return none();}}},
     {"object_get_parent",{{50},50,false,[](const Context& c){return std::optional(k::object_get_parent(c.bank,c.a[0]));}}},
@@ -129,6 +131,9 @@ const std::map<std::string_view,Builtin>& table() {
       const auto members=c.members(1);return std::optional<std::uint32_t>(k::volume_test_objects(c.bank,c.volume(0),members,true));}}},
     // AI references over the actor/squad/encounter-group banks
     // (27CAA0/27CB30 walks, 27C880 resolution).
+    {"ai_dialogue_enable",{{5},4,false,[](const Context& c){k::ai_dialogue_enable(c.bank,c.boolean(0));return none();}}},
+    {"ai_cannot_die",{{19,5},4,false,[](const Context& c){
+      k::ai_cannot_die(c.bank,c.a[0],c.boolean(1));return none();}}},
     {"ai_vehicle_get_from_starting_location",{{19},52,false,[](const Context& c){
       return std::optional(k::ai_vehicle_get_from_starting_location(c.bank,c.a[0]));}}},
     {"ai_vehicle_get",{{19},52,false,[](const Context& c){return std::optional(k::ai_vehicle_get(c.bank,c.a[0]));}}},
@@ -137,6 +142,9 @@ const std::map<std::string_view,Builtin>& table() {
     {"ai_combat_status",{{19},7,false,[](const Context& c){return std::optional<std::uint32_t>(k::ai_combat_status(c.bank,c.a[0]));}}},
     {"ai_vitality_pinned",{{19},5,true,[](const Context& c){return std::optional<std::uint32_t>(k::ai_vitality_pinned(c.bank,c.a[0]));}}},
     {"ai_renew",{{19},4,true,[](const Context& c){k::ai_renew(c.bank,c.a[0]);return none();}}},
+    {"ai_set_orders",{{19,23},4,false,[](const Context& c){
+      if(!c.services.set_ai_orders)throw FormatError("Native AI orders require the active campaign world");
+      c.services.set_ai_orders(c.a[0],std::int16_t(c.a[1]));return none();}}},
     // CAF20 seat trees (11D240, 11D310, 27FCD0, 27FBC0).
     {"vehicle_test_seat",{{52,11,51},5,false,[](const Context& c){
       return std::optional<std::uint32_t>(k::vehicle_test_seat(c.bank,c.a[0],c.a[1],c.a[2]));}}},
@@ -215,6 +223,10 @@ const std::map<std::string_view,Builtin>& table() {
       native_object_factory_tu15::script_ai_vehicle_exit(c.bank,c.a[0]);return none();}}},
     {"device_animate_overlay",{{54,6,6,6,6},4,true,[](const Context& c){
       k::device_animate_overlay(c.bank,c.a[0],c.a[1],c.a[2],c.a[3],c.a[4]);return none();}}},
+    {"cinematic_clone_players_weapon",{{50,11,11},4,false,[](const Context& c){
+      if(!c.services.clone_players_weapon)
+        throw FormatError("cinematic_clone_players_weapon requires its native campaign World");
+      c.services.clone_players_weapon(c.a[0],c.a[1],c.a[2]);return none();}}},
     {"interpolator_start",{{11,6,6},8,true,[](const Context& c){
       return std::optional(k::interpolator_start(c.bank,c.a[0],c.a[1],c.a[2]));}}},
     {"cheat_active_camouflage_by_player",{{7,5},4,false,[](const Context&){return none();}}},

@@ -41,6 +41,11 @@ struct NativeTu15NormalizeOutcome {
 NativeTu15NormalizeOutcome native_tu15_normalize_vector_30bd0(SourcePhysicsContactMemory&,
     std::uint32_t vector,NativeTu15PhysicsFrameFp&,const SourcePhysicsContactRecordObserver& = {},
     NativeTu15NormalizeConstants = native_tu15_normalize_tu15);
+// Callers whose original stack is retained also publish 30BF1's rounded
+// magnitude before the epsilon comparison and any vector stores.
+NativeTu15NormalizeOutcome native_tu15_normalize_vector_frame_30bd0(SourcePhysicsContactMemory&,
+    std::uint32_t vector,std::uint32_t magnitude_slot,NativeTu15PhysicsFrameFp&,
+    const SourcePhysicsContactRecordObserver& = {});
 // For translated callers whose source environment is already installed.
 // It accumulates source flags in place and leaves the host x87 stack empty.
 NativeTu15NormalizeOutcome native_tu15_normalize_vector_30bd0_resident(SourcePhysicsContactMemory&,

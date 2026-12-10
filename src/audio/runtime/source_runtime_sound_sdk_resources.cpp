@@ -79,11 +79,19 @@ bool SourceRuntimeSoundSdkResources::dispatch(SourcePhysicsContactMemory&m,const
         return source_try_tu15_audio_settings_query(impl_->bank,c,a,*impl_->settings,observe);
     }
     struct Request {std::uint32_t instruction,slot;unsigned words;};
-    constexpr std::array requests{Request{0x383f92u,0x41b680u,1},Request{0x3878b0u,0x41b67cu,1},Request{0x3842cau,0x41b67cu,1},Request{0x384311u,0x41b67cu,1},Request{0x387975u,0x41b79cu,2},Request{0x387982u,0x41b7ecu,1}};
+    constexpr std::array requests{Request{0x383f92u,0x41b680u,1},Request{0x3878b0u,0x41b67cu,1},Request{0x3842cau,0x41b67cu,1},Request{0x384311u,0x41b67cu,1},
+        Request{0x384d37u,0x41b67cu,1},Request{0x384d5cu,0x41b67cu,1},Request{0x384e24u,0x41b67cu,1},Request{0x384e6du,0x41b67cu,1},
+        Request{0x384dcfu,0x41b67cu,1},Request{0x384df8u,0x41b67cu,1},Request{0x384e97u,0x41b67cu,1},Request{0x384ec0u,0x41b67cu,1},
+        Request{0x384eebu,0x41b67cu,1},Request{0x384f29u,0x41b67cu,1},Request{0x387975u,0x41b79cu,2},
+        Request{0x387982u,0x41b7ecu,1},Request{0x3879b7u,0x41b7ecu,1},Request{0x3879c5u,0x41b798u,1}};
     const Request*r=nullptr;for(const auto&candidate:requests)if(c.instruction==candidate.instruction){r=&candidate;break;}if(!r)return false;
     if(&m!=&impl_->bank)throw FormatError("Native SDK platform call bank ownership differs");
     impl_->require_thread(a);
-    if(c.tail||c.target!=word(m,r->slot)||word(m,a.gp[4])!=c.instruction+6u)throw FormatError("Native SDK platform call differs from its actual instruction/import/frame");
+    const bool tail=r->instruction==0x3879c5u;
+    const auto ret=word(m,a.gp[4]);
+    const bool known_return=tail?(ret==0x387ab1u||ret==0x38dd4eu||ret==0x38df50u):ret==c.instruction+6u;
+    if(c.tail!=tail||c.target!=word(m,r->slot)||!known_return)
+        throw FormatError("Native SDK platform call differs from its actual instruction/import/frame");
     const auto sp=a.gp[4],arg=word(m,sp+4u);
     if(r->slot==0x41b680u){
         if(arg!=0x390bf8u)throw FormatError("Native SDK lock identity differs");impl_->critical.lock();++impl_->locks;
@@ -104,6 +112,11 @@ bool SourceRuntimeSoundSdkResources::dispatch(SourcePhysicsContactMemory&m,const
         const auto pointer=std::uint32_t(base)+layout.client_offset;
         try{if(!impl_->allocations.emplace(pointer,Impl::Allocation{std::uint32_t(base),layout.backing_bytes,layout.client_capacity}).second)throw FormatError("Native SDK allocation identity collision");}catch(...){impl_->bank.release(std::uint32_t(base));throw;}
         impl_->next=std::uint32_t(end);a.gp[0]=pointer;
+    }else if(r->slot==0x41b798u){
+        const auto found=impl_->allocations.find(arg);
+        if(found==impl_->allocations.end())throw FormatError("Native SDK free lacks actual owned allocation");
+        impl_->bank.release(found->second.region);
+        impl_->allocations.erase(found);
     }else{
         const auto found=impl_->allocations.find(arg);if(found==impl_->allocations.end())throw FormatError("Native SDK capacity query lacks actual owned allocation");
         const auto&block=found->second;(void)impl_->bank.view(block.region,block.bytes);

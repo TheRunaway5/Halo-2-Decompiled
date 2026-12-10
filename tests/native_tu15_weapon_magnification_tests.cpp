@@ -106,6 +106,10 @@ Case author(std::mt19937 &random, unsigned n) {
 bool native(WorldState &s) {
     return magnification::bridge(s, original::native_frame_misc_reference_106160, power_owner);
 }
+bool native_with_observation(WorldState &s) {
+    magnification::run_native<false>(s, power_owner);
+    return true;
+}
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -114,10 +118,17 @@ int main(int argc, char **argv) try {
     set_mode(mode, "HALO2_VERIFY_WEAPON_MAGNIFICATION");
     std::mt19937 random(0x106160u + (census_mode ? 1u : 0u) + (mode == "verify" ? 2u : 0u));
     Totals totals;
+    std::set<std::uint32_t> visited;
     for (unsigned n = 0; n < cases; ++n) {
-        if (!compare(n, author(random, n), native, original::run_106160, totals)) return 1;
+        auto input = author(random, n);
+        if (mode == "full-observation") {
+            if (!compare_instruction_interruptions(n, input, native_with_observation, original::run_106160,
+                                                   totals, visited)) return 1;
+        } else if (!compare(n, input, native, original::run_106160, totals)) return 1;
     }
-    if (!census_mode) check_refusals(author(random, 1), native);
+    if (mode == "full-observation") {
+        if (cases >= 120 && visited.size() != 49) throw std::runtime_error("Incomplete weapon magnification instruction coverage");
+    } else if (!census_mode) check_refusals(author(random, 1), native);
     report(cases, totals, magnification::coverage().load(), unsigned(magnification::branch_count), mode);
     return 0;
 } catch (const std::exception &error) {

@@ -191,17 +191,29 @@ struct Edge {std::uint32_t from,to;unsigned branch;};
 // call sees them. Reads and stores use the unit's helpers; each first
 // publishes its instruction to the cursor (so a faulting access reports the
 // original instruction) and, in verify mode, is recorded.
-template<class State> struct Port {
+template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true> struct Port {
     using Flags=std::remove_cvref_t<decltype(std::declval<State&>().flags)>;
+    using GeneralRegisters=std::array<std::uint32_t,8>;
+    template<class T> using Retained=std::conditional_t<PublishInstructions,T&,T>;
+    template<class T> static Retained<T> registers(T& value) {
+        if constexpr(PublishInstructions)return value;
+        else return {};
+    }
     State &s;std::uint32_t *cursor;Trace<State> *trace;
     std::span<const Edge> edges;
-    std::array<std::uint32_t,8> gp{};Flags flags{};
+    Retained<GeneralRegisters> gp;
+    Retained<Flags> flags;
     std::uint64_t hit{};std::uint32_t previous{};
-    Port(State &state,std::uint32_t *c,Trace<State> *t,std::span<const Edge> e):s(state),cursor(c),trace(t),edges(e){}
+    Port(State &state,std::uint32_t *c,Trace<State> *t,std::span<const Edge> e)
+        :s(state),cursor(c),trace(t),edges(e),gp(registers(state.gp)),flags(registers(state.flags)){}
     // execute() loads the entry registers, runs the owner and reads `hit`.
-    void load(){gp=s.gp;flags=s.flags;}
+    void load(){if constexpr(!PublishInstructions){gp=s.gp;flags=s.flags;}}
     void reached(unsigned branch){hit|=std::uint64_t(1)<<branch;}
     void at(std::uint32_t pc) {
+        if constexpr(PublishInstructions) {
+            if constexpr(LiteralCallbacks)s.instruction_literal(pc);
+            else if(s.services.instruction)s.services.instruction(pc);
+        }
         if(cursor)*cursor=pc;
         for(const auto &e:edges)if(e.to==pc && (!e.from || e.from==previous))reached(e.branch);
         previous=pc;
@@ -247,18 +259,24 @@ template<class State> struct Port {
     void store_vector(std::uint32_t pc,std::uint32_t address,__m128 value) {
         store_half(pc,address,value,0);store_half(pc,address+8u,value,8);
     }
-    void push(std::uint32_t pc,std::uint32_t value){gp[esp]-=4u;store(pc,gp[esp],4,value);}
-    std::uint32_t pop(std::uint32_t pc){const auto value=read(pc,gp[esp],4);gp[esp]+=4u;return value;}
+    void push(std::uint32_t pc,std::uint32_t value){
+        if constexpr(PublishInstructions){at(pc);s.push(pc,value);}
+        else {gp[esp]-=4u;store(pc,gp[esp],4,value);}
+    }
+    std::uint32_t pop(std::uint32_t pc){
+        if constexpr(PublishInstructions){at(pc);return s.pop();}
+        else {const auto value=read(pc,gp[esp],4);gp[esp]+=4u;return value;}
+    }
     // RET n: the return address read, then ESP past it and n argument bytes.
-    void ret(std::uint32_t pc,std::uint32_t bytes){read(pc,gp[esp],4);gp[esp]+=4u+bytes;}
+    void ret(std::uint32_t pc,std::uint32_t bytes){pop(pc);gp[esp]+=bytes;}
     // A genuine translated child, entered through the unit's own route (after
     // the CALL's return address is pushed): it runs on the live state with
     // the exact register, flag, XMM and x87 ABI, and every register comes back.
     template<class Child> void enter(std::uint32_t target,Child &&child) {
         s.gp=gp;s.flags=flags;
-        if(trace)trace->calls.push_back({target,trace->events.size(),Registers<State>::capture(s),{}});
+        if(trace)trace->calls.push_back({target,trace->events.size(),native_object_tick_detail::Registers<State>::capture(s),{}});
         child(s);
-        if(trace)trace->calls.back().exit=Registers<State>::capture(s);
+        if(trace)trace->calls.back().exit=native_object_tick_detail::Registers<State>::capture(s);
         gp=s.gp;flags=s.flags;
     }
     template<class Child> void call(std::uint32_t pc,std::uint32_t next,std::uint32_t target,Child &&child) {
@@ -1015,7 +1033,7 @@ inline VerifySummary &summary(){static VerifySummary value;return value;}
 // another image, active traces, arbitrary store observers, full callbacks
 // without a literal cursor (except the census diagnostic) and service sites.
 template<class State> bool admitted(const State &s,std::uint32_t first,std::uint32_t last,std::uint32_t *&cursor,
-                                    bool reference=reference_mode()) {
+                                    bool reference=reference_mode(), bool known_read_only_stores=false) {
     if(reference || s.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
     cursor=nullptr;
     if(!s.services.instruction)return true;
@@ -1023,7 +1041,7 @@ template<class State> bool admitted(const State &s,std::uint32_t first,std::uint
     if(!s.literal_service_sites || !s.instruction_cursor || !s.instruction_cursor->position)return false;
     const auto *policy=s.instruction_cursor;
     if((policy->first_trace && *policy->first_trace) || (policy->second_trace && *policy->second_trace) ||
-        (s.observe && !policy->observation_only_stores))return false;
+        (s.observe && !policy->observation_only_stores && !known_read_only_stores))return false;
     for(const auto site:policy->service_sites)if(site>=first && site<=last)return false;
     cursor=policy->position;
     return true;

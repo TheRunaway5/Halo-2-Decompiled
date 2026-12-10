@@ -35,6 +35,7 @@ template<std::uint32_t address> void entry(M &m,Abi &a,FP fp,const O &o,const Se
     campaign_audio_call(c,a,address);
 }
 constexpr auto& entries=campaign_audio_required_entries;
+constexpr std::uint32_t sound_clock=0x129500u;
 template<std::size_t... n> constexpr auto all(std::index_sequence<n...>) {
     // The group calls into the rest of the live world: its live check is the
     // dispatcher's snapshot oracle.
@@ -61,7 +62,11 @@ void campaign_audio_call(CampaignContext &c,Abi &a,std::uint32_t address) {
     c.services.required_owner(c.m,{u32(c.m,a.gp[4])-5u,address,false},a,c.o);
 }
 std::span<const Kernel> campaign_audio_kernels() {
-    return complete()?std::span<const Kernel>(group_kernels):std::span<const Kernel>{};
+    if(complete())return group_kernels;
+    // The clock owns its entire call boundary, including the tick refresh hook.
+    // The other candidates still require the complete campaign inventory.
+    static constexpr Kernel clock{sound_clock,entry<sound_clock>,{},true};
+    return routines().contains(sound_clock)?std::span<const Kernel>(&clock,1):std::span<const Kernel>{};
 }
 } // namespace halo2::native_tu15_sound
 

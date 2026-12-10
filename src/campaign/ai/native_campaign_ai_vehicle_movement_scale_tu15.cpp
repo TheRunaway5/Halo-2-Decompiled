@@ -19,6 +19,7 @@ using physics_contact_runtime_detail::Flags;
 constexpr Word call_site = 0x2a46ba;
 constexpr Word entry = 0x202130;
 constexpr Word continuation = 0x2a46bf;
+constexpr Word flying_continuation = 0x2a605d;
 constexpr Word local_frame = 0x2c;
 constexpr Word lowest_store = 0x44;
 constexpr Word returned_bytes = 0x20;
@@ -30,17 +31,22 @@ struct Refused {};
 // Keep a bounded shadow so dynamic branch admission is side-effect-free.
 // The lease excludes write policy callbacks while this shadow is definitive.
 class MovementFrame final : public SourcePhysicsContactMemory {
-    const SourceRuntimeMemory &memory_;
+    SourcePhysicsContactMemory &memory_;
+    const SourceRuntimeMemory *leased_memory_;
     Word first_;
     std::array<std::byte, extent_bytes> shadow_;
-    struct Store { Word address; std::array<std::byte, 4> value; };
+    struct Store {
+        Word site{}, address{};
+        std::array<std::byte, 4> before{}, value{};
+    };
     std::array<Store, 24> stores_{};
     std::size_t count_{};
     mutable unsigned reads_{};
 
 public:
-    MovementFrame(const SourceRuntimeMemory &memory, Word first, std::span<const std::byte> initial)
-        : memory_(memory), first_(first) {
+    MovementFrame(SourcePhysicsContactMemory &memory, Word first, std::span<const std::byte> initial,
+                  const SourceRuntimeMemory *leased_memory = nullptr)
+        : memory_(memory), leased_memory_(leased_memory), first_(first) {
         std::copy(initial.begin(), initial.end(), shadow_.begin());
     }
 
@@ -54,16 +60,24 @@ public:
             std::copy_n(shadow_.data() + (address - first_), output.size(), output.data());
             return;
         }
-        const auto input = memory_.try_read_view(address, output.size());
-        if (!input || input->size() != output.size()) throw Refused{};
-        std::copy(input->begin(), input->end(), output.begin());
+        if (leased_memory_) {
+            const auto input = leased_memory_->try_read_view(address, output.size());
+            if (!input || input->size() != output.size()) throw Refused{};
+            std::copy(input->begin(), input->end(), output.begin());
+        } else memory_.read(address, output);
     }
 
     void write(Word address, std::span<const std::byte> input) override {
+        record(0, address, input);
+    }
+
+    void record(Word site, Word address, std::span<const std::byte> input) {
         if (input.size() != 4 || address < first_ || address - first_ > extent_bytes - 4 || count_ == stores_.size())
             throw Refused{};
         auto &store = stores_[count_++];
+        store.site = site;
         store.address = address;
+        std::copy_n(shadow_.data() + (address - first_), 4, store.before.data());
         std::copy(input.begin(), input.end(), store.value.begin());
         std::copy(input.begin(), input.end(), shadow_.begin() + (address - first_));
     }
@@ -74,12 +88,17 @@ public:
         return std::bit_cast<Word>(bytes);
     }
 
-    void word_store(Word address, Word value) {
-        write(address, std::bit_cast<std::array<std::byte, 4>>(value));
+    void word_store(Word address, Word value, Word site = 0) {
+        record(site, address, std::bit_cast<std::array<std::byte, 4>>(value));
     }
 
-    void commit(SourceRuntimeMemory &memory) const {
-        for (const auto &store : std::span(stores_).first(count_)) memory.write(store.address, store.value);
+    void commit(const SourcePhysicsContactRecordObserver &observe = {}) const {
+        for (const auto &store : std::span(stores_).first(count_)) {
+            memory_.write(store.address, store.value);
+            if (observe && store.site)
+                observe({store.site, store.address, {store.before.begin(), store.before.end()},
+                                                   {store.value.begin(), store.value.end()}});
+        }
     }
 };
 
@@ -123,8 +142,8 @@ bool threshold_above(Word threshold) {
     return greater != 0;
 }
 
-Word character_property(MovementFrame &frame, const SourcePhysicsWorldRuntimeAbi &abi,
-                        Word base, Word actor, Word vehicle, Word object_table) {
+std::array<Word, 2> character_property(MovementFrame &frame, const SourcePhysicsWorldRuntimeAbi &abi,
+                                      Word base, Word actor, Word vehicle, Word object_table) {
     frame.word_store(base - 4, frame.word(vehicle));
     frame.word_store(base - 8, 0x20216e);
     auto child = abi;
@@ -136,7 +155,7 @@ Word character_property(MovementFrame &frame, const SourcePhysicsWorldRuntimeAbi
     // All skipped POP/RET loads belong to this checked private frame. The
     // child result is the genuine retained property row, including NONE.
     if (child.gp[4] != base || frame.word(base - 8) != 0x20216e || child.gp[0] == 0) throw Refused{};
-    return child.gp[0];
+    return {child.gp[0], child.gp[2]};
 }
 
 void project_along_vehicle(MovementFrame &frame, Word base, Word vehicle, Word property,
@@ -152,19 +171,19 @@ void project_along_vehicle(MovementFrame &frame, Word base, Word vehicle, Word p
 
     vehicle_y = frame.word(vehicle + 0x8c);
     const auto vehicle_x = frame.word(vehicle + 0x88);
-    frame.word_store(base + 0x28, vehicle_y);
+    frame.word_store(base + 0x28, vehicle_y, 0x2021f8);
     load_x87(frame.word(base + 0x28));
     multiply_x87(frame.word(base + 0x28));
-    frame.word_store(base + 0x24, vehicle_x);
+    frame.word_store(base + 0x24, vehicle_x, 0x202204);
     load_x87(frame.word(base + 0x24));
     x[2] = x[0];
     multiply_x87(frame.word(base + 0x24));
     x[2][0] = add(multiply(subtract(x[2][0], x[3][0]), x[1][0]), x[3][0]);
     asm volatile("faddp %%st,%%st(1)" : : : "st", "st(1)");
-    frame.word_store(base + 0x1c, x[2][0]);
+    frame.word_store(base + 0x1c, x[2][0], 0x202221);
     x[2] = {frame.word(base + 0x28)};
     asm volatile("fsqrt" : : : "st");
-    frame.word_store(base + 0x48, store_x87_single());
+    frame.word_store(base + 0x48, store_x87_single(), 0x20222f);
     asm volatile("fabs" : : : "st");
     if (threshold_above(frame.word(0x46a0ec))) {
         x[3] = {frame.word(base + 0x24)};
@@ -181,11 +200,11 @@ void project_along_vehicle(MovementFrame &frame, Word base, Word vehicle, Word p
     x[3][0] = multiply(x[3][0], x[2][0]);
     x[2] = {frame.word(0x46a11c)};
     x[1][0] = multiply(add(add(x[1][0], x[3][0]), x[2][0]), frame.word(0x46a174));
-    frame.word_store(base + 0x20, x[1][0]);
+    frame.word_store(base + 0x20, x[1][0], 0x202288);
 }
 
 void scale_actor_displacement(MovementFrame &frame, Word base, Word actor, Word previous_point,
-                              Word property, std::array<Vector, 8> &x) {
+                              Word property, std::array<Vector, 8> &x, bool alternate_look) {
     load_x87(frame.word(actor + 0x510));
     subtract_x87(frame.word(previous_point));
     load_x87(frame.word(actor + 0x514));
@@ -193,15 +212,15 @@ void scale_actor_displacement(MovementFrame &frame, Word base, Word actor, Word 
     asm volatile("fld %%st(0); fmul %%st(1),%%st; fld %%st(2); fmul %%st(3),%%st; "
                  "faddp %%st,%%st(1); fsqrt; fstp %%st(2); fstp %%st(0)"
                  : : : "st", "st(1)", "st(2)", "st(3)");
-    frame.word_store(base + 0x44, store_x87_single());
+    frame.word_store(base + 0x44, store_x87_single(), alternate_look ? 0x202452 : 0x202407);
     if (threshold_above(frame.word(base + 0x3c))) {
-        x[3] = {frame.word(property + 0x54)};
+        x[3] = {alternate_look ? divide(x[1][0], frame.word(base + 0x18)) : frame.word(property + 0x54)};
         x[1] = x[0];
         x[1][0] = subtract(x[1][0], x[3][0]);
         x[1][0] = divide(x[1][0], x[4][0]);
         x[1][0] = multiply(x[1][0], frame.word(base + 0x44));
         x[1][0] = add(x[1][0], x[3][0]);
-        frame.word_store(base + 0x48, x[1][0]);
+        frame.word_store(base + 0x48, x[1][0], 0x20247e);
         x[6] = x[1];
     }
 }
@@ -217,7 +236,7 @@ void clamp_and_scale(MovementFrame &frame, Word base, std::array<Vector, 8> &x) 
     x[0][0] = multiply(x[0][0], frame.word(base + 0x18));
 }
 
-void movement_scale(MovementFrame &frame, SourcePhysicsWorldRuntimeAbi &abi) {
+void movement_scale(MovementFrame &frame, SourcePhysicsWorldRuntimeAbi &abi, bool flying) {
     const auto original_sp = abi.gp[4];
     const auto base = original_sp - local_frame;
     auto &x = abi.xmm;
@@ -229,7 +248,7 @@ void movement_scale(MovementFrame &frame, SourcePhysicsWorldRuntimeAbi &abi) {
     const auto actor = actor_pool + (abi.gp[1] & 0xffffu) * 0x888;
     const auto object_table = frame.word(frame.word(0x4ecbd0) + 0x44);
     const auto vehicle = frame.word(object_table + (abi.gp[0] & 0xffffu) * 12 + 8);
-    const auto property = character_property(frame, abi, base, actor, vehicle, object_table);
+    const auto [property, character] = character_property(frame, abi, base, actor, vehicle, object_table);
 
     x[1] = {frame.word(actor + 0x4b4)};
     x[5] = {};
@@ -237,28 +256,36 @@ void movement_scale(MovementFrame &frame, SourcePhysicsWorldRuntimeAbi &abi) {
     Flags compare;
     compare.scalar_compare(scalar(x[1][0]), scalar(x[5][0]), true);
     x[7] = x[0];
-    frame.word_store(base + 0x1c, x[0][0]);
-    frame.word_store(base + 0x10, x[7][0]);
-    frame.word_store(base + 0x20, x[0][0]);
-    frame.word_store(base + 0x14, x[0][0]);
+    frame.word_store(base + 0x1c, x[0][0], 0x20218d);
+    frame.word_store(base + 0x10, x[7][0], 0x202193);
+    frame.word_store(base + 0x20, x[0][0], 0x202199);
+    frame.word_store(base + 0x14, x[0][0], 0x20219f);
     // TEST AH,44 after UCOMISS admits the actor scale on even parity.
-    frame.word_store(base + 0x18, compare.zf == compare.pf ? x[1][0] : x[0][0]);
+    if (compare.zf == compare.pf) frame.word_store(base + 0x18, x[1][0], 0x2021a7);
+    else frame.word_store(base + 0x18, x[0][0], 0x2021af);
     const auto perpendicular = frame.word(base + 0x48, 1);
     const auto direction = frame.word(base + 0x3c);
-    if (perpendicular) throw Refused{};
-    Word vehicle_y{};
-    project_along_vehicle(frame, base, vehicle, property, direction, vehicle_y, x);
+    if (perpendicular != Word(flying)) throw Refused{};
+    Word edx = character;
+    if (flying) x[2] = {frame.word(0x46a11c)};
+    else project_along_vehicle(frame, base, vehicle, property, direction, edx, x);
 
     const auto optional_target = frame.word(base + 0x40);
     x[4] = {frame.word(property + 0x1c)};
-    frame.word_store(base + 0x3c, x[4][0]);
+    frame.word_store(base + 0x3c, x[4][0], 0x2022a3);
     if (optional_target) throw Refused{};
     const auto alternate_look = frame.word(actor + 0x4ae, 1);
     x[6] = x[0];
-    frame.word_store(base + 0x48, x[6][0]);
-    if (alternate_look) throw Refused{};
+    frame.word_store(base + 0x48, x[6][0], 0x2023da);
     const auto previous_point = frame.word(base + 0x30);
-    scale_actor_displacement(frame, base, actor, previous_point, property, x);
+    auto eax = previous_point;
+    if (alternate_look) {
+        if (!flying) throw Refused{};
+        x[1] = {frame.word(actor + 0x4b0)};
+        compare.scalar_compare(scalar(x[1][0]), scalar(x[5][0]), true);
+        if (compare.zf != compare.pf) eax = (direction & 0xffff00ffu) | ((compare.bits() | 2u) << 8u);
+        else scale_actor_displacement(frame, base, actor, previous_point, property, x, true);
+    } else scale_actor_displacement(frame, base, actor, previous_point, property, x, false);
     const auto actor_action = frame.word(actor + 0x50c, 1);
     if (actor_action && frame.word(actor + 0x504, 2) == 1 && frame.word(actor + 0x5b0, 2) == 7)
         throw Refused{};
@@ -272,10 +299,10 @@ void movement_scale(MovementFrame &frame, SourcePhysicsWorldRuntimeAbi &abi) {
     clamp_and_scale(frame, base, x);
     Flags flags;
     flags.plus(base + 16, 0x1c, 4);
-    if (frame.word(original_sp) != continuation) throw Refused{};
-    abi.gp[0] = (previous_point & ~0xffu) | actor_action;
+    if (frame.word(original_sp) != (flying ? flying_continuation : continuation)) throw Refused{};
+    abi.gp[0] = (eax & ~0xffu) | actor_action;
     abi.gp[1] = optional_target;
-    abi.gp[2] = vehicle_y;
+    abi.gp[2] = edx;
     abi.gp[4] = original_sp + returned_bytes;
     abi.eflags = (abi.eflags & ~0x8d5u) | flags.bits();
 }
@@ -300,15 +327,44 @@ bool native_campaign_ai_vehicle_movement_scale_tu15_try(SourceRuntimeMemory &mem
     const SourceRuntimeNativeWriteLease lease(memory, std::span(&range, 1));
     if (!lease) return false;
     auto output = abi;
-    MovementFrame frame(memory, first, *bytes);
+    MovementFrame frame(memory, first, *bytes, &memory);
     try {
         if (frame.word(sp) != continuation) return false;
         detail::NativeTu15ArithmeticEnvironment arithmetic(fp);
-        movement_scale(frame, output);
+        movement_scale(frame, output, false);
     } catch (const Refused &) {
         return false;
     }
-    frame.commit(memory);
+    frame.commit();
+    output.floating_point = SourcePhysicsFactoryFloatingPoint{fp.control_word, fp.mxcsr};
+    output.x87_status = fp.status;
+    abi = output;
+    return true;
+}
+
+bool native_campaign_ai_flying_movement_scale_tu15_try(SourcePhysicsContactMemory &memory,
+    SourcePhysicsWorldRuntimeAbi &abi, const SourcePhysicsContactRecordObserver &observe) {
+    const auto sp = abi.gp[4];
+    if (!abi.floating_point || abi.active_mmx || abi.x87_depth || sp < lowest_store ||
+        sp > 0xffffffffu - returned_bytes) return false;
+    const auto control = *abi.floating_point;
+    NativeTu15PhysicsFrameFp fp{control.x87_control_word, abi.x87_status, control.mxcsr};
+    if ((fp.control_word & 0x3f) != 0x3f || (fp.status & 0x8080) ||
+        (fp.mxcsr & 0x1f80) != 0x1f80 || (fp.mxcsr & 0xffff0000)) return false;
+
+    const auto first = sp - lowest_store;
+    std::array<std::byte, extent_bytes> bytes{};
+    memory.read(first, bytes);
+    MovementFrame frame(memory, first, bytes);
+    auto output = abi;
+    try {
+        if (frame.word(sp) != flying_continuation) return false;
+        detail::NativeTu15ArithmeticEnvironment arithmetic(fp);
+        movement_scale(frame, output, true);
+    } catch (const Refused &) {
+        return false;
+    }
+    frame.commit(observe);
     output.floating_point = SourcePhysicsFactoryFloatingPoint{fp.control_word, fp.mxcsr};
     output.x87_status = fp.status;
     abi = output;
@@ -320,5 +376,7 @@ namespace halo2 {
 bool native_campaign_ai_vehicle_movement_scale_tu15_try(SourceRuntimeMemory &,
     const SourcePhysicsContactRuntimeCall &, SourcePhysicsWorldRuntimeAbi &,
     const SourcePhysicsContactRecordObserver &) { return false; }
+bool native_campaign_ai_flying_movement_scale_tu15_try(SourcePhysicsContactMemory &,
+    SourcePhysicsWorldRuntimeAbi &, const SourcePhysicsContactRecordObserver &) { return false; }
 } // namespace halo2
 #endif

@@ -4,6 +4,7 @@
 #include "gameplay/multiplayer/source_objective_native_tu15_internal.hpp"
 #include "gameplay/multiplayer/source_objective_output_tu15_internal.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
+#include "halo2/detail/native_crt_memmove.hpp"
 #include "halo2/source_multiplayer_engines_tu15.hpp"
 #include "halo2/physics_live_support_tu15.hpp"
 #include "halo2/source_projectile_effect_observer.hpp"
@@ -22038,6 +22039,7 @@ if(s.services.instruction){s.services.instruction(0x25c4d2u);} s.set(4,s.flags.m
 if(s.services.instruction){s.services.instruction(0x25c4d8u);} s.push(0x25c4d8u,s.reg(3,4,0));
 if(s.services.instruction){s.services.instruction(0x25c4d9u);} s.push(0x25c4d9u,s.reg(6,4,0));
 if(s.services.instruction){s.services.instruction(0x25c4dau);} s.push(0x25c4dau,s.reg(7,4,0));
+if(source_objective_output_tu15_detail::waypoint_placement(s))goto L25c5a7;
 if(s.services.instruction){s.services.instruction(0x25c4dbu);} s.set(7,r(s.memory,(0x8u+s.gp[5]),4),4,0);
 if(s.services.instruction){s.services.instruction(0x25c4deu);} s.set(6,(0x8u+s.gp[7]),4,0);
 if(s.services.instruction){s.services.instruction(0x25c4e1u);} s.set(3,0x4c65c0u,4,0);
@@ -22094,7 +22096,12 @@ if(s.services.instruction){s.services.instruction(0x25c59bu);} s.set(2,(0xffffff
 if(s.services.instruction){s.services.instruction(0x25c59eu);} s.set(0,(0xffffffb8u+s.gp[5]),4,0);
 if(s.services.instruction){s.services.instruction(0x25c5a1u);} s.set(1,s.flags.logic((s.reg(1,4,0))^(s.reg(1,4,0)),4),4,0);
 if(s.services.instruction){s.services.instruction(0x25c5a3u);} w(s.memory,s.observe,0x25c5a3u,(0xffffffffu+s.gp[5]),1,0x1u);
-if(s.services.instruction){s.services.instruction(0x25c5a7u);} s.push(0x25c5a7u,0x25c5acu);run_306f0(s);
+L25c5a7: if(s.services.instruction){s.services.instruction(0x25c5a7u);} if(!source_objective_output_tu15_detail::waypoint_view_point(s)){s.push(0x25c5a7u,0x25c5acu);run_306f0(s);}
+switch(source_objective_output_tu15_detail::waypoint_geometry(s)) {
+case source_objective_output_tu15_detail::WaypointGeometryBranch::Occlusion:goto L25c704;
+case source_objective_output_tu15_detail::WaypointGeometryBranch::Clamp:goto L25c782;
+case source_objective_output_tu15_detail::WaypointGeometryBranch::Original:break;
+}
 if(s.services.instruction){s.services.instruction(0x25c5acu);} s.flags.logic((s.reg(0,1,0))&(s.reg(0,1,0)),1);
 if(s.services.instruction){s.services.instruction(0x25c5aeu);} if(s.flags.zf)goto L25c613;
 if(s.services.instruction){s.services.instruction(0x25c5b0u);} s.set(1,sign_extend(r(s.memory,(0x4c65f2u),2),2),4,0);
@@ -22182,7 +22189,8 @@ if(s.services.instruction){s.services.instruction(0x25c6f4u);} s.xmm[1]=_mm_mul_
 if(s.services.instruction){s.services.instruction(0x25c6f8u);} s.set(1,s.reg(7,4,0),4,0);
 if(s.services.instruction){s.services.instruction(0x25c6fau);} w(s.memory,s.observe,0x25c6fau,(0xffffffc8u+s.gp[5]),4,u(_mm_cvtss_f32(s.xmm[0])));
 if(s.services.instruction){s.services.instruction(0x25c6ffu);} w(s.memory,s.observe,0x25c6ffu,(0xfffffff4u+s.gp[5]),4,u(_mm_cvtss_f32(s.xmm[1])));
-if(s.services.instruction){s.services.instruction(0x25c704u);} s.push(0x25c704u,0x25c709u);run_25c484(s);
+L25c704: if(s.services.instruction){s.services.instruction(0x25c704u);} if(!source_objective_output_tu15_detail::waypoint_occlusion(s)){s.push(0x25c704u,0x25c709u);run_25c484(s);}
+if(source_objective_output_tu15_detail::waypoint_line_of_sight(s))goto L25c7e9;
 if(s.services.instruction){s.services.instruction(0x25c709u);} s.flags.logic((s.reg(0,1,0))&(s.reg(0,1,0)),1);
 if(s.services.instruction){s.services.instruction(0x25c70bu);} if(s.flags.zf)goto L25c7e9;
 if(s.services.instruction){s.services.instruction(0x25c711u);} s.set(1,r(s.memory,(0x4c66f8u),4),4,0);
@@ -22215,7 +22223,8 @@ if(s.services.instruction){s.services.instruction(0x25c772u);} s.xmm[0]=_mm_set_
 if(s.services.instruction){s.services.instruction(0x25c77au);} if(s.flags.zf)goto L25c7e9;
 if(s.services.instruction){s.services.instruction(0x25c77cu);} w(s.memory,s.observe,0x25c77cu,(0xffffffdau+s.gp[5]),1,0x1u);
 if(s.services.instruction){s.services.instruction(0x25c780u);} goto L25c7e9;
-L25c782: if(s.services.instruction){s.services.instruction(0x25c782u);} s.fp.push(ext(f(r(s.memory,(0xffffffecu+s.gp[5]),4))));s.fp.status&=~0x200u;
+L25c782: if(source_objective_output_tu15_detail::waypoint_clamp(s))goto L25c7e9;
+if(s.services.instruction){s.services.instruction(0x25c782u);} s.fp.push(ext(f(r(s.memory,(0xffffffecu+s.gp[5]),4))));s.fp.status&=~0x200u;
 if(s.services.instruction){s.services.instruction(0x25c785u);} s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x46a0d0u),4)));
 if(s.services.instruction){s.services.instruction(0x25c78du);} s.fp.st(0)=mul(s.fp.st(0),ext(f(r(s.memory,(0xffffffecu+s.gp[5]),4))));
 if(s.services.instruction){s.services.instruction(0x25c790u);} w(s.memory,s.observe,0x25c790u,(0xffffffd4u+s.gp[5]),4,u(_mm_cvtss_f32(s.xmm[0])));
@@ -22241,7 +22250,8 @@ if(s.services.instruction){s.services.instruction(0x25c7d4u);} w(s.memory,s.obse
 if(s.services.instruction){s.services.instruction(0x25c7d9u);} s.push(0x25c7d9u,0x25c7deu);run_2b3e0(s);
 if(s.services.instruction){s.services.instruction(0x25c7deu);} s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x46a0d0u),4)));
 if(s.services.instruction){s.services.instruction(0x25c7e6u);} s.set(7,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-L25c7e9: if(s.services.instruction){s.services.instruction(0x25c7e9u);} s.set(1,sign_extend(r(s.memory,(0x4c65f2u),2),2),4,0);
+L25c7e9: if(source_objective_output_tu15_detail::waypoint_anchor(s))goto L25c8c2;
+if(s.services.instruction){s.services.instruction(0x25c7e9u);} s.set(1,sign_extend(r(s.memory,(0x4c65f2u),2),2),4,0);
 if(s.services.instruction){s.services.instruction(0x25c7f0u);} s.set(0,sign_extend(r(s.memory,(0x4c65f6u),2),2),4,0);
 if(s.services.instruction){s.services.instruction(0x25c7f7u);} s.set(6,sign_extend(r(s.memory,(0x4c65f0u),2),2),4,0);
 if(s.services.instruction){s.services.instruction(0x25c7feu);} s.set(0,s.flags.minus(s.reg(0,4,0),s.reg(1,4,0),4),4,0);
@@ -22295,7 +22305,7 @@ if(s.services.instruction){s.services.instruction(0x25c8b5u);} s.set(1,(0xffffff
 if(s.services.instruction){s.services.instruction(0x25c8b8u);} s.set(3,s.reg(7,4,0),4,0);
 if(s.services.instruction){s.services.instruction(0x25c8bau);} w(s.memory,s.observe,0x25c8bau,(0xffffffe4u+s.gp[5]),4,native_single_spill(s.fp.st(0),s.fp.status));s.fp.pop();
 if(s.services.instruction){s.services.instruction(0x25c8bdu);} w(s.memory,s.observe,0x25c8bdu,(0xffffffd0u+s.gp[5]),4,u(_mm_cvtss_f32(s.xmm[0])));
-if(s.services.instruction){s.services.instruction(0x25c8c2u);} s.push(0x25c8c2u,0x25c8c7u);run_25c8f7(s);
+L25c8c2: if(s.services.instruction){s.services.instruction(0x25c8c2u);} if(!source_objective_output_tu15_detail::waypoint_arrow(s)){s.push(0x25c8c2u,0x25c8c7u);run_25c8f7(s);}
 if(s.services.instruction){s.services.instruction(0x25c8c7u);} w(s.memory,s.observe,0x25c8c7u,(0x8u+s.gp[5]),4,u(_mm_cvtss_f32(s.xmm[0])));
 if(s.services.instruction){s.services.instruction(0x25c8ccu);} s.fp.push(ext(f(r(s.memory,(0x8u+s.gp[5]),4))));s.fp.status&=~0x200u;
 if(s.services.instruction){s.services.instruction(0x25c8cfu);} s.push(0x25c8cfu,s.reg(1,4,0));
@@ -22303,7 +22313,7 @@ if(s.services.instruction){s.services.instruction(0x25c8d0u);} w(s.memory,s.obse
 if(s.services.instruction){s.services.instruction(0x25c8d3u);} s.set(0,(0xffffffc4u+s.gp[5]),4,0);
 if(s.services.instruction){s.services.instruction(0x25c8d6u);} s.push(0x25c8d6u,s.reg(0,4,0));
 if(s.services.instruction){s.services.instruction(0x25c8d7u);} s.push(0x25c8d7u,s.reg(7,4,0));
-if(s.services.instruction){s.services.instruction(0x25c8d8u);} s.push(0x25c8d8u,0x25c8ddu);run_25cbde(s);
+if(s.services.instruction){s.services.instruction(0x25c8d8u);} if(!source_objective_output_tu15_detail::waypoint_icons(s)){s.push(0x25c8d8u,0x25c8ddu);run_25cbde(s);}
 if(s.services.instruction){s.services.instruction(0x25c8ddu);} s.fp.push(ext(f(r(s.memory,(0x8u+s.gp[5]),4))));s.fp.status&=~0x200u;
 if(s.services.instruction){s.services.instruction(0x25c8e0u);} s.push(0x25c8e0u,s.reg(0,4,0));
 if(s.services.instruction){s.services.instruction(0x25c8e1u);} s.push(0x25c8e1u,s.reg(1,4,0));
@@ -22311,7 +22321,7 @@ if(s.services.instruction){s.services.instruction(0x25c8e2u);} s.set(0,(0xffffff
 if(s.services.instruction){s.services.instruction(0x25c8e5u);} w(s.memory,s.observe,0x25c8e5u,(0x0u+s.gp[4]),4,native_single_spill(s.fp.st(0),s.fp.status));s.fp.pop();
 if(s.services.instruction){s.services.instruction(0x25c8e8u);} s.push(0x25c8e8u,s.reg(0,4,0));
 if(s.services.instruction){s.services.instruction(0x25c8e9u);} s.set(2,s.reg(7,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x25c8ebu);} s.push(0x25c8ebu,0x25c8f0u);run_25d02c(s);
+if(s.services.instruction){s.services.instruction(0x25c8ebu);} if(!source_objective_output_tu15_detail::waypoint_meter(s)){s.push(0x25c8ebu,0x25c8f0u);run_25d02c(s);}
 if(s.services.instruction){s.services.instruction(0x25c8f0u);} s.set(7,s.pop(),4,0);
 if(s.services.instruction){s.services.instruction(0x25c8f1u);} s.set(6,s.pop(),4,0);
 if(s.services.instruction){s.services.instruction(0x25c8f2u);} s.set(3,s.pop(),4,0);
@@ -29983,143 +29993,7 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_32a990(WorldState &s) {
-if(s.services.instruction){s.services.instruction(0x32a990u);} s.push(0x32a990u,s.reg(5,4,0));
-if(s.services.instruction){s.services.instruction(0x32a991u);} s.set(5,s.reg(4,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x32a993u);} s.push(0x32a993u,s.reg(7,4,0));
-if(s.services.instruction){s.services.instruction(0x32a994u);} s.push(0x32a994u,s.reg(6,4,0));
-if(s.services.instruction){s.services.instruction(0x32a995u);} s.set(6,r(s.memory,(0xcu+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32a998u);} s.set(1,r(s.memory,(0x10u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32a99bu);} s.set(7,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32a99eu);} s.set(0,s.reg(1,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9a0u);} s.set(2,s.reg(1,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9a2u);} s.set(0,s.flags.plus(s.reg(0,4,0),s.reg(6,4,0),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9a4u);} s.flags.minus(s.reg(7,4,0),s.reg(6,4,0),4);
-if(s.services.instruction){s.services.instruction(0x32a9a6u);} if(s.flags.cf||s.flags.zf)goto L32a9b0;
-if(s.services.instruction){s.services.instruction(0x32a9a8u);} s.flags.minus(s.reg(7,4,0),s.reg(0,4,0),4);
-if(s.services.instruction){s.services.instruction(0x32a9aau);} if(s.flags.cf)goto L32ab2c;
-L32a9b0: if(s.services.instruction){s.services.instruction(0x32a9b0u);} s.flags.logic((s.reg(7,4,0))&(0x3u),4);
-if(s.services.instruction){s.services.instruction(0x32a9b6u);} if(!s.flags.zf)goto L32a9cc;
-if(s.services.instruction){s.services.instruction(0x32a9b8u);} s.set(1,s.flags.right(s.reg(1,4,0),0x2u,4,false),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9bbu);} s.set(2,s.flags.logic((s.reg(2,4,0))&(0x3u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9beu);} s.flags.minus(s.reg(1,4,0),0x8u,4);
-if(s.services.instruction){s.services.instruction(0x32a9c1u);} if(s.flags.cf)goto L32a9ec;
-if(s.services.instruction){s.services.instruction(0x32a9c3u);} while(s.gp[1]){const auto x=r(s.memory,s.gp[6],4);w(s.memory,s.observe,0x32a9c3u,s.gp[7],4,x);const auto delta=(s.other_flags&1024u)?4294967292u:4u;s.gp[6]+=delta;s.gp[7]+=delta;--s.gp[1];if(s.services.instruction)s.services.instruction(0x32a9c3u);}
-if(s.services.instruction){s.services.instruction(0x32a9c5u);} switch(canonical_branch(r(s.memory,(0x32aadcu+s.gp[2]*4u),4),s.image)){case 0x32aaecu:goto L32aaec;case 0x32aaf4u:goto L32aaf4;case 0x32ab00u:goto L32ab00;case 0x32ab14u:goto L32ab14;default:throw std::runtime_error("Required original solver dispatch target unavailable");}
-L32a9cc: if(s.services.instruction){s.services.instruction(0x32a9ccu);} s.set(0,s.reg(7,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9ceu);} s.set(2,0x3u,4,0);
-if(s.services.instruction){s.services.instruction(0x32a9d3u);} s.set(1,s.flags.minus(s.reg(1,4,0),0x4u,4),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9d6u);} if(s.flags.cf)goto L32a9e4;
-if(s.services.instruction){s.services.instruction(0x32a9d8u);} s.set(0,s.flags.logic((s.reg(0,4,0))&(0x3u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9dbu);} s.set(1,s.flags.plus(s.reg(1,4,0),s.reg(0,4,0),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32a9ddu);} dispatch(s,r(s.memory,(0x32a9f0u+s.gp[0]*4u),4),0x32a9ddu,true);return;
-L32a9e4: if(s.services.instruction){s.services.instruction(0x32a9e4u);} dispatch(s,r(s.memory,(0x32aaecu+s.gp[1]*4u),4),0x32a9e4u,true);return;
-L32a9ec: if(s.services.instruction){s.services.instruction(0x32a9ecu);} switch(canonical_branch(r(s.memory,(0x32aa70u+s.gp[1]*4u),4),s.image)){case 0x32aa90u:goto L32aa90;case 0x32aa98u:goto L32aa98;case 0x32aaa0u:goto L32aaa0;case 0x32aaa8u:goto L32aaa8;case 0x32aab0u:goto L32aab0;case 0x32aab8u:goto L32aab8;case 0x32aac0u:goto L32aac0;case 0x32aad3u:goto L32aad3;default:throw std::runtime_error("Required original solver dispatch target unavailable");}
-L32aa90: if(s.services.instruction){s.services.instruction(0x32aa90u);} s.set(0,r(s.memory,(0xffffffe4u+s.gp[6]+s.gp[1]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aa94u);} w(s.memory,s.observe,0x32aa94u,(0xffffffe4u+s.gp[7]+s.gp[1]*4u),4,s.reg(0,4,0));
-L32aa98: if(s.services.instruction){s.services.instruction(0x32aa98u);} s.set(0,r(s.memory,(0xffffffe8u+s.gp[6]+s.gp[1]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aa9cu);} w(s.memory,s.observe,0x32aa9cu,(0xffffffe8u+s.gp[7]+s.gp[1]*4u),4,s.reg(0,4,0));
-L32aaa0: if(s.services.instruction){s.services.instruction(0x32aaa0u);} s.set(0,r(s.memory,(0xffffffecu+s.gp[6]+s.gp[1]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aaa4u);} w(s.memory,s.observe,0x32aaa4u,(0xffffffecu+s.gp[7]+s.gp[1]*4u),4,s.reg(0,4,0));
-L32aaa8: if(s.services.instruction){s.services.instruction(0x32aaa8u);} s.set(0,r(s.memory,(0xfffffff0u+s.gp[6]+s.gp[1]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aaacu);} w(s.memory,s.observe,0x32aaacu,(0xfffffff0u+s.gp[7]+s.gp[1]*4u),4,s.reg(0,4,0));
-L32aab0: if(s.services.instruction){s.services.instruction(0x32aab0u);} s.set(0,r(s.memory,(0xfffffff4u+s.gp[6]+s.gp[1]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aab4u);} w(s.memory,s.observe,0x32aab4u,(0xfffffff4u+s.gp[7]+s.gp[1]*4u),4,s.reg(0,4,0));
-L32aab8: if(s.services.instruction){s.services.instruction(0x32aab8u);} s.set(0,r(s.memory,(0xfffffff8u+s.gp[6]+s.gp[1]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aabcu);} w(s.memory,s.observe,0x32aabcu,(0xfffffff8u+s.gp[7]+s.gp[1]*4u),4,s.reg(0,4,0));
-L32aac0: if(s.services.instruction){s.services.instruction(0x32aac0u);} s.set(0,r(s.memory,(0xfffffffcu+s.gp[6]+s.gp[1]*4u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aac4u);} w(s.memory,s.observe,0x32aac4u,(0xfffffffcu+s.gp[7]+s.gp[1]*4u),4,s.reg(0,4,0));
-if(s.services.instruction){s.services.instruction(0x32aac8u);} s.set(0,(0x0u+s.gp[1]*4u),4,0);
-if(s.services.instruction){s.services.instruction(0x32aacfu);} s.set(6,s.flags.plus(s.reg(6,4,0),s.reg(0,4,0),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aad1u);} s.set(7,s.flags.plus(s.reg(7,4,0),s.reg(0,4,0),4),4,0);
-L32aad3: if(s.services.instruction){s.services.instruction(0x32aad3u);} switch(canonical_branch(r(s.memory,(0x32aadcu+s.gp[2]*4u),4),s.image)){case 0x32aaecu:goto L32aaec;case 0x32aaf4u:goto L32aaf4;case 0x32ab00u:goto L32ab00;case 0x32ab14u:goto L32ab14;default:throw std::runtime_error("Required original solver dispatch target unavailable");}
-L32aaec: if(s.services.instruction){s.services.instruction(0x32aaecu);} s.set(0,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aaefu);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32aaf0u);} s.set(7,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32aaf1u);} s.gp[4]=s.gp[5];s.gp[5]=s.pop();
-if(s.services.instruction){s.services.instruction(0x32aaf2u);} s.pop();s.gp[4]+=0u;return;
-L32aaf4: if(s.services.instruction){s.services.instruction(0x32aaf4u);} s.set(0,r(s.memory,(0x0u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32aaf6u);} w(s.memory,s.observe,0x32aaf6u,(0x0u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32aaf8u);} s.set(0,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32aafbu);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32aafcu);} s.set(7,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32aafdu);} s.gp[4]=s.gp[5];s.gp[5]=s.pop();
-if(s.services.instruction){s.services.instruction(0x32aafeu);} s.pop();s.gp[4]+=0u;return;
-L32ab00: if(s.services.instruction){s.services.instruction(0x32ab00u);} s.set(0,r(s.memory,(0x0u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32ab02u);} w(s.memory,s.observe,0x32ab02u,(0x0u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32ab04u);} s.set(0,r(s.memory,(0x1u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32ab07u);} w(s.memory,s.observe,0x32ab07u,(0x1u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32ab0au);} s.set(0,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab0du);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab0eu);} s.set(7,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab0fu);} s.gp[4]=s.gp[5];s.gp[5]=s.pop();
-if(s.services.instruction){s.services.instruction(0x32ab10u);} s.pop();s.gp[4]+=0u;return;
-L32ab14: if(s.services.instruction){s.services.instruction(0x32ab14u);} s.set(0,r(s.memory,(0x0u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32ab16u);} w(s.memory,s.observe,0x32ab16u,(0x0u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32ab18u);} s.set(0,r(s.memory,(0x1u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32ab1bu);} w(s.memory,s.observe,0x32ab1bu,(0x1u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32ab1eu);} s.set(0,r(s.memory,(0x2u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32ab21u);} w(s.memory,s.observe,0x32ab21u,(0x2u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32ab24u);} s.set(0,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab27u);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab28u);} s.set(7,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab29u);} s.gp[4]=s.gp[5];s.gp[5]=s.pop();
-if(s.services.instruction){s.services.instruction(0x32ab2au);} s.pop();s.gp[4]+=0u;return;
-L32ab2c: if(s.services.instruction){s.services.instruction(0x32ab2cu);} s.set(6,(0xfffffffcu+s.gp[1]+s.gp[6]*1u),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab30u);} s.set(7,(0xfffffffcu+s.gp[1]+s.gp[7]*1u),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab34u);} s.flags.logic((s.reg(7,4,0))&(0x3u),4);
-if(s.services.instruction){s.services.instruction(0x32ab3au);} if(!s.flags.zf)goto L32ab60;
-if(s.services.instruction){s.services.instruction(0x32ab3cu);} s.set(1,s.flags.right(s.reg(1,4,0),0x2u,4,false),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab3fu);} s.set(2,s.flags.logic((s.reg(2,4,0))&(0x3u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab42u);} s.flags.minus(s.reg(1,4,0),0x8u,4);
-if(s.services.instruction){s.services.instruction(0x32ab45u);} if(s.flags.cf)goto L32ab54;
-if(s.services.instruction){s.services.instruction(0x32ab47u);} s.other_flags|=1024u;
-if(s.services.instruction){s.services.instruction(0x32ab48u);} while(s.gp[1]){const auto x=r(s.memory,s.gp[6],4);w(s.memory,s.observe,0x32ab48u,s.gp[7],4,x);const auto delta=(s.other_flags&1024u)?4294967292u:4u;s.gp[6]+=delta;s.gp[7]+=delta;--s.gp[1];if(s.services.instruction)s.services.instruction(0x32ab48u);}
-if(s.services.instruction){s.services.instruction(0x32ab4au);} s.other_flags&=~1024u;
-if(s.services.instruction){s.services.instruction(0x32ab4bu);} switch(canonical_branch(r(s.memory,(0x32ac78u+s.gp[2]*4u),4),s.image)){case 0x32ac88u:goto L32ac88;case 0x32ac90u:goto L32ac90;case 0x32aca0u:goto L32aca0;case 0x32acb4u:goto L32acb4;default:throw std::runtime_error("Required original solver dispatch target unavailable");}
-L32ab54: if(s.services.instruction){s.services.instruction(0x32ab54u);} s.set(1,s.flags.minus(0,s.reg(1,4,0),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab56u);} switch(canonical_branch(r(s.memory,(0x32ac28u+s.gp[1]*4u),4),s.image)){case 0x32ac6fu:goto L32ac6f;default:throw std::runtime_error("Required original solver dispatch target unavailable");}
-L32ab60: if(s.services.instruction){s.services.instruction(0x32ab60u);} s.set(0,s.reg(7,4,0),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab62u);} s.set(2,0x3u,4,0);
-if(s.services.instruction){s.services.instruction(0x32ab67u);} s.flags.minus(s.reg(1,4,0),0x4u,4);
-if(s.services.instruction){s.services.instruction(0x32ab6au);} if(s.flags.cf)goto L32ab78;
-if(s.services.instruction){s.services.instruction(0x32ab6cu);} s.set(0,s.flags.logic((s.reg(0,4,0))&(0x3u),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab6fu);} s.set(1,s.flags.minus(s.reg(1,4,0),s.reg(0,4,0),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32ab71u);} dispatch(s,r(s.memory,(0x32ab7cu+s.gp[0]*4u),4),0x32ab71u,true);return;
-L32ab78: if(s.services.instruction){s.services.instruction(0x32ab78u);} switch(canonical_branch(r(s.memory,(0x32ac78u+s.gp[1]*4u),4),s.image)){case 0x32ac88u:goto L32ac88;case 0x32ac90u:goto L32ac90;case 0x32aca0u:goto L32aca0;case 0x32acb4u:goto L32acb4;default:throw std::runtime_error("Required original solver dispatch target unavailable");}
-L32ac6f: if(s.services.instruction){s.services.instruction(0x32ac6fu);} switch(canonical_branch(r(s.memory,(0x32ac78u+s.gp[2]*4u),4),s.image)){case 0x32ac88u:goto L32ac88;case 0x32ac90u:goto L32ac90;case 0x32aca0u:goto L32aca0;case 0x32acb4u:goto L32acb4;default:throw std::runtime_error("Required original solver dispatch target unavailable");}
-L32ac88: if(s.services.instruction){s.services.instruction(0x32ac88u);} s.set(0,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32ac8bu);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32ac8cu);} s.set(7,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32ac8du);} s.gp[4]=s.gp[5];s.gp[5]=s.pop();
-if(s.services.instruction){s.services.instruction(0x32ac8eu);} s.pop();s.gp[4]+=0u;return;
-L32ac90: if(s.services.instruction){s.services.instruction(0x32ac90u);} s.set(0,r(s.memory,(0x3u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32ac93u);} w(s.memory,s.observe,0x32ac93u,(0x3u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32ac96u);} s.set(0,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32ac99u);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32ac9au);} s.set(7,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32ac9bu);} s.gp[4]=s.gp[5];s.gp[5]=s.pop();
-if(s.services.instruction){s.services.instruction(0x32ac9cu);} s.pop();s.gp[4]+=0u;return;
-L32aca0: if(s.services.instruction){s.services.instruction(0x32aca0u);} s.set(0,r(s.memory,(0x3u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32aca3u);} w(s.memory,s.observe,0x32aca3u,(0x3u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32aca6u);} s.set(0,r(s.memory,(0x2u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32aca9u);} w(s.memory,s.observe,0x32aca9u,(0x2u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32acacu);} s.set(0,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32acafu);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32acb0u);} s.set(7,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32acb1u);} s.gp[4]=s.gp[5];s.gp[5]=s.pop();
-if(s.services.instruction){s.services.instruction(0x32acb2u);} s.pop();s.gp[4]+=0u;return;
-L32acb4: if(s.services.instruction){s.services.instruction(0x32acb4u);} s.set(0,r(s.memory,(0x3u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32acb7u);} w(s.memory,s.observe,0x32acb7u,(0x3u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32acbau);} s.set(0,r(s.memory,(0x2u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32acbdu);} w(s.memory,s.observe,0x32acbdu,(0x2u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32acc0u);} s.set(0,r(s.memory,(0x1u+s.gp[6]),1),1,0);
-if(s.services.instruction){s.services.instruction(0x32acc3u);} w(s.memory,s.observe,0x32acc3u,(0x1u+s.gp[7]),1,s.reg(0,1,0));
-if(s.services.instruction){s.services.instruction(0x32acc6u);} s.set(0,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x32acc9u);} s.set(6,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32accau);} s.set(7,s.pop(),4,0);
-if(s.services.instruction){s.services.instruction(0x32accbu);} s.gp[4]=s.gp[5];s.gp[5]=s.pop();
-if(s.services.instruction){s.services.instruction(0x32acccu);} s.pop();s.gp[4]+=0u;return;
-throw std::runtime_error("Original solver fell outside authenticated CFG");
+    native_crt_memmove::run(s, {native_crt_memmove::title_update_offset, native_crt_memmove::title_update_offset});
 }
 
 static void run_32acd0(WorldState &s) {

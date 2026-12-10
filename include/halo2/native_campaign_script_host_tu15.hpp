@@ -23,6 +23,8 @@ struct NativeCampaignScriptHostServices {
   std::uint32_t player{0xffffffffu};
   // The retained World admits the authored line, playback and source FP.
   std::function<std::uint32_t(std::uint32_t,std::uint32_t)> play_line_on_object;
+  std::function<void(std::uint32_t,std::int16_t)> set_ai_orders;
+  std::function<void(std::uint32_t,std::uint32_t,std::uint32_t)> clone_players_weapon;
 };
 
 // Returns nullopt when the name is not one of the native semantic builtins.

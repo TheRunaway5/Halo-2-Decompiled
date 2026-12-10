@@ -49,6 +49,7 @@ namespace halo2 {
 namespace {
 constexpr auto type_runtime_owner="native TU1.5 cold complete 1E7690 object-type runtime flags";
 constexpr auto animation_mask_scratch_owner="native TU1.5 animation node-mask intersection scratch";
+constexpr auto campaign_save_diagnostic_owner="native TU1.5 campaign save diagnostic datum";
 template<std::size_t N>auto encode(const std::array<std::uint32_t,N>& words) {
     std::array<std::byte,N*4> bytes{};
     for(std::size_t i=0;i<N;++i)for(unsigned j=0;j<4;++j)bytes[i*4+j]=std::byte(words[i]>>(j*8));
@@ -145,6 +146,26 @@ template<std::size_t N>void share_immutable_words(SourceRuntimeMemory& memory,
     }
 }
 }
+void native_tu15_bind_campaign_save_diagnostic(SourceRuntimeMemory& memory) {
+    constexpr std::uint32_t address=0x47c914u;
+    constexpr std::size_t bytes=4u;
+    if(memory.find_unowned_range(address,address+bytes,bytes,4u)) {
+        // TU1.5 .data and the original 22CB93 reset both use this sentinel.
+        memory.mount(address,encode(std::array{0xffffffffu}),SourceRuntimeMemory::Access::ReadWrite,
+            campaign_save_diagnostic_owner);
+        return;
+    }
+
+    bool matches{};
+    memory.visit_region_metadata([&](const auto& region) {
+        if(region.address==address && region.bytes==bytes &&
+            region.owner==campaign_save_diagnostic_owner &&
+            region.access==SourceRuntimeMemory::Access::ReadWrite && !region.page_bytes)
+            matches=true;
+    });
+    if(!matches)
+        throw FormatError("Native TU1.5 campaign save diagnostic has conflicting storage");
+}
 void native_tu15_validate_type_runtime_restore(const SourceRuntimeMemory& current,
     const SourceRuntimeMemory::Checkpoint& incoming) {
     bool native_owner{};
@@ -180,6 +201,8 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
 #include "gameplay/multiplayer/native_tu15_result_award_data.inc"
     mount_native_tu15_contrail_draw_data(memory);
     mount_native_tu15_arena_data(memory);
+    share_immutable_word(memory,0x41b69cu,0x800000eeu,
+        "native TU1.5 checkpoint worker yield import identity");
     mount_native_tu15_static_data(memory);
     mount_native_tu15_level_handles_startup_data(memory);
     mount_native_tu15_game_startup_data(memory);
@@ -274,6 +297,21 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
         "native TU1.5 authored 1CD2A0 allocator byte-to-kilobyte operand");
     memory.mount(0x46a568u,encode(std::array{0u,0x40905470u}),SourceRuntimeMemory::Access::ReadOnly,
         "native TU1.5 authored 1CD2AA allocator memory-report double operand");
+    // Authenticated floating-point CRT data for formatting and parsing.
+    memory.mount(0x4202acu,std::as_bytes(std::span("e+000")),SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 CRT scientific exponent suffix");
+    memory.mount(0x4206acu,std::as_bytes(std::span("1#QNAN\0\0" "1#INF\0\0\0" "1#IND\0\0\0" "1#SNAN")),
+        SourceRuntimeMemory::Access::ReadOnly,"native TU1.5 CRT non-finite digit strings");
+    memory.mount(0x3332ccu,encode(std::array{
+        0x332ee9u,0x332f39u,0x332f84u,0x332faeu,0x333007u,0x33307cu,
+        0x3330acu,0x3330f6u,0x3330d5u,0x333158u,0x33314au,0x333116u}),
+        SourceRuntimeMemory::Access::ReadOnly,"native TU1.5 CRT decimal scanner phase targets");
+    memory.mount(0x46ef2cu,encode(std::array{
+        0x400u,0xfffffc01u,0x35u,0xbu,0x40u,0x3ffu,
+        0x80u,0xffffff81u,0x18u,0x8u,0x20u,0x7fu}),
+        SourceRuntimeMemory::Access::ReadOnly,"native TU1.5 CRT binary64 and binary32 layout records");
+    memory.mount(0x41fa46u,std::array<std::byte,2>{},SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 CRT EOF classification");
     // Complete authored decimal scaling tables selected by 333ABA. Each
     // of the 29 LD12 records is three little-endian words: seven radix-8
     // exponent choices per group, followed by the 4096 exponent choice.
@@ -414,6 +452,23 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
         "native TU1.5 default C-locale character classification flags");
     memory.mount(0x46e8e0u,encode(std::array{0x41fa48u}),SourceRuntimeMemory::Access::ReadWrite,
         "native TU1.5 initial C-locale classification binding");
+    // 32F02C uses the adjacent classification table, with the blank flag
+    // on tab and the original masks for the upper half of the byte domain.
+    auto cache_character_flags=character_flags;
+    cache_character_flags[9u*2u]|=std::byte{0x40};
+    struct CharacterMask {unsigned begin, end, mask;};
+    for(const auto [begin,end,mask]:std::array{
+            CharacterMask{0x80,0x9f,0x20},CharacterMask{0xa0,0xa0,0x48},
+            CharacterMask{0xa1,0xbf,0x10},CharacterMask{0xb2,0xb3,0x14},
+            CharacterMask{0xb9,0xb9,0x14},CharacterMask{0xc0,0xde,1},
+            CharacterMask{0xd7,0xd7,0x10},CharacterMask{0xdf,0xff,2},
+            CharacterMask{0xf7,0xf7,0x10}}) {
+        for(auto c=begin;c<=end;++c)cache_character_flags[c*2u]=std::byte(mask);
+    }
+    memory.mount(0x41fc4au,cache_character_flags,SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 CRT classification flags for locale-aware cache paths");
+    memory.mount(0x46e8e4u,encode(std::array{0x41fc4au}),SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 initial locale-aware cache path classification binding");
     // Actual125C90 resource-cache storage, before any map activation.
     memory.mount(0x51df20u,std::array<std::byte,2>{},SourceRuntimeMemory::Access::ReadWrite,
         "native TU1.5 cold animation resource-cache initialized and active flags");
@@ -539,6 +594,13 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
     // binder later publishes the actual selected scenario and definition.
     memory.mount(0x474c20u,encode(std::array{0xffffffffu}),SourceRuntimeMemory::Access::ReadWrite,
         "native TU1.5 initial no-scenario datum selection");
+    memory.mount(0x47c904u,std::array<std::byte,4>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 campaign save request mode");
+    memory.mount(0x47c908u,std::array<std::byte,10>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 campaign save request cooldown, tick and streak");
+    memory.mount(0x556e00u,std::array<std::byte,1>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 deferred checkpoint publication");
+    native_tu15_bind_campaign_save_diagnostic(memory);
     // Actual191CBA reads the authored absent-session handle. Original551E2
     // publishes an allocated handle here;55254 restores the absent value.
     memory.mount(0x4736a0u,encode(std::array{0xffffffffu}),SourceRuntimeMemory::Access::ReadWrite,
@@ -574,8 +636,24 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
         {0x46a368u,0x42960000u},{0x46a36cu,0x425c0000u}}})
         share_immutable_word(memory,address,bits,
             "native TU1.5 authored biped definition conversion operand");
+    auto cache_signature_state=std::array<std::byte,0x11c>{};
+    std::fill(cache_signature_state.end()-4,cache_signature_state.end(),std::byte{0xff});
+    memory.mount(0x47c610u,cache_signature_state,SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 cold signature name, digest and handle");
     memory.mount(0x47c72cu,std::array<std::byte,3>{},SourceRuntimeMemory::Access::ReadWrite,
         "native TU1.5 initial optional cache-file comparison policy bytes");
+    // The loader zeros this writable table and its enable byte. 21B770 owns
+    // subsequent registration from the delivered map input.
+    memory.mount(0x52beb0u,std::array<std::byte,0x15e5>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 cold cache signing registration");
+    memory.mount(0x48d508u,std::array<std::byte,4>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 cold CRT locale setting");
+    // The ordinary SDK signature opener reads the title ID through the
+    // English TU1.5 certificate pointer in the loader-mapped XBE header.
+    memory.mount(0x10118u,encode(std::array{0x10184u}),SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 XBE certificate pointer");
+    memory.mount(0x1018cu,encode(std::array{0x4d530064u}),SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 public title identifier");
     memory.mount(0x556d94u,std::array<std::byte,4>{},SourceRuntimeMemory::Access::ReadWrite,
         "native TU1.5 cold selected BSP resource base binding");
     // BSP selection writes the low halfword. Complete1CFE60 also copies
@@ -846,8 +924,28 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
         "native TU1.5 cold Havok world auxiliary resource bindings");
     memory.mount(0x556588u,std::array<std::byte,1>{},SourceRuntimeMemory::Access::ReadWrite,
         "native TU1.5 cold resident-cache pointer admission flag");
-    memory.mount(0x5565acu,std::array<std::byte,4>{},SourceRuntimeMemory::Access::ReadWrite,
-        "native TU1.5 cold resident-cache pointer admission extent");
+    memory.mount(0x556590u,std::array<std::byte,0x800>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 selected cache header and resident-cache admission extent");
+    memory.mount(0x566ad8u,std::array<std::byte,6u*0x804u>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 cold cache-header registry");
+    memory.mount(0x569af0u,encode(std::array{0xffffffffu}),SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 selected cache registry ordinal");
+    memory.mount(0x569af4u,std::array<std::byte,8u*0x108u>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 cold secondary cache directory");
+    memory.mount(0x56ab69u,std::array<std::byte,0x100>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 cold first alternate cache path");
+    memory.mount(0x56ad6cu,std::array<std::byte,0x108>{},SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 cold alternate cache selection and second path");
+    memory.mount(0x44892cu,encode(std::array{0x45c3b8u}),SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 expected cache build pointer");
+    memory.mount(0x45c3b8u,std::as_bytes(std::span("02.09.27.09809")),SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 expected cache build name");
+    memory.mount(0x46078cu,std::as_bytes(std::span("d:\\maps\\%s.map")),SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 default cache path format");
+    memory.mount(0x46079cu,std::as_bytes(std::span("%s.map")),SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 retained-drive cache path format");
+    memory.mount(0x45cfdcu,std::as_bytes(std::span(".")),SourceRuntimeMemory::Access::ReadOnly,
+        "native TU1.5 cache extension delimiter");
     memory.mount(0x41d970u,encode(std::array{0x316540u}),SourceRuntimeMemory::Access::ReadOnly,
         "native TU1.5 Havok world filter-interface method identity");
     memory.mount(0x41d98cu,encode(std::array{0x3172f0u}),SourceRuntimeMemory::Access::ReadOnly,
@@ -1038,6 +1136,13 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
         {0x474cd8u,0x44ac28u},{0x474cdcu,0x44ac34u}}})
         memory.mount(address,encode(std::array{target}),SourceRuntimeMemory::Access::ReadWrite,
             "native TU1.5 authored direct-consumer vector default alias");
+    if(memory.find_unowned_range(0x474ce8u,0x474cecu,4u,4u)) {
+        memory.mount(0x474ce8u,encode(std::array{0x44abecu}),SourceRuntimeMemory::Access::ReadWrite,
+            "native TU1.5 authored animation translation default binding");
+    } else if(const auto existing=memory.view(0x474ce8u,4u);
+              !std::ranges::equal(existing,encode(std::array{0x44abecu}))) {
+        throw FormatError("Native TU1.5 authored 0x474CE8 default binding has conflicting bytes");
+    }
     memory.mount(0x474d08u,encode(std::array{0x44ac28u}),SourceRuntimeMemory::Access::ReadOnly,
         "native TU1.5 object-build forward default binding");
     memory.mount(0x474d10u,encode(std::array{0x44ac40u}),SourceRuntimeMemory::Access::ReadOnly,

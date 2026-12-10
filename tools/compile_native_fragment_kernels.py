@@ -26,9 +26,11 @@ COLORS=frozenset((*range(10,26),43,44))
 # Retail layer-14 texture_mapping/one_change_color controls.
 PSTENCIL_ONE_CHANGE_COLOR='7e4472e34b45cf0dcb6b77d4a5363c3388486bbafb40d430ecfaed0fb5a23bab'
 PROJECTED_DEPTH_QUAD='menu-projected-depth-quad'
+PSTENCIL_BSP_RECEIVER='menu-pstencil-bsp'
 FAMILIES={
     'world':'world.frag','world-fixed':'world.frag','world-emblem':'world.frag','world-source-depth':'world.frag',
     'hud':'hud.frag','menu':'menu_world.frag','menu-temporal':'menu_world.frag',PROJECTED_DEPTH_QUAD:'menu_world.frag',
+    PSTENCIL_BSP_RECEIVER:'menu_world.frag',
     'particle':'particle.frag','scene-copy':'scene_copy.frag',
     'scope-copy':'scope_copy.frag','lens':'source_lens_draw.frag',
     'contrail':'source_contrail.frag','decal':'source_decal.frag',
@@ -62,7 +64,7 @@ def entries(paths,projected_depth_quad=False):
             raise ValueError('Unknown native fragment registry schema: '+str(path))
         for entry in raw['entries']:
             family=entry['family']
-            if family not in FAMILIES or family==PROJECTED_DEPTH_QUAD:
+            if family not in FAMILIES or family in (PROJECTED_DEPTH_QUAD,PSTENCIL_BSP_RECEIVER):
                 raise ValueError('Unknown native fragment registry family: '+family)
             words=controls(entry['controls']);identity=(family,key(words))
             if not entry.get('provenance'):raise ValueError('Native fragment lacks source provenance')
@@ -83,6 +85,8 @@ def entries(paths,projected_depth_quad=False):
                 temporal={**row,'family':'menu-temporal',
                     'path':f'native-fragments/menu-temporal/{identity[1]}.frag.spv'}
                 result[('menu-temporal',identity[1])]=temporal
+                result[(PSTENCIL_BSP_RECEIVER,identity[1])]={**row,'family':PSTENCIL_BSP_RECEIVER,
+                    'path':f'native-fragments/{PSTENCIL_BSP_RECEIVER}/{identity[1]}.frag.spv'}
                 if projected_depth_quad:
                     result[(PROJECTED_DEPTH_QUAD,identity[1])]={**row,'family':PROJECTED_DEPTH_QUAD,
                         'path':f'native-fragments/{PROJECTED_DEPTH_QUAD}/{identity[1]}.frag.spv'}
@@ -167,11 +171,13 @@ def source_for(shader_root,row):
         source=source.replace('#version 450','#version 450\n#define H2_SOURCE_WORLD_DEPTH 1',1)
     if family.startswith('pstencil-'):
         source=re.sub(r'\bmaterial\.flags\.w\s*!=\s*0u','true',source)
-    if family in ('menu','menu-temporal',PROJECTED_DEPTH_QUAD):
+    if family in ('menu','menu-temporal',PROJECTED_DEPTH_QUAD,PSTENCIL_BSP_RECEIVER):
         if family=='menu-temporal':
             source=source.replace('#version 450','#version 450\n#define H2_NATIVE_RASTER_OFFSET 1',1)
         if family==PROJECTED_DEPTH_QUAD:
             source=source.replace('#version 450','#version 450\n#define H2_PROJECTED_DEPTH_QUAD 1',1)
+        if family==PSTENCIL_BSP_RECEIVER:
+            source=source.replace('#version 450','#version 450\n#define H2_PSTENCIL_BSP_RECEIVER_DEPTH 1',1)
         source=re.sub(r'struct MenuWorldPixelProgramView\s*\{[^}]+\};\s*MenuWorldPixelProgramView menuWorldPixelProgram;','',source)
         source=source.replace('#define material menuWorldPixelProgram','').replace('#undef material','')
         source=re.sub(r'H2_FIXED_STAGE_UNROLL\s+for\(uint i=0u;i<15u;\+\+i\)\s*menuWorldPixelProgram\.program\[i\]=uvec4\([^;]+;', '',source)

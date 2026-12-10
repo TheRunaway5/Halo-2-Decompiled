@@ -10,6 +10,7 @@ using namespace physics_world_runtime_detail;
 // dead physical register value or requiring an irrelevant captured register.
 struct LiveState : physics_world_runtime_detail::WorldState {
     using physics_world_runtime_detail::WorldState::WorldState;
+    bool route_mapping_pool_to_owner{};
     void unordered_compare_and_pop(long double other) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
         const auto value=fp.st(0);unsigned char carry,zero,parity;
@@ -907,7 +908,7 @@ if(s.services.instruction){s.services.instruction(0x38873eu);} w(s.memory,s.obse
 if(s.services.instruction){s.services.instruction(0x388744u);} w(s.memory,s.observe,0x388744u,(selected(0x0u,s.image)+s.gp[7]),4,selected(0x4212acu,s.image));
 if(s.services.instruction){s.services.instruction(0x38874au);} w(s.memory,s.observe,0x38874au,(selected(0x58u,s.image)+s.gp[6]),4,selected(0x390bd0u,s.image));
 if(s.services.instruction){s.services.instruction(0x388751u);} w(s.memory,s.observe,0x388751u,(selected(0x5cu,s.image)+s.gp[6]),4,selected(0x390bd4u,s.image));
-if(s.services.instruction){s.services.instruction(0x388758u);} s.push(0x388758u,selected(0x38875du,s.image));run_38a33a(s);
+if(s.services.instruction){s.services.instruction(0x388758u);} s.push(0x388758u,0x38875du);if(static_cast<LiveState &>(s).route_mapping_pool_to_owner)s.required(0x388758u,0x38a33au,false);else run_38a33a(s);
 if(s.services.instruction){s.services.instruction(0x38875du);} s.push(0x38875du,selected(0x3u,s.image));
 if(s.services.instruction){s.services.instruction(0x38875fu);} s.set(0,(selected(0x488u,s.image)+s.gp[6]),4,0);
 if(s.services.instruction){s.services.instruction(0x388765u);} s.set(1,s.pop(),4,0);
@@ -1051,7 +1052,7 @@ if(s.services.instruction){s.services.instruction(0x38938bu);} s.flags.logic((s.
 if(s.services.instruction){s.services.instruction(0x38938du);} if(s.flags.sf!=s.flags.of)goto L38944c;
 if(s.services.instruction){s.services.instruction(0x389393u);} s.push(0x389393u,selected(0x7ffu,s.image));
 if(s.services.instruction){s.services.instruction(0x389398u);} s.set(1,(selected(0x60u,s.image)+s.gp[6]),4,0);
-if(s.services.instruction){s.services.instruction(0x38939bu);} s.push(0x38939bu,selected(0x3893a0u,s.image));run_38a37c(s);
+if(s.services.instruction){s.services.instruction(0x38939bu);} s.push(0x38939bu,0x3893a0u);if(static_cast<LiveState &>(s).route_mapping_pool_to_owner)s.required(0x38939bu,0x38a37cu,false);else run_38a37c(s);
 if(s.services.instruction){s.services.instruction(0x3893a0u);} s.set(7,s.reg(0,4,0),4,0);
 if(s.services.instruction){s.services.instruction(0x3893a2u);} s.flags.logic((s.reg(7,4,0))&(s.reg(7,4,0)),4);
 if(s.services.instruction){s.services.instruction(0x3893a4u);} if(s.flags.sf!=s.flags.of)goto L38944c;
@@ -1390,11 +1391,11 @@ if(s.services.instruction){s.services.instruction(0x38ecfeu);} s.pop();s.gp[4]+=
 throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 } // namespace
-void source_run_sound_sdk_tu15(M &m,std::uint32_t entry,
+static void run_sound_sdk(M &m,std::uint32_t entry,
     SourcePhysicsContactRuntimeAbi &abi,FP fp,
-    const SourcePhysicsContactRuntimeServices &services,const O &observe) {
+    const SourcePhysicsContactRuntimeServices &services,const O &observe,bool route_mapping_pool_to_owner) {
     constexpr auto image=SourcePhysicsContactImage::TitleUpdate15;
-    FpScope scope(fp);LiveState s{m,observe,services,image};s.load(abi);
+    FpScope scope(fp);LiveState s{m,observe,services,image};s.load(abi);s.route_mapping_pool_to_owner=route_mapping_pool_to_owner;
     try {
         switch(entry) {
 case 0x2e101cu:run_2e101c(s);break;
@@ -1437,6 +1438,16 @@ case 0x38ecf7u:run_38ecf7(s);break;
         }
     } catch(...) {abi=s.save();throw;}
     abi=s.save();
+}
+void source_run_sound_sdk_tu15(M &m,std::uint32_t entry,
+    SourcePhysicsContactRuntimeAbi &abi,FP fp,
+    const SourcePhysicsContactRuntimeServices &services,const O &observe) {
+    run_sound_sdk(m,entry,abi,fp,services,observe,false);
+}
+void source_run_sound_sdk_native_mapping_tu15(M &m,std::uint32_t entry,
+    SourcePhysicsContactRuntimeAbi &abi,FP fp,
+    const SourcePhysicsContactRuntimeServices &services,const O &observe) {
+    run_sound_sdk(m,entry,abi,fp,services,observe,true);
 }
 bool source_sound_sdk_tu15_owns_entry(std::uint32_t p) {switch(p){case 0x2e101cu:case 0x33c29du:case 0x37da9au:case 0x383d40u:case 0x383d5fu:case 0x383decu:case 0x383f7eu:case 0x3841f0u:case 0x384212u:case 0x3842b0u:case 0x38524fu:case 0x38568eu:case 0x386d4au:case 0x3876d1u:case 0x38780au:case 0x387877u:case 0x38796cu:case 0x387a32u:case 0x387baau:case 0x387bb5u:case 0x3886f2u:case 0x38871cu:case 0x388817u:case 0x3888a8u:case 0x389378u:case 0x38a2ddu:case 0x38a33au:case 0x38a37cu:case 0x38a407u:case 0x38a4d8u:case 0x38a988u:case 0x38a993u:case 0x38e801u:case 0x38ec8bu:case 0x38ecf7u:return true;default:return false;}}
 } // namespace halo2

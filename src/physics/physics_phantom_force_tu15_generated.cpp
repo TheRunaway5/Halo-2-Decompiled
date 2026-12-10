@@ -1,3 +1,4 @@
+#include "physics/runtime/native_tu15_body_velocity_frame.hpp"
 #include "physics/runtime/native_tu15_phantom_island.hpp"
 // Generated from complete owned TU1.5 instructions. No runtime decoder.
 #include "halo2/physics_phantom_force_tu15.hpp"
@@ -208,48 +209,7 @@ throw std::runtime_error("TU1.5 phantom force fell outside authenticated CFG");
 }
 
 void run_1d9080(MathState &s) {
-if(s.services.instruction)s.services.instruction(0x1d9080u); s.push(0x1d9080u,s.reg(5,4,0));
-if(s.services.instruction)s.services.instruction(0x1d9081u); s.set(5,s.reg(4,4,0),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9083u); s.set(4,s.flags.logic((s.reg(4,4,0))&(0xfffffff0u),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9086u); s.set(4,s.flags.minus(s.reg(4,4,0),0x1cu,4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9089u); s.set(2,r(s.memory,(0x8u+s.gp[5]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d908cu); s.set(2,r(s.memory,(0x70u+s.gp[2]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d908fu); s.set(1,(0x0u+s.gp[1]+s.gp[1]*2u),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9092u); s.set(1,s.flags.shift(s.reg(1,4,0),0x5u,4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9095u); s.push(0x1d9095u,s.reg(6,4,0));
-if(s.services.instruction)s.services.instruction(0x1d9096u); s.set(6,r(s.memory,(0x40u+s.gp[1]+s.gp[2]*1u),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d909au); s.set(1,r(s.memory,(0x40u+s.gp[6]),1),1,0);
-if(s.services.instruction)s.services.instruction(0x1d909du); s.flags.logic((s.reg(1,1,0))&(s.reg(1,1,0)),1);
-if(s.services.instruction)s.services.instruction(0x1d909fu); if(!s.flags.zf)goto L1d90f6;
-if(s.services.instruction)s.services.instruction(0x1d90a1u); s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x0u+s.gp[0]),4)));
-if(s.services.instruction)s.services.instruction(0x1d90a5u); w(s.memory,s.observe,0x1d90a5u,(0x10u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[0])));
-if(s.services.instruction)s.services.instruction(0x1d90abu); s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x4u+s.gp[0]),4)));
-if(s.services.instruction)s.services.instruction(0x1d90b0u); w(s.memory,s.observe,0x1d90b0u,(0x14u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[0])));
-if(s.services.instruction)s.services.instruction(0x1d90b6u); s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x8u+s.gp[0]),4)));
-if(s.services.instruction)s.services.instruction(0x1d90bbu); s.set(0,(0xfu+s.gp[4]),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90bfu); w(s.memory,s.observe,0x1d90bfu,(0x18u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[0])));
-if(s.services.instruction)s.services.instruction(0x1d90c5u); s.xmm[0]=_mm_xor_ps(s.xmm[0],s.xmm[0]);
-if(s.services.instruction)s.services.instruction(0x1d90c8u); s.push(0x1d90c8u,s.reg(0,4,0));
-if(s.services.instruction)s.services.instruction(0x1d90c9u); s.set(1,s.reg(6,4,0),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90cbu); w(s.memory,s.observe,0x1d90cbu,(0x20u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[0])));
-if(s.services.instruction)s.services.instruction(0x1d90d1u); s.push(0x1d90d1u,0x1d90d6u);run_315c90(s);
-if(s.services.instruction)s.services.instruction(0x1d90d6u); s.flags.minus(r(s.memory,(0x0u+s.gp[0]),1),0x0u,1);
-if(s.services.instruction)s.services.instruction(0x1d90d9u); if(!s.flags.zf)goto L1d90e9;
-if(s.services.instruction)s.services.instruction(0x1d90dbu); s.set(0,r(s.memory,(0x44u+s.gp[6]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90deu); s.flags.logic((s.reg(0,4,0))&(s.reg(0,4,0)),4);
-if(s.services.instruction)s.services.instruction(0x1d90e0u); if(s.flags.zf)goto L1d90e9;
-if(s.services.instruction)s.services.instruction(0x1d90e2u); s.set(1,s.reg(6,4,0),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90e4u); s.push(0x1d90e4u,0x1d90e9u);run_315cb0(s);
-L1d90e9: if(s.services.instruction)s.services.instruction(0x1d90e9u); s.set(1,r(s.memory,(0x3cu+s.gp[6]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90ecu); s.set(2,r(s.memory,(0x0u+s.gp[1]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90eeu); s.set(0,(0x10u+s.gp[4]),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90f2u); s.push(0x1d90f2u,s.reg(0,4,0));
-if(s.services.instruction)s.services.instruction(0x1d90f3u); {const auto target=r(s.memory,(0x50u+s.gp[2]),4);s.push(0x1d90f3u,0x1d90f6u);s.required(0x1d90f3u,target,false);}
-L1d90f6: if(s.services.instruction)s.services.instruction(0x1d90f6u); s.set(6,s.pop(),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90f7u); s.set(4,s.reg(5,4,0),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90f9u); s.set(5,s.pop(),4,0);
-if(s.services.instruction)s.services.instruction(0x1d90fau); s.pop();s.gp[4]+=4u;return;
-throw std::runtime_error("TU1.5 phantom force fell outside authenticated CFG");
+    halo2::native_body_velocity_frame_detail::set_body_linear(s);
 }
 
 void run_1d9100(MathState &s) {
@@ -304,49 +264,7 @@ throw std::runtime_error("TU1.5 phantom force fell outside authenticated CFG");
 }
 
 void run_1d92c0(MathState &s) {
-if(s.services.instruction)s.services.instruction(0x1d92c0u); s.set(4,s.flags.minus(s.reg(4,4,0),0xcu,4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92c3u); s.push(0x1d92c3u,s.reg(3,4,0));
-if(s.services.instruction)s.services.instruction(0x1d92c4u); s.set(0,(0x0u+s.gp[1]+s.gp[1]*2u),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92c7u); s.push(0x1d92c7u,s.reg(7,4,0));
-if(s.services.instruction)s.services.instruction(0x1d92c8u); s.set(7,r(s.memory,(0x70u+s.gp[6]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92cbu); s.set(0,s.flags.shift(s.reg(0,4,0),0x5u,4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92ceu); s.set(0,r(s.memory,(0x40u+s.gp[0]+s.gp[7]*1u),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92d2u); s.set(3,r(s.memory,(0x40u+s.gp[0]),1),1,0);
-if(s.services.instruction)s.services.instruction(0x1d92d5u); s.flags.logic((s.reg(3,1,0))&(s.reg(3,1,0)),1);
-if(s.services.instruction)s.services.instruction(0x1d92d7u); if(!s.flags.zf)goto L1d92f0;
-if(s.services.instruction)s.services.instruction(0x1d92d9u); s.set(0,r(s.memory,(0x3cu+s.gp[0]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92dcu); s.xmm[2]=_mm_set_ss(f(r(s.memory,(0x40u+s.gp[0]),4)));
-if(s.services.instruction)s.services.instruction(0x1d92e1u); s.xmm[1]=_mm_set_ss(f(r(s.memory,(0x44u+s.gp[0]),4)));
-if(s.services.instruction)s.services.instruction(0x1d92e6u); s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x48u+s.gp[0]),4)));
-if(s.services.instruction)s.services.instruction(0x1d92ebu); s.set(0,s.flags.plus(s.reg(0,4,0),0x40u,4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92eeu); goto L1d931b;
-L1d92f0: if(s.services.instruction)s.services.instruction(0x1d92f0u); s.set(0,r(s.memory,(0x474d04u),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92f5u); s.set(7,r(s.memory,(0x0u+s.gp[0]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92f7u); w(s.memory,s.observe,0x1d92f7u,(0x8u+s.gp[4]),4,s.reg(7,4,0));
-if(s.services.instruction)s.services.instruction(0x1d92fbu); s.set(7,r(s.memory,(0x4u+s.gp[0]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d92feu); s.set(0,r(s.memory,(0x8u+s.gp[0]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9301u); s.xmm[2]=_mm_set_ss(f(r(s.memory,(0x8u+s.gp[4]),4)));
-if(s.services.instruction)s.services.instruction(0x1d9307u); w(s.memory,s.observe,0x1d9307u,(0xcu+s.gp[4]),4,s.reg(7,4,0));
-if(s.services.instruction)s.services.instruction(0x1d930bu); s.xmm[1]=_mm_set_ss(f(r(s.memory,(0xcu+s.gp[4]),4)));
-if(s.services.instruction)s.services.instruction(0x1d9311u); w(s.memory,s.observe,0x1d9311u,(0x10u+s.gp[4]),4,s.reg(0,4,0));
-if(s.services.instruction)s.services.instruction(0x1d9315u); s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x10u+s.gp[4]),4)));
-L1d931b: if(s.services.instruction)s.services.instruction(0x1d931bu); s.xmm[3]=_mm_set_ss(f(r(s.memory,(0x0u+s.gp[2]),4)));
-if(s.services.instruction)s.services.instruction(0x1d931fu); s.xmm[3]=_mm_add_ss(s.xmm[3],s.xmm[2]);
-if(s.services.instruction)s.services.instruction(0x1d9323u); s.xmm[2]=_mm_set_ss(f(r(s.memory,(0x4u+s.gp[2]),4)));
-if(s.services.instruction)s.services.instruction(0x1d9328u); s.xmm[2]=_mm_add_ss(s.xmm[2],s.xmm[1]);
-if(s.services.instruction)s.services.instruction(0x1d932cu); s.xmm[1]=_mm_set_ss(f(r(s.memory,(0x8u+s.gp[2]),4)));
-if(s.services.instruction)s.services.instruction(0x1d9331u); s.xmm[1]=_mm_add_ss(s.xmm[1],s.xmm[0]);
-if(s.services.instruction)s.services.instruction(0x1d9335u); s.push(0x1d9335u,s.reg(6,4,0));
-if(s.services.instruction)s.services.instruction(0x1d9336u); s.set(0,(0xcu+s.gp[4]),4,0);
-if(s.services.instruction)s.services.instruction(0x1d933au); w(s.memory,s.observe,0x1d933au,(0xcu+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[3])));
-if(s.services.instruction)s.services.instruction(0x1d9340u); w(s.memory,s.observe,0x1d9340u,(0x10u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[2])));
-if(s.services.instruction)s.services.instruction(0x1d9346u); w(s.memory,s.observe,0x1d9346u,(0x14u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[1])));
-if(s.services.instruction)s.services.instruction(0x1d934cu); s.push(0x1d934cu,0x1d9351u);run_1d9080(s);
-if(s.services.instruction)s.services.instruction(0x1d9351u); s.set(7,s.pop(),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9352u); s.set(3,s.pop(),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9353u); s.set(4,s.flags.plus(s.reg(4,4,0),0xcu,4),4,0);
-if(s.services.instruction)s.services.instruction(0x1d9356u); s.pop();s.gp[4]+=0u;return;
-throw std::runtime_error("TU1.5 phantom force fell outside authenticated CFG");
+    halo2::native_body_velocity_frame_detail::add_body_linear(s);
 }
 
 void run_1da530(MathState &s) {
@@ -1474,48 +1392,15 @@ throw std::runtime_error("TU1.5 phantom force fell outside authenticated CFG");
 }
 
 void run_315c90(MathState &s) {
-    if (halo2::native_phantom_island_detail::query_body(s)) return;
-if(s.services.instruction)s.services.instruction(0x315c90u); s.set(0,r(s.memory,(0x44u+s.gp[1]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x315c93u); s.flags.logic((s.reg(0,4,0))&(s.reg(0,4,0)),4);
-if(s.services.instruction)s.services.instruction(0x315c95u); if(!s.flags.zf)goto L315ca1;
-if(s.services.instruction)s.services.instruction(0x315c97u); s.set(0,r(s.memory,(0x4u+s.gp[4]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x315c9bu); w(s.memory,s.observe,0x315c9bu,(0x0u+s.gp[0]),1,0x0u);
-if(s.services.instruction)s.services.instruction(0x315c9eu); s.pop();s.gp[4]+=4u;return;
-L315ca1: if(s.services.instruction)s.services.instruction(0x315ca1u); s.set(1,r(s.memory,(0x29u+s.gp[0]),1),1,0);
-if(s.services.instruction)s.services.instruction(0x315ca4u); s.set(0,r(s.memory,(0x4u+s.gp[4]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x315ca8u); w(s.memory,s.observe,0x315ca8u,(0x0u+s.gp[0]),1,s.reg(1,1,0));
-if(s.services.instruction)s.services.instruction(0x315caau); s.pop();s.gp[4]+=4u;return;
-throw std::runtime_error("TU1.5 phantom force fell outside authenticated CFG");
+    halo2::native_body_velocity_frame_detail::query_island(s);
 }
 
 void run_315cb0(MathState &s) {
-if(s.services.instruction)s.services.instruction(0x315cb0u); s.push(0x315cb0u,s.reg(6,4,0));
-if(s.services.instruction)s.services.instruction(0x315cb1u); s.set(6,s.reg(1,4,0),4,0);
-if(s.services.instruction)s.services.instruction(0x315cb3u); s.set(1,r(s.memory,(0x8u+s.gp[6]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x315cb6u); s.flags.logic((s.reg(1,4,0))&(s.reg(1,4,0)),4);
-if(s.services.instruction)s.services.instruction(0x315cb8u); if(s.flags.zf)goto L315cd9;
-if(s.services.instruction)s.services.instruction(0x315cbau); s.push(0x315cbau,s.reg(6,4,0));
-if(s.services.instruction)s.services.instruction(0x315cbbu); {const auto target=0x3165d0u;s.push(0x315cbbu,0x315cc0u);s.required(0x315cbbu,target,false);}
-if(s.services.instruction)s.services.instruction(0x315cc0u); s.set(0,r(s.memory,(0x44u+s.gp[6]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x315cc3u); s.set(1,r(s.memory,(0x29u+s.gp[0]),1),1,0);
-if(s.services.instruction)s.services.instruction(0x315cc6u); s.flags.logic((s.reg(1,1,0))&(s.reg(1,1,0)),1);
-if(s.services.instruction)s.services.instruction(0x315cc8u); if(!s.flags.zf)goto L315cd9;
-if(s.services.instruction)s.services.instruction(0x315ccau); s.flags.minus(r(s.memory,(0x24u+s.gp[0]),4),0xffffffffu,4);
-if(s.services.instruction)s.services.instruction(0x315cceu); if(s.flags.zf)goto L315cd9;
-if(s.services.instruction)s.services.instruction(0x315cd0u); s.set(1,r(s.memory,(0x8u+s.gp[6]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x315cd3u); s.push(0x315cd3u,s.reg(0,4,0));
-if(s.services.instruction)s.services.instruction(0x315cd4u); {const auto target=0x316d40u;s.push(0x315cd4u,0x315cd9u);s.required(0x315cd4u,target,false);}
-L315cd9: if(s.services.instruction)s.services.instruction(0x315cd9u); s.set(6,s.pop(),4,0);
-if(s.services.instruction)s.services.instruction(0x315cdau); s.pop();s.gp[4]+=0u;return;
-throw std::runtime_error("TU1.5 phantom force fell outside authenticated CFG");
+    halo2::native_body_velocity_frame_detail::wake_body(s);
 }
 
 void run_3239f0(MathState &s) {
-if(s.services.instruction)s.services.instruction(0x3239f0u); s.set(0,r(s.memory,(0x4u+s.gp[4]),4),4,0);
-if(s.services.instruction)s.services.instruction(0x3239f4u); s.xmm[0]=v(s.memory,(0x0u+s.gp[0]));
-if(s.services.instruction)s.services.instruction(0x3239f7u); if(s.observe){SourceVelocityObservationScope observed_frame(s.gp);vw(s.memory,s.observe,0x3239f7u,(0x40u+s.gp[1]),s.xmm[0]);}else{vw(s.memory,s.observe,0x3239f7u,(0x40u+s.gp[1]),s.xmm[0]);}
-if(s.services.instruction)s.services.instruction(0x3239fbu); s.pop();s.gp[4]+=4u;return;
-throw std::runtime_error("TU1.5 phantom force fell outside authenticated CFG");
+    halo2::native_body_velocity_frame_detail::set_motion_linear(s);
 }
 
 void run_323a00(MathState &s) {

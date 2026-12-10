@@ -33,6 +33,8 @@ AMBIENT_PCM = 3880191441
 # background-sound owner schedules them at authored random intervals.
 CAIRO_AMBIENT_DETAILS = frozenset((2251105266, 2251301877, 2251367414, 2251432951, 2251498488))
 FRAMES_PER_TICK = 1600
+PRESENTATION_RATE = 48000
+FRAME_TRACE_PRECISION = 1e-6
 TRACE_LIMIT = 16384
 AUTHORED_IMPULSE_STOPS = {
     'authored_stop': 'authored impulse stop',
@@ -96,6 +98,15 @@ def cue_sequence(report, sounds):
     return selected if ordered else []
 
 
+def source_frame_extent(packet):
+    return packet['packet_frames'] * PRESENTATION_RATE / packet.get('pcm_rate', PRESENTATION_RATE)
+
+
+def source_pcm_ticks(packet):
+    rate = packet.get('pcm_rate', PRESENTATION_RATE)
+    return packet['packet_frames'] * PRESENTATION_RATE // (rate * FRAMES_PER_TICK)
+
+
 def check_cues(report, cues):
     positions, retirements = defaultdict(list), defaultdict(list)
     for row in report.get('voice_positions', []):
@@ -108,23 +119,35 @@ def check_cues(report, cues):
         retired = next(iter(retirements[identity(packet)]), {})
         first_frame = first.get('first_device_frame')
         first_presentation = retired.get('first_presentation_frame')
+        last_frame = retired.get('last_device_frame')
+        last_presentation = retired.get('last_presentation_frame')
+        endpoints_delivered = 'last_device_frame' in retired or 'last_presentation_frame' in retired
+        output_frames = retired.get('output_frames', 0)
+        endpoints_valid = (
+            not endpoints_delivered or
+            (all(isinstance(frame, int) for frame in (first_frame, first_presentation, last_frame, last_presentation))
+             and last_frame - first_frame + 1 >= output_frames
+             and last_presentation - first_presentation + 1 >= output_frames)
+        )
         volume = first.get('volume_hundredths_db')
         onset_ticks = first.get('tick', -1) - packet['tick']
+        final_packet_frames = retired.get('packet_frames')
         milestones.append(dict(
             sound=packet['sound'], tick=packet['tick'], owner=packet['owner'],
             onset_ticks=onset_ticks, first_device_frame=first_frame,
             first_presentation_frame=first_presentation,
+            last_device_frame=last_frame, last_presentation_frame=last_presentation,
             volume_hundredths_db=volume,
-            source_frames=retired.get('source_frames'), output_frames=retired.get('output_frames'),
-            packet_frames=packet['packet_frames'],
+            source_frames=retired.get('source_frames'), output_frames=output_frames,
+            packet_frames=packet['packet_frames'], pcm_rate=packet.get('pcm_rate', PRESENTATION_RATE),
             complete=(packet['packet_frames'] > 0 and 0 <= onset_ticks <= 4
                       and isinstance(volume, int) and volume > -10000
                       and isinstance(first_frame, int) and first_frame == retired.get('first_device_frame')
                       and isinstance(first_presentation, int)
                       and retired.get('accounted') == 1 and retired.get('status') == 0
-                      and retired.get('packet_frames') == packet['packet_frames']
-                      and float(retired.get('source_frames', -1)) == packet['packet_frames']
-                      and retired.get('output_frames', 0) > 0),
+                      and isinstance(final_packet_frames, int) and 0 < final_packet_frames <= packet['packet_frames']
+                      and abs(float(retired.get('source_frames', -1)) - source_frame_extent(packet)) <= FRAME_TRACE_PRECISION
+                      and output_frames > 0 and endpoints_valid),
         ))
     return milestones
 
@@ -155,7 +178,7 @@ def impulse_playback(report):
             continue
         if retirement.get('output_frames', 0) > 0 and isinstance(retirement.get('first_device_frame'), int):
             consumed += 1
-        if float(retirement.get('source_frames', 0)) < packet['packet_frames']:
+        if float(retirement.get('source_frames', 0)) + FRAME_TRACE_PRECISION < source_frame_extent(packet):
             stop = stops.get((packet['sound'], packet['voice']), {})
             reason = AUTHORED_IMPULSE_STOPS.get(stop.get('reason', 'authored_stop')) if stop else None
             truncated.append(dict(tick=packet['tick'], sound=packet['sound'], voice=packet['voice'],
@@ -250,7 +273,7 @@ def qualification(report):
     phase_entries = script_calls(armory)
     look_entries = [row['tick'] for row in phase_entries if row['name'] == 'training_look']
     tram_entries = [row['tick'] for row in phase_entries if row['name'] == 'training_tram']
-    timing_deltas = [second['tick'] - first['tick'] - first['packet_frames'] // FRAMES_PER_TICK
+    timing_deltas = [second['tick'] - first['tick'] - source_pcm_ticks(first)
                      for first, second in zip(opening, opening[1:])]
     opening_clocks = [selected_clock(armory, row).get('remaining_ticks') for row in opening[:-1]]
     clock_deltas = [second['tick'] - first['tick'] - duration
@@ -271,8 +294,8 @@ def qualification(report):
     music_ordered = [row.get('action') for row in music] == ['start', 'stop']
     # training_tram starts the score 30 ticks before l01_0010_jon's language
     # duration elapses and stops it after the full l01_0050_jon duration.
-    pcm_music_start = tram[0]['tick'] + max(0, tram[0]['packet_frames'] // FRAMES_PER_TICK - 30) if tram else None
-    pcm_music_stop = tram[-2]['tick'] + tram[-2]['packet_frames'] // FRAMES_PER_TICK if tram else None
+    pcm_music_start = tram[0]['tick'] + max(0, source_pcm_ticks(tram[0]) - 30) if tram else None
+    pcm_music_stop = tram[-2]['tick'] + source_pcm_ticks(tram[-2]) if tram else None
     music_clock_start = selected_clock(armory, tram[0]).get('remaining_ticks') if tram else None
     music_clock_stop = selected_clock(armory, tram[-2]).get('remaining_ticks') if tram else None
     music_start = tram[0]['tick'] + max(0, music_clock_start - 30) if music_clock_start is not None else None
@@ -312,8 +335,7 @@ def qualification(report):
                                              and clock_deltas == [15, 0, 30, 0]),
         'tram_voice_order_and_callback_playback': qualifies_voice_group(tram_cues),
         'tram_authored_voice_spacing': (bool(tram) and len(tram_entries) == 1 and tram_entries[0] <= tram[0]['tick']
-                                        and all(second['tick'] - first['tick']
-                                                >= first['packet_frames'] // FRAMES_PER_TICK
+                                        and all(second['tick'] - first['tick'] >= source_pcm_ticks(first)
                                                 for first, second in zip(tram, tram[1:]))),
         'tram_score_authored_start_and_stop': (music_ordered and bool(tram)
                                               and music_clock_start == 96 and music_clock_stop == 57

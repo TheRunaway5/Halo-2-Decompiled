@@ -71,9 +71,13 @@ template<class State>struct Access {
         }
     }
 };
+template<class State>void run_source_abi(State &s,bool canonical_store_sites=false){
+    ++activity().calls;NativeTu15DatumDelete data;data.pool=s.gp[2];data.datum=s.gp[0];Access<State> access{s,canonical_store_sites};
+    native_tu15_delete_datum(access,data,(s.other_flags&1024u)!=0);
+}
 template<class State>bool run(State &s,bool canonical_store_sites=false){
     if(reference_mode()||!native_partition_temporary_detail::admitted(s))return false;
-    ++activity().calls;NativeTu15DatumDelete data;data.pool=s.gp[2];data.datum=s.gp[0];Access<State> access{s,canonical_store_sites};
-    native_tu15_delete_datum(access,data,(s.other_flags&1024u)!=0);return true;
+    run_source_abi(s,canonical_store_sites);
+    return true;
 }
 } // namespace halo2::native_datum_delete_detail

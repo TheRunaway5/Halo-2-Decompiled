@@ -125,6 +125,21 @@ void retain_report_double(std::uint64_t value) {
     std::uint64_t result;
     asm volatile("fldl %1\n\tfstpl %0":"=m"(result):"m"(value):"st");
 }
+const char* statistics_unavailable(const Memory& m,std::uint32_t world,const NativeTu15PhysicsFrameFp& fp) {
+    const auto allocator=m.word(0x48c938u);
+    const auto table=allocator?m.word(allocator):0;
+    if(!world || !table || m.word(table+0x1cu)!=0x2e4d60u)
+        return "Native Havok statistics requires the actual 2E4D60 allocator statistics owner";
+    if(m.word(0x46ec80u)!=0x331e10u || m.word(0x46e8e0u)!=0x41fa48u ||
+       m.word(0x46e8e8u)!=1u || m.word(0x46e8ecu,1)!=0x2eu)
+        return "Native Havok statistics requires the initialized fixed-decimal CRT provider";
+    if(!m.word(0x48606cu) || !m.word(0x486068u) || !m.word(0x52be5cu))
+        return "Native Havok statistics requires its live pool bindings";
+    if((fp.control_word&0x3fu)!=0x3fu || (fp.status&0x8080u) ||
+       (fp.mxcsr&0x1f80u)!=0x1f80u || (fp.mxcsr&0xffff0000u))
+        return "Native Havok statistics requires masked x87 and SSE exceptions";
+    return nullptr;
+}
 }
 std::uint32_t native_tu15_reclamation_body_candidate(SourcePhysicsContactMemory& memory,
     NativeTu15ContactPressureCandidate request,const NativeTu15ObjectDeleteProtection& protected_object) {
@@ -203,22 +218,17 @@ std::uint32_t native_tu15_pool_pressure_metric_bits(SourcePhysicsContactMemory&m
     NativeTu15PhysicsFrameFp&fp,NativeTu15MemoryPressureStats*stats){
     SsePolicy policy(fp);Memory m(memory);return std::uint32_t(_mm_cvtsi128_si32(_mm_castps_si128(pool_free(m,pool,stats))));
 }
-void native_tu15_record_havok_memory_statistics(SourcePhysicsContactMemory& memory,
+bool native_tu15_can_record_havok_memory_statistics(SourcePhysicsContactMemory& memory,
+        const NativeTu15PhysicsFrameFp& fp) {
+    if(!dynamic_cast<NativeTu15RetainedCounterStorage*>(&memory))return false;
+    const Memory m(memory);
+    return !statistics_unavailable(m,m.word(0x52be48u),fp);
+}
+std::uint32_t native_tu15_record_havok_memory_statistics(SourcePhysicsContactMemory& memory,
         NativeTu15PhysicsFrameFp& fp,const SourcePhysicsContactRecordObserver& observe) {
     Memory m(memory);
     const auto world=m.word(0x52be48u);
-    const auto allocator=m.word(0x48c938u);
-    const auto table=allocator?m.word(allocator):0;
-    if(!world || !table || m.word(table+0x1cu)!=0x2e4d60u)
-        throw std::runtime_error("Native Havok statistics requires the actual 2E4D60 allocator statistics owner");
-    if(m.word(0x46ec80u)!=0x331e10u || m.word(0x46e8e0u)!=0x41fa48u ||
-       m.word(0x46e8e8u)!=1u || m.word(0x46e8ecu,1)!=0x2eu)
-        throw std::runtime_error("Native Havok statistics requires the initialized fixed-decimal CRT provider");
-    if(!m.word(0x48606cu) || !m.word(0x486068u) || !m.word(0x52be5cu))
-        throw std::runtime_error("Native Havok statistics requires its live pool bindings");
-    if((fp.control_word&0x3fu)!=0x3fu || (fp.status&0x8080u) ||
-       (fp.mxcsr&0x1f80u)!=0x1f80u || (fp.mxcsr&0xffff0000u))
-        throw std::runtime_error("Native Havok statistics requires masked x87 and SSE exceptions");
+    if(const auto reason=statistics_unavailable(m,world,fp))throw std::runtime_error(reason);
 
     (void)m.word(world+0xcu);
     (void)m.word(world+0x18u);
@@ -258,6 +268,7 @@ void native_tu15_record_havok_memory_statistics(SourcePhysicsContactMemory& memo
     scale_report_integer(meta.constraint,kibibytes);
     scale_report_integer(meta.phantom,kibibytes);
     scale_report_integer(meta.body+meta.contact+meta.constraint+meta.phantom,kibibytes);
+    return usage;
 }
 std::uint32_t native_tu15_memory_pressure_level(SourcePhysicsContactMemory&memory,
     NativeTu15PhysicsFrameFp&fp,NativeTu15MemoryPressureStats*stats){

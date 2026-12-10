@@ -21,6 +21,12 @@ bool native_campaign_ai_resolve_direction_tu15(SourcePhysicsContactMemory &,
 bool native_campaign_ai_inverse_frame_point_tu15(SourcePhysicsContactMemory &,
     std::uint16_t frame,std::uint32_t source,std::uint32_t destination,
     NativeTu15PhysicsFrameFp &,const SourcePhysicsContactRecordObserver & = {});
+// Actual218A40: reciprocal scale and transposed basis (1452F0), then the
+// retained inverse permutation. Frame NONE copies and succeeds. A missing
+// object or node copies and returns false.
+bool native_campaign_ai_inverse_frame_direction_tu15(SourcePhysicsContactMemory &,
+    std::uint16_t frame,std::uint32_t source,std::uint32_t destination,
+    NativeTu15PhysicsFrameFp &,const SourcePhysicsContactRecordObserver & = {});
 struct NativeCampaignAiFramePointValueTu15 {
     std::array<std::uint32_t,3> point;
     bool resolved;

@@ -15,6 +15,12 @@ template<std::size_t N>void literal(SourceRuntimeMemory& memory,std::uint32_t ad
     memory.mount(address,std::as_bytes(std::span(bytes)),SourceRuntimeMemory::Access::ReadOnly,
         "source startup45..50 immutable sound policy or constructor name");
 }
+template<std::size_t N>auto stream_words(const std::array<std::uint32_t,N>& words) {
+    std::array<std::byte,N*4> bytes{};
+    for(std::size_t i=0;i<N;++i)for(unsigned b=0;b<4;++b)
+        bytes[i*4+b]=std::byte(words[i]>>(b*8u));
+    return bytes;
+}
 std::uint32_t word(const SourceRuntimeMemory& memory,std::uint32_t address) {
     const auto raw=memory.view(address,4);std::uint32_t value=0;
     for(unsigned i=0;i<4;++i)value|=std::to_integer<std::uint32_t>(raw[i])<<(8*i);
@@ -60,6 +66,18 @@ SourcePhysicsWorldRuntimeServices services_for(SourcePhysicsPoolHostStorage& hos
 }
 void mount_native_tu15_startup_sound_storage_data(SourceRuntimeMemory& memory) {
 #include "audio/native_tu15_startup_sound_storage_data.inc"
+    // 224E20 selects these retained codec objects. 2B8370 invokes table
+    // slot 0 and the driver uses the other slots for the stream's lifetime.
+    memory.mount(0x48b8e8u,stream_words(std::array{0x4633d8u,0u,0u,0u,0u,0u,0u,0u}),
+        SourceRuntimeMemory::Access::ReadWrite,"TU1.5 PCM codec object and retained buffer fields");
+    memory.mount(0x48b908u,stream_words(std::array{0x4633b4u}),
+        SourceRuntimeMemory::Access::ReadWrite,"TU1.5 ADPCM codec object table pointer");
+    memory.mount(0x4633d8u,stream_words(std::array{0x2b7f40u,0x2b7f50u,0x8fdb0u,
+        0x2b7fa0u,0x2b80e0u,0x8fdb0u,0x2e4ea0u,0x2b80f0u,0x2b8100u}),
+        SourceRuntimeMemory::Access::ReadOnly,"TU1.5 PCM codec method table");
+    memory.mount(0x4633b4u,stream_words(std::array{0x2e4d60u,0x2e4d60u,0x2b9840u,
+        0x2b98d0u,0x2b9950u,0x2b9980u,0x2b99c0u,0x31d400u,0x2b9a00u}),
+        SourceRuntimeMemory::Access::ReadOnly,"TU1.5 ADPCM codec method table");
 }
 bool source_startup_sound_storage_tu15_is_initializer(std::uint32_t entry) {
     switch(entry) {case 0x127ee0:case 0x2131b0:case 0x18b5c0:case 0x22c440:case 0x2293e0:case 0x1563a0:return true;default:return false;}

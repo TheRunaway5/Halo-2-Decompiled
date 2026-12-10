@@ -204,16 +204,20 @@ void havok_component_refresh(SourcePhysicsContactMemory&,std::uint32_t datum,Hav
 // remaining construction stops at its actual owner.
 using HavokPairContactCleanup=std::function<void(SourcePhysicsContactMemory&,std::uint32_t receiver,
     std::uint32_t owner,std::uint32_t scratch_end,HavokFp&)>;
+using HavokModelConstraintRemoval=std::function<void(SourcePhysicsContactMemory&,std::uint32_t constraint,
+    std::uint32_t scratch,HavokFp&)>;
 class HavokComponentRemovalScope final {
  public:
-  // A supplied World callback must outlive the synchronous removal scope.
-  explicit HavokComponentRemovalScope(const HavokPairContactCleanup* = nullptr) noexcept;
+  // Supplied World callbacks must outlive the synchronous removal scope.
+  explicit HavokComponentRemovalScope(const HavokPairContactCleanup* = nullptr,
+      const HavokModelConstraintRemoval* = nullptr) noexcept;
   ~HavokComponentRemovalScope();
   HavokComponentRemovalScope(const HavokComponentRemovalScope&)=delete;
   HavokComponentRemovalScope& operator=(const HavokComponentRemovalScope&)=delete;
  private:
   bool previous_;
   const HavokPairContactCleanup* previous_cleanup_;
+  const HavokModelConstraintRemoval* previous_constraint_removal_;
 };
 void havok_component_state_flags(SourcePhysicsContactMemory&,std::uint32_t object,std::uint32_t flags,HavokFp&,
     std::uint32_t sp=0);

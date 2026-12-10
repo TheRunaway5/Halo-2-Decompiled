@@ -1,14 +1,38 @@
 include_guard(GLOBAL)
 option(HALO2_SPECIALIZE_NATIVE_OPERANDS "Fold authenticated literal native executable operands" ON)
 
+# These providers retain the original lookup bodies for comparison. The raw
+# owners use their existing operand and callback rules in either configuration.
+set(HALO2_NATIVE_OBJECT_LOOKUP_RAW_SOURCES
+    gameplay/units/source_direct_damage_runtime_generated.cpp
+    gameplay/units/source_vitality_runtime_generated.cpp
+    gameplay/units/unit_object_runtime_generated.cpp)
+set(HALO2_NATIVE_OBJECT_LOOKUP_SOURCES
+    ${HALO2_NATIVE_OBJECT_LOOKUP_RAW_SOURCES}
+    campaign/ai/source_ai_frame_tu15_generated.cpp
+    gameplay/objects/source_object_material_tu15_generated.cpp
+    gameplay/objects/source_sandbox_special_tu15_generated.cpp
+    gameplay/units/source_unit_view_reset_tu15_generated.cpp
+    gameplay/units/source_damage_delivery_runtime_generated.cpp
+    rendering/effects/source_effect_particle_draw_tu15_generated.cpp
+    rendering/models/source_model_render_tu15_generated.cpp
+    rendering/renderer/source_scene_device_constructor_tu15_generated.cpp)
+set(HALO2_NATIVE_COMBAT_ACTION_SOURCE gameplay/units/source_combat_action_tu15_generated.cpp)
+set(HALO2_NATIVE_LIVE_SUPPORT_SOURCE physics/physics_live_support_tu15_generated.cpp)
+set(HALO2_NATIVE_VEHICLE_DIRECTOR_SOURCE gameplay/vehicles/source_vehicle_director_tu15_generated.cpp)
+set(HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE gameplay/units/death_object_phases_generated.cpp)
+
 function(halo2_native_operand_source output source)
     get_filename_component(original "${source}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-    if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+    file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}/src" "${original}")
+    if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS AND NOT relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_SOURCES AND
+       NOT relative STREQUAL HALO2_NATIVE_COMBAT_ACTION_SOURCE AND NOT relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_VEHICLE_DIRECTOR_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE)
         set(${output} "${original}" PARENT_SCOPE)
         return()
     endif()
     get_filename_component(stem "${source}" NAME_WE)
-    file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}/src" "${original}")
     set(specialized "${CMAKE_CURRENT_BINARY_DIR}/native-operands/${relative}")
     string(REGEX REPLACE "\\.cpp$" ".operands.json" receipt "${specialized}")
     set(binding_helpers)
@@ -23,6 +47,9 @@ function(halo2_native_operand_source output source)
         native_particle_velocity_angles_replacements.py
         native_particle_velocity_remaining_replacements.py
         native_damage_update_entry_replacements.py native_damage_update_return_replacements.py native_damage_update_sections_replacements.py
+        native_live_object_damage_tail_replacements.py
+        native_biped_impulse_mass_replacements.py
+        native_biped_marker_selection_replacements.py
         native_damage_update_notification_replacements.py native_damage_update_vitality_gate_replacements.py
         native_damage_descriptor_refresh_replacements.py
         native_damage_due_response_replacements.py native_damage_response_amount_replacements.py
@@ -48,7 +75,17 @@ function(halo2_native_operand_source output source)
         native_animation_request_replacements.py
         native_world_position_transform_2e4690_replacements.py
         native_world_pressure_2335b0_replacements.py
+        native_world_object_bitmap_scan_replacements.py
+        native_world_object_row_vector_replacements.py
+        native_world_object_distance_replacements.py
+        native_gsk_closest_points_replacements.py
+        native_gsk_dispatch_flag_replacements.py
+        native_world_shape_key_compaction_replacements.py
+        native_world_shape_properties_replacements.py
+        native_gsk_contact_pair_frame_replacements.py
         native_vehicle_x87_dispatch_331ecb_replacements.py
+        native_vehicle_velocity_bc200_replacements.py
+        native_vehicle_motion_prologue_20e350_replacements.py
         native_vehicle_wheel_offset_20e414_replacements.py
         native_vehicle_wheel_cross_product_20e481_replacements.py
         native_vehicle_wheel_force_20e4f4_replacements.py
@@ -58,9 +95,30 @@ function(halo2_native_operand_source output source)
         native_vehicle_wheel_curve_20e84a_replacements.py
         native_vehicle_contact_output_20f6e0_replacements.py
         native_vehicle_contact_projection_20ee92_replacements.py
+        native_vehicle_alternate_tangent_20f09a_replacements.py
         native_vehicle_contact_query_20f3a8_replacements.py
         native_vehicle_contact_collection_20ea64_replacements.py
+        native_vehicle_contact_impulse_20ecf7_replacements.py
+        native_vehicle_contact_surface_20f187_replacements.py
+        native_audio_portal_selection_seed_replacements.py
+        native_body_place_2e58f0_replacements.py
+        native_object_function_evaluate_replacements.py
+        native_player_lifetime_replacements.py
+        native_vehicle_contact_weight_20f209_replacements.py
+        native_vehicle_slip_impulse_20f2d7_replacements.py
+        native_vehicle_contact_release_call_20f8f4_replacements.py
+        native_vehicle_contact_select_20f900_replacements.py
+        native_vehicle_contact_force_20f631_replacements.py
+        native_vehicle_motion_return_20fb5b_replacements.py
+        native_vehicle_explicit_calls_replacements.py
+        native_vehicle_contact_filter_20f9a0_replacements.py
+        native_vehicle_descriptor_query_20f9b5_replacements.py
+        native_vehicle_descriptor_result_20f9fd_replacements.py
+        native_vehicle_descriptor_decrement_20fa84_replacements.py
+        native_wake_world_frame_replacements.py
+        native_body_destruction_replacements.py
         native_vehicle_marker_emission_1e1200_replacements.py
+        native_vehicle_pose_update_b9770_replacements.py
         native_vehicle_marker_matrix_bad60_replacements.py
         native_damage_update_flag_route_replacements.py native_damage_update_amounts_replacements.py
         native_damage_update_shield_recovery_replacements.py
@@ -72,6 +130,218 @@ function(halo2_native_operand_source output source)
         native_particle_emitter_bound_replacements.py
         native_particle_update_location_transforms_replacements.py
         native_particle_cleanup_251650_replacements.py
+        native_live_support_curve_17f8a0_replacements.py
+        native_vehicle_function_opening_replacements.py
+        native_projectile_timer_fdf59_replacements.py
+        native_projectile_ricochet_replacements.py
+        native_projectile_material_lookup_replacements.py
+        native_weapon_reload_replacements.py
+        native_first_person_activity_replacements.py
+        native_weapon_body_activity_replacements.py
+        native_weapon_overlay_query_replacements.py
+        native_weapon_magazine_tick_replacements.py
+        native_weapon_clip_lookup_replacements.py
+        native_weapon_reserve_spend_replacements.py
+        native_weapon_reserve_sum_replacements.py
+        native_factory_placement_replacements.py
+        native_factory_reservation_replacements.py
+        native_factory_body_placement_replacements.py
+        native_factory_model_blocks_replacements.py
+        native_factory_model_queries_replacements.py
+        native_factory_completion_replacements.py
+        native_projectile_constructor_replacements.py
+        native_projectile_post_collision_replacements.py
+        native_projectile_state_transition_replacements.py
+        native_projectile_post_collision_update_replacements.py
+        native_projectile_post_collision_mark_replacements.py
+        native_projectile_post_collision_request_replacements.py
+        native_projectile_post_collision_removal_replacements.py
+        native_projectile_collision_vector_replacements.py
+        native_projectile_contact_object_gate_replacements.py
+        native_unit_effect_frame_setup_replacements.py
+        native_deae0_vector_source_replacements.py
+        native_deae0_effect_vector_replacements.py
+        native_deae0_effect_mode_replacements.py
+        native_deae0_effect_flag_replacements.py
+        native_deae0_difficulty_weight_replacements.py
+        native_deae0_attachment_source_replacements.py
+        native_deae0_effect_blend_replacements.py
+        native_deae0_effect_weight_replacements.py
+        native_deae0_effect_arguments_replacements.py
+        native_deae0_response_arguments_replacements.py
+        native_deae0_effect_dispatch_replacements.py
+        native_deae0_response_calls_replacements.py
+        native_deae0_effect_dispatch_arguments_replacements.py
+        native_deae0_final_effect_return_replacements.py
+        native_deae0_linked_effect_return_replacements.py
+        native_deae0_flagged_effect_return_replacements.py
+        native_deae0_extended_effect_frame_replacements.py
+        native_deae0_final_transform_arguments_replacements.py
+        native_deae0_transform_return_replacements.py
+        native_deae0_root_lookup_replacements.py
+        native_deae0_origin_velocity_replacements.py
+        native_deae0_contact_arguments_replacements.py
+        native_deae0_contact_result_replacements.py
+        native_deae0_distance_arguments_replacements.py
+        native_deae0_effect_distance_call_replacements.py
+        native_deae0_effect_distance_replacements.py
+        native_deae0_attachment_lookup_replacements.py
+        native_deae0_attachment_scalar_replacements.py
+        native_deae0_attachment_record_replacements.py
+        native_deae0_attachment_delta_replacements.py
+        native_deae0_attachment_orientation_replacements.py
+        native_deae0_effect_direction_gate_replacements.py
+        native_deae0_ray_arguments_replacements.py
+        native_deae0_ray_first_result_replacements.py
+        native_deae0_followup_ray_arguments_replacements.py
+        native_deae0_ray_second_result_replacements.py
+        native_deae0_ray_calls_replacements.py
+        native_deae0_default_effect_frame_replacements.py
+        native_deae0_effect_scalar_adjustment_replacements.py
+        native_effect_knockback_query_e1b40_replacements.py
+        native_deae0_publish_return_replacements.py
+        native_projectile_impact_vector_gate_replacements.py
+        native_projectile_impact_vectors_replacements.py
+        native_projectile_impact_vector_rotation_replacements.py
+        native_projectile_impact_placement_replacements.py
+        native_projectile_contact_object_scale_replacements.py
+        native_projectile_contact_separation_replacements.py
+        native_projectile_vector_rotation_replacements.py
+        native_projectile_response_frame_replacements.py
+        native_projectile_contact_notification_replacements.py
+        native_projectile_response_selector_replacements.py
+        native_projectile_collision_step_replacements.py
+        native_projectile_quiet_collision_step_replacements.py
+        native_projectile_hit_response_replacements.py
+        native_projectile_collision_query_loop_replacements.py
+        native_projectile_travel_distance_replacements.py
+        native_projectile_response_vector_gate_replacements.py
+        native_projectile_deflection_vector_replacements.py
+        native_projectile_deflection_projection_replacements.py
+        native_projectile_deflection_basis_replacements.py
+        native_projectile_deflection_tail_replacements.py
+        native_projectile_contact_endpoint_replacements.py
+        native_projectile_contact_ray_replacements.py
+        native_projectile_contact_result_replacements.py
+        native_projectile_contact_motion_replacements.py
+        native_projectile_contact_motion_gate_replacements.py
+        native_projectile_contact_routes_replacements.py
+        native_projectile_contact_length_replacements.py
+        native_projectile_contact_length_limit_replacements.py
+        native_projectile_motion_inputs_replacements.py
+        native_projectile_state_ffa30_replacements.py
+        native_projectile_contact_fraction_replacements.py
+        native_projectile_contact_fraction_terminal_replacements.py
+        native_projectile_impact_context_replacements.py
+        native_projectile_incident_vector_replacements.py
+        native_projectile_impact_sources_replacements.py
+        native_projectile_linked_effect_102460_replacements.py
+        native_projectile_contact_damage_replacements.py
+        native_projectile_contact_material_replacements.py
+        native_projectile_impact_effect_replacements.py
+        native_projectile_impact_presentation_replacements.py
+        native_projectile_contact_angle_replacements.py
+        native_projectile_response_handoff_replacements.py
+        native_projectile_contact_speed_replacements.py
+        native_projectile_effect_packet_replacements.py
+        native_projectile_direct_damage_gate_replacements.py
+        native_projectile_impact_scale_replacements.py
+        native_projectile_motion_variance_replacements.py
+        native_projectile_effect_frame_replacements.py
+        native_projectile_direction_basis_replacements.py
+        native_projectile_contact_transform_replacements.py
+        native_projectile_effect_iteration_replacements.py
+        native_projectile_contact_finalization_replacements.py
+        native_projectile_follow_up_effects_replacements.py
+        native_projectile_ray_query_replacements.py
+        native_projectile_update_boundaries_replacements.py
+        native_instant_projectile_launch_replacements.py
+        native_barrel_fire_admission_replacements.py
+        native_shot_publication_replacements.py
+        native_placement_request_replacements.py
+        native_projectile_birth_replacements.py
+        native_projectile_launch_frame_replacements.py
+        native_projectile_firing_context_replacements.py
+        native_projectile_pending_shots_replacements.py
+        native_projectile_spawn_velocity_replacements.py
+        native_projectile_spread_angle_replacements.py
+        native_projectile_activation_replacements.py
+        native_weapon_fire_observation_replacements.py
+        native_sniper_firing_leaf_replacements.py
+        native_shot_owner_view_feedback_replacements.py
+        native_cluster_object_iterator_replacements.py
+        native_projectile_spread_perturbation_148e20_replacements.py
+        native_weapon_target_admission_10b4b0_replacements.py
+        native_projectile_player_aim_entry_1ad7f0_replacements.py
+        native_player_possession_cdbb0_replacements.py
+        native_effect_record_1eeb00_replacements.py
+        native_combat_action_e82a0_opening_replacements.py
+        native_combat_action_e82a0_effect_attachment_replacements.py
+        native_combat_action_e82a0_effect_delta_replacements.py
+        native_combat_action_e82a0_attachment_orientation_replacements.py
+        native_combat_action_e82a0_ray_setup_replacements.py
+        native_combat_action_e82a0_ray_result_replacements.py
+        native_combat_action_e82a0_second_ray_replacements.py
+        native_combat_action_e82a0_second_ray_result_replacements.py
+        native_combat_action_e82a0_effect_selector_replacements.py
+        native_combat_action_e82a0_contact_alternate_replacements.py
+        native_combat_action_e82a0_ray_direction_replacements.py
+        native_combat_action_e82a0_result_publication_replacements.py
+        native_combat_action_e82a0_orientation_tail_replacements.py
+        native_combat_action_1864e0_contact_query_replacements.py
+        native_combat_action_1864e0_contact_selection_replacements.py
+        native_combat_action_1864e0_contact_controls_replacements.py
+        native_combat_action_1864e0_mask_call_replacements.py
+        native_combat_action_1864e0_shape_dispatch_replacements.py
+        native_combat_action_1864e0_agent_call_replacements.py
+        native_combat_action_1864e0_pair_cleanup_replacements.py
+        native_combat_action_1ce080_fp_mask_replacements.py
+        native_combat_action_predicate_e8900_replacements.py
+        native_combat_action_melee_admission_e8110_replacements.py
+        native_combat_action_melee_queries_e8110_replacements.py
+        native_combat_action_melee_result_e8110_replacements.py
+        native_weapon_range_admission_1adc90_replacements.py
+        native_observed_wake_chain_b9390_replacements.py
+        native_projectile_shooter_observers_replacements.py
+        native_collision_ray_observed_replacements.py
+        native_collision_ray_cluster_plane_replacements.py
+        native_collision_ray_cluster_hit_replacements.py
+        native_collision_ray_cluster_object_entry_replacements.py
+        native_collision_ray_object_shape_replacements.py
+        native_collision_ray_cluster_cleanup_replacements.py
+        native_collision_ray_clearance_fraction_replacements.py
+        native_collision_ray_child_observed_replacements.py
+        native_collision_ray_ai_cluster_model_replacements.py
+        native_collision_ray_ai_cluster_object_entry_replacements.py
+        native_collision_ray_ai_cluster_iteration_replacements.py
+        native_collision_ray_ai_clearance_fraction_replacements.py
+        native_collision_ray_ai_endpoint_replacements.py
+        native_ai_frame_collision_ray_object_shape_replacements.py
+        native_ai_frame_collision_ray_opening_replacements.py
+        native_ai_frame_collision_ray_structure_result_replacements.py
+        native_collision_ray_ai_cluster_selection_replacements.py
+        native_ai_frame_collision_ray_object_bounds_replacements.py
+        native_collision_ray_ai_cluster_query_replacements.py
+        native_weapon_trigger_input_105500_replacements.py
+        native_weapon_trigger_release_108040_replacements.py
+        native_barrel_recovery_replacements.py
+        native_crt_floor_replacements.py
+        native_lens_draw_device_state_replacements.py
+        native_lens_draw_packet_publication_replacements.py
+        native_lens_draw_device_setup_replacements.py
+        native_lens_draw_device_snapshot_replacements.py
+        native_lens_draw_packet_return_replacements.py
+        native_lens_draw_packet_seam_replacements.py
+        native_lens_draw_device_growth_replacements.py
+        native_lens_draw_zero_state_replacements.py
+        native_lens_world_pass_handoff_replacements.py
+        native_weapon_owner_107080_replacements.py
+        native_weapon_inventory_slot_107020_replacements.py
+        native_weapon_action_transition_105200_replacements.py
+        native_surface_reference_11e850_replacements.py
+        native_weapon_trigger_barrel_admission_107610_replacements.py
+        native_effect_observer_unlink_17a4a0_replacements.py
+        native_effect_observer_cleanup_17e320_replacements.py
         native_effect_observer_retire_17e250_replacements.py
         native_weapon_hud_status_1055f0_replacements.py
         native_weapon_hud_status_reload_1055f0_replacements.py
@@ -134,11 +404,37 @@ function(halo2_native_operand_source output source)
             list(APPEND binding_helpers "${helper_path}")
         endif()
     endforeach()
+    set(preparation_script "${CMAKE_CURRENT_SOURCE_DIR}/tools/specialize_native_operands.py")
+    set(preparation_flags)
+    if(relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_SOURCES)
+        list(APPEND binding_helpers "${preparation_script}")
+        set(preparation_script "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_object_lookup_production.py")
+        if(HALO2_SPECIALIZE_NATIVE_OPERANDS AND NOT relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_RAW_SOURCES)
+            list(APPEND preparation_flags --specialize)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_COMBAT_ACTION_SOURCE)
+        list(APPEND preparation_flags --bind-combat-native-entries)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE)
+        list(APPEND preparation_flags --bind-live-support-slot-kinds)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_VEHICLE_DIRECTOR_SOURCE)
+        list(APPEND preparation_flags --bind-vehicle-magnification)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE)
+        list(APPEND preparation_flags --bind-mappack-related-object --without-operand-specialization)
+    endif()
     add_custom_command(OUTPUT "${specialized}" "${receipt}"
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/specialize_native_operands.py"
-            --source "${original}" --output "${specialized}"
-        DEPENDS "${original}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/specialize_native_operands.py" ${binding_helpers}
-        COMMENT "Specializing authenticated literal operands from ${stem}" VERBATIM)
+        COMMAND "${Python3_EXECUTABLE}" -B "${preparation_script}"
+            --source "${original}" --output "${specialized}" ${preparation_flags}
+        DEPENDS "${original}" "${preparation_script}" ${binding_helpers}
+        COMMENT "Preparing native compiler input from ${stem}" VERBATIM)
     # Retain any source-specific build contracts; the containing target keeps
     # its original libraries, definitions and strict arithmetic flags.
     foreach(property COMPILE_OPTIONS COMPILE_FLAGS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES)
@@ -153,7 +449,7 @@ function(halo2_native_operand_source output source)
 endfunction()
 
 function(halo2_specialize_native_target target)
-    if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS OR NOT TARGET ${target})
+    if(NOT TARGET ${target})
         return()
     endif()
     get_target_property(sources ${target} SOURCES)
@@ -161,10 +457,17 @@ function(halo2_specialize_native_target target)
     set(updated)
     foreach(source IN LISTS sources)
         get_filename_component(original "${source}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}/src" "${original}")
         # Explicitly specialized sources are already target members. They
         # become readable after the first build and keep their dispatch map.
         cmake_path(IS_PREFIX specialized_directory "${original}" NORMALIZE already_specialized)
-        if(NOT already_specialized AND EXISTS "${original}" AND source MATCHES "_generated\\.cpp$")
+        if(relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_SOURCES OR relative STREQUAL HALO2_NATIVE_COMBAT_ACTION_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_VEHICLE_DIRECTOR_SOURCE OR relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE)
+            halo2_native_operand_source(specialized "${source}")
+            list(APPEND updated "${specialized}")
+            continue()
+        elseif(HALO2_SPECIALIZE_NATIVE_OPERANDS AND NOT already_specialized AND
+            EXISTS "${original}" AND source MATCHES "_generated\\.cpp$")
             file(STRINGS "${original}" mapping LIMIT_COUNT 1
                 REGEX "^std::uint32_t selected\\(std::uint32_t p,SourcePhysicsContactImage image\\)")
             if(mapping)

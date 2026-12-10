@@ -100,9 +100,17 @@ int main(int argc, char **argv) {
       unsigned menu = kind == "hub" ? 19 : kind == "audio" ? 257 : kind == "video" ? 256 : kind == "editor" ? 253 : a;
       MenuState view(content);
       view.set_pc_video_modes({{800, 600}, {1024, 768}}, 960, 720, false);
-      view.open(vista_menu(menu));
-      if(kind=="video" && i>=2)++i; // Native Internal Resolution follows Screen Resolution.
-      if(kind=="video")i=i==8?14:i+1; // Native FOV, CRT, split, motion blur and graphics controls precede Restore Defaults.
+      const auto source_row = i;
+      unsigned context{};
+      if (kind == "video") {
+        // Project the original string lookup into the new tab and row.
+        constexpr std::array<std::pair<unsigned, unsigned>, 8> placement{{
+            {0,0}, {0,1}, {0,2}, {0,3}, {1,2}, {1,3}, {2,2}, {0,5}}};
+        const auto [tab, row] = placement.at(i);
+        context = tab;
+        i = row;
+      }
+      view.open(vista_menu(menu), context);
       if(menu==274) {
         // The three imported AA string owners remain intact, while the
         // requested native Upscaling submenu has its own choice coverage.
@@ -112,10 +120,10 @@ int main(int argc, char **argv) {
       check(i < view.frame().entries.size(),
             "source row missing from native menu");
       auto expected = content.vista->localized(content.vista->screens.at(menu), sid);
-      if(kind=="video" && i==1)expected="Fullscreen Mode";
+      if(kind=="video" && source_row==0)expected="Fullscreen Mode";
       if(menu==271)expected=i==0?"Fullscreen":"Windowed";
       if(menu==271)i=1-i;
-      if(kind=="video" && i==6)expected="Upscaling";
+      if(kind=="video" && source_row==4)expected="Upscaling";
       if (view.frame().entries[i].label != expected)
         std::cerr << "source mismatch menu=" << menu << " row=" << i
                   << " native=" << view.frame().entries[i].label
@@ -241,11 +249,11 @@ int main(int argc, char **argv) {
     check(applied_display.upscaler==Upscaler::FSR31 && applied_display.detail==2 &&
           applied_display.brightness==7 && applied_display.gamma==4 && applied_display.safe_area,
           "native settings not delivered to renderer adapter");
-    state.open(vista_menu(256));choose(state,3);choose(state,1);
+    state.open(vista_menu(256), 1);choose(state,1);choose(state,1);
     check(applied_display.upscaling_quality==UpscalingQuality::UltraQuality && applied_display.internal_width==0,
           "automatic internal resolution did not lead to the active upscaler quality control");
     state.open(vista_menu(274),1);choose(state,0);
-    state.open(vista_menu(256));choose(state,3);choose(state,1);
+    state.open(vista_menu(256), 1);choose(state,1);choose(state,1);
     check(applied_display.internal_width==800 && applied_display.internal_height==600,
           "internal resolution not independent of window mode");
     MenuState display_reload(content,preferences);
@@ -260,69 +268,93 @@ int main(int argc, char **argv) {
       check(pane.bitmaps.size()==3 && content.vista->images.contains(pane.bitmaps.back().datum),
             "Vista category illustration missing");
     }
-    state.open(vista_menu(257));choose(state,0);choose(state,0);
-    check(applied_display.volume==0,"audio mute not delivered");
+    state.open(vista_menu(257));
+    const auto starting_volume = state.pc_display_settings().volume;
+    state.navigate(-1, 0);
+    check(starting_volume > 0 && applied_display.volume + 1 == starting_volume &&
+          state.frame().screen == vista_menu(257),
+          "Game Volume did not adjust in place");
+    check(state.activate_pointer({FrontendPointerAction::SoundVolume, 7, state.revision}) &&
+          applied_display.volume == 7 && MenuState(content, preferences).pc_display_settings().volume == 7,
+          "Clicking the volume meter did not apply and save the exact level");
+    choose(state,3);choose(state,1);
+    check(applied_display.volume == 7 && state.frame().screen == vista_menu(257),
+          "Canceling Restore Defaults changed Game Volume or left Sound Settings");
+    choose(state,3);choose(state,0);
+    const auto sound_default = DisplaySettings{}.volume;
+    state.select(0);
+    state.navigate(1, 0);
+    check(applied_display.volume == sound_default &&
+          MenuState(content, preferences).pc_display_settings().volume == sound_default,
+          "Restoring Sound defaults or increasing volume past the upper limit failed");
+    choose(state,0);choose(state,0);
+    state.navigate(-1, 0);
+    check(applied_display.volume==0,"audio mute or lower limit not delivered");
     state.open(vista_menu(276));choose(state,0);
     check(applied_display.internal_width==0 && applied_display.upscaler==Upscaler::Off &&
           applied_display.brightness==3 && applied_display.gamma==0 && applied_display.detail==0 &&
           !applied_display.safe_area,"native render defaults were not restored");
-    state.open(vista_menu(256));
-    check(state.frame().entries.at(9).label=="Field of View" &&
-          state.frame().entries.at(10).label=="Vehicle Field of View" &&
-          state.pc_value_label(state.frame(),9)=="78" &&
-          state.pc_value_label(state.frame(),10)=="70","independent FOV video rows missing");
-    choose(state,9);
+    state.open(vista_menu(256), 2);
+    check(state.frame().entries.at(0).label=="Field of View" &&
+          state.frame().entries.at(1).label=="Vehicle Field of View" &&
+          state.pc_value_label(state.frame(),0)=="78" &&
+          state.pc_value_label(state.frame(),1)=="70","independent FOV video rows missing");
+    choose(state,0);
     check(state.frame().context==video_fov_context && state.frame().selected==8 &&
           state.frame().entries.front().value==70 && state.frame().entries.back().value==120,
           "FOV range or saved selection differs");
     state.select(50);state.back();
     check(applied_display.field_of_view==78,"canceling FOV changed the camera");
-    choose(state,9);choose(state,50);
+    choose(state,0);choose(state,50);
     check(applied_display.field_of_view==120 && applied_display.vehicle_field_of_view==70 &&
           applied_display.brightness==3,"on-foot FOV changed another setting");
-    choose(state,10);choose(state,20);
+    choose(state,1);choose(state,20);
     check(applied_display.field_of_view==120 && applied_display.vehicle_field_of_view==90,
           "vehicle FOV was not independent");
     MenuState fov_reload(content,preferences);
     check(fov_reload.pc_display_settings()==applied_display,"FOV settings did not survive reload");
-    fov_reload.open(vista_menu(256));
-    check(fov_reload.pc_value_label(fov_reload.frame(),9)=="120" &&
-          fov_reload.pc_value_label(fov_reload.frame(),10)=="90","video menu lost saved FOV settings");
-    check(state.frame().entries.at(11).label=="CRT Filter" && state.pc_value_label(state.frame(),11)=="Off",
+    fov_reload.open(vista_menu(256), 2);
+    check(fov_reload.pc_value_label(fov_reload.frame(),0)=="120" &&
+          fov_reload.pc_value_label(fov_reload.frame(),1)=="90","video menu lost saved FOV settings");
+    check(state.switch_video_settings_tab(-1) && state.frame().context == 1, "View did not switch to Graphics");
+    check(state.frame().entries.at(5).label=="CRT Filter" && state.pc_value_label(state.frame(),5)=="Off",
           "dedicated CRT video toggle missing or initially enabled");
     const auto video_depth=state.stack().size();
-    choose(state,11);
-    check(state.frame().screen==vista_menu(256) && state.frame().selected==11 &&
+    choose(state,5);
+    check(state.frame().screen==vista_menu(256) && state.frame().selected==5 &&
           state.stack().size()==video_depth && applied_display.crt_filter &&
-          state.pc_value_label(state.frame(),11)=="On" && applied_display.field_of_view==120,
+          state.pc_value_label(state.frame(),5)=="On" && applied_display.field_of_view==120,
           "CRT did not toggle immediately in Video Settings or changed another setting");
     MenuState crt_reload(content,preferences);
     check(crt_reload.pc_display_settings().crt_filter,"CRT On did not persist");
-    choose(state,11);
+    choose(state,5);
     check(!applied_display.crt_filter && !MenuState(content,preferences).pc_display_settings().crt_filter,
           "CRT Off did not apply and persist");
-    check(state.frame().entries.at(12).label=="2-Player Split Screen" &&
-          state.pc_value_label(state.frame(),12)=="Horizontal","horizontal two-player default missing");
-    choose(state,12);
+    state.navigate(1, 0);
+    check(state.frame().context == 2 && state.stack().size() == video_depth, "Tab navigation changed Back history");
+    check(state.frame().entries.at(3).label=="2-Player Split Screen" &&
+          state.pc_value_label(state.frame(),3)=="Horizontal","horizontal two-player default missing");
+    choose(state,3);
     check(state.frame().screen==vista_menu(256) && applied_display.two_player_split==TwoPlayerSplit::Vertical &&
-          state.pc_value_label(state.frame(),12)=="Vertical" && !applied_display.crt_filter &&
+          state.pc_value_label(state.frame(),3)=="Vertical" && !applied_display.crt_filter &&
           applied_display.field_of_view==120,"split selection changed another preference or left Video Settings");
     check(MenuState(content,preferences).pc_display_settings().two_player_split==TwoPlayerSplit::Vertical,
           "vertical two-player layout did not persist");
-    choose(state,12);
+    choose(state,3);
     check(MenuState(content,preferences).pc_display_settings().two_player_split==TwoPlayerSplit::Horizontal,
           "horizontal two-player layout did not persist");
-    check(state.frame().entries.at(13).label=="Per-Object Motion Blur" &&
-          state.pc_value_label(state.frame(),13)=="Off","per-object motion blur default missing");
-    choose(state,13);
-    check(state.frame().screen==vista_menu(256) && state.frame().selected==13 &&
+    state.navigate(-1, 0);
+    check(state.frame().entries.at(4).label=="Per-Object Motion Blur" &&
+          state.pc_value_label(state.frame(),4)=="Off","per-object motion blur default missing");
+    choose(state,4);
+    check(state.frame().screen==vista_menu(256) && state.frame().selected==4 &&
           state.stack().size()==video_depth && applied_display.object_motion_blur &&
-          state.pc_value_label(state.frame(),13)=="On" && !applied_display.crt_filter &&
+          state.pc_value_label(state.frame(),4)=="On" && !applied_display.crt_filter &&
           applied_display.field_of_view==120,
           "per-object motion blur did not toggle immediately or changed another setting");
     check(MenuState(content,preferences).pc_display_settings().object_motion_blur,
           "per-object motion blur On did not persist");
-    choose(state,13);
+    choose(state,4);
     check(!applied_display.object_motion_blur && !MenuState(content,preferences).pc_display_settings().object_motion_blur,
           "per-object motion blur Off did not apply and persist");
     check(state.frame().entries.at(0).label=="Graphics Mode" &&
@@ -345,9 +377,9 @@ int main(int argc, char **argv) {
           MenuState(content,preferences).pc_display_settings().graphics_mode==pstencil::GraphicsMode::PathTracing,
           "Path Tracing mode did not apply and persist");
     check(applied_display.path_tracing_samples==1 && applied_display.path_tracing_bounces==1 &&
-          state.frame().entries.at(15).label=="Path Tracing Quality",
+          state.frame().entries.at(6).label=="Path Tracing Quality",
           "Path Tracing did not expose conservative ray/bounce defaults in Video Settings");
-    choose(state,15);
+    choose(state,6);
     check(state.frame().context==video_path_tracing_context && state.frame().entries.size()==2,
           "Path Tracing quality submenu missing");
     choose(state,0);
@@ -368,24 +400,43 @@ int main(int argc, char **argv) {
           "Path Tracing quality did not apply independently and persist");
     state.back();
     choose(state,0);choose(state,0);
-    check(applied_display.graphics_mode==pstencil::GraphicsMode::Original && state.frame().entries.size()==15 &&
+    check(applied_display.graphics_mode==pstencil::GraphicsMode::Original && state.frame().entries.size()==7 &&
           applied_display.path_tracing_samples==2 && applied_display.path_tracing_bounces==2,
           "Original mode did not restore or inactive RT quality altered graphics mode");
     choose(state,0);choose(state,2);
     check(applied_display.graphics_mode==pstencil::GraphicsMode::PathTracing,
           "video defaults fixture did not select Path Tracing");
-    choose(state,12);choose(state,11);choose(state,13);choose(state,14);choose(state,0);
+    check(state.switch_video_settings_tab(-1) && state.frame().entries.at(4).label=="Framerate Counter" &&
+          state.pc_value_label(state.frame(),4)=="Off","Display tab lost the default framerate counter");
+    const auto before_counter = applied_display;
+    auto with_counter = before_counter;
+    with_counter.framerate_counter = true;
+    choose(state,4);
+    check(state.frame().screen==vista_menu(256) && state.frame().selected==4 &&
+          state.pc_value_label(state.frame(),4)=="On" && applied_display==with_counter &&
+          MenuState(content,preferences).pc_display_settings()==with_counter,
+          "Framerate Counter did not apply independently and persist");
+    choose(state,4);
+    check(state.pc_value_label(state.frame(),4)=="Off" && applied_display==before_counter &&
+          MenuState(content,preferences).pc_display_settings()==before_counter,
+          "Turning off the Framerate Counter did not apply and persist");
+    choose(state,4);
+    check(state.switch_video_settings_tab(1),"Could not reopen Graphics after toggling the counter");
+    state.navigate(1, 0);
+    choose(state,3);
+    state.navigate(-1, 0);
+    choose(state,5);choose(state,4);choose(state,7);choose(state,0);
     check(applied_display.field_of_view==78 && applied_display.vehicle_field_of_view==70 && !applied_display.crt_filter &&
-          !applied_display.object_motion_blur &&
+          !applied_display.object_motion_blur && !applied_display.framerate_counter &&
           applied_display.two_player_split==TwoPlayerSplit::Horizontal &&
           applied_display.graphics_mode==pstencil::GraphicsMode::Original &&
           applied_display.path_tracing_samples==1 && applied_display.path_tracing_bounces==1 &&
-          state.frame().entries.size()==15,
-          "video defaults did not reset FOV, CRT, motion blur and split controls");
+          state.frame().entries.size()==7,
+          "video defaults did not reset modified display settings");
     {
       MenuState rejected(content);
       rejected.set_pc_display_adapter([](const DisplaySettings &value){return value.crt_filter?"CRT unavailable":std::string{};});
-      rejected.open(vista_menu(256));choose(rejected,11);
+      rejected.open(vista_menu(256), 1);choose(rejected,5);
       check(!rejected.pc_display_settings().crt_filter,"rejected CRT toggle modified preferences");
       MenuState rejected_path(content);
       DisplaySettings rejected_applied;
@@ -393,7 +444,7 @@ int main(int argc, char **argv) {
         if(value.graphics_mode!=pstencil::GraphicsMode::PathTracing)rejected_applied=value;
         return value.graphics_mode==pstencil::GraphicsMode::PathTracing?"Path Tracing unavailable":std::string{};
       });
-      rejected_path.open(vista_menu(256));choose(rejected_path,0);choose(rejected_path,1);
+      rejected_path.open(vista_menu(256), 1);choose(rejected_path,0);choose(rejected_path,1);
       choose(rejected_path,0);choose(rejected_path,2);
       check(rejected_path.pc_display_settings().graphics_mode==pstencil::GraphicsMode::pStencil &&
             rejected_applied.graphics_mode==pstencil::GraphicsMode::pStencil &&
@@ -432,31 +483,32 @@ int main(int argc, char **argv) {
             return *hit;
         throw std::runtime_error("FOV mouse target missing after list scroll");
       };
-      for(unsigned row:{9u,10u}) {
-        mouse.open(vista_menu(256));mouse.select(row);
+      for(unsigned row:{0u,1u}) {
+        mouse.open(vista_menu(256), 2);mouse.select(row);
         check(mouse.activate_pointer(hit_entry(row)),"FOV row mouse activation failed");
-        check(mouse.frame().context==(row==9?video_fov_context:video_vehicle_fov_context),
+        check(mouse.frame().context==(row==0?video_fov_context:video_vehicle_fov_context),
               "mouse opened the wrong FOV control");
         mouse.select(50);
         const auto target=hit_entry(50);
         check(mouse.activate_pointer(target),"last FOV choice cannot be clicked");
         check(!mouse.activate_pointer(target),"FOV popup admitted a stale mouse target");
-        check((row==9?mouse.pc_display_settings().field_of_view:mouse.pc_display_settings().vehicle_field_of_view)==120,
+        check((row==0?mouse.pc_display_settings().field_of_view:mouse.pc_display_settings().vehicle_field_of_view)==120,
               "mouse FOV choice was not applied");
       }
-      mouse.open(vista_menu(256));mouse.select(11);
-      const auto crt_target=hit_entry(11);
+      mouse.open(vista_menu(256), 1);mouse.select(5);
+      const auto crt_target=hit_entry(5);
       check(mouse.activate_pointer(crt_target) && mouse.pc_display_settings().crt_filter,
-            "CRT row mouse activation failed after list scroll");
+            "CRT row mouse activation failed in Graphics");
       check(!mouse.activate_pointer(crt_target) && mouse.pc_display_settings().crt_filter,
             "CRT toggle admitted a stale duplicate click");
-      check(mouse.activate_pointer(hit_entry(11)) && !mouse.pc_display_settings().crt_filter,
+      check(mouse.activate_pointer(hit_entry(5)) && !mouse.pc_display_settings().crt_filter,
             "CRT row mouse activation could not disable the filter");
-      mouse.select(12);const auto split_target=hit_entry(12);
+      mouse.open(vista_menu(256), 2);mouse.select(3);
+      const auto split_target=hit_entry(3);
       check(mouse.activate_pointer(split_target) && mouse.pc_display_settings().two_player_split==TwoPlayerSplit::Vertical,
-            "split row mouse activation failed after list scroll");
+            "split row mouse activation failed in View");
       check(!mouse.activate_pointer(split_target),"split toggle admitted a stale duplicate click");
-      check(mouse.activate_pointer(hit_entry(12)) && mouse.pc_display_settings().two_player_split==TwoPlayerSplit::Horizontal,
+      check(mouse.activate_pointer(hit_entry(3)) && mouse.pc_display_settings().two_player_split==TwoPlayerSplit::Horizontal,
             "split row mouse activation could not restore horizontal layout");
     }
     {
@@ -561,7 +613,7 @@ int main(int argc, char **argv) {
         if(error.empty())desktop.display_settings=value;
         return error;
       });
-      video_live.open(vista_menu(256));
+      video_live.open(vista_menu(256), 1);
       const auto capture_crt=[&](const char *name) {
         const auto path=preferences.string()+name+".ppm";
         check(renderer.draw(Camera{},path,{},false,{},{},ui.vertices),"video CRT capture failed");
@@ -569,11 +621,11 @@ int main(int argc, char **argv) {
         return std::vector<char>{std::istreambuf_iterator<char>(file),{}};
       };
       const auto crt_off=capture_crt(".crt-off");
-      choose(video_live,11);
+      choose(video_live,5);
       check(desktop.display_settings.crt_filter,"video toggle did not reach the live shared renderer preference");
       const auto crt_on=capture_crt(".crt-on");
       check(crt_on!=crt_off,"video CRT toggle changed no rendered pixels");
-      choose(video_live,11);
+      choose(video_live,5);
       check(!desktop.display_settings.crt_filter && capture_crt(".crt-disabled")==crt_off,
             "video CRT Off did not restore exact unfiltered pixels");
     }

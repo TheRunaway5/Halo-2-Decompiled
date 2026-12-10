@@ -129,12 +129,16 @@ void SourceRuntimeMemory::bind_backing(const CheckpointRegion &expected,
     std::shared_ptr<SourceRuntimeMemoryBacking> backing) {
   const auto p=expected.address;
   auto found=regions_.find(p);
+  const auto expected_bytes=std::span<const std::byte>(expected.bytes);
+  const auto same_bytes=[expected_bytes](std::span<const std::byte> actual) {
+    return actual.size()==expected_bytes.size() &&
+        (actual.empty() || std::memcmp(actual.data(),expected_bytes.data(),actual.size())==0);
+  };
   if(found==regions_.end() || !backing || expected.page_bytes || !expected.committed.empty() ||
       found->second.page_bytes || !found->second.committed.empty() ||
       found->second.owner!=expected.owner || found->second.access!=expected.access ||
       backing->bytes().size()!=expected.bytes.size() ||
-      !std::ranges::equal(found->second.storage(),expected.bytes) ||
-      !std::ranges::equal(backing->bytes(),expected.bytes))
+      !same_bytes(found->second.storage()) || !same_bytes(backing->bytes()))
     throw std::invalid_argument("Prepared source backing differs from its complete staged region");
   auto &region=found->second;
   if(region.shared==backing)return;
@@ -198,15 +202,20 @@ void SourceRuntimeMemory::check_extent(std::uint32_t p, std::size_t bytes) const
 }
 void SourceRuntimeMemory::reserve(std::uint32_t p, std::size_t bytes,
                                   std::size_t page_bytes, std::string owner) {
+  reserve_pages(p,bytes,page_bytes,std::move(owner),{});
+}
+void SourceRuntimeMemory::reserve_pages(std::uint32_t p,std::size_t bytes,
+    std::size_t page_bytes,std::string owner,std::span<const std::byte> initial) {
   if (!bytes || !page_bytes || p % page_bytes || bytes % page_bytes ||
-      owner.empty())
+      owner.empty() || (!initial.empty() && initial.size()!=bytes))
     throw std::invalid_argument("Original reservation requires aligned pages and an owner");
   check_extent(p, bytes);
   source_runtime_validate_topology(*this,p,bytes);
   source_runtime_observe_topology(*this,p,bytes);
-  regions_.emplace(p, Region{std::vector<std::byte>(bytes), Access::ReadWrite,
+  auto backing=initial.empty()?std::vector<std::byte>(bytes):std::vector(initial.begin(),initial.end());
+  regions_.emplace(p, Region{std::move(backing), Access::ReadWrite,
                              std::move(owner), page_bytes,
-                             std::vector<bool>(bytes / page_bytes, false)});
+                             std::vector<bool>(bytes / page_bytes, !initial.empty())});
   bool native_indexed=false;
   try{index_native_region(p);native_indexed=true;index_source_region(regions_.find(p));}
   catch(...){unindex_source_region(regions_.find(p));if(native_indexed)native_regions_.erase(reinterpret_cast<std::uintptr_t>(regions_.at(p).storage().data()));regions_.erase(p);throw;}
@@ -232,6 +241,24 @@ void SourceRuntimeMemory::commit(std::uint32_t p,
       region.committed[page] = true;
     }
   }
+  refresh_direct_region(found);
+}
+void SourceRuntimeMemory::decommit(std::uint32_t address, std::size_t bytes,
+                                   const std::function<void()> &discard_host_pages) {
+  end(address,bytes);
+  const auto found=locate(address);
+  auto &region=regions_.at(found->first);
+  const auto offset=std::size_t(address-found->first);
+  const auto page=region.page_bytes;
+  if(!page || !bytes || offset%page || bytes%page || bytes>region.storage().size()-offset)
+    throw std::invalid_argument("Original decommit must fit aligned reserved pages");
+  source_runtime_validate_topology(*this,address,bytes);
+  discard_host_pages();
+  source_runtime_observe_topology(*this,address,bytes);
+  std::ranges::fill(region.storage().subspan(offset,bytes),std::byte{});
+  for(auto first=offset/page,last=(offset+bytes)/page;first<last;++first)
+    region.committed[first]=false;
+  // The reservation already owns all direct index blocks for this extent.
   refresh_direct_region(found);
 }
 void SourceRuntimeMemory::release(std::uint32_t p) {
@@ -688,10 +715,9 @@ std::optional<std::span<const std::byte>> SourceRuntimeMemory::try_ordinary_view
   }
   return bytes.subspan(std::size_t(offset),n);
 }
-NativeTu15RetainedCounterUpdate SourceRuntimeMemory::adjust_counter(
-    std::uint32_t p, unsigned width, std::uint32_t adjustment) {
-  if (width != 2u && width != 4u)
-    throw std::invalid_argument("Native counter operand width is not qualified");
+template<class Update>
+NativeTu15RetainedCounterUpdate SourceRuntimeMemory::update_retained_word(
+    std::uint32_t p, unsigned width, Update update) {
   validate(p, width, true);
   // The same owner that serializes ordinary writes owns the whole update.
   // Gather current byte spans only after all policies, so a rejected update
@@ -717,7 +743,7 @@ NativeTu15RetainedCounterUpdate SourceRuntimeMemory::adjust_counter(
     std::memcpy(before.data() + offset, part.data(), part.size());
     offset += unsigned(part.size());
   }
-  const auto result = native_tu15_adjust_counter_value(before, width, adjustment);
+  const auto result = update(before);
   offset = 0;
   for (const auto part : parts) {
     if (part.empty()) break;
@@ -725,6 +751,22 @@ NativeTu15RetainedCounterUpdate SourceRuntimeMemory::adjust_counter(
     offset += unsigned(part.size());
   }
   return result;
+}
+
+NativeTu15RetainedCounterUpdate SourceRuntimeMemory::adjust_counter(
+    std::uint32_t p, unsigned width, std::uint32_t adjustment) {
+  if (width != 2u && width != 4u)
+    throw std::invalid_argument("Native counter operand width is not qualified");
+  return update_retained_word(p, width, [&](const auto &before) {
+    return native_tu15_adjust_counter_value(before, width, adjustment);
+  });
+}
+
+NativeTu15RetainedCounterUpdate SourceRuntimeMemory::exchange_word(
+    std::uint32_t p, std::uint32_t replacement, std::optional<std::uint32_t> expected) {
+  return update_retained_word(p, 4u, [&](const auto &before) {
+    return native_tu15_exchange_retained_word_value(before, replacement, expected);
+  });
 }
 
 std::span<const std::byte> SourceRuntimeMemory::view(std::uint32_t p,

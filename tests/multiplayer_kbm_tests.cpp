@@ -510,6 +510,20 @@ int main() {
       NativeInteractionHold wrapped;wrapped.set(true,0xfffffff0u);wrapped.exclude_elapsed(32);
       check(wrapped.sample(0x20u).second==16,"Suspended interaction clock failed across SDL rollover");
     }
+    {
+      NativeInteractionHold pad;
+      pad.set(true,100,false);
+      check(pad.sample(120)==std::pair{true,std::uint16_t{20}},"Source pad press lost its elapsed hold");
+      pad.consume();
+      check(pad.sample(132)==std::pair{true,std::uint16_t{32}},"Source pad hold cleared between commands");
+      pad.set(false,133,false);
+      check(pad.sample(134)==std::pair{false,std::uint16_t{0}},"Source pad release replayed a delivered hold");
+      pad.set(true,150,false);
+      pad.set(false,157,false);
+      check(pad.sample(158)==std::pair{true,std::uint16_t{7}},"Unsampled source pad tap was lost");
+      pad.consume();
+      check(pad.sample(159)==std::pair{false,std::uint16_t{0}},"Unsampled source pad tap repeated");
+    }
     std::cout << checks << " keyboard/mouse host checks passed through the actual SDL event queue; "
               << "action consumer gameplay is outside this adapter\n";
   } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

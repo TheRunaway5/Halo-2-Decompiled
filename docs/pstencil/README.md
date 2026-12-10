@@ -187,9 +187,10 @@ The small shared renderer seam supplies each actual admitted raw point-light
 bank and its actual origin. The adapter executes the authored vertex program's
 world-position prefix, including decompression and current skin palettes.
 It uses the current raw triangle indices without position welding or replacement
-meshes. Closed triangle prisms supply caps and stitches; shared internal sides
-cancel in stencil. This adapts retail resources, which lack the 2003 build's
-precomputed ISQ adjacency, at the cost of submitting more triangles.
+meshes. Light-facing triangles supply the near and far caps. Opposing walls
+within each indexed input cancel before rasterization, so quantized W-depth
+cannot expose their shared edge. This adapts retail resources, which lack the
+2003 build's precomputed ISQ adjacency.
 
 The live pStencil path collects an independent indexed caster bank from the
 actual native light query before color availability, shader-pass selection or

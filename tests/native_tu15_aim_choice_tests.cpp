@@ -108,12 +108,23 @@ Case author(std::mt19937 &rng,unsigned n) {
     }
     return c;
 }
+void run_child(WorldState &s, std::uint32_t target) {
+    switch(target) {
+    case 0x1ae090u: original::run_1ae090(s); return;
+    case 0x32b560u: original::run_32b560(s); return;
+    case 0x1af3e0u: original::run_1af3e0(s); return;
+    default: throw std::logic_error("Unbound aim choice child");
+    }
+}
+void route_child(WorldState &s, std::uint32_t target, std::uint32_t site) {
+    original::dispatch(s, target, site, false);
+}
 bool native(WorldState &s) {
-    return owner::bridge(s,[](auto &v){original::native_frame_misc_reference_1adf60(v);},
-        [](auto &v,std::uint32_t target){
-            switch(target){case 0x1ae090u:original::run_1ae090(v);break;case 0x32b560u:original::run_32b560(v);break;
-            case 0x1af3e0u:original::run_1af3e0(v);break;default:throw std::logic_error("Unbound aim choice child");}},
-        [](auto &v,std::uint32_t target,std::uint32_t site){original::dispatch(v,target,site,false);});
+    return owner::bridge(s, original::native_frame_misc_reference_1adf60, run_child, route_child);
+}
+bool native_with_observation(WorldState &s) {
+    owner::run_native<false>(s, run_child, route_child);
+    return true;
 }
 void reference(WorldState &s){original::run_1adf60(s);}
 }
@@ -123,11 +134,16 @@ int main(int argc,char **argv)try {
     set_mode(mode,"HALO2_VERIFY_AIM_CHOICE");
     std::mt19937 rng(0x1adf60u+(census_mode?1u:0u)+(mode=="verify"?2u:0u));
     Totals t;
+    std::set<std::uint32_t> visited;
     for(unsigned n=0;n<cases;++n) {
-        const auto c=author(rng,n);
-        if(!compare(n,c,native,reference,t))return 1;
+        auto c=author(rng,n);
+        if(mode=="full-observation") {
+            if(!compare_instruction_interruptions(n,c,native_with_observation,reference,t,visited))return 1;
+        } else if(!compare(n,c,native,reference,t))return 1;
     }
-    if(!census_mode)check_refusals(author(rng,1),native);
+    if(mode=="full-observation") {
+        if(cases>=120 && visited.size()!=97)throw std::runtime_error("Incomplete aim-choice instruction coverage");
+    } else if(!census_mode)check_refusals(author(rng,1),native);
     report(cases,t,owner::coverage().load(),unsigned(owner::branch_count),mode);
     return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}

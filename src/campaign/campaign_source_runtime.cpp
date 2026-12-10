@@ -1,4 +1,5 @@
 #include "halo2/native_campaign_script_builtins_tu15.hpp"
+#include "halo2/native_campaign_bsp_request_tu15.hpp"
 #include "halo2/campaign_source_runtime.hpp"
 #include "halo2/native_weapon_hud.hpp"
 #include "halo2/native_weapon_inventory.hpp"
@@ -115,11 +116,25 @@ void CampaignSourceRuntime::render_bsp_lifecycle(CampaignRenderBspObserver obser
 void CampaignSourceRuntime::switch_bsp(std::size_t bsp) {
   auto &world=objects_->tu15_world();
   const auto previous=world.source_bsp_index();
-  world.switch_campaign_bsp(bsp);
+  try {
+    world.switch_campaign_bsp(bsp);
+  } catch(const CampaignBspResourceRejectedTu15 &) {
+    if(world.pending_campaign_bsp())world.publish_failed_campaign_bsp_notice();
+    throw;
+  }
   if(world.source_bsp_index()!=bsp)
     throw FormatError("Campaign render activation differs from the completed native BSP transition");
   if(previous!=bsp && render_bsp_observer_)
     render_bsp_observer_(world,bsp,CampaignRenderBspLifecycle::activation);
+}
+void CampaignSourceRuntime::request_bsp(std::int16_t target) {
+  objects_->tu15_world().request_campaign_bsp(target);
+}
+std::optional<std::int16_t> CampaignSourceRuntime::pending_bsp_request() const {
+  return objects_->tu15_world().pending_campaign_bsp();
+}
+void CampaignSourceRuntime::complete_bsp_request() {
+  objects_->tu15_world().complete_campaign_bsp_request();
 }
 void CampaignSourceRuntime::set_kill_volume_enabled(std::int16_t trigger,bool enabled) {
   objects_->tu15_world().set_kill_volume_enabled(trigger,enabled);
@@ -356,6 +371,9 @@ void CampaignSourceRuntime::place_ai(Simulation &simulation,std::uint32_t refere
 }
 std::uint32_t CampaignSourceRuntime::ai_object(std::uint32_t reference) {
   return objects_->tu15_world().ai_object(reference);
+}
+bool CampaignSourceRuntime::game_safe_to_save() {
+  return objects_->tu15_world().game_safe_to_save();
 }
 void CampaignSourceRuntime::run_command_script(std::uint32_t reference,std::int16_t script) {
   auto &world=objects_->tu15_world();

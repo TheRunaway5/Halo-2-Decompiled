@@ -21,7 +21,7 @@ void native_campaign_ai_evaluate_goals_with_query_call_tu15(SourcePhysicsContact
     SourcePhysicsWorldRuntimeAbi &,const SourcePhysicsContactRecordObserver & = {});
 
 // Shared native1D2CF0 aim-origin owner; the body is owned by area perform.
-void native_campaign_ai_object_aim_origin_tu15(SourcePhysicsContactMemory &,
+std::uint32_t native_campaign_ai_object_aim_origin_tu15(SourcePhysicsContactMemory &,
     std::uint32_t object,std::uint32_t out,std::uint32_t stack,
     std::uint32_t saved_ebx,std::uint32_t saved_edi,NativeTu15PhysicsFrameFp &,
     const SourcePhysicsContactRecordObserver & = {});

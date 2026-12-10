@@ -8,6 +8,7 @@
 #include "halo2/collision.hpp"
 #include "halo2/source_game_variant.hpp"
 #include "halo2/source_physics_entry_observation.hpp"
+#include "halo2/custom_slayer.hpp"
 #include "helpers/live_physics_entry_capture_tu15.hpp"
 #include <SDL.h>
 #include <fstream>
@@ -33,6 +34,211 @@ struct Pad {
     for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_JoystickGetDeviceInstanceID(i)==id){SDL_JoystickDetachVirtual(i);break;}
     SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);}
 };
+
+unsigned battle_rifle_starting_option(const Cache& cache, std::uint32_t definition) {
+  const auto choices = cache.multiplayer_weapon_choices();
+  std::uint32_t random{};
+  for (unsigned option = 3; option <= 20; ++option)
+    if (source_starting_weapon(null_datum, option, null_datum, choices, random) == definition) return option;
+  throw FormatError("The authored multiplayer weapon bank has no Battle Rifle");
+}
+
+void run_battle_rifle_input(std::string_view sequence, Pad& pad, MultiplayerObjectRuntime& objects,
+    NativeVehicleCamera& camera, DatumPool& players, std::uint32_t player, std::uint32_t unit,
+    const WeaponDefinition& definition, const std::filesystem::path& report_path) {
+  const bool early_x = sequence == "bxr-early-x";
+  const bool no_x = sequence == "bxr-no-x";
+  const bool same_sample = sequence == "bxr-same-sample";
+  const bool early_second_melee = sequence == "bxb-early-second";
+  const bool second_melee = sequence == "bxb" || early_second_melee;
+  const bool rrx_no_x = sequence == "rrx-no-x";
+  const bool rrx = sequence == "rrx" || rrx_no_x;
+  check(early_x || no_x || same_sample || second_melee || rrx || sequence == "bxr", "Unknown Battle Rifle input sequence");
+
+  auto& world = objects.tu15_world();
+  const auto& bank = world.memory();
+  const auto unit_body = world.source_object_body(unit);
+  const auto offset = std::bit_cast<std::int16_t>(Bytes(bank.view(unit_body + 0x346u, 2)).u16(0));
+  check(offset >= 0, "Battle Rifle melee has no retained unit action component");
+  const auto action = unit_body + unsigned(offset);
+  const auto equipment = objects.player_equipment(unit);
+  check(equipment.current[0] >= 0 && equipment.current[0] < 4 &&
+      equipment.definitions[unsigned(equipment.current[0])] == definition.datum,
+      "Actual multiplayer birth did not equip the declared Battle Rifle");
+  const auto weapon = equipment.weapons[unsigned(equipment.current[0])];
+  const auto weapon_body = world.source_object_body(weapon);
+  const auto read_weapon_half = [&](unsigned offset) {
+    return Bytes(bank.view(weapon_body + offset, 2)).u16(0);
+  };
+
+  // The original no-X capture used a BR that had already completed earlier
+  // bursts. One real warm-up burst and reload leave a full magazine and
+  // retain the fractional recovery carry in barrel +28 (108F30).
+  constexpr unsigned warmup_shot_tick = 40, warmup_reload_tick = 60;
+  const unsigned start_tick = rrx_no_x ? 160u : 80u;
+  // Original TU1.5 Waterworks Battle Rifle traces. BXR sends X and starts
+  // RT nine ticks after B. RRX sends RT at 0..2 and 5..6, then X at 7.
+  const unsigned bxr_effect_tick = start_tick + 9u;
+  const unsigned rrx_reload_tick = start_tick + 7u;
+  const std::array bxr_round_ticks{bxr_effect_tick, bxr_effect_tick + 2u, bxr_effect_tick + 4u};
+  const std::array rrx_round_ticks{start_tick, start_tick + 2u, start_tick + 4u,
+      start_tick + 7u, start_tick + 9u, start_tick + 11u};
+  const std::array rr_round_ticks{start_tick, start_tick + 2u, start_tick + 4u,
+      start_tick + 14u, start_tick + 16u, start_tick + 18u};
+  unsigned tick{}, impact_count{}, cancel_count{}, rounds_consumed{}, warmup_rounds{};
+  bool warmup_reload{};
+  float initial_recovery_carry{};
+  std::optional<unsigned> input_tick, first_impact, latest_impact, first_cancel, first_round;
+  std::optional<unsigned> reload_tick, second_melee_tick;
+  std::int8_t first_melee_duration{}, second_melee_cooldown{};
+  std::vector<unsigned> round_ticks;
+  NativeMeleeAction melee;
+  nlohmann::json frames = nlohmann::json::array();
+  std::optional<NativeDeathCameraView> view;
+  struct Observation {
+    MultiplayerObjectRuntime& objects;
+    ~Observation() { objects.observe_physics_stores_read_only({}); }
+  } observation{objects};
+  objects.observe_physics_stores_read_only([&](auto, const auto& store) {
+    if (store.instruction == 0xec684u && Bytes(bank.view(store.address + 4u, 4)).u32(0) == unit) {
+      ++impact_count;
+      if (!first_impact) first_impact = tick;
+      latest_impact = tick;
+    }
+    if (store.instruction == 0xec770u && store.address == action + 0x2cu &&
+        Bytes(store.before).u32(0) != null_datum && Bytes(store.written).u32(0) == null_datum) {
+      ++cancel_count;
+      if (!first_cancel) first_cancel = tick;
+    }
+  });
+
+  const unsigned end_tick = rrx ? (rrx_no_x ? rr_round_ticks.back() : rrx_round_ticks.back()) + 1u : start_tick + 60u;
+  for (; tick < end_tick; ++tick) {
+    if (!input_tick && melee.active() && (early_x || first_impact) && (!same_sample || tick == bxr_effect_tick))
+      input_tick = tick;
+    // TU1.5 15279D checks the signed player +40 melee cooldown even after
+    // EC750 clears the retained animation. Only the early control bypasses
+    // waiting for release of that original admission gate.
+    const auto player_row = std::as_const(players).lookup(player);
+    const auto cooldown = std::bit_cast<std::int8_t>(std::as_bytes(player_row)[0x40u]);
+    const bool ready_for_second = first_cancel && (early_second_melee ? tick == *first_cancel + 1u : cooldown <= 0);
+    if (second_melee && ready_for_second && !second_melee_tick) {
+      second_melee_tick = tick;
+      second_melee_cooldown = cooldown;
+    }
+    const bool b = !rrx && (tick == start_tick || second_melee_tick == tick);
+    const bool x = rrx ? tick == (rrx_no_x ? warmup_reload_tick : rrx_reload_tick) : !no_x && input_tick == tick;
+    const bool rt = rrx ? (rrx_no_x && tick == warmup_shot_tick) ||
+        (tick >= start_tick && tick <= start_tick + (rrx_no_x ? 0u : 2u)) ||
+        (tick >= start_tick + 5u && tick <= start_tick + 6u) : !second_melee && input_tick &&
+        (same_sample ? tick >= *input_tick && tick <= bxr_round_ticks.back() : tick == *input_tick + 1u);
+    pad.button(SDL_CONTROLLER_BUTTON_B, b);
+    pad.button(SDL_CONTROLLER_BUTTON_X, x);
+    pad.axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, rt ? 32767 : -32768);
+    SDL_GameControllerUpdate();
+    // 127710 sets the digital action counter from the preceding pressure
+    // sample, then publishes the newly sampled pressure. Take both real
+    // polls before the command epoch so this schedule specifies delivered
+    // game ticks without bypassing the original pressure hysteresis.
+    world.sample_native_input();
+    world.sample_native_input();
+
+    const auto command = camera.collect_player_input(0, player, 1.f / 30.f, 1.f / 30.f);
+    const Bytes input(command);
+    const auto flags = input.u32(0);
+    const auto x_word = input.u16(0x1cu);
+    check(source_player_command_valid(command), "Battle Rifle command collection produced invalid bytes");
+    if ((flags & 0x30u) != (b ? 0x30u : 0u) || bool(x_word & 1u) != x ||
+        (flags & 0x10040u) != (rt ? 0x10040u : 0u) || input.f32(0x14u) != (rt ? 1.f : 0.f)) {
+      const auto raw_b = std::to_integer<unsigned>(bank.view(0x4f2aacu + 0x11u, 1)[0]);
+      const auto mapped_melee = std::to_integer<unsigned>(bank.view(0x52d518u + 4u, 1)[0]);
+      std::cout << "Battle Rifle input tick=" << tick << " B=" << b << " X=" << x << " RT=" << rt
+                << " flags=" << std::hex << flags << " x_word=" << x_word << std::dec
+                << " pressure=" << input.f32(0x14u) << " raw_b=" << raw_b << " mapped_melee=" << mapped_melee << '\n';
+      throw FormatError("Battle Rifle combo lost a physical B, X or RT sample");
+    }
+
+    const auto loaded_before = read_weapon_half(0x22cu);
+    const auto reserve_before = read_weapon_half(0x22au);
+    if (tick == start_tick) {
+      initial_recovery_carry = Bytes(bank.view(weapon_body + 0x1ccu, 4)).f32(0);
+      check(loaded_before == definition.capacity && reserve_before > 0 && read_weapon_half(0x224u) == 0,
+          "Battle Rifle input sequence requires a naturally full magazine and reserve");
+      if (rrx_no_x) check(warmup_rounds == unsigned(definition.burst) && warmup_reload && initial_recovery_carry > 0.f,
+          "Battle Rifle recovery control did not retain a settled warm-up burst and reload");
+    }
+    objects.deliver_command(player, unit, command);
+    objects.step_objects();
+    const auto loaded = read_weapon_half(0x22cu);
+    const auto reserve = read_weapon_half(0x22au);
+    const auto magazine_mode = read_weapon_half(0x224u);
+    const auto unit_flags = Bytes(bank.view(unit_body + 0x148u, 4)).u32(0);
+    if (tick < start_tick) {
+      if (loaded < loaded_before) warmup_rounds += loaded_before - loaded;
+      warmup_reload |= magazine_mode == 1;
+    } else {
+      check(loaded <= loaded_before && reserve == reserve_before, "Combat input unexpectedly reloaded the Battle Rifle");
+      if (magazine_mode == 1 && !reload_tick) reload_tick = tick;
+      if (loaded < loaded_before) {
+        rounds_consumed += loaded_before - loaded;
+        for (unsigned round = loaded; round < loaded_before; ++round) round_ticks.push_back(tick);
+        if (!first_round) first_round = tick;
+      }
+    }
+
+    melee = objects.melee_action(unit);
+    if (melee.active() && first_melee_duration == 0) first_melee_duration = melee.duration;
+    const auto row = std::as_const(players).lookup(player);
+    camera.update_player(0, player, Bytes(std::as_bytes(row)).u16(2), 1.f / 30.f, false, &view);
+    if (tick >= start_tick) {
+      const Bytes barrel(bank.view(weapon_body + 0x1a4u, 12));
+      frames.push_back({{"tick", tick}, {"flags", flags}, {"x_word", x_word},
+          {"rt_pressure", input.f32(0x14u)}, {"activity", melee.activity}, {"progress", melee.progress},
+          {"impact", melee.impact}, {"impact_count", impact_count}, {"cancel_count", cancel_count}, {"melee_cooldown", cooldown},
+          {"unit_flags", unit_flags}, {"loaded", loaded}, {"reserve", reserve}, {"reload_state", magazine_mode},
+          {"barrel", std::array{barrel.u32(0), barrel.u32(4), barrel.u32(8)}},
+          {"recovery_carry", Bytes(bank.view(weapon_body + 0x1ccu, 4)).f32(0)}});
+    }
+  }
+  const auto json_tick = [](const std::optional<unsigned>& value) {
+    return value ? nlohmann::json(*value) : nlohmann::json();
+  };
+  const unsigned expected_rounds = no_x || second_melee ? 0u : unsigned(definition.burst);
+  const unsigned expected_impacts = second_melee && !early_second_melee ? 2u : unsigned(!early_x);
+  const bool appropriate_shot = no_x || second_melee ? !first_round : same_sample ?
+      std::ranges::equal(round_ticks, bxr_round_ticks) : first_round && input_tick && *first_round == *input_tick + 1u;
+  const bool second_melee_passed = second_melee_tick && first_melee_duration > 0 &&
+      *second_melee_tick < start_tick + unsigned(first_melee_duration) &&
+      (early_second_melee ? second_melee_cooldown > 0 && latest_impact == first_impact :
+          second_melee_cooldown <= 0 && latest_impact && *latest_impact >= *second_melee_tick);
+  const bool melee_sequence_passed = input_tick && impact_count == expected_impacts &&
+      cancel_count == unsigned(!no_x) && rounds_consumed == expected_rounds && !reload_tick &&
+      (no_x ? !first_cancel : first_cancel == input_tick) && appropriate_shot &&
+      (early_x ? !first_impact : first_impact && *first_impact < *input_tick) &&
+      (!second_melee || second_melee_passed);
+  const bool x_reload_request = (frames.at(rrx_reload_tick - start_tick).at("unit_flags").get<std::uint32_t>() & 0x10000000u) != 0;
+  const bool rrx_passed = impact_count == 0 && cancel_count == 0 && (rrx_no_x ?
+      !reload_tick && !x_reload_request && std::ranges::equal(round_ticks, rr_round_ticks) :
+      reload_tick == rrx_reload_tick && x_reload_request && std::ranges::equal(round_ticks, rrx_round_ticks) &&
+          frames.back().at("reload_state").get<unsigned>() == 1u);
+  const bool passed = rrx ? rrx_passed : melee_sequence_passed;
+  const nlohmann::json report{{"passed", passed}, {"sequence", sequence}, {"start_tick", start_tick},
+      {"input_tick", json_tick(input_tick)}, {"impact_tick", json_tick(first_impact)},
+      {"latest_impact_tick", json_tick(latest_impact)},
+      {"second_melee_tick", json_tick(second_melee_tick)}, {"second_melee_cooldown", second_melee_cooldown},
+      {"first_melee_duration", first_melee_duration},
+      {"cancel_tick", json_tick(first_cancel)}, {"first_round_tick", json_tick(first_round)},
+      {"reload_tick", json_tick(reload_tick)}, {"round_ticks", round_ticks},
+      {"initial_recovery_carry", initial_recovery_carry}, {"warmup_rounds", warmup_rounds}, {"warmup_reload", warmup_reload},
+      {"rounds_consumed", rounds_consumed}, {"authored_burst", definition.burst}, {"frames", frames}};
+  std::ofstream output(report_path);
+  output << report.dump(2) << '\n';
+  check(bool(output), "Cannot write Battle Rifle input observations");
+  if (!passed) std::cout << report.dump() << '\n';
+  check(passed, "Battle Rifle inputs did not produce the expected impact, cancellation and shot ordering");
+  std::cout << sequence << " passed with " << impact_count << " melee impact dispatches, " << cancel_count
+            << " cancellations and " << rounds_consumed << " rounds consumed\n";
+}
 }
 int main(int argc,char**argv)try {
   check(argc==5,"Supply MAP MAPS native-mcc|XBE OUTPUT");std::cout<<std::unitbuf;
@@ -48,6 +254,8 @@ int main(int argc,char**argv)try {
   const bool sword=sword_case!=nullptr,jump_cancel=sword&&std::string_view(sword_case)=="cancel-jump";
   const bool cancel=jump_cancel||(sword&&std::string_view(sword_case)=="cancel");
   check(!sword||cancel||std::string_view(sword_case)=="lunge","Unknown physical Sword input case");
+  const auto br_case = std::getenv("HALO2_NATIVE_INPUT_BATTLE_RIFLE");
+  check(!br_case || (!sword && !campaign), "Battle Rifle inputs require a multiplayer firearm case");
   std::filesystem::create_directories(argv[4]);
   Pad pad;
   auto owner=native?std::make_unique<MultiplayerObjectRuntime>(cache,0,std::filesystem::path(argv[4])/"world"):
@@ -55,6 +263,15 @@ int main(int argc,char**argv)try {
   auto&objects=*owner;
   auto&world=objects.tu15_world();auto variant=source_game_variant_default(0);
   if(sword)source_game_variant_set(variant,0x59,17); // Actual authored starting Sword choice.
+  const WeaponDefinition* battle_rifle{};
+  if (br_case) {
+    const auto tag = std::find_if(cache.tags().begin(), cache.tags().end(), [](const auto& tag) {
+      return tag.group == "weap" && tag.name.ends_with("\\battle_rifle");
+    });
+    check(tag != cache.tags().end(), "Map lacks the authored multiplayer Battle Rifle");
+    battle_rifle = &content.weapons.at(tag->datum);
+    source_game_variant_set(variant, 0x59, battle_rifle_starting_option(cache, tag->datum));
+  }
   if(campaign){world.initialize_map();world.configure_campaign_session(1,1,30,0x1234);}
   else objects.configure_session(variant,1,30,0x1234);
   world.initialize_native_input({true,{pad.id}});
@@ -147,6 +364,12 @@ int main(int argc,char**argv)try {
   }
   world.set_local_player(player,0);world.set_player_input_user(player,0);
   NativeVehicleCamera camera(objects,*original);nlohmann::json frames=nlohmann::json::array();
+  if (battle_rifle) {
+    run_battle_rifle_input(br_case, pad, objects, camera, players, player, unit, *battle_rifle,
+        std::filesystem::path(argv[4]) / "report.json");
+    world.close_native_input();
+    return 0;
+  }
   struct FailureReport {
     std::filesystem::path path;const nlohmann::json&frames;
     ~FailureReport(){if(std::uncaught_exceptions())try{
@@ -163,7 +386,7 @@ int main(int argc,char**argv)try {
   bool locked{};
   const auto body=world.source_object_body(unit);
   const auto component=body+std::uint32_t(std::bit_cast<std::int16_t>(Bytes(world.memory().view(body+0x346u,2)).u16(0)));
-  objects.observe_physics_stores([&](auto,const auto&store){
+  objects.observe_physics_stores_read_only([&](auto,const auto&store){
     if(cancel&&cancel_tick&&store.instruction==0xec770u&&store.address==component+0x2cu&&
        Bytes(store.before).u32(0)!=null_datum)++cancel_stores;
     if(cancel&&cancel_tick) {
@@ -235,7 +458,7 @@ int main(int argc,char**argv)try {
     if(sword&&!cancel&&objects.object_vitality(target).body<=0)break;
     if(cancel&&cancel_stores&&tick>=*cancel_tick+15)break;
   }
-  objects.observe_physics_stores({});
+  objects.observe_physics_stores_read_only({});
   const auto write_report=[&](bool passed) {
     std::ofstream out(std::filesystem::path(argv[4])/"report.json");
     out<<nlohmann::json{{"passed",passed},{"frames",frames},

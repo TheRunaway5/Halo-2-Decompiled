@@ -1,8 +1,11 @@
 #pragma once
 #include "halo2/mcc_native_map_owner.hpp"
 #include <map>
+#include <memory>
 
 namespace halo2 {
+
+class PreparedCacheSigningDataTu15;
 
 // Local admission result, retained across MCC decoding by the caller.
 // The optional sound pointer binds only after canonical Cache initialization.
@@ -17,6 +20,7 @@ struct MccPreparedMapOwner {
     std::optional<MccNativeMapBinding> binding;
     std::map<std::string, std::string> metadata;
     std::optional<OriginalSoundCatalog> original_sound_catalog;
+    std::shared_ptr<const PreparedCacheSigningDataTu15> cache_signing_data_tu15;
     bool indexed{};
 };
 

@@ -356,10 +356,11 @@ int main(int argc, char **argv) try {
   }
   require(!projection_checks.empty(), "No authored PC Settings bitmap qualified for canvas regression");
   nlohmann::json option_boxes = nlohmann::json::array();
-  for (const auto screen : {19u, 253u, 256u, 257u, 258u, 296u}) {
+  for (const auto [screen, context] : std::array<std::pair<unsigned, unsigned>, 8>{{
+           {19, 0}, {253, 0}, {256, 0}, {256, 1}, {256, 2}, {257, 0}, {258, 0}, {296, 0}}}) {
     for (const auto viewport : {std::array<unsigned,2>{640,480}, {1280,720}, {2560,1080}}) {
       MenuState mouse(content);
-      mouse.open(vista_menu(screen));
+      mouse.open(vista_menu(screen), context);
       const auto &list = content.vista->screens.at(screen).panes.front().lists.front();
       for (const bool scrolled : {false,true}) {
         if (scrolled && mouse.frame().entries.size() <= list.visible) continue;
@@ -367,7 +368,6 @@ int main(int argc, char **argv) try {
         const auto first = mouse.frame().first_visible;
         const auto output = painter.draw(mouse, 5.f, -1, 20000, viewport);
         std::vector<std::array<float,4>> bodies, caps;
-        std::optional<std::array<float,4>> down_arrow;
         for (std::size_t i = 0; i + 5 < output.vertices.size(); i += 6) {
           const auto &a = output.vertices[i], &b = output.vertices[i + 4];
           const auto &material = mesh.materials.at(a.material).name;
@@ -377,21 +377,13 @@ int main(int argc, char **argv) try {
           if (material == "ui\\list_skins\\setting_lists\\hilite" ||
               material == "ui\\list_skins\\setting_lists\\advanced_hilite" ||
               material == "ui\\list_skins\\default\\end_cap") caps.push_back(bounds);
-          if (screen == 256 && !scrolled && material == "ui\\list_skins\\setting_lists\\arrows")
-            down_arrow = bounds;
         }
         const auto visible = std::min(list.visible, unsigned(mouse.frame().entries.size()) - first);
         require(bodies.size() == visible && caps.size() == visible && visible > 0,
                 "Missing painted Settings row body or cap on " + std::to_string(screen));
-        if (screen == 256) {
-          require(visible == 12 && first == (scrolled ? mouse.frame().entries.size() - 12 : 0),
-                  "Video Options did not use its twelve-row frame before or after scrolling");
-          // The lower right corner's visible edge is y=364.8 on the 480-high canvas.
-          if (!scrolled)
-            require(down_arrow && (*down_arrow)[1] >= bodies.back()[3] &&
-                    std::abs((*down_arrow)[3] - 364.8f) < .01f,
-                    "Video Options down arrow did not fill the space below the last row");
-        }
+        if (screen == 256)
+          require(visible == mouse.frame().entries.size() && first == 0,
+                  "A Video tab should fit without scrolling");
         for (unsigned i = 0; i < visible; ++i) {
           const auto index = first + i;
           const bool header = screen == 253 && mouse.frame().entries[index].value == -2;
@@ -401,28 +393,43 @@ int main(int argc, char **argv) try {
           for (const float x : {left+.1f, (left+right)*.5f, (left+3*right)*.25f, right-.1f})
             for (const float y : {body[1]+.1f, center_y, body[3]-.1f}) {
               const auto hit = painter.pointer_hit(x,y);
-              require(header ? !hit : hit && hit->action == FrontendPointerAction::Entry && hit->index == index,
+              const bool meter = screen == 257 && index == 0 && hit &&
+                  hit->action == FrontendPointerAction::SoundVolume && hit->index <= 10;
+              require(header ? !hit : meter || (hit && hit->action == FrontendPointerAction::Entry && hit->index == index),
                       "Painted Settings option point selected the wrong row on " + std::to_string(screen) +
                       " row " + std::to_string(index) + " at " + std::to_string(x) + "," + std::to_string(y));
             }
           for (const float x : {left-.1f,right+.1f})
             require(!painter.pointer_hit(x,center_y), "Outside edge activated a Settings row");
         }
-        option_boxes.push_back({{"screen",screen},{"viewport",viewport},{"first",first},{"visible",visible}});
+        if (screen == 256 || screen == 257) {
+          std::set<unsigned> targets;
+          const auto action = screen == 256 ? FrontendPointerAction::SettingsTab : FrontendPointerAction::SoundVolume;
+          for (unsigned y = 60; y <= 165; ++y)
+            for (unsigned x = 110; x <= 555; ++x)
+              if (const auto hit = painter.pointer_hit(float(x), float(y)); hit && hit->action == action)
+                targets.insert(hit->index);
+          require(targets.size() == (screen == 256 ? 3u : 11u) && *targets.begin() == 0 &&
+                  *targets.rbegin() == (screen == 256 ? 2u : 10u),
+                  "Missing a screen tab or volume step in the real pointer geometry");
+        }
+        option_boxes.push_back({{"screen",screen},{"context",context},{"viewport",viewport},{"first",first},{"visible",visible}});
       }
     }
   }
   MenuState video_defaults(content);
   video_defaults.set_pc_display_adapter([](const DisplaySettings &) { return std::string{}; });
-  video_defaults.open(vista_menu(256));
+  video_defaults.open(vista_menu(256), 1);
   choose(video_defaults, 0, vista_menu(271));
   choose(video_defaults, 2, vista_menu(256));
-  const auto path_quality = unsigned(video_defaults.frame().entries.size() - 1);
-  video_defaults.select(path_quality);
-  choose(video_defaults, path_quality - 1, vista_menu(276));
+  const auto reset = unsigned(video_defaults.frame().entries.size() - 1);
+  require(reset == 7 && video_defaults.frame().entries[reset - 1].label == "Path Tracing Quality",
+          "Path Tracing Quality must appear before Restore Defaults");
+  choose(video_defaults, reset, vista_menu(276));
   choose(video_defaults, 0, vista_menu(256));
-  require(video_defaults.frame().first_visible + 12 == video_defaults.frame().entries.size(),
-          "Restoring video defaults left a blank row in the Video Options frame");
+  require(video_defaults.frame().context == 1 && video_defaults.frame().entries.size() == 7 &&
+          video_defaults.frame().selected == 6 && video_defaults.frame().first_visible == 0,
+          "Restoring video defaults lost the selected Graphics tab or left an empty focused row");
   // The category list is a persistent screen child. Other panes replace
   // artwork/help only; their omitted/empty list coordinates must not move it.
   nlohmann::json selector_checks = nlohmann::json::array();
@@ -701,24 +708,31 @@ int main(int argc, char **argv) try {
   settings.select(2);
   draw(settings, true);
   choose(settings, 2, vista_menu(256));
-  require(settings.frame().entries.size() == 15, "Video settings lost existing native controls");
+  require(settings.frame().entries.size() == 6 && settings.frame().context == 0,
+          "Video Options did not open on Display");
   draw(settings, true);
+  const auto video_tab_depth = settings.stack().size();
+  require(settings.activate_pointer({FrontendPointerAction::SettingsTab, 2, settings.revision}) &&
+          settings.frame().context == 2 && settings.stack().size() == video_tab_depth,
+          "A tab should change inside the existing Video page");
   DisplaySettings applied;
   settings.set_pc_display_adapter([&](const DisplaySettings &value) { applied = value; return std::string{}; });
   settings.set_pc_video_modes({{800, 600}, {1280, 720}}, 960, 720, false);
-  choose(settings, 9, vista_menu(272));
+  choose(settings, 0, vista_menu(272));
   require(settings.frame().context == video_fov_context && settings.frame().entries.size() == 51,
           "On-foot FOV choices changed");
   choose(settings, 50, vista_menu(256));
   require(applied.field_of_view == 120, "MCC video FOV choice did not reach display adapter");
-  choose(settings, 10, vista_menu(272));
+  choose(settings, 1, vista_menu(272));
   require(settings.frame().context == video_vehicle_fov_context, "Vehicle FOV used on-foot setting");
   choose(settings, 20, vista_menu(256));
   require(applied.field_of_view == 120 && applied.vehicle_field_of_view == 90,
           "MCC vehicle FOV choice changed another setting");
   const auto before_toggle = settings.stack().size();
-  choose(settings, 11, vista_menu(256));
-  choose(settings, 12, vista_menu(256));
+  choose(settings, 3, vista_menu(256));
+  require(settings.switch_video_settings_tab(-1) && settings.frame().context == 1,
+          "View did not move back to Graphics");
+  choose(settings, 5, vista_menu(256));
   choose(settings, 0, vista_menu(271));
   require(settings.frame().context == video_graphics_mode_context &&
           settings.frame().title == "GRAPHICS MODE" && settings.frame().entries.size() == 3 &&
@@ -834,7 +848,7 @@ int main(int argc, char **argv) try {
   video.set_pc_video_modes({{800, 600}, {1280, 720}}, 960, 720, false);
   video.open(vista_menu(256));
   video.ui_clock(1000);
-  choose(video, 2, vista_menu(269));
+  choose(video, 1, vista_menu(269));
   choose(video, 0, vista_menu(293));
   require(mock_mode == std::array<unsigned, 3>{800, 600, 0},
           "Resolution preview did not reach mock desktop adapter");
@@ -843,7 +857,7 @@ int main(int argc, char **argv) try {
   require(video.frame().screen == vista_menu(256) && mock_mode == std::array<unsigned, 3>{960, 720, 0},
           "Cancel did not restore pre-preview resolution");
   video.ui_clock(20000);
-  choose(video, 2, vista_menu(269));
+  choose(video, 1, vista_menu(269));
   choose(video, 0, vista_menu(293));
   require(video.frame().description.find("16") != std::string::npos &&
           video.frame().description.find("\xee\x92\x92") == std::string::npos,
@@ -855,7 +869,7 @@ int main(int argc, char **argv) try {
   require(video.frame().screen == vista_menu(256) && mock_mode == std::array<unsigned, 3>{960, 720, 0},
           "Source sixteen-second timeout did not restore resolution");
   video.ui_clock(40000);
-  choose(video, 2, vista_menu(269));
+  choose(video, 1, vista_menu(269));
   choose(video, 2, vista_menu(293));
   const auto confirm_hit = draw(video, true, FrontendPointerAction::Accept);
   require(confirm_hit && video.activate_pointer(*confirm_hit) && video.frame().screen == vista_menu(256),
@@ -865,7 +879,7 @@ int main(int argc, char **argv) try {
   video.ui_clock(100000);
   require(mock_mode == std::array<unsigned, 3>{1280, 720, 0} && mode_calls.size() == confirmed_calls,
           "Confirmed resolution was reverted by stale countdown");
-  choose(video, 1, vista_menu(271));
+  choose(video, 0, vista_menu(271));
   choose(video, 1, vista_menu(293));
   require(mock_mode == std::array<unsigned, 3>{1280, 720, 1}, "Display Mode did not preview fullscreen");
   video.back();
@@ -873,7 +887,7 @@ int main(int argc, char **argv) try {
           "Display Mode cancel did not restore prior confirmed mode");
   // Exercise each existing choice factory without account/session/network owners.
   constexpr std::array<std::pair<unsigned, unsigned>, 23> choices{{
-      {42, 10}, {44, 2}, {242, 3}, {243, 4}, {245, 2}, {253, 43}, {256, 15}, {257, 4},
+      {42, 10}, {44, 2}, {242, 3}, {243, 4}, {245, 2}, {253, 43}, {256, 6}, {257, 4},
       {258, 6}, {263, 11}, {267, 5}, {268, 2}, {269, 3}, {271, 3}, {272, 10}, {273, 11},
       {274, 2}, {276, 2}, {285, 2}, {290, 3}, {294, 2}, {295, 2}, {296, 1}}};
   for (const auto [id, count] : choices) {

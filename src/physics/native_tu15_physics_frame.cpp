@@ -2,6 +2,7 @@
 #include "halo2/native_tu15_dirty_island_objects_binding.hpp"
 #include "halo2/native_tu15_object_scan_kernel.hpp"
 #include "halo2/native_tu15_retained_counter_update.hpp"
+#include "halo2/detail/native_tu15_cache_reference_range.hpp"
 #include <array>
 #include <bit>
 #include <cstdio>
@@ -296,11 +297,7 @@ void NativeTu15PhysicsFrameMemory::references(NativeTu15PhysicsBody b,std::uint1
   write(phase==Phase::Frame?(reset?0x1cca87u:0x1cca6fu):(reset?0x282047u:0x28202fu),b.identity+6u,2,n);
 }
 bool NativeTu15PhysicsFrameMemory::protected_reference(NativeTu15PhysicsBody b)const {
-  constexpr std::uint32_t first=0x80061000u;
-  if(signed_word(b.identity)<signed_word(first))return false;
-  const auto enabled=read(0x556588u,1),bytes=read(0x5565acu);
-  const auto last=first+(enabled?bytes:0u);
-  return signed_word(b.identity)<=signed_word(last);
+  return native_tu15_cache_reference_range::contains(memory_,b.identity);
 }
 std::int32_t NativeTu15PhysicsFrameMemory::deferred_cursor(NativeTu15PhysicsManager m)const{return signed_word(read(m.identity+0x14u));}
 std::int32_t NativeTu15PhysicsFrameMemory::deferred_count(NativeTu15PhysicsManager m)const{return signed_word(read(m.identity+0xcu));}

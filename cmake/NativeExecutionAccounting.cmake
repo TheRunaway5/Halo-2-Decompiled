@@ -44,12 +44,20 @@ function(halo2_native_accounting_source output source canonical)
         return()
     endif()
     set_property(GLOBAL PROPERTY "HALO2_EXECUTION_ALIAS_${variant}_${relative}" TRUE)
+    set(provenance_dependencies)
+    if(relative STREQUAL "src/physics/physics_live_support_tu15_generated.cpp" AND
+       input STREQUAL "${CMAKE_BINARY_DIR}/native-operands/physics/physics_live_support_tu15_generated.cpp")
+        # A wrapper registration can change without changing the prepared C++.
+        # The operand receipt is a generated peer of the specialized source.
+        string(REGEX REPLACE "\\.cpp$" ".operands.json" operand_receipt "${input}")
+        list(APPEND provenance_dependencies "${operand_receipt}")
+    endif()
     add_custom_command(OUTPUT "${instrumented}" "${receipt}"
         COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/instrument_native_execution.py"
             --root "${PROJECT_SOURCE_DIR}" --canonical "${original}"
             --source "${input}" --output "${instrumented}" --manifest "${receipt}"
             --depfile "${instrumented}.d"
-        DEPENDS "${input}" "${original}" "${PROJECT_SOURCE_DIR}/tools/instrument_native_execution.py"
+        DEPENDS "${input}" "${original}" ${provenance_dependencies} "${PROJECT_SOURCE_DIR}/tools/instrument_native_execution.py"
             "${PROJECT_SOURCE_DIR}/tools/audit_native_migration_inventory.py"
             "${PROJECT_SOURCE_DIR}/tools/generated_routine_ownership.py"
             "${PROJECT_SOURCE_DIR}/tools/native_service_observations.py"

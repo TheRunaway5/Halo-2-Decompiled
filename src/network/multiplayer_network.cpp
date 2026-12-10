@@ -2634,11 +2634,18 @@ struct LanHost::Impl {
     shadow_lane->emitted(shadow_peer(peer),stamp,body);
   }
   void service_shadows() {
-    if(!shadow_lane || !world_match)return;
+    if(!shadow_lane || !world_match || peers.empty())return;
     const auto now=stream_milliseconds();
+    // A rendered host can call this service less often than the transfer's
+    // retransmission cadence. Give small online rooms enough fragment work
+    // per call while retaining the previous maximum across a full room.
+    constexpr unsigned ordinary_peer_budget=32;
+    constexpr unsigned room_budget=ordinary_peer_budget*multiplayer_capacity;
+    const unsigned packet_budget=udp.relay
+        ? std::min(128u,room_budget/unsigned(peers.size())):ordinary_peer_budget;
     for(auto& peer:peers) {
       shadow_lane->connection(shadow_peer(peer));
-      for(auto& body:shadow_lane->poll(peer.cookie,now)) {
+      for(auto& body:shadow_lane->poll(peer.cookie,now,packet_budget)) {
         auto p=header(source_shadow_transport);put(p,peer.nonce,8);put(p,peer.cookie,8);
         p.insert(p.end(),body.begin(),body.end());
         if(p.size()+LanPacketAuth::overhead>packet_limit)throw FormatError("Shadow lane exceeded native datagram bound");
@@ -2646,13 +2653,15 @@ struct LanHost::Impl {
       }
     }
   }
-  void respond(Peer &peer,Packet *archive=nullptr,bool shadow_publication=false) {
+  enum class ShadowPublication { Disabled, Pregame, Frame };
+  void respond(Peer &peer,Packet *archive=nullptr,ShadowPublication shadow=ShadowPublication::Disabled) {
     bool capture_shadow{};
     if(shadow_lane) {
       shadow_lane->connection(shadow_peer(peer));
       // Native capture may lag, while ordinary gameplay keeps its original
       // every-command delivery. Only the closed-frame broadcaster queues cuts.
-      capture_shadow=shadow_publication&&shadow_lane->ready(peer.cookie);
+      capture_shadow=shadow!=ShadowPublication::Disabled &&
+          shadow_lane->ready(peer.cookie,shadow==ShadowPublication::Pregame);
     }
     peer.last_response=Clock::now();
     ++candidate_revision;
@@ -2807,6 +2816,11 @@ struct LanHost::Impl {
           double(s.loss_percent),(unsigned long long)s.rtt_ms,s.retired?" (complete snapshots)":"");
       peer.reported=s;
     }
+  }
+  void broadcast(ShadowPublication shadow) {
+    own();continuation_liveness_pending=false;adopt_motion();
+    for(auto& peer:peers)respond(peer,nullptr,shadow);
+    report_stream();service_shadows();
   }
   void describe(sockaddr_in from,std::uint64_t nonce,const LanPacketAuth::Key *key=nullptr,const LanPacketAuth::Context *context=nullptr) {
     LanPacketAuth::Session session;
@@ -3564,13 +3578,10 @@ void LanHost::receive(std::array<Controls, multiplayer_capacity> &controls) {
 
 }
 void LanHost::broadcast() {
-  impl_->own();
-  impl_->continuation_liveness_pending=false;
-  impl_->adopt_motion();
-  for (auto &peer : impl_->peers)
-    impl_->respond(peer,nullptr,true);
-  impl_->report_stream();
-  impl_->service_shadows();
+  impl_->broadcast(Impl::ShadowPublication::Frame);
+}
+void LanHost::broadcast_pregame(bool roster_admitted) {
+  impl_->broadcast(roster_admitted?Impl::ShadowPublication::Pregame:Impl::ShadowPublication::Disabled);
 }
 void LanHost::bind_shadow_lane(std::unique_ptr<SourceShadowHostLane> lane) {
   impl_->own();
@@ -3591,6 +3602,10 @@ bool LanHost::capture_shadow_state() {
   if(impl_->shadow_lane&&impl_->link)impl_->shadow_lane->update_roster(impl_->link->roster);
   const bool captured=impl_->shadow_lane&&impl_->shadow_lane->capture();
   impl_->service_shadows();return captured;
+}
+bool LanHost::initial_shadow_ready(bool wait_for_declarations) {
+  impl_->own();
+  return !impl_->udp.relay || !impl_->shadow_lane || impl_->shadow_lane->initial_ready(wait_for_declarations);
 }
 SourceShadowTransportStatistics LanHost::shadow_transport_statistics()const {
   impl_->own();return impl_->shadow_lane?impl_->shadow_lane->statistics():SourceShadowTransportStatistics{};
@@ -3628,7 +3643,7 @@ LanHost::CandidateBroadcast LanHost::broadcast_candidate(
   std::vector<PeerSnapshotArchive> archives;archives.reserve(h.peers.size());emission->peers.reserve(h.peers.size());
   try{
     for(auto &peer:h.peers){const auto endpoint=ntohl(peer.address.sin_addr.s_addr)-1;
-      PeerSnapshotArchive archive{endpoint,{}};h.respond(peer,&archive.bytes,true);
+      PeerSnapshotArchive archive{endpoint,{}};h.respond(peer,&archive.bytes,Impl::ShadowPublication::Frame);
       if(!peer.last_snapshot)throw FormatError("Candidate broadcast lost its actual snapshot stamp");
       if(emission->peers.empty())emission->tick=peer.last_snapshot->tick;
       else if(emission->tick!=peer.last_snapshot->tick)throw FormatError("Candidate broadcast crossed native ticks");
@@ -3814,6 +3829,8 @@ struct LanClient::Impl {
   InputReceipt input_receipt;
   std::unique_ptr<SourceShadowClientLane> shadow_lane;
   std::optional<SourceShadowPeer> shadow_connection_bound;
+  std::uint64_t shadow_declaration_cookie{};
+  Clock::time_point shadow_declaration_until{},shadow_declaration_next{};
   struct ShadowSnapshot {
     MultiplayerState state;
     std::vector<unsigned> ids;
@@ -3848,6 +3865,21 @@ struct LanClient::Impl {
         throw FormatError("Shadow ACK exceeded native datagram bound");
       udp.send(udp.relay?packet:authentication.seal(packet,authenticated_session,false),host);
     }
+  }
+  void declare_shadow_bootstrap() {
+    if(!udp.relay || !connected || !cookie)return;
+    const auto now=Clock::now();
+    if(shadow_declaration_cookie!=cookie) {
+      shadow_declaration_cookie=cookie;
+      shadow_declaration_until=now+std::chrono::seconds(2);
+      shadow_declaration_next=now;
+    }
+    if(now>shadow_declaration_until || now<shadow_declaration_next)return;
+    auto packet=header(source_shadow_transport);put(packet,nonce,8);put(packet,cookie,8);
+    put(packet,source_shadow_control_magic,4);put(packet,source_shadow_bootstrap_declaration,1);
+    put(packet,bool(shadow_lane),1);
+    udp.send(packet,host);
+    shadow_declaration_next=now+std::chrono::milliseconds(75);
   }
   std::map<std::uint32_t,Assembly> assemblies;
   Clock::time_point assembly_window=Clock::now();
@@ -4376,6 +4408,7 @@ void LanClient::receive() {
       if(reserved_packet)reject_snapshot_candidate(candidate);
     }
   }
+  v.declare_shadow_bootstrap();
   if(v.shadow_lane) {
     std::erase_if(v.shadow_payloads,[&](const auto& pending){return !v.shadow_lane->current(pending.payload);});
     while(auto payload=v.shadow_lane->completed()) {
@@ -4523,6 +4556,7 @@ void LanClient::bind_shadow_lane(std::unique_ptr<SourceShadowClientLane> lane) {
 void LanClient::disable_shadow_lane() {
   auto& v=*impl_;
   v.shadow_lane.reset();v.shadow_connection_bound.reset();
+  v.shadow_declaration_cookie=0;
   v.shadow_payloads.clear();v.shadow_cuts.clear();v.received_shadow_cuts.clear();v.latest_shadow_sequence.reset();
 }
 bool LanClient::shadow_lane_enabled()const noexcept{return bool(impl_->shadow_lane);}

@@ -6,7 +6,11 @@
 #include <sstream>
 using namespace halo2;
 namespace {
+constexpr unsigned display_tab = 0, graphics_tab = 1;
 void require(bool value,const char* why){if(!value)throw FormatError(why);}
+bool select_tab(MenuState &state, unsigned tab) {
+    return state.activate_pointer({FrontendPointerAction::SettingsTab, tab, state.revision});
+}
 std::vector<char> bytes(const std::filesystem::path& p){std::ifstream f(p,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
 void check_mode(const MenuState& state,pstencil::GraphicsMode mode) {
     require(state.frame().entries.front().label=="Graphics Mode","Graphics Mode is not the first Video Settings option");
@@ -102,7 +106,8 @@ int main(int argc,char** argv){std::ostringstream diagnostics;auto* previous=std
         require(renderer.draw(camera,out/"Original-before.ppm"),"Original baseline failed");
         title.open(vista_menu(19));title.select(2);title.accept();
         require(title.frame().screen==vista_menu(256),"Settings did not open Video Settings");
-        check_mode(title,pstencil::GraphicsMode::Original);require(title.frame().selected==0,"Video Settings did not focus Graphics Mode first");
+        require(select_tab(title,graphics_tab),"Video Settings lost the Graphics tab");
+        check_mode(title,pstencil::GraphicsMode::Original);require(title.frame().selected==0,"Graphics tab did not focus Graphics Mode first");
         // Real menu pointer hit testing, at multiple viewport sizes.
         for(const auto size:{std::array<unsigned,2>{640,480},{960,720},{2560,720}}) {
             auto ui=painter.draw(title,5,-1,10000,size);draw(ui,"title-video.ppm");
@@ -135,8 +140,9 @@ int main(int argc,char** argv){std::ostringstream diagnostics;auto* previous=std
             check_path_resources(renderer,false);
         }
         const auto exercise_upscaling=[&](MenuState& state,auto row,auto back,auto paint,bool all_quality_modes) {
-            require(state.frame().entries.at(6).label=="Upscaling","Video Settings retained the old AA field");
-            row(6);
+            require(select_tab(state,graphics_tab),"Video Settings lost the Graphics tab");
+            require(state.frame().entries.at(2).label=="Upscaling","Video Settings retained the old AA field");
+            row(2);
             require(state.frame().context==0 && state.frame().entries.size()==2,"Upscaling submenu missing method/quality rows");
             for(unsigned method=1;method<=2;++method) {
                 if(method==2 && renderer.device_name().find("RTX")==std::string::npos)continue;
@@ -155,17 +161,19 @@ int main(int argc,char** argv){std::ostringstream diagnostics;auto* previous=std
                 }
                 // The automatic internal-resolution row must change the
                 // active upscaler, rather than silently saving an unused size.
-                back();row(3);
+                back();row(1);
                 require(state.frame().context==2 && state.frame().entries.size()==6,"Automatic internal resolution did not open quality modes");
-                row(2);row(6);
+                row(2);row(2);
                 if(method==1) {
                     back();
+                    require(select_tab(state,display_tab),"Video Settings lost Display during active upscaling");
                     for(const auto mode:{FullscreenMode::Fullscreen,FullscreenMode::BorderlessFullscreen,FullscreenMode::Windowed}) {
-                        row(1);row(unsigned(mode));paint();row(0);paint();
+                        row(0);row(unsigned(mode));paint();row(0);paint();
                         require(desktop.fullscreen_mode()==mode && renderer.display_settings().upscaler==Upscaler::FSR31,
                             "Window mode switch lost the active upscaler");
                     }
-                    row(6);
+                    require(select_tab(state,graphics_tab),"Video Settings could not reopen Graphics during active upscaling");
+                    row(2);
                 }
             }
             row(0);row(0);back();
@@ -175,14 +183,16 @@ int main(int argc,char** argv){std::ostringstream diagnostics;auto* previous=std
             [&]{draw(painter.draw(title,5),"title-upscaling.ppm");},true);
         require(!desktop.apply_video(960,720,FullscreenMode(99)).empty() && desktop.fullscreen_mode()==FullscreenMode::Windowed,"Invalid fullscreen mode changed the window");
         // The three window modes use distinct SDL flags and retain confirmation/rollback.
+        require(select_tab(title,display_tab),"Video Settings lost the Display tab");
         for(const auto mode:{FullscreenMode::Fullscreen,FullscreenMode::BorderlessFullscreen,FullscreenMode::Windowed}) {
-            title.select(1);title.accept();
+            title.select(0);title.accept();
             require(title.frame().screen==vista_menu(271) && title.frame().entries.size()==3,"Fullscreen Mode is missing its three choices");
             title.select(unsigned(mode));title.accept();
             require(desktop.fullscreen_mode()==mode,"Fullscreen Mode did not apply the requested SDL window mode");
             require(title.frame().screen==vista_menu(293),"Window mode change omitted confirmation");
             title.accept();
-            require(title.frame().screen==vista_menu(256) && title.pc_value_label(title.frame(),1)==fullscreen_mode_name(mode),"Window mode choice displays the wrong value");
+            require(title.frame().screen==vista_menu(256) && title.frame().context==display_tab &&
+                title.pc_value_label(title.frame(),0)==fullscreen_mode_name(mode),"Window mode choice displays the wrong value");
             FullscreenMode saved=FullscreenMode::Windowed;
             MenuState reload(content,preferences);reload.set_pc_video_adapter([&](unsigned,unsigned,FullscreenMode value){saved=value;return std::string{};});
             reload.set_pc_video_modes({},960,720,FullscreenMode::Windowed);
@@ -191,10 +201,10 @@ int main(int argc,char** argv){std::ostringstream diagnostics;auto* previous=std
         // Cancel or time out a preview and retain each distinct previous mode.
         unsigned window_clock=0;
         for(const auto mode:{FullscreenMode::Fullscreen,FullscreenMode::BorderlessFullscreen,FullscreenMode::Windowed}) {
-            title.select(1);title.accept();title.select(unsigned(mode));title.accept();title.accept();
-            title.select(1);title.accept();title.select((unsigned(mode)+1)%3);title.accept();title.back();
+            title.select(0);title.accept();title.select(unsigned(mode));title.accept();title.accept();
+            title.select(0);title.accept();title.select((unsigned(mode)+1)%3);title.accept();title.back();
             require(desktop.fullscreen_mode()==mode,"Cancel did not restore the previous fullscreen mode");
-            title.select(1);title.accept();title.select((unsigned(mode)+1)%3);title.accept();
+            title.select(0);title.accept();title.select((unsigned(mode)+1)%3);title.accept();
             window_clock+=16000;title.ui_clock(window_clock);
             require(title.frame().screen==vista_menu(256) && desktop.fullscreen_mode()==mode,"Preview timeout did not restore the previous fullscreen mode");
         }
@@ -205,7 +215,8 @@ int main(int argc,char** argv){std::ostringstream diagnostics;auto* previous=std
         event.key.keysym.sym=SDLK_ESCAPE;require(pause.event(event) && pause.visible(),"Escape did not open pause menu");
         const auto accept_row=[&](unsigned row){pause.state().select(row);event.key.keysym.sym=SDLK_RETURN;require(pause.event(event),"Pause menu did not handle Enter");};
         accept_row(1);accept_row(3);require(pause.state().frame().screen==vista_menu(261),"Pause Settings did not open Video Settings");
-        check_mode(pause.state(),pstencil::GraphicsMode::Original);require(pause.state().frame().selected==0,"Pause Video Settings did not focus Graphics Mode first");
+        require(select_tab(pause.state(),graphics_tab),"Pause Video Settings lost the Graphics tab");
+        check_mode(pause.state(),pstencil::GraphicsMode::Original);require(pause.state().frame().selected==0,"Pause Graphics tab did not focus Graphics Mode first");
         accept_row(0);check_picker(pause.state(),pstencil::GraphicsMode::Original);
         draw(pause.draw(960,720),"pause-graphics-picker.ppm");
         accept_row(1);check_mode(pause.state(),pstencil::GraphicsMode::pStencil);
@@ -230,11 +241,13 @@ int main(int argc,char** argv){std::ostringstream diagnostics;auto* previous=std
         require(renderer.draw(camera,out/"Original-after.ppm"),"Restored Original draw failed");
         require(bytes(out/"Original-before.ppm")==bytes(out/"Original-after.ppm"),"Menu graphics round trip changed restored Original pixels");
         require(MenuState(content,preferences).pc_display_settings().graphics_mode==pstencil::GraphicsMode::Original,"Pause graphics preference did not persist");
+        require(select_tab(pause.state(),display_tab),"Pause Video Settings lost the Display tab");
         for(const auto mode:{FullscreenMode::Fullscreen,FullscreenMode::BorderlessFullscreen,FullscreenMode::Windowed}) {
-            accept_row(1);accept_row(unsigned(mode));
+            accept_row(0);accept_row(unsigned(mode));
             require(desktop.fullscreen_mode()==mode,"Pause Fullscreen Mode did not change the SDL window");
             accept_row(0);
-            require(pause.state().frame().screen==vista_menu(261) && pause.state().pc_value_label(pause.state().frame(),1)==fullscreen_mode_name(mode),"Pause menu lost the exact fullscreen mode");
+            require(pause.state().frame().screen==vista_menu(261) && pause.state().frame().context==display_tab &&
+                pause.state().pc_value_label(pause.state().frame(),0)==fullscreen_mode_name(mode),"Pause menu lost the exact fullscreen mode");
             require(renderer.draw(camera),"Pause window mode change failed to render");
         }
         event.key.keysym.sym=SDLK_ESCAPE;
@@ -242,15 +255,17 @@ int main(int argc,char** argv){std::ostringstream diagnostics;auto* previous=std
         const auto solo_row=[&](unsigned row){solo.state().select(row);event.key.keysym.sym=SDLK_RETURN;require(solo.event(event),"Solo pause menu did not handle Enter");};
         solo_row(3);solo_row(3);
         require(solo.state().frame().screen==vista_menu(261),"Solo pause Settings did not open Video Settings");
+        require(select_tab(solo.state(),graphics_tab),"Solo pause Video Settings lost the Graphics tab");
         check_mode(solo.state(),pstencil::GraphicsMode::Original);
         solo_row(0);check_picker(solo.state(),pstencil::GraphicsMode::Original);
         draw(solo.draw(960,720),"solo-graphics-picker.ppm");
         solo_row(1);check_mode(solo.state(),pstencil::GraphicsMode::pStencil);
         solo_row(0);solo_row(2);check_mode(solo.state(),pstencil::GraphicsMode::PathTracing);
         solo_row(0);solo_row(0);check_mode(solo.state(),pstencil::GraphicsMode::Original);
+        require(select_tab(solo.state(),display_tab),"Solo pause Video Settings lost the Display tab");
         for(const auto mode:{FullscreenMode::Fullscreen,FullscreenMode::BorderlessFullscreen,FullscreenMode::Windowed}) {
-            solo_row(1);solo_row(unsigned(mode));solo_row(0);
-            require(desktop.fullscreen_mode()==mode && solo.state().pc_value_label(solo.state().frame(),1)==fullscreen_mode_name(mode),"Solo pause menu lost fullscreen selection");
+            solo_row(0);solo_row(unsigned(mode));solo_row(0);
+            require(desktop.fullscreen_mode()==mode && solo.state().pc_value_label(solo.state().frame(),0)==fullscreen_mode_name(mode),"Solo pause menu lost fullscreen selection");
             require(renderer.draw(camera),"Solo fullscreen switch failed to render");
         }
         exercise_upscaling(pause.state(),accept_row,[&]{event.key.keysym.sym=SDLK_ESCAPE;require(pause.event(event),"Pause back failed");},

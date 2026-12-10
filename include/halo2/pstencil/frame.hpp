@@ -24,7 +24,7 @@ public:
     explicit Frame(std::size_t views):views_(views),lightmaps_(views),lightmap_owners_(views){}
     void add(std::size_t view,const EffectLightRawDraw&,std::size_t receiver,
         std::span<const std::size_t> specular={},bool collect_caster=true);
-    void add_caster(std::size_t view,const PointCaster&);
+    void add_caster(std::size_t view,const PointCaster&,bool legacy_model_depth=false);
     void add_casters(std::size_t view,std::span<const Vertex>,std::span<const std::uint8_t> caster_materials);
     void add_lightmap(std::size_t view,const LightmapCaster&,std::span<const std::uint8_t> caster_materials);
     bool empty() const;
@@ -39,7 +39,8 @@ public:
     }
 private:
     LightBatch& light(std::size_t view,std::uint32_t identity,std::uint32_t domain,Vec3 position);
-    void add_source(LightBatch&,const MenuWorldSourceBinding&,unsigned stipple_level=16);
+    void add_source(LightBatch&,const MenuWorldSourceBinding&,unsigned stipple_level=16,
+        NearCapDepth=NearCapDepth::Ordered);
     std::vector<std::vector<LightBatch>> views_;
     std::vector<std::vector<LightBatch>> lightmaps_;
     std::vector<LightBatch> lightmap_owners_;

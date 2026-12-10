@@ -1,7 +1,7 @@
 #include "halo2/source_runtime_sound_frontend_events.hpp"
 #include "halo2/source_sound_frontend_events_tu15.hpp"
-#include "halo2/source_sound_frontend_dpc_tu15.hpp"
 #include "halo2/source_sound_pending_aggregate_tu15.hpp"
+#include "audio/native_tu15_sound_sdk_stream_lifecycle.hpp"
 #include <cstring>
 #include <mutex>
 #include <algorithm>
@@ -189,7 +189,7 @@ struct SourceRuntimeSoundFrontendEvents::Impl {
         require_live();if(executing)throw std::runtime_error("Native frontend source callback reentry is unsupported");
         executing=true;memory_fs=abi.fs_base;Memory view(*this);auto scoped=services;
         scoped.instruction=[&](auto site){pc=site;if(services.instruction)services.instruction(site);};
-        scoped.required_owner=[&](auto&,const auto& call,auto& state,const auto& observer) {
+        scoped.required_owner=[&](auto& source,const auto& call,auto& state,const auto& observer) {
             if(queue_dpc(call,state))return;
             if(executing_dpc&&call.instruction==0x389122) {
                 const auto sp=state.gp[4];
@@ -210,11 +210,30 @@ struct SourceRuntimeSoundFrontendEvents::Impl {
                 if(executing_dpc){if(call.instruction==0x383d88)++exclusion_depth;else if(exclusion_depth)--exclusion_depth;else throw std::runtime_error("Native DPC exclusion completion lacks its actual scope");}
                 return;
             }
+            if(executing_dpc) {
+                namespace sdk=native_tu15_sound::sdk_stream_lifecycle;
+                native_tu15_sound::source_eligibility::Call native{source,state,observer,scoped};
+                if(call.target==0x38cad7u &&
+                   (call.instruction==0x38899cu || call.instruction==0x3889e7u)) {
+                    sdk::service_base_notifier(native);return;
+                }
+                if(call.target==0x38cbb9u &&
+                   (call.instruction==0x38cb15u || call.instruction==0x38c0a2u)) {
+                    sdk::schedule_base_notification(native);return;
+                }
+                if(call.target==0x38cbe8u && call.instruction==0x38c0fcu) {
+                    sdk::cancel_base_notification(native);return;
+                }
+            }
             if(services.required_owner){services.required_owner(memory,call,state,observer);return;}
             throw std::runtime_error("Unowned original frontend callback remains required");
         };
         try{
-            if(executing_dpc)source_run_sound_frontend_dpc_tu15(view,entry,abi,fp,scoped,observe);
+            if(executing_dpc) {
+                if(entry!=0x38918cu)throw std::invalid_argument("Unexpected native deferred entry");
+                native_tu15_sound::source_eligibility::Call call{view,abi,observe,scoped};
+                native_tu15_sound::sdk_frontend_dpc::dispatch_thunk(call);
+            }
             else source_run_sound_frontend_events_tu15(view,entry,abi,fp,scoped,observe);
             if(exclusion_depth)throw std::runtime_error("Native DPC returned with an unfinished actual exclusion scope");
             executing=false;

@@ -357,13 +357,22 @@ def check_binding(module):
 
 
 def check_bound_binding(module, lens, light):
+    retirement = ['2516c0', '2519f0']
     units = [(lens, ['20680']), (light, ['c35d0']), (STATE_UNIT.read_text(), ['176a40', '251a60', '2c2ad0'])] + \
         [(path.read_text(), ['176a40']) for path in (COMBAT_UNIT, DEATH_UNIT)]
     for text, owners in units:
         output, installed = module.install(text, text)
-        if installed != owners or any(module.prefix(owner, text) not in output for owner in owners) or \
+        expires_particles = ('void source_run_effect_particle_frame_tu15(' in text or
+                             'void source_run_death_cycle_runtime_tu15(' in text)
+        expected = retirement + owners if expires_particles else owners
+        if installed != expected or any(module.prefix(owner, text) not in output for owner in owners) or \
                 module.REFERENCES_BEGIN not in output:
-            raise ValueError(f'Effect owners {owners} binding did not install')
+            raise ValueError(f'Effect owners {expected} binding did not install')
+        if expires_particles:
+            for entry in retirement:
+                body = module.body(output, entry)[0]
+                if 'Retirement retirement{s}' not in body or 'selected(' in body:
+                    raise ValueError(f'Particle retirement {entry} retained its translated body')
         if '251a60' in owners and '#include "rendering/effects/native_tu15_particle_update.hpp"' not in output:
             raise ValueError('Particle location binding did not include its adapter')
         if module.install(text, output)[1]:
@@ -379,29 +388,39 @@ def check_bound_binding(module, lens, light):
     state = STATE_UNIT.read_text()
     found = module.body(state, '252100')
     edited = state.replace(found[0], found[0].replace('0x46a160u', '0x46a164u', 1), 1)
-    if module.install(edited, edited)[1] != ['251a60', '2c2ad0']:
+    if module.install(edited, edited)[1] != retirement + ['251a60', '2c2ad0']:
         raise ValueError('Effect owner binding accepted a changed 252100 body')
     # A direct-route 252100 without the 4EFA0 body it calls keeps the translated route.
     unrouted = state.replace(module.body(state, '4efa0')[0], '', 1)
-    if module.install(unrouted, unrouted)[1] != ['251a60', '2c2ad0']:
+    if module.install(unrouted, unrouted)[1] != retirement + ['251a60', '2c2ad0']:
         raise ValueError('Effect owner binding accepted a missing 4EFA0 body')
     # The particle location closure: a changed body, a missing child body, a
     # missing dispatch or a non-identity operand keeps the translated route.
     for name, anchor, changed in (('251a60', '0x46a0ccu', '0x46a0c8u'), ('250450', '0x46a4b0u', '0x46a4b4u')):
         found = module.body(state, name)
         edited = state.replace(found[0], found[0].replace(anchor, changed, 1), 1)
-        if edited == state or module.install(edited, edited)[1] != ['176a40', '2c2ad0']:
+        if edited == state or module.install(edited, edited)[1] != retirement + ['176a40', '2c2ad0']:
             raise ValueError(f'Effect owner binding accepted a changed {name} body')
-    for child in ('2516c0', '2c40d0'):
-        missing = state.replace(module.body(state, child)[0], '', 1)
-        if module.install(missing, missing)[1] != ['176a40', '2c2ad0']:
-            raise ValueError(f'Effect owner binding accepted a missing {child.upper()} body')
+    missing = state.replace(module.body(state, '2c40d0')[0], '', 1)
+    if module.install(missing, missing)[1] != retirement + ['176a40', '2c2ad0']:
+        raise ValueError('Effect owner binding accepted a missing 2C40D0 body')
     undispatched = state.replace('static void dispatch(WorldState &s,', 'static void dispatched(WorldState &s,', 1)
-    if undispatched == state or module.install(undispatched, undispatched)[1] != ['176a40']:
+    if undispatched == state or module.install(undispatched, undispatched)[1] != retirement + ['176a40']:
         raise ValueError('Effect owner binding accepted a missing dispatch')
     remapped = state.replace('case 0x52d718u:return 0x52d718u;', 'case 0x52d718u:return 0x52d71cu;', 1)
-    if remapped == state or module.install(remapped, remapped)[1] != ['176a40', '2c2ad0']:
+    if remapped == state or module.admitted(remapped) != ['176a40', '2c2ad0']:
         raise ValueError('Effect owner binding accepted a non-identity particle location operand')
+    # Retirement is mandatory in these two TU1.5-only units. Drift fails
+    # the build rather than allowing the generated body to execute.
+    missing = state.replace(module.body(state, '2516c0')[0], '', 1)
+    for altered, entry in ((missing, '2516c0'), (remapped, '2519f0')):
+        try:
+            module.install(altered, altered)
+        except ValueError as error:
+            if f'Particle retirement owner or entry changed: source_run_effect_particle_frame_tu15 {entry}' not in str(error):
+                raise
+        else:
+            raise ValueError(f'Effect owner binding accepted drift for particle retirement {entry}')
     missing = light.replace(module.body(light, '16ea60')[0], '', 1)
     if module.install(missing, missing)[1]:
         raise ValueError('Effect owner binding accepted a missing 16EA60 body')

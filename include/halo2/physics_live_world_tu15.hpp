@@ -1,6 +1,7 @@
 #pragma once
 #include "halo2/source_sound_reverb_tu15.hpp"
 #include "halo2/native_tu15_physics_frame.hpp"
+#include "halo2/native_tu15_replication_platform.hpp"
 #include "halo2/native_tu15_unit_equipment_profile.hpp"
 #include "halo2/source_hud_messages.hpp"
 #include "halo2/source_player_status.hpp"
@@ -51,6 +52,7 @@
 
 namespace halo2 {
 struct PlayerScreenFlash;
+enum class NativeCampaignSaveRequestTu15;
 // Diagnostic layout is needed only by its consumers. Keep changes to native
 // coverage counters from recompiling unrelated live-world users.
 struct NativeTu15PhysicsFrameExecutionStats;
@@ -281,6 +283,9 @@ public:
     // The native HS host has evaluated both arguments. The retained World
     // selects the authored line and returns the source evaluator's real bits.
     std::uint32_t play_line_on_object_tu15(std::uint32_t object,std::uint32_t line);
+    void set_campaign_ai_orders_tu15(std::uint32_t reference,std::int16_t order);
+    void clone_campaign_players_weapon_tu15(std::uint32_t parent,std::uint32_t parent_marker,
+        std::uint32_t child_marker);
     // Explicit caller input, including retained native stack scratch. The
     // journal owns a copy; arbitrary memory writes remain unrecorded work.
     void write_source_call_input(std::uint32_t,std::span<const std::byte>);
@@ -346,6 +351,10 @@ public:
     void admit_renderer_palette(RendererPaletteFactory);
     // Native campaign BSP delivery over the same source object/actor bank.
     void switch_campaign_bsp(std::size_t);
+    void request_campaign_bsp(std::int16_t);
+    std::optional<std::int16_t> pending_campaign_bsp() const;
+    void complete_campaign_bsp_request();
+    void publish_failed_campaign_bsp_notice();
     // Actual currently bound Cache/BSP image; independent of cold game+2.
     std::size_t source_bsp_index() const;
     // Read-only native catalog selection from this World's actual campaign
@@ -572,6 +581,8 @@ public:
     // Read-only: the original call runs unchanged either way.
     void publish_body_impulses(std::function<void(const SourceBodyImpulseTu15 &)>);
     void observe_phantom_phase(SourcePhantomPhaseObserverTu15);
+    // Native BSP association callbacks expose retained object and mask
+    // stores. Their iterator records have call-local ownership.
     void observe_physics_stores(SourcePhysicsStoreObserverTu15);
     // Explicit diagnostic contract: the collector may inspect completed stores
     // and retained bytes, but may not mutate source state, FP policy or input.
@@ -636,6 +647,8 @@ public:
     // Resolve an AI reference through the original actor iterator.
     // Return its full unit datum, including packed actor/location references.
     std::uint32_t ai_object(std::uint32_t reference);
+    bool game_safe_to_save();
+    bool request_campaign_save(NativeCampaignSaveRequestTu15);
     // Original scenario kill-volume state on this world. Containment uses
     // the actual source object pose and clock, one scheduled volume per tick;
     // fatal damage stays in the
@@ -699,6 +712,7 @@ public:
         std::vector<SourceProjectileDetonationTu15> projectile_detonations;
         std::vector<UnitDamageEffectEvent> unit_damage_effects;
         std::vector<MeleeImpact> melee_impacts;
+        std::optional<NativeTu15ReplicationPlatform::Checkpoint> replication_semaphores;
     };
     class PreparedAuthority {
     public:

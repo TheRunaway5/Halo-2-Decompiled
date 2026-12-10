@@ -23,6 +23,7 @@ from oracle_smg_firing_1_1 import ROOT, Xbe, _Code, _trace
 from research_mp_sandbox_update_functions import NEW_DEFAULT, NEW_PIN
 from generate_physics_live_support_tu15 import generate
 from objective_native_tu15_injection import inject_native_objective_owners
+from bind_native_crt_memmove import install_native_crt_memmove
 
 # Typed semantic ownership must not depend on switch-only legacy discovery.
 # Every dependency traversal below subtracts existing before tracing bodies.
@@ -192,6 +193,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--directory', type=Path, required=True)
+    parser.add_argument('--translated-memmove', action='store_true', help='Emit the original copy for offline comparisons')
     parser.add_argument('--test-services', action='store_true',
                         help='Compile existing shared production services for standalone parity tests')
     args = parser.parse_args()
@@ -381,6 +383,8 @@ def main():
     for entry in RETIRED_NATIVE_ENTRIES:
         assert f'run_{entry:x}(' not in source
         assert f'case 0x{entry:x}u:run_' not in source
+    if not args.test_services and not args.translated_memmove:
+        source = install_native_crt_memmove(source, 0x32a990)
     args.output.write_text(source)
     if not args.test_services:
         args.output.write_text(inject_player_status_phase_observer(inject_native_objective_owners(inject_native_objective_kernels(args.output.read_text()))))

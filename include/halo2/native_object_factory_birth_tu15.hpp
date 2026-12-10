@@ -1,5 +1,6 @@
 #pragma once
 #include "halo2/physics_contact_record.hpp"
+#include "halo2/physics_world_runtime.hpp"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -50,6 +51,10 @@ struct ObjectFactoryServices {
 // stack locals (the failure byte handed to type constructors, the probe
 // record, C19D0 outputs) live in a private overlay and never reach the world.
 std::uint32_t object_new(FactoryMemory&,std::uint32_t request,const ObjectFactoryServices&);
+// B9B70 reached by the selected cinematic weapon caller at 13F037. The
+// typed factory owns world publication and returns the datum in EAX. The
+// caller consumes EAX and the balanced stack before issuing its next call.
+void object_new_at_cinematic_clone_call(FactoryMemory&,SourcePhysicsWorldRuntimeAbi&,const ObjectFactoryServices&);
 // C0790 (object place slot +38): births the object's model-variant children
 // (variant body +B1; rows of 0x10: +0 marker, +4 child marker, +C tag) at
 // the parent's position (BBE00) through object_new, attaches each (BAF10)

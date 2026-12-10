@@ -31,10 +31,10 @@ struct VerifySummary : native_object_tick_detail::Tally {
 // Runs one owner's adapter, as every frame-misc bridge does.
 template<class Make,class State,class Reference>
 bool run_owner(State &s,std::uint32_t entry,std::uint32_t exit,bool reference_mode,bool verify_mode,std::atomic<std::uint64_t> &coverage,
-               VerifySummary &summary,Reference reference,Make make) {
+               VerifySummary &summary,Reference reference,Make make,bool known_read_only_stores=false) {
     if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
     std::uint32_t *cursor;
-    if(!native_object_tick_detail::admitted(s,entry,exit,cursor,reference_mode))return false;
+    if(!native_object_tick_detail::admitted(s,entry,exit,cursor,reference_mode,known_read_only_stores))return false;
     native_object_tick_detail::execute(s,cursor,verify_mode,coverage,summary.calls,summary,reference,make);
     summary.hit=coverage.load();
     return true;

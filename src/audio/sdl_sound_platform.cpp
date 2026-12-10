@@ -885,6 +885,10 @@ struct SdlSoundPlatform::State {
       throw std::invalid_argument("Unsupported SDL sound callback configuration");
     if (configuration.device_name && configuration.device_name->empty())
       throw std::invalid_argument("An explicit SDL sound device name cannot be empty");
+    // The installed DSP image runs record 1 before any stream sends to
+    // mixbin 13. Run its silent initialization block before the first
+    // stream can publish parameters, or P0198 overwrites its authored gain.
+    effect_block();
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
       throw std::runtime_error(std::string("SDL sound initialization failed: ") + SDL_GetError());
     initialized = true;
@@ -987,15 +991,17 @@ struct SdlSoundPlatform::State {
       if (!removed && !paused) for (auto &[id, stream] : streams) {
         (void)id;
         if (stream.parameters.paused || stream.start_frame == staged_start_frame) continue;
-        if (stream.start_frame && presentation_frames + chunk <= *stream.start_frame) continue;
+        const auto first_offset = stream.start_frame && *stream.start_frame > presentation_frames
+            ? *stream.start_frame - presentation_frames : 0;
+        if (first_offset >= chunk) continue;
         stream.advance();
         std::size_t index = stream.pending_index();
         if (index == stream.retained) continue;
+        const auto previous_output = stream.playback.output_frames;
         const bool native_pcm = stream.pcm_sample_rate != pcm_rate;
         const bool can_rebuild = voice_processor && !native_pcm;
         const RebuildFilter *rfilter = can_rebuild && stream.native_rate ? rebuild_filter(stream.native_rate) : nullptr;
-        for (std::size_t f = 0; f < chunk; ++f) {
-          if (stream.start_frame && presentation_frames + f < *stream.start_frame) continue;
+        for (std::size_t f = std::size_t(first_offset); f < chunk; ++f) {
           if (stream.frame_position == 0) {
             stream.begin_frame(voice_processor);
             rfilter = can_rebuild && stream.native_rate ? rebuild_filter(stream.native_rate) : nullptr;
@@ -1076,6 +1082,9 @@ struct SdlSoundPlatform::State {
             if (index == stream.retained) break;
           }
         }
+        const auto last_offset = first_offset + (stream.playback.output_frames - previous_output) - 1;
+        stream.playback.last_device_frame = frames + base + last_offset;
+        stream.playback.last_presentation_frame = presentation_frames + last_offset;
         if (native_pcm) stream.playback.source_frames = stream.native_frames_played * pcm_rate / stream.pcm_sample_rate;
       }
       for (std::size_t f = 0; f < chunk; ++f) {
@@ -1233,7 +1242,9 @@ void SdlSoundPlatform::parameters_impl(Voice voice, const SdlSoundVoiceParameter
       (!native.native || native.native->sample_rate != stream.pcm_sample_rate))
     throw std::invalid_argument("SDL voice parameters do not match its native PCM storage rate");
   state_->change();
+  const bool changed_effect = native.effect && native.effect != stream.parameters.effect;
   stream.parameters = std::move(native);
+  if (changed_effect && stream.start_frame != staged_start_frame) state_->install_effect(stream);
 }
 
 void SdlSoundPlatform::packet_volume(Voice voice,std::uint64_t context,std::int32_t volume) {

@@ -3,6 +3,7 @@
 #include "halo2/content.hpp"
 #include "halo2/original_data.hpp"
 #include "halo2/model_selection.hpp"
+#include "halo2/source_campaign_cinematic_tu15.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
@@ -23,9 +24,9 @@ int main(int argc,char** argv)try {
     pstencil::CampaignShadows shadows;
     const Vec3 sun{0,.951057f,.309017f};
     std::size_t accepted_vertices{};
-    for(const auto suffix:{"\\hc_cin_volume","\\prophet_mercy","\\regret_holo","\\elite"}) {
+    for(const auto suffix:{"\\hc_cin_volume","\\prophet_mercy","\\regret_holo","\\elite","\\banshee"}) {
         const auto tag=std::ranges::find_if(cache.tags(),[&](const auto& row) {
-            return (row.group=="scen" || row.group=="bipd") && row.name.ends_with(suffix);
+            return (row.group=="scen" || row.group=="bipd" || row.group=="vehi") && row.name.ends_with(suffix);
         });
         require(tag!=cache.tags().end(),"Authored cinematic shadow fixture absent");
         const auto placement=std::ranges::find_if(content.objects,[&](const auto& row) {
@@ -41,7 +42,7 @@ int main(int argc,char** argv)try {
         const auto body=world.source_object_body(object);
         const auto word=[&](auto at){return Bytes(world.memory().view(at,4)).u32(0);};
         const auto cache_before=word(body+0xccu);
-        const bool expected=tag->group=="bipd";
+        const bool expected=tag->group=="bipd" || tag->group=="vehi";
         require(pstencil::native_lightmap_shadow_eligible_tu15(world,object)==expected,
             "Native cinematic family eligibility differs from the authored definition");
         const auto before=shadows.casters().size();
@@ -58,6 +59,25 @@ int main(int argc,char** argv)try {
             require(shadows.casters().back().vertices.size()==vertices.size()*2 &&
                 shadows.casters().back().extrusion==200 && shadows.owners().back().object==object,
                 "Eligible cinematic draw units lost geometry, extrusion or native owner");
+            source_campaign_cinematic_control_tu15(world,true);
+            pstencil::CampaignShadows default_cinematic;
+            require(!default_cinematic.add(world,object,1,vertices,sun,100) &&
+                    default_cinematic.casters().empty(),"pStencil cast a lightmap shadow during a cinematic with the option disabled");
+            if(tag->group=="vehi") {
+                pstencil::CampaignShadows exterior_flight, flight_without_sun;
+                require(exterior_flight.add(world,object,1,vertices,sun,100,true) &&
+                        exterior_flight.casters().front().sun &&
+                        exterior_flight.owners().front().object==object,
+                    "Exterior Banshee sunlight did not reach the cinematic stencil caster");
+                require(!flight_without_sun.add(world,object,1,vertices,{},100,true) &&
+                        flight_without_sun.casters().empty(),
+                    "Exterior caster bypassed the cinematic gate without sunlight");
+            }
+            source_campaign_lightmap_shadow_tu15(world,true);
+            pstencil::CampaignShadows enabled_cinematic;
+            require(enabled_cinematic.add(world,object,1,vertices,sun,100) &&
+                    enabled_cinematic.casters().size()==1,"Authored cinematic lightmap-shadow enable did not reach pStencil");
+            source_campaign_cinematic_control_tu15(world,false);
         } else {
             require(!pstencil::native_incident_tu15(world,object,1),"Scenery acquired an ordinary lightmap shadow sample");
             require(shadows.casters().size()==before,"Rejected repeated scenery created a caster");
@@ -66,7 +86,7 @@ int main(int argc,char** argv)try {
         std::cout<<"PASS "<<tag->name<<" authored_vertices="<<vertices.size()
             <<" sun_admitted="<<expected<<'\n';
     }
-    require(shadows.attempted()==4 && shadows.casters().size()==3 && accepted_vertices>0,
+    require(shadows.attempted()==5 && shadows.casters().size()==4 && accepted_vertices>0,
         "Cinematic shadow family census became vacuous");
-    std::cout<<"PASS actual cinematic volume excluded; Mercy, hologram Regret and Elite retained, including repeated draw units\n";
+    std::cout<<"PASS cinematic volume excluded, ordinary model eligibility retained, exterior Banshee sunlight admitted\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

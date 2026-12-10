@@ -71,6 +71,28 @@ int main()try {
     source_deliver_runtime_cache_bsp_tu15(owner.memory,owner.bsp,owner.range());
     check(std::ranges::equal(owner.memory.view(owner.bsp.region.address,owner.bsp.region.bytes.size()),
         owner.bsp.region.bytes),"Native BSP delivery changed resource bytes");
+    // Enter at the resource loader's published tag table. A staged bind
+    // consumes the admitted ordinal and only publishes the resident pointers.
+    constexpr std::array resident_pointers{0x4ecc14u,0x4ecc18u,0x4ecc10u,0x4ecc0cu};
+    constexpr std::uint32_t unbound=0xaabbccddu;
+    const auto bsp_body=owner.bsp.region.address+16u;
+    const auto collision=bsp_body+0x80u;
+    owner.memory.mount(0x474c24u,Buffer(2),SourceRuntimeMemory::Access::ReadOnly,"already staged ordinal");
+    owner.memory.mount(0x556d94u,integer(owner.bsp.region.address),SourceRuntimeMemory::Access::ReadWrite,
+        "published BSP resource");
+    for(auto address:resident_pointers)
+        owner.memory.mount(address,integer(unbound),SourceRuntimeMemory::Access::ReadWrite,"unbound BSP pointer");
+    owner.memory.write(owner.tags.table+2u*16u+8u,integer(bsp_body));
+    owner.memory.write(bsp_body+0x18u,integer(collision));
+    auto wrong_ordinal=owner.bsp;wrong_ordinal.index=1;
+    rejects([&]{source_bind_runtime_cache_bsp_tu15(owner.memory,wrong_ordinal,SourceRuntimeCacheBspBinding::staged);});
+    for(auto address:resident_pointers)
+        check(Bytes(owner.memory.view(address,4)).u32(0)==unbound,"Wrong BSP ordinal changed a resident pointer");
+    source_bind_runtime_cache_bsp_tu15(owner.memory,owner.bsp,SourceRuntimeCacheBspBinding::staged);
+    const std::array expected_pointers{0u,bsp_body,collision,collision};
+    for(unsigned n=0;n<resident_pointers.size();++n)
+        check(Bytes(owner.memory.view(resident_pointers[n],4)).u32(0)==expected_pointers[n],"BSP pointer publication differs");
+
     const auto before=owner.range();SourceRuntimeMemory restored;restored.restore(owner.memory.checkpoint());
     owner.memory.swap_backing(restored);
     rejects([&]{source_bind_runtime_cache_tags_tu15(owner.memory,owner.tags,before);});

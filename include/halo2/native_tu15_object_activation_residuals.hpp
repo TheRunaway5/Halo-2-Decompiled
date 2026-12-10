@@ -66,6 +66,11 @@ struct NativeTu15ObjectActivationBindingActivity {
     std::map<std::uint32_t,std::uint64_t> native_policy_bounds_owners,unconverted_policy_bounds_owners;
     std::map<std::uint32_t,std::uint64_t> residual_owners;
 };
+// Shared live lifetime providers for 22D0A0, used by activation and component removal.
+NativeTu15ModelConstraintRemovalServices native_tu15_bind_model_constraint_removal(
+    SourcePhysicsContactMemory&, unsigned incoming_x87_depth, std::uint32_t scratch_first,
+    std::uint32_t scratch_bytes, const SourcePhysicsContactRecordObserver& = {},
+    NativeTu15ObjectActivationBindingActivity* = nullptr);
 // Native B9800 and the qualified activation/service dependency closure. It
 // retains the remaining factory/query/policy/body-update owners explicitly.
 void native_tu15_set_object_velocities_with_residuals(SourcePhysicsContactMemory&,

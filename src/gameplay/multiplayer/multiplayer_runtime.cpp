@@ -2006,7 +2006,17 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   // replicated site markers. Only original engines consume source waypoints
   // and Assault goal banks from their actual local world or host packets.
   const bool source_objectives=rules.requires_source_engine && cache.is_mcc();
-  if(source_objectives && (rules.source_engine==1 || rules.source_engine==9))
+  const bool native_local_objective_waypoints=[&] {
+    const auto type=rules.source_engine;
+    if(!source_objectives || (type!=2 && type!=3 && type!=4 && type!=7 && type!=8) ||
+        live_host() || live_client() || options.online_match)
+      return false;
+    auto* source=live_world()->source_objects.get();
+    return source && source->owns_physics() && source_objective_native_projector_available_tu15(source->memory());
+  }();
+  const bool native_online_oddball_waypoints=source_objectives && rules.source_engine==3 && options.online_match;
+  if(source_objectives && (rules.source_engine==1 || rules.source_engine==9 ||
+      native_local_objective_waypoints || native_online_oddball_waypoints))
     objective_waypoints=std::make_unique<ObjectiveWaypoints>(cache,mesh,options.local_players);
   std::uint32_t objective_goal_shader=null_datum,objective_goal_material=null_datum;
   SourceTransparentPart objective_goal_metadata;
@@ -2300,6 +2310,12 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   if(!live_client() || client_state_bound)baseline_weapon_presentation();
   if(options.initial_gameplay_fade)gameplay_fade=*options.initial_gameplay_fade;
   bool gameplay_fade_available{};
+  const auto consume_gameplay_fade=[&](const MultiplayerState &state,std::span<const unsigned> slots) {
+    std::array<std::uint32_t,4> players{};
+    for(unsigned view=0;view<slots.size();++view)
+      players.at(view)=state.players.at(slots[view]).source_player;
+    gameplay_fade.consume(*state.source_gameplay_fade,std::span(players).first(slots.size()));
+  };
   const auto local_vehicle_sound_view=[&](std::uint32_t owner,bool source_owner)->std::optional<unsigned> {
     if(owner==null_datum || !source_weapon_audio.world)return {};
     for(unsigned view=0;view<ids.size();++view) {
@@ -3981,13 +3997,13 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     const auto admission_deadline=Clock::now()+std::chrono::seconds(15);
+    std::optional<Clock::time_point> shadow_bootstrap_began;
+    const bool terminal_bootstrap=options.online_match->terminal_recovery_enabled();
     // No world ticks before every real participant has been admitted.
     for(;;) {
       if(live_host()) {
         live_host()->receive(controls);authority.admit_players();
         live_host()->update_shadow_roster(options.online_match->roster());
-        live_host()->broadcast();
-        if(live_host()->shadow_publication_pending())(void)live_host()->capture_shadow_state();
       }
       if(live_client()) {
         native_loading_progress();
@@ -4000,8 +4016,33 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       const auto admission_state=live_client()?live_client()->state():live_match().state();
       const bool admitted=(!live_client() || live_client()->ready()) &&
           std::count_if(admission_state.players.begin(),admission_state.players.end(),[](const auto &p){return p.connected;})==int(options.online_match->roster().size());
-      if(admitted)break;
-      if(options.online_match->phase()==OnlineMatchSession::Phase::Failed || Clock::now()>admission_deadline || (live_client() && !live_client()->error().empty())) {
+      const auto now=Clock::now();
+      if(admitted) {
+        if(!live_host())break;
+        if(terminal_bootstrap) {
+          live_host()->broadcast();
+          if(live_host()->shadow_publication_pending())(void)live_host()->capture_shadow_state();
+          break;
+        }
+        if(!shadow_bootstrap_began)shadow_bootstrap_began=now;
+        // The already authenticated rendering peers are still in their
+        // neutral native-loading loop. Service their initial archive before
+        // the world's first gameplay tick and use the same startup lease.
+        const auto elapsed=now-*shadow_bootstrap_began;
+        if(live_host()->initial_shadow_ready(elapsed<std::chrono::seconds(2)))break;
+      }
+      // A settled Ready ends the pregame capture loop before it can publish
+      // another tick-zero archive into the first gameplay presentation.
+      if(live_host()) {
+        // The first archive must include the independently admitted native
+        // identities of all seats, including players with no rendering lane.
+        if(terminal_bootstrap)live_host()->broadcast();
+        else live_host()->broadcast_pregame(admitted);
+        if(live_host()->shadow_publication_pending())(void)live_host()->capture_shadow_state();
+      }
+      const bool startup_expired=admitted?shadow_bootstrap_began &&
+          now-*shadow_bootstrap_began>std::chrono::seconds(185):now>admission_deadline;
+      if(options.online_match->phase()==OnlineMatchSession::Phase::Failed || startup_expired || (live_client() && !live_client()->error().empty())) {
         retain_outcome(MultiplayerExitReason::online_disconnected,live_client()?live_client()->state():live_match().state(),live_client() && live_client()->ready());return 0;
       }
       SDL_Event event;while(SDL_PollEvent(&event)) {
@@ -4070,6 +4111,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   if(source_shadow_presentation && live_client() && !native_presentation_bootstrap) {
     std::cout<<"Native client preparing its first admitted presentation before gameplay input"<<std::endl;
     const auto loading_deadline=Clock::now()+std::chrono::seconds(185);
+    std::optional<std::uint32_t> fade_snapshot;
     for(;;) {
       // Receive only at the outer loading boundary: adopted cut/body owners
       // remain stable throughout each synchronous private preparation.
@@ -4081,6 +4123,17 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         const auto state=live_client()->ready()?live_client()->state():live_match().state();
         if(!live_client()->error().empty())std::cerr<<live_client()->error()<<std::endl;
         retain_outcome(MultiplayerExitReason::online_disconnected,state,false);return 0;
+      }
+      // A LAN host can run past the retained fade journal while its client is
+      // loading the first native presentation. Consume the already accepted
+      // source tick inputs here without advancing the rendered fade clock.
+      if(!options.online_match && live_client()->ready()) {
+        const auto sequence=live_client()->state_origin().sequence();
+        const auto &state=live_client()->state();
+        if(sequence!=fade_snapshot && state.source_gameplay_fade) {
+          consume_gameplay_fade(state,live_client()->slots());
+          fade_snapshot=sequence;
+        }
       }
       if(live_client()->ready() && adopt_client_shadow(live_client()->state_origin())) {
         native_loading_progress();break;
@@ -4416,7 +4469,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   // session (its frame recording would publish before the draw), and not
   // HALO2_REFERENCE_SYNC_RENDER. The choice is constant for the run.
   static const bool reference_sync_render=[]{const auto *p=std::getenv("HALO2_REFERENCE_SYNC_RENDER");return p && *p;}();
-  const bool overlap_allowed=!reference_sync_render && !options.online_match && !live_client() && !options.animation_observer && !options.audio_observer && !options.bsp_selection_observer && !options.bsp_submission_observer && !options.camouflage_layer_observer && !options.completed_bsp_draw_observer && !options.completed_material_upload_observer && !options.dynamic_draw_observer && !options.effect_history_observer && !options.effect_light_command_observer && !options.effect_observer && !options.frame_observer && !options.frame_capture && !options.grenade_draw_observer && !options.input_observer && !options.node_observer && !options.model_skin_gpu_owner_observer && !options.model_depth_vertices_observer && !options.objective_audio_observer && !options.objective_goal_draw_observer && !options.objective_waypoint_draw_observer && !options.player_armor_observer && !options.player_screen_flash_observer && !options.prop_draw_observer && !options.prop_source_draw_observer && !options.reference_live_shadow_gpu_observer && !options.replica_observer && !options.scoreboard_observer && !options.shadow_admission_observer && !options.shadow_root_frame_observer && !options.shadow_selection_observer && !options.shadow_synchronization_observer && !options.shield_layer_observer && !options.source_dynamic_observer && !options.source_particle_phase_observer && !options.source_scene_observer && !options.unit_source_draw_observer && !options.vehicle_draw_observer && !options.vehicle_projection_observer && !options.view_observer && !options.view_rectangle_observer && !options.view_state_observer && !options.weapon_contrail_observer && !options.weapon_light_volume_observer && !options.weapon_material_observer && !options.weapon_projectile_draw_observer && !options.world_portal_observer && !options.world_weapon_shader_input_observer && !options.world_weapon_source_draw_observer;
+  const bool overlap_allowed=!reference_sync_render && !options.online_match && !live_client() && !options.animation_observer && !options.audio_observer && !options.bsp_selection_observer && !options.bsp_submission_observer && !options.camouflage_layer_observer && !options.completed_bsp_draw_observer && !options.completed_material_upload_observer && !options.dynamic_draw_observer && !options.effect_history_observer && !options.effect_light_command_observer && !options.effect_observer && !options.frame_observer && !options.frame_capture && !options.grenade_draw_observer && !options.input_observer && !options.node_observer && !options.model_skin_gpu_owner_observer && !options.model_depth_vertices_observer && !options.objective_audio_observer && !options.objective_goal_draw_observer && !options.objective_waypoint_draw_observer && !options.objective_waypoint_quad_observer && !options.player_armor_observer && !options.player_screen_flash_observer && !options.prop_draw_observer && !options.prop_source_draw_observer && !options.reference_live_shadow_gpu_observer && !options.replica_observer && !options.scoreboard_observer && !options.shadow_admission_observer && !options.shadow_root_frame_observer && !options.shadow_selection_observer && !options.shadow_synchronization_observer && !options.shield_layer_observer && !options.source_dynamic_observer && !options.source_particle_phase_observer && !options.source_scene_observer && !options.unit_source_draw_observer && !options.vehicle_draw_observer && !options.vehicle_projection_observer && !options.view_observer && !options.view_rectangle_observer && !options.view_state_observer && !options.weapon_contrail_observer && !options.weapon_light_volume_observer && !options.weapon_material_observer && !options.weapon_projectile_draw_observer && !options.world_portal_observer && !options.world_weapon_shader_input_observer && !options.world_weapon_source_draw_observer;
   std::cerr<<"Render overlap: "<<(overlap_allowed?"enabled":"disabled");
   if(!overlap_allowed) {
     // Name the first few conditions that hold, so a disabled run explains itself.
@@ -4619,6 +4672,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           <<" row="<<(pause_menu?pause_menu->state().frame().selected:0)<<'\n';
       if(pause_consumed) {
         keyboard.release();pad_holds={};pad_pending={};pad_controls={};pad_zoom_pending={};pad_zoom_held={};pad_scoreboard_held={};
+        if(pause_was_visible || pause_menu->visible())pad_previous={};
         continue;
       }
       keyboard.handle_event(e);
@@ -4742,6 +4796,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       if(auto id=voice_speaker.update(selected.talking,self);id && current.players[*id].connected)text=current.players[*id].name;
       for(auto &[representation,hud]:unit_huds)hud->voice_text(text);
     }
+    const bool source_controls=source_relative_look();
     for (unsigned i = 0; i < options.local_players; ++i) {
       local[i] = {};
       pad_controls[i] = {};
@@ -4778,10 +4833,13 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         local[i].forward=std::clamp(local[i].forward+pad_input.forward,-1.f,1.f);
         local[i].right=std::clamp(local[i].right+pad_input.right,-1.f,1.f);
         controller_look(mapped,platform.desktop->controller_settings,elapsed,yaw[i],pitch[i],
-            !multiplayer_source_look_authority(options.source_object_world,source_relative_look()));
+            !multiplayer_source_look_authority(options.source_object_world,source_controls));
         pad_zoom_pending[i]|=mapped.zoom&&!pad_zoom_held[i];pad_zoom_held[i]=mapped.zoom;
         pad_input.jump=mapped.jump;death_cycle_pressed[i]|=pad_input.jump&&!pad_previous[i].jump;
-        pad_input.crouch=mapped.crouch;pad_input.reload=mapped.reload;pad_input.fire=mapped.fire;
+        pad_input.crouch=mapped.crouch;pad_input.fire=mapped.fire;
+        // Original1522E0 derives reload from the X interaction press after
+        // higher-priority actions have had a chance to consume the press.
+        pad_input.reload=!source_controls && mapped.reload;
         const bool armed_vehicle=local_vehicle_input_definition(i)!=nullptr;
         const bool dual=!armed_vehicle && i<ids.size()&&current.players[ids[i]].secondary_weapon.datum!=null_datum;
         const bool seated=i<ids.size() && current.players[ids[i]].source_parent!=null_datum;
@@ -4792,7 +4850,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         pad_input.pickup=mapped.pickup;pad_input.dual_wield=mapped.dual_wield;pad_input.switch_weapon=mapped.switch_weapon;
         const auto held_pad=pad_input;
         const auto input_now=SDL_GetTicks();
-        pad_holds[i][0].set(pad_input.pickup,input_now);pad_holds[i][1].set(pad_input.dual_wield,input_now);
+        pad_holds[i][0].set(pad_input.pickup,input_now,!source_controls);
+        pad_holds[i][1].set(pad_input.dual_wield,input_now,!source_controls);
         const auto pickup=pad_holds[i][0].sample(input_now),dual_pickup=pad_holds[i][1].sample(input_now);
         pad_input.pickup=pickup.first;pad_input.pickup_milliseconds=pickup.second;
         pad_input.dual_wield=dual_pickup.first;pad_input.dual_wield_milliseconds=dual_pickup.second;
@@ -5332,8 +5391,22 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       if(!carried_input){
         for(auto &pending:pad_pending)pending={};pad_zoom_pending={};
         for(auto &holds:pad_holds)for(auto &hold:holds)hold.consume();
-        for(auto &pad:pad_controls)pad.pickup=pad.dual_wield=pad.switch_weapon=pad.grenade=pad.melee=pad.switch_grenade=false;
-        for(auto &command:local)command.pickup=command.dual_wield=command.switch_weapon=command.grenade=command.melee=command.switch_grenade=false;
+        for(unsigned view=0;view<options.local_players;++view) {
+          auto &pad=pad_controls[view];auto &command=local[view];
+          pad.switch_weapon=pad.grenade=pad.melee=pad.switch_grenade=false;
+          command.switch_weapon=command.grenade=command.melee=command.switch_grenade=false;
+          // Pulses are consumed once. A held X/Y sample remains down through
+          // catch-up ticks so the source edge filter sees one continuous hold.
+          pad.pickup=source_controls && pad.pickup && pad_holds[view][0].down;
+          pad.dual_wield=source_controls && pad.dual_wield && pad_holds[view][1].down;
+          command.pickup=pad.pickup;command.dual_wield=pad.dual_wield;
+          if(source_controls) {
+            if(!pad.pickup)pad.pickup_milliseconds=0;
+            if(!pad.dual_wield)pad.dual_wield_milliseconds=0;
+            command.pickup_milliseconds=pad.pickup_milliseconds;
+            command.dual_wield_milliseconds=pad.dual_wield_milliseconds;
+          }
+        }
       }
       for(auto &player:rumble)player.advance(tick_seconds);
       accumulator -= tick_seconds;
@@ -5467,11 +5540,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     }
     complete_local_vehicle_cameras();
     gameplay_fade_available=cache.is_mcc() && !ids.empty() && (!live_client() || client_state_bound) && current.source_gameplay_fade.has_value();
-    if(gameplay_fade_available) {
-      std::vector<std::uint32_t> local_fade_players;local_fade_players.reserve(ids.size());
-      for(const auto slot:ids)local_fade_players.push_back(current.players.at(slot).source_player);
-      gameplay_fade.consume(*current.source_gameplay_fade,local_fade_players);
-    }
+    if(gameplay_fade_available)consume_gameplay_fade(current,ids);
     if(!world_effect_tick || *world_effect_tick!=current.tick)update_world_effects();
     static const bool fresh_presented_state=[]{const auto *p=std::getenv("HALO2_REFERENCE_FRESH_PRESENTED_STATE");return p && *p;}();
     if(fresh_presented_state)presented_state=multiplayer_presentation(previous,current,blend);
@@ -6225,6 +6294,27 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     const bool retain_world_weapons=!(fresh_world_weapons && *fresh_world_weapons);
     const auto *copy_world_weapons=std::getenv("HALO2_REFERENCE_COPY_WORLD_WEAPONS");
     const bool share_world_weapon_poses=options.local_players>1 && !(copy_world_weapons && *copy_world_weapons);
+    // A replica may use only the closed, authenticated native render world
+    // paired to this viewport's accepted body and original player identities.
+    auto* online_oddball_world=native_online_oddball_waypoints
+        ? (live_host()?live_world()->source_objects.get():source_shadow_world):nullptr;
+    const auto& online_oddball_players=source_shadow_world?world_current.players:current.players;
+    std::optional<std::uint16_t> online_waypoint_talkers;
+    if(online_oddball_world) {
+      online_waypoint_talkers=0;
+      if(game_voice && options.online_match->phase()==OnlineMatchSession::Phase::Running) {
+        const auto voice=game_voice->snapshot();
+        const auto self=options.online_match->self();
+        if(voice.enabled)for(unsigned slot=0;slot<voice.talking.size();++slot) {
+          const auto& player=online_oddball_players[slot];
+          if(!player.connected || (player.source_flags&2u) || player.source_player==null_datum ||
+              !current.players[slot].connected || player.source_player!=current.players[slot].source_player)continue;
+          const bool talking=slot==self?voice.transmitting:voice.talking[slot];
+          const auto source_slot=player.source_player&0xffffu;
+          if(talking && source_slot<16)*online_waypoint_talkers|=std::uint16_t(1u<<source_slot);
+        }
+      }
+    }
     if(measure_host_timings)
       timing.shared_pre_view_ns=std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(host_stamp()-measured_at).count());
     for (unsigned i = 0; i < ids.size(); ++i) {
@@ -9148,8 +9238,10 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           for(auto &v:vertices){v.position.x=cx+(v.position.x-cx)*sx;v.position.y=cy+(v.position.y-cy)*.9f;}
         }
         hud_vertices.insert(hud_vertices.end(),vertices.begin(),vertices.end());
-        if(objective_waypoints && p.connected) {
-          auto* source=live_world()->source_objects.get();
+        const bool online_oddball_view=online_oddball_world && p.source_player!=null_datum &&
+            p.source_player==online_oddball_players[id].source_player;
+        if(objective_waypoints && p.connected && (!native_online_oddball_waypoints || online_oddball_view)) {
+          auto* source=online_oddball_view?online_oddball_world:live_world()->source_objects.get();
           const SourceRuntimeMemory* memory{};
           SourceObjectiveOcclusionTu15 occlusion;
           if(source && source->owns_physics()) {
@@ -9164,11 +9256,32 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           }
           const SourceObjectiveViewTu15 objective_view{camera.position,render_camera,
               frustum_projection_input.outer,frustum_projection_input.safe,1.f,objective_waypoints->bitmap_views(),options.local_players};
-          const auto quads=source_objective_waypoint_quads_tu15(*memory,p.source_player,
-              current.players[id].source_objective_presentation.waypoints,objective_view,occlusion,{0x27f,0x1f80});
-          auto waypoint_vertices=objective_waypoints->draw(quads,current,id,i,drawable_w,drawable_h);
-          if(options.objective_waypoint_draw_observer)options.objective_waypoint_draw_observer(i,current.tick,waypoint_vertices);
-          hud_vertices.insert(hud_vertices.end(),waypoint_vertices.begin(),waypoint_vertices.end());
+          std::span<const SourceObjectiveWaypointTu15> descriptors=current.players[id].source_objective_presentation.waypoints;
+          std::vector<SourceObjectiveWaypointTu15> local_waypoints;
+          if(native_local_objective_waypoints || online_oddball_view) {
+            // 161490 resolves this local view's engine and calls its registered slot 14.
+            descriptors={};
+            if(source && source->owns_physics() && source_objective_native_projector_available_tu15(*memory)) {
+              if(rules.source_engine==4) {
+                if(const auto hill=source_king_hill_waypoint_tu15(*memory,p.source_player,{0x27f,0x1f80}))
+                  local_waypoints.push_back(*hill);
+              } else if(rules.source_engine==8) {
+                local_waypoints=source_territory_waypoints_tu15(*memory,p.source_player);
+              }
+              const auto font=gameplay_font_reference_line_metrics(options.local_players>1?5u:6u);
+              source_append_objective_player_waypoints_tu15(*memory,p.source_player,font,{0x27f,0x1f80},
+                  local_waypoints,online_waypoint_talkers);
+              descriptors=local_waypoints;
+            }
+          }
+          if(!native_local_objective_waypoints || !descriptors.empty()) {
+            const auto quads=source_objective_waypoint_quads_tu15(*memory,p.source_player,descriptors,
+                objective_view,occlusion,{0x27f,0x1f80});
+            auto waypoint_vertices=objective_waypoints->draw(quads,current,id,i,drawable_w,drawable_h);
+            if(options.objective_waypoint_draw_observer)options.objective_waypoint_draw_observer(i,current.tick,waypoint_vertices);
+            hud_vertices.insert(hud_vertices.end(),waypoint_vertices.begin(),waypoint_vertices.end());
+            if(options.objective_waypoint_quad_observer)options.objective_waypoint_quad_observer(i,current.tick,quads);
+          }
         }
       }
       // TU1.5's15C2A0 draws the viewport black AFTER world/HUD and BEFORE

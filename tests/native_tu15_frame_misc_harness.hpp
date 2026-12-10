@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -54,6 +55,9 @@ struct Memory : SourcePhysicsContactMemory {
     std::map<std::uint32_t,std::shared_ptr<std::array<std::byte,4096>>> pages;
     std::optional<std::uint32_t> denied_write;
     unsigned writes_before_denial{};
+    std::optional<std::uint32_t> write_clear_addr;
+    std::uint8_t write_clear_mask{};
+    std::optional<std::uint32_t> write_clear_dword_addr;
     std::array<std::byte,4096> &page(std::uint32_t at,bool create) {
         auto found=pages.find(at>>12);
         if(found==pages.end()) {
@@ -70,6 +74,14 @@ struct Memory : SourcePhysicsContactMemory {
             if(writes_before_denial==0)throw std::runtime_error("Authored write rejected");
             --writes_before_denial;
         }
+        if(write_clear_addr==at && in.size()==1) {
+            page(at,false)[at&4095u]=std::byte(std::to_integer<std::uint8_t>(in[0])&~write_clear_mask);
+            return;
+        }
+        if(write_clear_dword_addr==at && in.size()==4) {
+            for(std::size_t n=0;n<4;++n)page(at+std::uint32_t(n),false)[(at+n)&4095u]=std::byte{0};
+            return;
+        }
         for(std::size_t n=0;n<in.size();++n)page(at+std::uint32_t(n),false)[(at+n)&4095u]=in[n];
     }
     void put(std::uint32_t at,std::uint32_t value,unsigned width=4) {
@@ -81,6 +93,8 @@ struct Memory : SourcePhysicsContactMemory {
     Memory clone()const {
         Memory copy;for(const auto &[k,v]:pages)copy.pages.emplace(k,std::make_shared<std::array<std::byte,4096>>(*v));
         copy.denied_write=denied_write;copy.writes_before_denial=writes_before_denial;
+        copy.write_clear_addr=write_clear_addr;copy.write_clear_mask=write_clear_mask;
+        copy.write_clear_dword_addr=write_clear_dword_addr;
         return copy;
     }
     bool same(const Memory &other)const {
@@ -95,9 +109,11 @@ struct Case {Memory memory;SourcePhysicsWorldRuntimeAbi abi{};std::uint32_t mxcs
     std::function<std::uint32_t(std::uint32_t)> reciprocal_sqrt{};
     bool full_observation{};
     std::uint32_t reject_instruction{};
+    unsigned reject_instruction_occurrence{1u};
     std::uint32_t activate_trace_at_store{};
     std::uint32_t reject_after_store_pc{};
     std::array<std::uint32_t,2> census_child_range{};
+    std::function<void(std::uint32_t)> on_service_site{};
 };
 struct Result {
     std::vector<SourcePhysicsContactRecordStore> stores;std::vector<std::uint64_t> calls;
@@ -130,9 +146,10 @@ inline bool same_abi(const SourcePhysicsWorldRuntimeAbi &a,const SourcePhysicsWo
 }
 inline bool census_mode{};
 inline std::uint32_t policy{};
-template<class Native,class Original>
+template<class State=WorldState,class Native,class Original>
 Result execute(Memory &memory,const Case &c,bool is_native,Native native,Original original,
-               const SourcePhysicsContactRuntimeServices::RequiredOwner &required={}) {
+               const SourcePhysicsContactRuntimeServices::RequiredOwner &required={},
+               const std::function<void(State &)> &init_state={}) {
     Result result;
     bool trace_active=false;
     // A loop index read from a shifted (unbalanced child) frame slot can run
@@ -148,14 +165,21 @@ Result execute(Memory &memory,const Case &c,bool is_native,Native native,Origina
     if(required)services.required_owner=required;
     if(c.reciprocal_sqrt)services.reciprocal_sqrt=c.reciprocal_sqrt;
     constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
+    unsigned observed_rejection_site{};
     if(c.full_observation) {
         services.instruction=[&](std::uint32_t pc) {
             result.cursor=pc;
             result.instructions.push_back(pc);
-            if(pc==c.reject_instruction)throw std::runtime_error("Instruction rejected by observer");
+            if(pc==c.reject_instruction && ++observed_rejection_site==c.reject_instruction_occurrence)
+                throw std::runtime_error("Instruction rejected by observer");
         };
     } else if(is_native) {
         services.instruction=[&](std::uint32_t pc) {
+            if(c.on_service_site && (pc==0x38846eu || pc==0x21f590u || pc==0x33b595u)) {
+                result.cursor=pc;
+                c.on_service_site(pc);
+                return;
+            }
             if(census_mode && c.census_child_range[0] && pc>=c.census_child_range[0] && pc<=c.census_child_range[1])
                 return;
             if(!trace_active)throw std::runtime_error("Native closure delivered a translated instruction");
@@ -170,10 +194,12 @@ Result execute(Memory &memory,const Case &c,bool is_native,Native native,Origina
         }
     } else services.instruction=[&](std::uint32_t pc) {
         result.cursor=pc;
+        if(c.on_service_site && (pc==0x38846eu || pc==0x21f590u || pc==0x33b595u))c.on_service_site(pc);
         if(trace_active)result.instructions.push_back(pc);
     };
     const auto saved=_mm_getcsr();std::uint16_t control;asm volatile("fnstcw %0":"=m"(control));
-    WorldState s{memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};s.load(c.abi);
+    State s{memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};s.load(c.abi);
+    if(init_state)init_state(s);
     _mm_setcsr(c.mxcsr);
     policy=c.policy;call_log=&result.calls;
     try {
@@ -187,16 +213,17 @@ Result execute(Memory &memory,const Case &c,bool is_native,Native native,Origina
 }
 struct Totals {std::uint64_t compared{},stores{},children{},faults{},refused{};};
 // Compare one authored case; returns false (with a diagnostic) on any difference.
-template<class Native,class Original>
+template<class State=WorldState,class Native,class Original>
 bool compare(unsigned n,const Case &c,Native native,Original original,Totals &t,bool allow_refusal=false,
-             const SourcePhysicsContactRuntimeServices::RequiredOwner &required={},bool compare_fault_abi=false) {
+             const SourcePhysicsContactRuntimeServices::RequiredOwner &required={},bool compare_fault_abi=false,
+             const std::function<void(State &)> &init_state={}) {
     auto left=c.memory.clone(),right=c.memory.clone();
-    const auto mine=execute(right,c,true,native,original,required);
+    const auto mine=execute<State>(right,c,true,native,original,required,init_state);
     if(!mine.admitted && mine.fault.empty()) {
         if(allow_refusal){++t.refused;return true;}
         std::fprintf(stderr,"case %u refused\n",n);return false;
     }
-    const auto theirs=execute(left,c,false,native,original,required);
+    const auto theirs=execute<State>(left,c,false,native,original,required,init_state);
     ++t.compared;t.stores+=theirs.stores.size();t.children+=theirs.calls.size();
     if(!theirs.fault.empty())++t.faults;
     if(mine.fault!=theirs.fault) {
@@ -224,25 +251,46 @@ bool compare(unsigned n,const Case &c,Native native,Original original,Totals &t,
     if(!left.same(right)){std::fprintf(stderr,"case %u bank mismatch\n",n);return false;}
     return true;
 }
+template<class Native, class Original>
+bool compare_instruction_interruptions(unsigned n, Case &c, Native native, Original original,
+                                       Totals &totals, std::set<std::uint32_t> &visited,
+                                       unsigned interrupted_cases=120) {
+    c.full_observation = true;
+    if (!compare(n, c, native, original, totals, false, {}, true)) return false;
+    if (n >= interrupted_cases) return true;
+
+    auto bank = c.memory.clone();
+    const auto uninterrupted = execute(bank, c, false, native, original);
+    visited.insert(uninterrupted.instructions.begin(), uninterrupted.instructions.end());
+    std::map<std::uint32_t, unsigned> occurrences;
+    for (const auto pc : uninterrupted.instructions) {
+        c.reject_instruction = pc;
+        c.reject_instruction_occurrence = ++occurrences[pc];
+        if (!compare(n, c, native, original, totals, false, {}, true)) return false;
+    }
+    c.reject_instruction = 0;
+    c.reject_instruction_occurrence = 1u;
+    return true;
+}
 // The refusals every closure shares: MapPack11, full callbacks without a
 // cursor outside the census diagnostic, and an active trace.
-template<class Native> void check_refusals(Case c,Native native) {
+template<class State=WorldState,class Native> void check_refusals(Case c,Native native) {
     SourcePhysicsContactRecordObserver observe;SourcePhysicsWorldRuntimeServices services;
-    WorldState a{c.memory,observe,services,SourcePhysicsContactImage::MapPack11};a.load(c.abi);
+    State a{c.memory,observe,services,SourcePhysicsContactImage::MapPack11};a.load(c.abi);
     if(native(a))throw std::runtime_error("MapPack11 admitted");
     services.instruction=[](auto){};
-    WorldState b{c.memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};b.load(c.abi);
+    State b{c.memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};b.load(c.abi);
     if(native(b))throw std::runtime_error("Full instruction callbacks without a cursor admitted");
     std::uint32_t position{};bool trace=true;
     constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
     auto &cursor=services.instruction_cursor;cursor.position=&position;cursor.service_sites=sites;
     cursor.callback_type=&services.instruction.target_type();cursor.executor=std::this_thread::get_id();
     cursor.literal_service_sites=true;cursor.observation_only_stores=true;cursor.first_trace=&trace;
-    WorldState d{c.memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};d.load(c.abi);
+    State d{c.memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};d.load(c.abi);
     if(native(d))throw std::runtime_error("Active trace admitted");
     trace=false;cursor.observation_only_stores=false;
     SourcePhysicsContactRecordObserver arbitrary=[](const auto &){};
-    WorldState e{c.memory,arbitrary,services,SourcePhysicsContactImage::TitleUpdate15};e.load(c.abi);
+    State e{c.memory,arbitrary,services,SourcePhysicsContactImage::TitleUpdate15};e.load(c.abi);
     if(native(e))throw std::runtime_error("Arbitrary store observer admitted");
 }
 inline void set_mode(const std::string &mode,const char *verify_env) {

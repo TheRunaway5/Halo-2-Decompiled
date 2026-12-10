@@ -10,6 +10,7 @@ struct SourceRuntimeSoundColdAnalogStart::Impl {
     SourceRuntimeSoundPcmBuffers::Binding previous;
     std::shared_ptr<SourceRuntimeSoundAc97ChannelReset::EndpointLease> old_receipts;
     std::shared_ptr<SourceRuntimeSoundAc97ChannelReset::ConsumerLease> consumer;
+    std::shared_ptr<SourceRuntimeSoundEpOutputResources::StereoDescriptorLease> stereo_descriptor;
     std::shared_ptr<const std::vector<float>> samples;
     std::vector<std::byte> raw;
     std::uint64_t resets{},successor{};
@@ -22,7 +23,8 @@ struct SourceRuntimeSoundColdAnalogStart::Impl {
         channels->require_control(memory,control);codec->require_control(memory,control);
         route.require_start_admission(memory,control,*codec,*pcm,*channels);
         if(channels->cold_start_owner_)throw std::runtime_error("Cold analog source start already has a retained owner");
-        const auto view=pcm->buffer(SourceRuntimeSoundPcmBuffers::Kind::Analog);previous=view.binding;
+        stereo_descriptor=pcm->claim_analog_stereo_descriptor();
+        const auto view=pcm->buffer(SourceRuntimeSoundPcmBuffers::Kind::Analog,stereo_descriptor.get());previous=view.binding;
         if(word(memory,previous.channel+4)||word(memory,previous.channel)!=0||word(memory,previous.channel+8)!=channels->controller_||
             word(memory,previous.channel+0xc)||word(memory,previous.channel+0x10)||word(memory,previous.channel+0x14)||
             word(memory,channels->controller_+8)!=1)throw std::invalid_argument("Cold analog source start is not an unstarted default descriptor");
@@ -41,7 +43,7 @@ struct SourceRuntimeSoundColdAnalogStart::Impl {
     void validate_prepared()const{
         const auto prepared=pcm->prepared_borrowers_.find(SourceRuntimeSoundPcmBuffers::Kind::Analog);
         if(prepared!=pcm->prepared_borrowers_.end()&&!prepared->second.expired())throw std::runtime_error("Cold source start cannot replace an active prepared-range borrower");
-        const auto view=pcm->buffer(SourceRuntimeSoundPcmBuffers::Kind::Analog);
+        const auto view=pcm->buffer(SourceRuntimeSoundPcmBuffers::Kind::Analog,stereo_descriptor.get());
         if(view.binding.endpoint_generation!=previous.endpoint_generation||word(memory,previous.channel+4)||
             word(memory,previous.channel)!=0||word(memory,previous.channel+8)!=channels->controller_||
             word(memory,previous.channel+0xc)||word(memory,previous.channel+0x10)||word(memory,previous.channel+0x14)||
@@ -99,7 +101,7 @@ void SourceRuntimeSoundColdAnalogStart::write_run(std::uint32_t at,std::span<con
     auto binding=p.previous;binding.endpoint_generation=p.successor;
     p.pcm->endpoints_.at(SourceRuntimeSoundPcmBuffers::Kind::Analog)=std::move(successor);
     p.pcm->bindings_.at(SourceRuntimeSoundPcmBuffers::Kind::Analog)=binding;
-    p.consumer=p.channels->claim_default_analog_consumer(p.pcm,p.samples);
+    p.consumer=p.channels->claim_default_analog_consumer(p.pcm,p.samples,std::move(p.stereo_descriptor));
     p.consumer->domain_->source_started=true;p.route.adopt_source_start(p.consumer);
     p.consumer->submit_and_start();p.started=true;
 }
@@ -162,5 +164,5 @@ SourceRuntimeSoundColdAnalogStart::State SourceRuntimeSoundColdAnalogStart::stat
 }
 void SourceRuntimeSoundColdAnalogStart::abort()noexcept{
     auto& p=*impl_;if(std::this_thread::get_id()!=p.thread)std::terminate();if(p.fault)return;p.fault=true;
-    p.channels->abort();p.route.abort();
+    p.channels->abort();p.route.abort();p.stereo_descriptor.reset();
 }

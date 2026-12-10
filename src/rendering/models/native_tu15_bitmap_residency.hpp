@@ -16,6 +16,166 @@ using native_world_leaves_detail::ordered_add_ss;
 inline constexpr std::uint32_t resource_pool = 0x4f2d24u, cache_manager = 0x4f2d34u;
 inline constexpr std::uint32_t retry_report = 0x4f2d4au;
 
+template<class State, class Route> class Peek {
+    State &s;
+    Route &route;
+    decltype(State::gp) &gp;
+    decltype(State::flags) &flags;
+
+    std::uint32_t load(std::uint32_t pc, std::uint32_t address, unsigned width = 4) {
+        s.instruction_literal(pc);
+        return r(s.memory, address, width);
+    }
+    void store(std::uint32_t pc, std::uint32_t address, std::uint32_t word) {
+        s.instruction_literal(pc);
+        w(s.memory, s.observe, pc, address, 4, word);
+    }
+    void push(std::uint32_t pc, std::uint32_t value) {
+        s.instruction_literal(pc);
+        s.push(pc, value);
+    }
+    void pop(std::uint32_t pc, unsigned reg) {
+        s.instruction_literal(pc);
+        gp[reg] = s.pop();
+    }
+    void child(std::uint32_t pc, std::uint32_t next, std::uint32_t target) {
+        push(pc, next);
+        route(s, target, pc, false);
+    }
+    std::uint32_t row(unsigned offset) const { return gp[esi] + offset; }
+    __m128 scalar(std::uint32_t pc, std::uint32_t address) {
+        return _mm_set_ss(f(load(pc, address)));
+    }
+
+    void paged_bitmap() {
+        auto &x = s.xmm;
+        x[1] = scalar(0x12f870u, row(0x58u));
+        flags.scalar_compare(x[1], x[0], false);
+        if (flags.cf || flags.zf) return;
+        gp[ecx] = flags.logic(0, 4);
+        flags.scalar_compare(x[0], scalar(0x12f87cu, 0x46a11cu), false);
+        if (!flags.cf) {
+            gp[ecx] = 2;
+        } else {
+            flags.scalar_compare(x[0], scalar(0x12f88cu, 0x46a0d0u), false);
+            if (!flags.cf) gp[ecx] = 1;
+        }
+        gp[eax] = load(0x12f89au, row(0x28u + gp[ecx] * 4u));
+        flags.minus(gp[eax], 0xffffffffu, 4);
+        if (flags.zf) return;
+
+        push(0x12f8a3u, gp[ebp]);
+        push(0x12f8a4u, gp[edi]);
+        gp[edi] = load(0x12f8a5u, resource_pool);
+        gp[edi] = load(0x12f8abu, gp[edi] + 0x44u);
+        gp[eax] = flags.logic(gp[eax] & 0xffffu, 4);
+        gp[edx] = gp[edi] + gp[eax] * 40u;
+
+        gp[edi] = load(0x12f8b9u, cache_manager);
+        gp[ebp] = load(0x12f8bfu, gp[edi] + 0x64u);
+        gp[ebp] = load(0x12f8c2u, gp[ebp] + 0x44u);
+        gp[edi] = load(0x12f8c5u, gp[edi] + 0x38u);
+        gp[eax] *= 3u;
+        store(0x12f8cbu, gp[ebp] + gp[eax] * 8u + 0x14u, gp[edi]);
+        s.set(eax, load(0x12f8cfu, gp[edx] + 3u, 1), 1, 0);
+        const bool ready = flags.logic(gp[eax], 1) != 0;
+        pop(0x12f8d4u, edi);
+        pop(0x12f8d5u, ebp);
+        if (!ready) return;
+        flags.logic(gp[ecx], 4);
+        gp[ebx] = gp[edx] + 0x14u;
+        if (!gp[ecx]) {
+            gp[ecx] = load(0x12f8dfu, 0x4f2d58u);
+            gp[ecx] = flags.plus(gp[ecx], 2u, 4);
+            store(0x12f8e8u, row(0x70u), gp[ecx]);
+            store(0x12f8ebu, row(0x50u), gp[ebx]);
+        }
+    }
+
+    void bitmap_candidate() {
+        const auto bits = load(0x12f836u, row(0xfu), 1);
+        if (!flags.logic(bits & 2u, 1)) {
+            gp[ebx] = load(0x12f83cu, row(0x50u));
+            return;
+        }
+        s.set(eax, load(0x12f844u, 0x4f2d4bu, 1), 1, 0);
+        if (flags.logic(gp[eax], 1)) {
+            gp[ecx] = load(0x12f84du, row(0x17u), 1);
+            child(0x12f851u, 0x12f856u, 0x12f7c0u);
+            if (flags.logic(gp[eax], 1)) {
+                if (flags.logic(gp[edx], 1)) {
+                    gp[ebx] = flags.logic(0, 4);
+                } else {
+                    gp[eax] = gp[esi];
+                    child(0x12f867u, 0x12f86cu, 0x12f470u);
+                    gp[ebx] = gp[eax];
+                }
+                return;
+            }
+        }
+        paged_bitmap();
+    }
+
+public:
+    Peek(State &state, Route &children) : s(state), route(children), gp(state.gp), flags(state.flags) {}
+
+    void run() {
+        auto &x = s.xmm;
+        s.set(eax, load(0x12f800u, 0x474da1u, 1), 1, 0);
+        push(0x12f805u, gp[ebx]);
+        gp[ebx] = flags.logic(0, 4);
+        const bool adjust = flags.logic(gp[eax], 1) != 0;
+        x[0] = x[1];
+        if (adjust) {
+            gp[eax] = load(0x12f80fu, row(0x16u), 1);
+            x[0] = _mm_cvtsi32_ss(x[0], int(gp[eax]));
+            x[0] = ordered_mul_ss(x[0], scalar(0x12f817u, 0x46a18cu));
+            x[0] = ordered_add_ss(x[0], x[1]);
+            x[0] = ordered_add_ss(x[0], scalar(0x12f823u, 0x4f2d4cu));
+        }
+        gp[edx] = flags.right(gp[edx], 2u, 4, false);
+        const auto software_mask = flags.logic(gp[edx] & 1u, 1);
+        s.set(edx, software_mask, 1, 0);
+        if (software_mask) x[0] = _mm_setzero_ps();
+        bitmap_candidate();
+
+        gp[edx] = load(0x12f8eeu, 0x4f2d58u);
+        const auto epoch = load(0x12f8f4u, row(0x70u));
+        flags.minus(epoch, gp[edx], 4);
+        if (flags.sf == flags.of) {
+            gp[eax] = load(0x12f8f9u, row(0x50u));
+            if (!flags.logic(gp[eax], 4)) gp[eax] = gp[ebx];
+        } else {
+            gp[eax] = gp[ebx];
+        }
+        pop(0x12f902u, ebx);
+        s.instruction_literal(0x12f903u);
+        (void)s.pop();
+    }
+};
+
+template<class State, class Route>
+bool bridge_peek(State &state, Route route) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    static const bool reference = native_small_queries_detail::flag("HALO2_REFERENCE_BITMAP_RESIDENCY");
+    if (reference || state.image != SourcePhysicsContactImage::TitleUpdate15) return false;
+    if (state.services.instruction) {
+        const auto *cursor = state.live_instruction_cursor();
+        if (!cursor || !state.literal_service_sites ||
+            (cursor->first_trace && *cursor->first_trace) ||
+            (cursor->second_trace && *cursor->second_trace) ||
+            (state.observe && !cursor->observation_only_stores))
+            return false;
+    }
+    Peek<State, Route>{state, route}.run();
+    return true;
+#else
+    (void)state;
+    (void)route;
+    return false;
+#endif
+}
+
 template<class State, class Route> class Request {
     State &s;
     Route &route;

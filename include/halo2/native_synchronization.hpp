@@ -11,6 +11,8 @@ namespace halo2 {
 struct NativeSynchronizationConfiguration {
   std::uint32_t first_handle_alias;
   std::uint64_t handle_alias_limit;
+  bool allow_semaphore_close{};
+  bool allow_idle_mutex_close{};
 };
 struct NativeSynchronizationCreation {
   std::uint32_t handle{};
@@ -38,11 +40,15 @@ struct NativeSynchronizationServices {
 // 32-bit aliases retain these objects; aliases are never native pointers or
 // prescribed Xbox handles. Services retain backing beyond facade lifetime.
 // Quiesce all callers and release acquired mutexes before dropping the final
-// service owner. Source NtClose/thread/TLS/error mapping are separate owners.
+// service owner. Source thread/TLS/error mapping belong to the caller.
 class NativeSynchronization {
 public:
   explicit NativeSynchronization(const NativeSynchronizationConfiguration &);
   NativeSynchronizationServices services() const;
+  std::error_code close_semaphore(std::uint32_t handle);
+  // An opted-in mutex can be retired when it is unowned and no operation
+  // has a lease on it. Acquisitions and leases return device_or_resource_busy.
+  std::error_code close_idle_mutex(std::uint32_t handle);
   std::size_t object_count() const;
   enum class ObjectKind { Mutex,Semaphore };
   struct ObjectCheckpoint {

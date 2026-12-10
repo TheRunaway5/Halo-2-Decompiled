@@ -97,7 +97,6 @@ private:
     bool admit(std::uint32_t row,std::uint32_t goal);
     std::uint32_t owner(std::uint32_t goal);
     bool initialize(std::uint32_t candidate,std::uint32_t goal);
-    void mark_clusters(std::uint32_t point,std::uint32_t zone,std::uint32_t caller_record);
 };
 
 // 26C740 -> 140DB0: the "actor firing-position owners" table lookup. The
@@ -205,8 +204,12 @@ bool Collection::initialize(std::uint32_t at,std::uint32_t goal) {
 // and the saved EBX/EDI (the request and 26BE90's area record, both dead
 // after the return). Saved EBP (26BE90's count pointer, read again after
 // the return) and the return address are refused.
-void Collection::mark_clusters(std::uint32_t point,std::uint32_t zone,std::uint32_t caller_record) {
-    const auto list=request_+0x6a0u;
+void append_route_clusters(SourcePhysicsContactMemory &memory,const SourcePhysicsContactRecordObserver &observe,
+    std::uint32_t point,std::uint32_t zone,std::uint32_t list,std::uint32_t saved_ebx,std::uint32_t saved_edi) {
+    const auto read=[&](std::uint32_t address,unsigned width=4){return physics_step_detail::r(memory,address,width);};
+    const auto publish=[&](std::uint32_t site,std::uint32_t address,std::uint32_t value,unsigned width) {
+        physics_step_detail::w(memory,observe,site,address,width,value);
+    };
     const auto area16=word(point),zone16=word(zone);
     if(word(read(list+0xb4u,2))>=0x1e)return;
     const auto scenario=read(scenario_cell);
@@ -225,7 +228,7 @@ void Collection::mark_clusters(std::uint32_t point,std::uint32_t zone,std::uint3
     const auto record=std::uint32_t(area16)*0x88u+read(zone_record+0x34u);
     // [esp0-8] saved EBX, [-4] saved EDI, [+0] counter, [+4] geometry,
     // [+8] area record, [+C..+13] mask: frame[(cluster >> 5) + 5].
-    std::array<std::uint32_t,7> frame{request_,caller_record,0,geometry,record,0,0};
+    std::array<std::uint32_t,7> frame{saved_ebx,saved_edi,0,geometry,record,0,0};
     auto area_register=record;
     if(std::bit_cast<std::int32_t>(read(area_register+0x80u))<=0)return;
     std::uint32_t index=0;
@@ -333,7 +336,7 @@ void Collection::area(std::uint32_t zone,std::uint32_t point,std::uint32_t kind)
             if(!(word(count_)<capacity_))break;
         }
     }
-    if(request_ && read(request_+0x56u,1))mark_clusters(point,zone,record);
+    if(request_ && read(request_+0x56u,1))append_route_clusters(memory_,observe_,point,zone,request_+0x6a0u,request_,record);
 }
 
 // 26BBD0: a squad's firing areas, from its explicit pairs, its order's
@@ -468,6 +471,12 @@ std::uint32_t Collection::run() {
         if(!(word(index)<word(read(record+8u,2))))return count_;
     }
 }
+}
+
+void native_campaign_ai_append_route_clusters_tu15(SourcePhysicsContactMemory &memory,
+    std::uint32_t area,std::uint32_t zone,std::uint32_t list,std::uint32_t saved_ebx,std::uint32_t saved_edi,
+    const SourcePhysicsContactRecordObserver &observe) {
+    append_route_clusters(memory,observe,area,zone,list,saved_ebx,saved_edi);
 }
 
 std::uint32_t native_campaign_ai_collect_candidates_tu15(SourcePhysicsContactMemory &memory,

@@ -244,7 +244,7 @@ impl OptionRow {
             KeyboardAutoCenter => enabled(facts.keyboard_auto_center),
             DualWieldInvert => enabled(facts.dual_wield_invert),
             Volume if facts.volume == 0 => localized(0x957),
-            Volume => literal(facts.volume.to_string()),
+            Volume => literal(format!("{} / 10", facts.volume)),
             Speakers => localized(0x87b_u32.wrapping_add(facts.speakers)),
             Subtitles => localized(match facts.subtitles {
                 0 => 1,
@@ -318,9 +318,14 @@ pub(crate) fn frontend_pc_settings_panel(
         } else {
             0
         };
+        let help = if screen == 257 {
+            "Game Volume adjusts menu and gameplay audio together."
+        } else {
+            ""
+        };
         return panel(
             "",
-            literal(""),
+            literal(help),
             selected,
             rows.iter().map(|row| row.entry(facts.gameplay_overlay)),
         );
@@ -431,7 +436,7 @@ mod tests {
 
     #[test]
     fn shared_controls_keep_direction_context_and_serialized_values() {
-        let facts = PcSettingsFacts {
+        let mut facts = PcSettingsFacts {
             controller_sensitivity: 2,
             keyboard_sensitivity: 9,
             keyboard_auto_center: true,
@@ -467,6 +472,21 @@ mod tests {
             frontend_pc_settings_value(257, 0, 1, 0, -1, &facts).key,
             0x957
         );
+        facts.volume = 7;
+        assert_eq!(
+            frontend_pc_settings_value(257, 0, 1, 0, -1, &facts).text,
+            "7 / 10"
+        );
+        let sound = frontend_pc_settings_panel(257, 0, &facts, &[]);
+        assert_eq!(
+            sound
+                .rows
+                .iter()
+                .map(|row| row.destination)
+                .collect::<Vec<_>>(),
+            [263, 267, 242, 268]
+        );
+        assert!(!sound.description.text.is_empty());
     }
 
     #[test]

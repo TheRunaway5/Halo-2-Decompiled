@@ -61,8 +61,10 @@ MultiplayerLoopPacketParametersTu15 parameters(SourceLoopPhasedOutputTu15& outpu
     //21C400 shifts a loop voice's pitch for Doppler when its source flags
     // carry bit 2, which a combined loop clears (220CF3).
     const Bytes location(owner.location);
-    result.velocity={location.f32(0x1c),location.f32(0x20),location.f32(0x24)};
     result.doppler=!owner.combined && (owner.source_flags&2u)!=0;
+    // The original centered music caller leaves the velocity words on the stack untouched.
+    if(result.doppler && (std::to_integer<unsigned>(owner.location[3])&15u))
+        result.velocity={location.f32(0x1c),location.f32(0x20),location.f32(0x24)};
     if(location.u16(0)&4u)result.minimum_distance=location.f32(0x34);
     if(location.u16(0)&8u)result.maximum_distance=location.f32(0x38);
     return result;
@@ -113,6 +115,7 @@ struct Playback final:SourceLoopTrackPlaybackTu15 {
         //later channel pass. Install the equivalent initial native fade
         //before exposing the first PCM packet to the device callback.
         if(mode==2)packet.fade_in_seconds=initial_fade;
+        packet.native_pcm_rate=track.native_pcm_rate;
         const auto id=output.play(packet);if(!id)return 0;
         created.id=created.next=created.previous=id;
         try{source_loop_phased_insert_voice_tu15(track,created);}
@@ -194,6 +197,9 @@ void source_loop_phased_request_tu15(SourceLoopPhasedStateTu15& state,SourceLoop
     if(created && args[5]==2)return;
     if(combined)output.require_combined_output();
     if(created){if(args[5]==2)return;
+        SourceLoopPhasedOwnerTu15 owner;owner.definition=definition;owner.emitter=request.emitter_owner;
+        owner.synchronization=args[3];owner.location=request.location;owner.tracks.resize(definition.tracks.size());
+        owner.combined=combined;
         //220FBD..221539 handles every five-bit track policy, including the
         //master-surround scheduling bit and alternate-only tracks (normal NONE).
         //The original phase selector, rather than a required normal loop,
@@ -202,8 +208,11 @@ void source_loop_phased_request_tu15(SourceLoopPhasedStateTu15& state,SourceLoop
             (controlled && (track.alternate!=none || track.alternate_end!=none ||
                 track.alternate_transition_in!=none || track.alternate_transition_out!=none)))
             throw FormatError("Native phase requires its remaining track profile owner");
-        for(const auto& track:definition.tracks)for(const auto sound:{track.start,track.loop,track.end,
-            track.alternate,track.alternate_end,track.alternate_transition_in,track.alternate_transition_out})if(sound!=none){
+        for(std::size_t i=0;i<definition.tracks.size();++i){
+          const auto& track=definition.tracks[i];
+          std::optional<std::uint32_t> common_rate;
+          for(const auto sound:{track.start,track.loop,track.end,track.alternate,track.alternate_end,
+              track.alternate_transition_in,track.alternate_transition_out})if(sound!=none){
             const auto& d=output.metadata(sound,0);
             if(Bytes(d.playback).f32(0x14)!=0.f)
                 throw FormatError("Native phase requires its authored gain-variance owner");
@@ -211,7 +220,12 @@ void source_loop_phased_request_tu15(SourceLoopPhasedStateTu15& state,SourceLoop
                 throw FormatError("Native phase exceeds the original frame's pitch-layer domain");
             for(unsigned range=0;range<d.pitch_ranges.size();++range){const auto& selected=output.metadata(sound,range);
                 for(unsigned p=0;p<selected.permutations.size();++p)if(!output.supports_chunk_queue(sound,range,p))
-                    throw FormatError("Native phase requires its authored multi-chunk queue owner");}
+                    throw FormatError("Native phase requires its authored multi-chunk queue owner");
+                const auto rate=output.native_pcm_rate(sound,range);
+                common_rate=common_rate.value_or(rate)==rate?rate:0;
+            }
+          }
+          owner.tracks[i].native_pcm_rate=common_rate.value_or(0);
         }
         auto sync=state.synchronization.end();
         if(controlled){
@@ -220,9 +234,6 @@ void source_loop_phased_request_tu15(SourceLoopPhasedStateTu15& state,SourceLoop
                 SourceLoopPhasedSynchronizationTu15{output.fresh_secondary(),0}).first;
             if(sync->second.references>=127)throw FormatError("Native synchronization exceeds the original reference domain");
         }
-        SourceLoopPhasedOwnerTu15 owner;owner.definition=definition;owner.emitter=request.emitter_owner;
-        owner.synchronization=args[3];owner.location=request.location;owner.tracks.resize(definition.tracks.size());
-        owner.combined=combined;
         //21AEB0 draws every detail's first deadline before track seeds.
         const auto clock=definition.details.empty()?0:output.detail_clock();
         for(const auto& detail:definition.details)owner.detail_deadlines.push_back(

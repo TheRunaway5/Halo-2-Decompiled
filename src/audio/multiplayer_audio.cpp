@@ -25,12 +25,14 @@
 #include <thread>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <exception>
 #include <limits>
 #include <map>
 #include <set>
+#include <sstream>
 #include <utility>
 
 namespace halo2 {
@@ -263,7 +265,7 @@ struct MultiplayerAudio::State {
     // Every permutation decodes to identical channels: a mono sound, which
     // DirectSound 3D (and so the HRTF stage) can place.
     bool mono=true;
-    unsigned rate_index{},sound_class{},channels{};
+    unsigned rate_index{},sound_class{},channels{},native_pcm_rate{};
   };
   struct ScriptVoiceRecord {
     std::uint64_t id{};bool current=false;std::function<bool()> retirement;
@@ -286,7 +288,20 @@ struct MultiplayerAudio::State {
     std::optional<tu15_sound_mono_distortion::Parameters> dsp;
     std::shared_ptr<const std::vector<EffectLoop>> loops;
     std::optional<std::array<std::uint32_t,18>> filter;
+    std::shared_ptr<const tu15_mono_parameter_conversion::CompiledMonoDefinition> spatial_dsp;
+    const MccSoundEffectDefinitions::ClassicRadioMonoOverride* spatial_override{};
     bool inherit_distances{};
+  };
+  struct PlaybackEffectInput {
+    std::optional<std::array<std::uint32_t,18>> filter;
+    std::shared_ptr<const tu15_mono_parameter_conversion::CompiledMonoDefinition> spatial_dsp;
+    const MccSoundEffectDefinitions::ClassicRadioMonoOverride* spatial_override;
+    std::optional<std::uint32_t> forward;
+    std::array<std::uint32_t,3> cone;
+    std::uint32_t seed;
+    float scale;
+    bool stereo;
+    std::optional<float> previous_control,previous_spatial_gain;
   };
   struct PlaybackEffect {
     std::shared_ptr<const std::vector<EffectLoop>> loops;
@@ -317,6 +332,7 @@ struct MultiplayerAudio::State {
     std::map<std::uint64_t,std::int8_t> packet_gains;
     std::optional<ChunkSequence> chunks;
     bool single_sound{},chunked_packet{};
+    std::uint32_t native_pcm_rate{};
     std::uint16_t location_flags{};
     // A 3D voice's source velocity, and whether its pitch takes the Doppler
     // shift (every located impulse; a loop by its request source flag 2).
@@ -341,7 +357,9 @@ struct MultiplayerAudio::State {
     std::optional<Vec3> head_relative;
     std::optional<tu15_sound_mono_distortion::Parameters> effect;
     std::optional<PlaybackEffect> playback_effect;
+    std::optional<SourceAttachedSoundLocationTu15> source_attachment;
     std::optional<SdlSoundVoiceFilter> voice_filter;
+    std::optional<PlaybackEffectInput> playback_effect_input;
   };
   struct PacketCompletion {
     SdlSoundCompletion value;
@@ -425,6 +443,11 @@ struct MultiplayerAudio::State {
         attach(component.loop,component.gain_bits,component.flags);
     }
     if(!loops.empty())result.loops=std::make_shared<const std::vector<EffectLoop>>(std::move(loops));
+    if(classic && classic->mono_override){
+      result.spatial_dsp=tu15_mono_parameter_conversion::CompiledMonoDefinition::compile(effect_definitions,classic->mono_template);
+      result.spatial_override=classic->mono_override;
+      return result;
+    }
     // 18FE80/224740/2290C0: select the first DSP instance and convert its
     // override (228CD0 to 385B4F) under CW 027F. An empty template is dry.
     if(!instance || instance->effect_template.handle.is_null())return result;
@@ -532,7 +555,9 @@ struct MultiplayerAudio::State {
     for(auto& [id,voice]:voices)if(voice.centered_location){
       const auto& definition=bank(voice.sound,0).definition;
       const float gain=voice.impulse_gain_db+source_sound_control_gain(definition,centered_scale(*voice.centered_location,definition));
-      if(gain!=voice.gain_db){voice.gain_db=gain;parameters(voice,parameters(voice));}
+      if(gain!=voice.gain_db || voice.playback_effect_input){
+        voice.gain_db=gain;refresh_playback_effect_input(voice);parameters(voice,parameters(voice));
+      }
     }
   }
   std::function<std::uint32_t()> loop_fresh_secondary;
@@ -712,6 +737,8 @@ struct MultiplayerAudio::State {
       b.chunk_counts.push_back(unsigned(encoded.packet_chunks.size()));
       b.chances.push_back(Bytes(b.definition.permutations[p]).u16(2));
     }
+    if(!b.pcm.empty() && std::ranges::all_of(b.pcm,[](const auto& sample){return sample.original.has_value();}))
+      b.native_pcm_rate=b.pcm.front().original->sample_rate;
     return banks.emplace(key,std::move(b)).first->second;
   }
   std::array<float,2> distance_bounds(const Voice& voice) const {
@@ -739,6 +766,74 @@ struct MultiplayerAudio::State {
     const auto minimum=authored_minimum>epsilon?authored_minimum:epsilon;
     return std::bit_cast<float>(source_sound_distance_gain(std::bit_cast<std::uint32_t>(minimum),
         std::bit_cast<std::uint32_t>(maximum),std::bit_cast<std::uint32_t>(std::sqrt(nearest)),constants,{0x027f,0x1f80}));
+  }
+  // 12C5B0 constructs the gain used by both the effect function and the
+  // optional filter control. A direct route can still have a spatial gain.
+  float playback_effect_spatial_gain(const Voice& voice,const PlaybackEffectInput& effect)const {
+    if(!voice.position && !voice.head_relative)return (voice.location_flags&0x100u)?0.f:1.f;
+    float gain=distance_gain(voice);
+    const auto& definition=banks.at({voice.sound,0}).definition;
+    const Bytes sound(definition.sound),playback(definition.playback);
+    if(effect.forward && gain>=0.0001f && ((voice.location_flags&0x30u) || !(sound.u16(0)&0x1000u))){
+      // 18BC90 decodes unsigned 11/11/10-bit fields and normalizes them.
+      // The raw request holds the world direction for a type-1 source.
+      const auto component=[](unsigned value,unsigned maximum){
+        return value==0?-1.f:value==maximum?1.f:float(2*int(value)-int(maximum))*
+            (maximum==2047?std::bit_cast<float>(0x3a001002u):1.f/1023.f);
+      };
+      const auto word=*effect.forward;
+      const auto forward=normalized(Vec3{component(word&2047u,2047),
+          component((word>>11)&2047u,2047),component(word>>22,1023)});
+      Vec3 toward;
+      if(voice.head_relative){const auto p=*voice.head_relative;toward={-p.z,p.x,-p.y};}
+      else{
+        float nearest=std::numeric_limits<float>::infinity();
+        for(const auto& listener:listeners){
+          const auto delta=listener-*voice.position;
+          const float squared=(delta.z*delta.z+delta.y*delta.y)+delta.x*delta.x;
+          if(squared<nearest){nearest=squared;toward=delta;}
+        }
+      }
+      const float squared=(toward.z*toward.z+toward.y*toward.y)+toward.x*toward.x;
+      if(squared>=0.000001f){
+        const auto angle_word=[](unsigned value){
+          if(value==0 || value==0xffffu)return value==0?0.f:std::bit_cast<float>(0x40490fdbu);
+          const volatile float radians=float(value)*std::bit_cast<float>(0x40490fdbu);
+          return radians*std::bit_cast<float>(0x37800080u);
+        };
+        const auto& words=effect.cone;
+        const float inner=(voice.location_flags&0x10u)?angle_word(words[0]):playback.f32(0x1c);
+        const float outer=(voice.location_flags&0x20u)?angle_word(words[1]):playback.f32(0x20);
+        const float outside_db=(voice.location_flags&0x40u)?std::bit_cast<float>(words[2]):playback.f32(0x24);
+        toward=toward/std::sqrt(squared);
+        const float cosine=(toward.z*forward.z+toward.y*forward.y)+toward.x*forward.x;
+        const float angle=float(std::acos(double(std::clamp(cosine,-1.f,1.f))));
+        const auto bits=[](float value){return std::bit_cast<std::uint32_t>(value);};
+        const auto t=std::bit_cast<float>(source_sound_normalized_parameter(bits(outer),bits(inner),bits(angle),
+            1,constants,{0x027f,0x1f80}));
+        gain*=float(1.0+(std::exp(double(std::clamp(outside_db,-64.f,0.f))*double(0.05f)*double(2.3025851f))-1.0)*t);
+      }
+    }
+    return (voice.location_flags&0x200u)?1.f-gain:gain;
+  }
+  void refresh_playback_effect_input(Voice& voice){
+    if(!voice.playback_effect_input)return;
+    auto& effect=*voice.playback_effect_input;
+    const float spatial=playback_effect_spatial_gain(voice,effect);
+    if(effect.spatial_dsp && effect.previous_spatial_gain!=spatial){
+      voice.effect=effect.spatial_dsp->classic_spatial_radio(*effect.spatial_override,spatial,
+          tu15_mono_parameter_conversion::FpMode::double_53).parameters;
+      effect.previous_spatial_gain=spatial;
+    }
+    if(effect.filter){
+      const auto scale=voice.centered_location?centered_scale(*voice.centered_location,banks.at({voice.sound,0}).definition):effect.scale;
+      const float control=(voice.location_flags&0x100u)?float(double(scale)*std::sqrt(1.0-double(spatial))):scale;
+      const auto previous=std::exchange(effect.previous_control,control);
+      if(previous && std::abs(double(*previous)-control)<double(std::bit_cast<float>(0x38d1b717u)))return;
+      const auto filter=source_sound_playback_filter_tu15(*effect.filter,control,effect.seed,effect.stereo);
+      if(filter)voice.voice_filter=SdlSoundVoiceFilter{static_cast<SdlSoundFilterMode>(filter->mode),
+          filter->q,filter->coefficients,effect.stereo};
+    }
   }
   // 129790: a world-located voice's position in its listener's head frame,
   // for the listener distance_gain hears it from (the nearest).
@@ -925,11 +1020,10 @@ struct MultiplayerAudio::State {
     voice.permutation_gain_db=std::bit_cast<std::int8_t>(b.definition.permutations.at(p)[4]);
     parameters(voice,parameters(voice));
     auto& sample=b.pcm.at(p);
-    const bool direct=voice.single_sound && sample.original &&
-        (!(voice.loop || voice.loop_packet) ||
-            std::ranges::all_of(b.pcm,[](const auto& entry){return entry.original.has_value();}));
-    // Multi-sound controllers keep one packet storage rate even when a
-    // prepared catalog owns only some phases of the authored track.
+    const bool direct=sample.original && (voice.native_pcm_rate ||
+        (voice.single_sound && (!(voice.loop || voice.loop_packet) || b.native_pcm_rate)));
+    // The queue keeps a single hardware storage rate. A track with mixed
+    // resource formats uses 48 kHz storage across all its phases.
     if(!direct && !sample.converted) {
       const auto encoded=encoded_sound(voice.sound,voice.pitch_range,p);
       sample.converted=retain_pcm(decode_sound(encoded),encoded);
@@ -960,7 +1054,7 @@ struct MultiplayerAudio::State {
       std::optional<CompanionCompletion> companion={},
       const MultiplayerLoopPacketTu15* loop_packet=nullptr,
       const std::array<std::byte,68>* source_location=nullptr,
-      const PreparedEffect* effect=nullptr){
+      const PreparedEffect* effect=nullptr,std::optional<Vec3> head_relative={}){
     script_producer();
     if(closing)throw FormatError("Native audio is being destroyed");
     Phase phase(play_depth);
@@ -1020,7 +1114,7 @@ struct MultiplayerAudio::State {
       v.minimum_distance=loop_packet->parameters.minimum_distance;v.maximum_distance=loop_packet->parameters.maximum_distance;
     }
     v.record=std::make_shared<const unsigned char>(0);v.companion=std::move(companion);
-    v.position=position;
+    v.position=position;v.head_relative=head_relative;
     v.location_flags=source_sound_direct_location_flags_tu15(Bytes(b.definition.sound).u16(0),Bytes(b.definition.sound_class).u16(10));
     if(source_location) {
       const Bytes where(*source_location);v.location_flags=where.u16(0);
@@ -1032,6 +1126,11 @@ struct MultiplayerAudio::State {
     }
     v.loop_packet=bool(loop_packet);
     v.single_sound=!loop_packet || loop_packet->single_sound;
+    if(loop_packet){
+      v.native_pcm_rate=loop_packet->native_pcm_rate;
+      if(v.native_pcm_rate && v.native_pcm_rate!=b.native_pcm_rate)
+        throw FormatError("Native phase PCM storage rate differs from its selected sound bank");
+    }
     v.script_record=std::move(script_record);
     if(forced)v.forced_script_permutation=script_selection->permutation;
     if(loop_packet)v.forced_script_permutation=loop_packet->permutation;
@@ -1040,10 +1139,15 @@ struct MultiplayerAudio::State {
     v.pitch_range=unsigned(range);
     v.source_pitch_bits=std::bit_cast<std::uint32_t>(packet_pitch);
     v.permutation_seed=voice_seed;
-    if(effect && effect->filter){
-      const bool stereo=b.channels!=1;
-      if(const auto filter=source_sound_playback_filter_tu15(*effect->filter,control,filter_seed,stereo))
-        v.voice_filter=SdlSoundVoiceFilter{static_cast<SdlSoundFilterMode>(filter->mode),filter->q,filter->coefficients,stereo};
+    if(effect && (effect->filter || effect->spatial_dsp)){
+      v.playback_effect_input=PlaybackEffectInput{effect->filter,effect->spatial_dsp,effect->spatial_override,
+          {},{},filter_seed,control,b.channels!=1,{},{}};
+      if(source_location && (position || head_relative)){
+        const Bytes where(*source_location);
+        v.playback_effect_input->forward=where.u32(0x18);
+        v.playback_effect_input->cone={where.u16(0x3c),where.u16(0x3e),where.u32(0x40)};
+      }
+      refresh_playback_effect_input(v);
     }
     if(loop_packet && loop_packet->fade_in_seconds) {
       v.fade=SoundPlaybackFade{1,-64.f,-1,std::int32_t(*loop_packet->fade_in_seconds*1000.f),true};
@@ -1101,7 +1205,8 @@ struct MultiplayerAudio::State {
     const auto retirement=reason.value_or(completed && completed->status==SdlSoundCompletionStatus::Success?
         PlaybackRetirement::Natural:completed && completed->status==SdlSoundCompletionStatus::Failure?
         PlaybackRetirement::DeviceLost:PlaybackRetirement::Explicit);
-    if(retirement!=PlaybackRetirement::Reset)defer_effect_retirement(voice,retirement);
+    if(source_sound_playback_exit_tu15(unsigned(retirement))!=SourceSoundPlaybackExitTu15::Reset)
+      defer_effect_retirement(voice,retirement);
     // Optional bounded retirement observation. Read the already-accounted
     // native stream before destruction; never install a completion owner or
     // query the possibly retired World metadata. Ambient (loop track and
@@ -1109,7 +1214,10 @@ struct MultiplayerAudio::State {
     if(std::getenv("HALO2_SCRIPT_AUDIO_RETIRE_TRACE") &&
         (voice.id<=256u || voice.kind!=MultiplayerAudioKind::Ambient))try {
       const auto position=voice.playback?platform.playback_position(*voice.playback):platform.playback_position(voice.id);
-      std::cout<<"Script audio retired: sound="<<std::to_string(voice.sound)
+      // Write each complete receipt together so concurrent host diagnostics
+      // cannot split the frame endpoints across records.
+      std::ostringstream record;
+      record<<"Script audio retired: sound="<<std::to_string(voice.sound)
           <<" owner="<<std::to_string(voice.owner)<<" voice="<<std::to_string(voice.id)
           <<" loop="<<std::to_string(voice.loop)<<" accounted="<<std::to_string(bool(completed))
           <<" status="<<(completed?std::to_string(std::uint32_t(completed->status)):"none")
@@ -1117,7 +1225,10 @@ struct MultiplayerAudio::State {
           <<" source_frames="<<std::to_string(position.source_frames)
           <<" output_frames="<<std::to_string(position.output_frames)
           <<" first_device_frame="<<(position.first_device_frame?std::to_string(*position.first_device_frame):"none")
-          <<" first_presentation_frame="<<(position.first_presentation_frame?std::to_string(*position.first_presentation_frame):"none")<<'\n';
+          <<" first_presentation_frame="<<(position.first_presentation_frame?std::to_string(*position.first_presentation_frame):"none")
+          <<" last_device_frame="<<(position.last_device_frame?std::to_string(*position.last_device_frame):"none")
+          <<" last_presentation_frame="<<(position.last_presentation_frame?std::to_string(*position.last_presentation_frame):"none")<<'\n';
+      std::fputs(record.str().c_str(),stderr);
     } catch(...) {
       // An unavailable diagnostic must not change the actual retirement.
       std::cerr<<"Script audio retirement observation unavailable\n";
@@ -1172,6 +1283,9 @@ struct MultiplayerAudio::State {
     bool supports_chunk_queue(std::uint32_t sound,unsigned range,unsigned permutation)override{
       const auto& bank=core.bank(sound,range);
       return bank.chunk_counts.at(permutation)>0 && !bank.pcm.at(permutation).stored().chunk_ends->empty();
+    }
+    std::uint32_t native_pcm_rate(std::uint32_t sound,unsigned range)override{
+      return core.bank(sound,range).native_pcm_rate;
     }
     bool active(std::uint64_t id)const override{return core.voices.contains(id);}
     std::uint64_t play(const MultiplayerLoopPacketTu15& input)override{
@@ -1236,11 +1350,13 @@ struct MultiplayerAudio::State {
       discard_playback_effect(audio,parent,effect);
       return;
     }
+    const bool interrupted=reason &&
+        source_sound_playback_exit_tu15(unsigned(*reason))==SourceSoundPlaybackExitTu15::Interrupted;
     PhasedOutput output(*this,audio,staged_starts);
     for(const auto& loop:*effect.loops) {
       auto request=source_sound_loop_companion_request_tu15(loop.sound,effect.source_flags,none,none,
           effect.location,loop.definition.flags,loop.gain_db,loop.flags,phase,
-          reason==PlaybackRetirement::Explicit,effect.bounds);
+          interrupted,effect.bounds);
       request.emitter_owner=emitter;
       if(std::getenv("HALO2_NATIVE_PLAYBACK_EFFECT_TRACE")) {
         const Bytes where(request.location);
@@ -1316,15 +1432,57 @@ struct MultiplayerAudio::State {
     location=effect_location(voice,where);
     start_playback_effect(audio,parent,prepared,location,position?3u:1u,deadline);
   }
-  void sustain_playback_effects(MultiplayerAudio& audio) {
+  bool refresh_attached_voice(Voice& voice,const MultiplayerAudio::AttachedSoundRefresh& refresh) {
+    auto& attachment=*voice.source_attachment;
+    auto location=attachment.location;
+    if(!refresh(voice.sound,voice.owner,*attachment.marker,location)) {
+      // A failed saved descriptor keeps the last admitted location. Its
+      // source-channel eligibility result is a separate controller decision.
+      attachment.marker.reset();
+      return false;
+    }
+    const Bytes where(location);
+    const auto route=std::to_integer<unsigned>(location[3])&15u;
+    const Vec3 point{where.f32(0xc),where.f32(0x10),where.f32(0x14)};
+    const Vec3 velocity{where.f32(0x1c),where.f32(0x20),where.f32(0x24)};
+    if(route>1u || !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) ||
+        !std::isfinite(velocity.x) || !std::isfinite(velocity.y) || !std::isfinite(velocity.z))
+      throw FormatError("Attached sound descriptor returned an invalid location");
+    attachment.location=location;
+    voice.position=route==1u?std::optional(point):std::nullopt;
+    voice.velocity=velocity;
+    if(voice.playback_effect_input)
+      voice.playback_effect_input->forward=where.u32(0x18);
+    if(voice.playback_effect) {
+      auto& parent=voice.playback_effect->location;
+      parent[3]=location[3];
+      std::copy_n(location.begin()+0xc,0x24,parent.begin()+0xc);
+    }
+    refresh_playback_effect_input(voice);
+    parameters(voice,parameters(voice));
+    return true;
+  }
+  void sustain_playback_effects(MultiplayerAudio& audio,const MultiplayerAudio::AttachedSoundRefresh& refresh) {
     std::vector<std::uint64_t> parents;
-    for(const auto& [id,voice]:voices)if(voice.playback_effect)parents.push_back(id);
+    for(const auto& [id,voice]:voices)
+      if(voice.playback_effect || (refresh && voice.source_attachment && voice.source_attachment->marker))parents.push_back(id);
     for(const auto id:parents) {
       const auto found=voices.find(id);
-      if(found==voices.end() || !found->second.playback_effect)continue;
-      auto effect=*found->second.playback_effect;
-      effect.location=effect_location(found->second,effect);
-      dispatch_playback_effect(audio,id,found->second.owner,effect,1);
+      if(found==voices.end())continue;
+      auto& voice=found->second;
+      // 223FB0 uses the saved object descriptor before 224040 phase 1.
+      if(refresh && voice.source_attachment && voice.source_attachment->marker &&
+          !refresh_attached_voice(voice,refresh) && voice.playback_effect) {
+        // 12AA20 rejects the first failed descriptor if 127AA0 forces the
+        // admitted sound class. The cleared marker bypasses it next frame.
+        const Bytes cls(bank(voice.sound,voice.pitch_range).definition.sound_class);
+        if((cls.u16(8)&0x000au) || (cls.u16(0xa)&0x0800u))continue;
+      }
+      if(voice.playback_effect) {
+        auto effect=*voice.playback_effect;
+        effect.location=effect_location(voice,effect);
+        dispatch_playback_effect(audio,id,voice.owner,effect,1);
+      }
     }
   }
   void complete_playback_effects(MultiplayerAudio& audio) {
@@ -1486,6 +1644,8 @@ bool MultiplayerAudio::queue_loop_packet_phase(const VoiceReceipt& receipt,std::
   if(voice.position)(void)state->bank(sound,0);
   if(permutation>=next.definition.permutations.size())
     throw FormatError("Native loop phase lost its selected authored permutation");
+  if(voice.native_pcm_rate && voice.native_pcm_rate!=next.native_pcm_rate)
+    throw FormatError("Native loop phase would change its published PCM storage rate");
   //222C17 uses the retained voice+90 pitch; a phase change does not draw
   //the new sound's initial pitch bounds.222D37 publishes its new definition
   //and the following222E10 frame applies that definition's gain control.
@@ -1709,12 +1869,15 @@ void MultiplayerAudio::object_loop_request(const SourceLoopSoundRequestTu15& inp
     loop.stopping=true;
   }else if(args[5]!=2)loop.stopping=false;
 }
-void MultiplayerAudio::object_loop_frame(float elapsed) {
+void MultiplayerAudio::object_loop_frame(float elapsed,const AttachedSoundRefresh& refresh) {
   const auto state=state_->core;State::Core::Mutation mutation(*state);state->metadata_current();
   State::Core::Phase phase(state->object_loop_depth);
   if(!std::isfinite(elapsed) || elapsed<0)throw FormatError("Object loop frame requires a finite elapsed interval");
   // 18EE50 retires consumed sounds before 223DA0 sustains their controllers.
-  if(!state->retired_effects.empty() || std::ranges::any_of(state->voices,[](const auto& row){return row.second.playback_effect.has_value();}))
+  if(!state->retired_effects.empty() || std::ranges::any_of(state->voices,[&](const auto& row){
+      const auto& voice=row.second;
+      return voice.playback_effect || (refresh && voice.source_attachment && voice.source_attachment->marker);
+    }))
     update();
   {
     // 127400 gives each listener its camera's velocity: here, the change in
@@ -1775,7 +1938,7 @@ void MultiplayerAudio::object_loop_frame(float elapsed) {
           clock,state->common_secondary(),false);
     }
   };
-  state->sustain_playback_effects(*this);
+  state->sustain_playback_effects(*this,refresh);
   State::Core::PhasedOutput phased(*state,*this);source_loop_phased_frame_tu15(state->phased_loops,phased,elapsed);
   for(auto& [key,owner]:state->phased_loops.owners)
     details(owner.definition,owner.location,owner.emitter,owner.detail_deadlines,owner.detail_voices,
@@ -1808,8 +1971,9 @@ void MultiplayerAudio::object_loop_frame(float elapsed) {
       const auto pitch=source_sound_control_pitch(bank.definition,float(base_pitch),track.control);
       MultiplayerLoopPacketParametersTu15 parameters{pitch,authored.gain_db+location.f32(8),
           state->centered_scale(loop.location,bank.definition)};
-      parameters.velocity={location.f32(0x1c),location.f32(0x20),location.f32(0x24)};
       parameters.doppler=(loop.source_flags&2u)!=0;
+      if(parameters.doppler && position)
+        parameters.velocity={location.f32(0x1c),location.f32(0x20),location.f32(0x24)};
       if(location.u16(0)&4u)parameters.minimum_distance=location.f32(0x34);
       if(location.u16(0)&8u)parameters.maximum_distance=location.f32(0x38);
       const auto choose=[&]{return unsigned(source_looping_sound_permutation(bank.chances,
@@ -1906,10 +2070,7 @@ std::optional<MultiplayerAudio::Voice> MultiplayerAudio::source_impulse(std::uin
     state->pending_velocity=velocity;
   }
   const auto voice=state->play(sound,gain,kind,owner,view,false,none,0,1,{},control,position,
-      {},forced,{},nullptr,{},nullptr,&where,effect?&*effect:nullptr);
-  if(voice && relative){
-    auto& v=state->voices.at(voice);v.head_relative=relative;state->parameters(v,state->parameters(v));
-  }
+      {},forced,{},nullptr,{},nullptr,&where,effect?&*effect:nullptr,relative);
   // A centered sound with location flag 0x1000 (the request's location is
   // +0xC; its scale, +0x10, is the control) takes 129790's door loss and
   // other-BSP silence every frame, starting with this one's.
@@ -1918,7 +2079,9 @@ std::optional<MultiplayerAudio::Voice> MultiplayerAudio::source_impulse(std::uin
     v.impulse_gain_db=v.gain_db-source_sound_control_gain(definition,control);
     v.centered_location=where;
     const float lowered=v.impulse_gain_db+source_sound_control_gain(definition,state->centered_scale(where,definition));
-    if(lowered!=v.gain_db){v.gain_db=lowered;state->parameters(v,state->parameters(v));}
+    if(lowered!=v.gain_db || v.playback_effect_input){
+      v.gain_db=lowered;state->refresh_playback_effect_input(v);state->parameters(v,state->parameters(v));
+    }
   }
   if(effect)state->start_playback_effect(*this,voice,*effect,where,raw.u16(4));
   return voice?std::optional<Voice>(voice):std::nullopt;
@@ -2015,22 +2178,25 @@ std::optional<MultiplayerPreparedScriptImpulseTu15> MultiplayerAudio::prepare_sc
 std::optional<MultiplayerAudio::Voice> MultiplayerAudio::play_prepared_script_impulse(
     MultiplayerPreparedScriptImpulseTu15&input,float control,MultiplayerAudioKind kind,
     std::uint32_t owner,unsigned view,std::optional<Vec3>position,
-    std::optional<std::uint64_t>frame,Completion completion){
-  return play_prepared_script_impulse_impl(input,nullptr,control,kind,owner,view,position,frame,std::move(completion),{});
+    std::optional<std::uint64_t>frame,Completion completion,std::optional<MultiplayerAudioEffect> effect,
+    const std::optional<SourceAttachedSoundLocationTu15> &source_attachment){
+  return play_prepared_script_impulse_impl(input,nullptr,control,kind,owner,view,position,frame,std::move(completion),effect,source_attachment);
 }
 std::optional<MultiplayerAudio::Voice> MultiplayerAudio::play_prepared_script_impulse(
     MultiplayerPreparedScriptImpulseTu15&input,const MccScriptSoundWorldAccess&access,
     float control,MultiplayerAudioKind kind,std::uint32_t owner,unsigned view,
     std::optional<Vec3>position,std::optional<std::uint64_t>frame,Completion completion,
-    std::optional<MultiplayerAudioEffect> effect){
+    std::optional<MultiplayerAudioEffect> effect,
+    const std::optional<SourceAttachedSoundLocationTu15> &source_attachment){
   const auto retained=access;
-  return play_prepared_script_impulse_impl(input,&retained,control,kind,owner,view,position,frame,std::move(completion),effect);
+  return play_prepared_script_impulse_impl(input,&retained,control,kind,owner,view,position,frame,std::move(completion),effect,source_attachment);
 }
 std::optional<MultiplayerAudio::Voice> MultiplayerAudio::play_prepared_script_impulse_impl(
     MultiplayerPreparedScriptImpulseTu15&input,const MccScriptSoundWorldAccess*first_selection,
     float control,MultiplayerAudioKind kind,std::uint32_t owner,unsigned view,
     std::optional<Vec3>position,std::optional<std::uint64_t>frame,Completion completion,
-    std::optional<MultiplayerAudioEffect> effect){
+    std::optional<MultiplayerAudioEffect> effect,
+    const std::optional<SourceAttachedSoundLocationTu15> &source_attachment){
   auto state=state_->core;State::Core::Mutation mutation(*state);state->script_producer();state->script_thread();const auto preparation=input.impl_;
   using Status=MultiplayerPreparedScriptImpulseTu15::Impl::Status;
   if(!preparation || preparation->audio_epoch!=state->script_epoch || !preparation->admission)
@@ -2050,19 +2216,40 @@ std::optional<MultiplayerAudio::Voice> MultiplayerAudio::play_prepared_script_im
   }
   std::optional<Voice> id;std::optional<SourceScriptSoundClockVoice64Tu15> receipt;
   try{
+    const auto* source_location=source_attachment?&source_attachment->location:nullptr;
+    const auto route=source_location?std::to_integer<unsigned>((*source_location)[3])&15u:0u;
+    if(source_attachment && source_attachment->marker && (owner==none || route!=1u))
+      throw FormatError("Attached script sound requires a spatial object owner");
+    std::optional<Vec3> relative,velocity;
+    if(source_location){
+      const Bytes where(*source_location);
+      control=where.f32(4);
+      const Vec3 point{where.f32(0xc),where.f32(0x10),where.f32(0x14)};
+      position.reset();
+      if(route==1){
+        position=point;
+        velocity=Vec3{where.f32(0x1c),where.f32(0x20),where.f32(0x24)};
+      }else if(route==2)relative=Vec3{-point.y,point.z,point.x};
+      else if(route)throw FormatError("Script sound has an unknown source location type");
+    }
+    const auto finite=[](const auto &v){return !v || (std::isfinite(v->x)&&std::isfinite(v->y)&&std::isfinite(v->z));};
     if(!std::isfinite(control)||control<0 ||
-       (position && (!std::isfinite(position->x)||!std::isfinite(position->y)||!std::isfinite(position->z))))
+       !finite(position) || !finite(relative) || !finite(velocity))
       throw FormatError("Invalid prepared native script sound input");
     auto record=std::make_shared<State::Core::ScriptVoiceRecord>();
     const auto prepared_effect=effect?std::optional(state->prepare_effect(*effect)):std::nullopt;
+    state->pending_velocity=velocity;
+    struct PendingVelocity {std::optional<Vec3>& slot;~PendingVelocity(){slot.reset();}} pending_velocity{state->pending_velocity};
     const auto voice=state->play(preparation->sound,0,kind,owner,view,false,none,0,1,
         std::move(completion),control,position,frame,preparation->selection,record,first_selection,
-        {},nullptr,nullptr,prepared_effect?&*prepared_effect:nullptr);
+        {},nullptr,source_location,prepared_effect?&*prepared_effect:nullptr,relative);
     if(!voice){(void)preparation->clock->finish_failure(*preparation->admission);return {};}
     id=voice;
     const auto found=state->voices.find(voice);
     if(found==state->voices.end() || found->second.script_record!=record || !record->current)
       throw FormatError("Native script voice not published by actual Audio owner");
+    if(source_attachment && source_attachment->marker)
+      found->second.source_attachment=source_attachment;
     const auto epoch=state->script_epoch;const auto platform=state->platform_storage;
     const std::weak_ptr<SdlSoundPlatform> weak_platform=platform;
     const std::weak_ptr<State::Core> weak_core=state;
@@ -2078,7 +2265,23 @@ std::optional<MultiplayerAudio::Voice> MultiplayerAudio::play_prepared_script_im
     if(!preparation->clock->finish_voice(*preparation->admission,*receipt))
       throw FormatError("Native script voice lost its actual clock admission");
     record->retirement=preparation->clock->retirement_callback(*preparation->admission,*receipt);
-    if(prepared_effect)state->start_script_playback_effect(*this,voice,*prepared_effect,control,position,frame);
+    if(prepared_effect){
+      if(source_location){
+        if(std::getenv("HALO2_NATIVE_PLAYBACK_EFFECT_TRACE")){
+          constexpr std::string_view digits="0123456789abcdef";
+          std::string encoded;
+          encoded.reserve(source_location->size()*2);
+          for(const auto byte:*source_location) {
+            const auto value=std::to_integer<unsigned>(byte);
+            encoded.push_back(digits[value>>4]);
+            encoded.push_back(digits[value&15u]);
+          }
+          std::cout<<"Native attached script location: parent="<<voice<<" sound="<<preparation->sound
+                   <<" owner="<<owner<<" location="<<encoded<<'\n';
+        }
+        state->start_playback_effect(*this,voice,*prepared_effect,*source_location,route?3u:1u,frame);
+      }else state->start_script_playback_effect(*this,voice,*prepared_effect,control,position,frame);
+    }
     return voice;
   }catch(...){
     const auto failure=std::current_exception();
@@ -2133,7 +2336,9 @@ void MultiplayerAudio::listeners(std::span<const Vec3> positions,
   state->listener_frames.assign(positions.size(),std::nullopt);
   for(std::size_t n=0;n<orientations.size();++n)state->listener_frames[n]=orientations[n];
   state->loop_views={};state->loop_views_bound=false;
-  for(const auto &[id,v]:state->voices)if(v.position)state->parameters(v,state->parameters(v));
+  for(auto& [id,v]:state->voices)if(v.position || (v.head_relative && v.playback_effect_input)){
+    state->refresh_playback_effect_input(v);state->parameters(v,state->parameters(v));
+  }
 }
 void MultiplayerAudio::object_loop_listeners(std::size_t bsp,const SourceObjectAudioViewsTu15& views){
   const auto state=state_->core;State::Core::Mutation mutation(*state);state->script_producer();state->metadata_current();
@@ -2157,7 +2362,9 @@ void MultiplayerAudio::object_loop_listeners(std::size_t bsp,const SourceObjectA
   state->loop_views=views;state->loop_bsp=std::move(geometry);state->loop_bsp_index=bsp;state->loop_views_bound=true;
   state->listeners.swap(positions);
   state->listener_frames.swap(frames);
-  for(const auto& [id,voice]:state->voices)if(voice.position)state->parameters(voice,state->parameters(voice));
+  for(auto& [id,voice]:state->voices)if(voice.position || (voice.head_relative && voice.playback_effect_input)){
+    state->refresh_playback_effect_input(voice);state->parameters(voice,state->parameters(voice));
+  }
 }
 std::optional<SourceLoopCombinedListenerInputTu15> MultiplayerAudio::combined_loop_listener(
     std::span<const std::byte,68> location,std::uint32_t maximum)const{
@@ -2175,6 +2382,7 @@ void MultiplayerAudio::emitter_impl(Voice id,Vec3 position){auto state=state_->c
   auto &voice=state->voices.at(id);
   if(!voice.position)throw FormatError("Centered audio voice cannot acquire a world emitter");
   voice.position=position;
+  state->refresh_playback_effect_input(voice);
   state->parameters(voice,state->parameters(voice));
 }
 void MultiplayerAudio::impulse_at(std::uint32_t sound,Vec3 position,float control,

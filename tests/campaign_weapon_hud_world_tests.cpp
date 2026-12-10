@@ -1,31 +1,202 @@
 #include "halo2/campaign_source_runtime.hpp"
+#include "halo2/gameplay_font_source.hpp"
+#include "halo2/native_campaign_bsp_request_tu15.hpp"
+#include "halo2/native_tu15_physics_frame_residuals.hpp"
 #include "halo2/native_weapon_hud.hpp"
 #include "halo2/original_data.hpp"
+#include "campaign_bsp_rejection_fixture.hpp"
 #include "halo2/bsp_atmosphere.hpp"
 #include "halo2/collision.hpp"
+#include "halo2/math.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <iostream>
+#include <string_view>
 using namespace halo2;
-namespace {void check(bool yes,const char *message){if(!yes)throw FormatError(message);}}
+namespace {
+void check(bool yes,const char *message){if(!yes)throw FormatError(message);}
+
+void check_authored_bsp_transition(const Cache &cache,CampaignSourceRuntime &source,
+    Simulation &simulation,const Controls &input,bool reject_resource) {
+  check(cache.is_mcc() && cache.path().filename()=="07b_forerunnership.map",
+      "Authored BSP test needs the prepared High Charity map");
+  auto &world=source.objects().tu15_world();
+  auto &memory=source.objects().memory();
+  const auto word=[&](auto address){return Bytes(memory.view(address,4)).u32(0);};
+  const auto point=[&](auto address) {
+    const Bytes data(memory.view(address,12));
+    return Vec3{data.f32(0),data.f32(4),data.f32(8)};
+  };
+  const auto scenario=word(0x4ecc20u);
+  check(word(scenario+0x130u)>0,"Prepared scenario lost its authored switch triggers");
+  const Bytes transition(memory.view(word(scenario+0x134u),0xe));
+  check(transition.u16(0)==0 && transition.u16(2)==0 && transition.u16(4)==1 &&
+      transition.u16(6)==8 && transition.u16(8)==9,"Prepared High Charity switch row differs");
+  const auto volume=word(scenario+0x10cu);
+  check(Bytes(memory.view(volume+4u,2)).u16(0)==0xffffu,
+      "High Charity switch trigger lost its unparented frame");
+  const auto markers=word(scenario+0x1e4u);
+  const auto displacement=point(markers+9u*0x38u+0x24u)-point(markers+8u*0x38u+0x24u);
+  const auto forward=point(volume+0xcu),up=point(volume+0x18u),extent=point(volume+0x30u);
+  const auto interior=point(volume+0x24u)+
+      (forward*extent.x+cross(up,forward)*extent.y+up*extent.z)*.5f;
+
+  const auto player=source.hud_player(simulation);
+  check(player.source_player!=null_datum && player.source_unit!=null_datum &&
+      !player.dead && simulation.player().source_parent==null_datum,
+      "Authored BSP test requires the live unattached local campaign unit");
+  const auto unit=source.objects().object_body(player.source_unit);
+  const auto objects_before_switch=source.objects().live_objects();
+  check(std::ranges::any_of(objects_before_switch,[](const auto &object){return object.type==7;}),
+      "Authored BSP test requires live scenery associations on the old BSP");
+  check(simulation.bsp()==0 && world.source_bsp_index()==0 && !source.pending_bsp_request(),
+      "Prepared High Charity campaign did not begin in BSP0");
+  const auto revision=simulation.bsp_revision();
+  const auto association_loads=world.native_physics_frame_activity().native_bsp_association_calls;
+  // Set the initial player position only. The next regular tick must discover
+  // the authored trigger and drive its own request, replacement, and relocation.
+  world.set_object_position(player.source_unit,interior);
+  source.publish(simulation);
+  std::uint32_t trigger_player=null_datum;
+  std::optional<Vec3> position_before_relocation;
+  bool staged_destination_without_resident_pointers{};
+  bool cleared_failed_ordinal{},failed_completion_notice{};
+  const auto target_resource=word(word(scenario+0x214u)+0x44u+8u);
+  campaign_bsp_test::DeliveryRejection rejection{memory,target_resource};
+  std::vector<std::uint32_t> observed;
+  unsigned previous_scenery_resets{},next_scenery_resets{},next_mask_stores{};
+  constexpr std::array required{0x1507f0u,0x150800u,0x12e409u,0x12e414u,
+      0x11e9b6u,0x11ea0du,0x14e342u,
+      0x14e588u,0x12e8e8u,0x12e8efu};
+  const auto observe=[&](auto,const SourcePhysicsContactRecordStore &store) {
+    if(store.instruction==0x11ea9bu)
+      cleared_failed_ordinal=rejection.injected && Bytes(store.written).u16(0)==0xffffu;
+    if(store.instruction==0x25acc5u && cleared_failed_ordinal)failed_completion_notice=true;
+    if(store.instruction==0x2190cfu)++next_mask_stores;
+    if(store.instruction==0x2191a3u) {
+      check(Bytes(store.written).u16(0)==0xffffu,"BSP unload or load published an invalid scenery reset");
+      const auto resident=Bytes(memory.view(0x474c24u,2)).u16(0);
+      if(resident==0u)++previous_scenery_resets;
+      if(resident==1u)++next_scenery_resets;
+    }
+    if(std::ranges::find(required,store.instruction)==required.end())return;
+    observed.push_back(store.instruction);
+    if(store.instruction==0x150800u)trigger_player=Bytes(store.written).u32(0);
+    if(store.instruction==0x11ea0du)
+      staged_destination_without_resident_pointers=Bytes(store.written).u16(0)==1u &&
+          word(0x4ecc18u)==0 && word(0x4ecc14u)==0 && word(0x4ecc10u)==0 && word(0x4ecc0cu)==0;
+    if(store.instruction==0x14e342u)position_before_relocation=point(unit+0x64u);
+  };
+  world.observe_physics_stores_read_only(observe);
+  std::optional<std::size_t> activated;
+  bool masks_match_authored_scenery{};
+  source.render_bsp_lifecycle([&](auto &,std::size_t ordinal,CampaignRenderBspLifecycle event) {
+    if(event!=CampaignRenderBspLifecycle::activation)return;
+    activated=ordinal;
+    std::array<std::uint32_t,16> expected;
+    expected.fill(0xffffffffu);
+    const auto bsp=word(0x4ecc18u);
+    const auto scenery_count=word(bsp+0x5cu),scenery=word(bsp+0x60u);
+    check(scenery_count<=expected.size()*32u,"Prepared BSP scenery exceeds its authored mask");
+    for(std::uint32_t index=0;index<scenery_count;++index) {
+      const auto flags=Bytes(memory.view(scenery+index*0x24u+0x18u,2)).u16(0);
+      if(flags&8u)expected[index/32u]&=~(1u<<(index%32u));
+    }
+    const auto mask=word(0x505e7cu);
+    masks_match_authored_scenery=true;
+    for(unsigned row=0;row<expected.size();++row)
+      masks_match_authored_scenery &= word(mask+row*4u)==expected[row];
+  });
+  struct Observers {
+    CampaignSourceRuntime &source;
+    PhysicsLiveWorldTu15 &world;
+    ~Observers(){campaign_bsp_test::active_rejection=nullptr;source.render_bsp_lifecycle({});world.observe_physics_stores_read_only({});}
+  } observers{source,world};
+  if(reject_resource)campaign_bsp_test::active_rejection=&rejection;
+  try {
+    simulation.step(input);
+  } catch(const CampaignBspResourceRejectedTu15 &rejected) {
+    check(reject_resource && rejected.target()==1u && rejection.injected &&
+        cleared_failed_ordinal && failed_completion_notice,
+        "Native campaign did not publish the resource refusal and completion notice");
+    check(simulation.bsp()==0 && simulation.bsp_revision()==revision && !activated &&
+        source.pending_bsp_request()==1,
+        "Native campaign activated a rejected BSP or consumed the pending request before recovery");
+    std::cout<<"PASS High Charity rejected a delivered BSP signature and handed off its pending request\n";
+    return;
+  }
+  check(!reject_resource,"Prepared campaign published a BSP despite its rejected resource header");
+  std::cout<<"High Charity BSP="<<simulation.bsp()<<" source="<<world.source_bsp_index()
+      <<" retained store sites";
+  for(const auto site:observed)std::cout<<' '<<std::hex<<site;
+  std::cout<<std::dec<<'\n';
+  check(std::ranges::equal(observed,required) && trigger_player==player.source_player &&
+      staged_destination_without_resident_pointers,
+      "Native campaign tick did not complete the authored trigger, request, and relocation sequence");
+  check(simulation.bsp()==1 && world.source_bsp_index()==1 && simulation.bsp_revision()==revision+1 &&
+      activated==1 && !source.pending_bsp_request(),
+      "Native campaign did not activate and acknowledge the authored destination BSP");
+  check(simulation.player().source_datum==player.source_unit && position_before_relocation &&
+      length(point(unit+0x64u)-(*position_before_relocation+displacement))<.001f,
+      "Native BSP relocation did not retain and move the actual player unit by the authored markers");
+  check(previous_scenery_resets>0 && next_scenery_resets>0 && next_mask_stores==16 &&
+      masks_match_authored_scenery &&
+      world.native_physics_frame_activity().native_bsp_association_calls==association_loads+1,
+      "Native BSP callbacks did not clear old scenery links and publish the new authored mask");
+  std::cout<<"PASS High Charity authored trigger 0 switched BSP0 to BSP1 and relocated its retained player\n";
+}
+}
+
 int main(int argc,char **argv)try {
-  std::cout<<std::unitbuf;check(argc==4,"Supply original CAMPAIGN_MAP SHARED TU1.5_XBE");
+  const bool armory_hud=argc==5 && std::string_view(argv[4])=="--armory-hud";
+  const bool authored_bsp=argc==5 && std::string_view(argv[4])=="--authored-bsp";
+  const bool rejected_bsp=argc==5 && std::string_view(argv[4])=="--rejected-bsp";
+#if !defined(HALO2_TEST_CAMPAIGN_BSP_DELIVERY_WRAP)
+  check(!rejected_bsp,"Rejected BSP test requires linker wrapping of the prepared resource delivery");
+#endif
+  std::cout<<std::unitbuf;check(argc==4 || armory_hud || authored_bsp || rejected_bsp,
+      "Supply CAMPAIGN_MAP SHARED TU1.5_XBE [--armory-hud | --authored-bsp | --rejected-bsp]");
   Cache cache(argv[1],argv[2],OriginalData::load_xbe(argv[3]));
   auto content=cache.load_content(0);
   const auto start=std::ranges::find_if(cache.spawns(),[](const auto &s){return s.bsp==0;});
   check(start!=cache.spawns().end(),"Campaign has no authored BSP0 player start");
   std::cout<<"Constructing retained campaign authority\n";
-  auto source=std::make_shared<CampaignSourceRuntime>(cache,argv[3],0,1,0x13c4b8u);
+  auto source=cache.is_mcc()?std::make_shared<CampaignSourceRuntime>(cache,0,1,0x13c4b8u):
+      std::make_shared<CampaignSourceRuntime>(cache,argv[3],0,1,0x13c4b8u);
   std::cout<<"Constructing campaign scene/player over its actual pool\n";
   Simulation simulation(content,0,*start,{},[&](auto bsp){return cache.load_bsp_content(bsp);},{},
       {},{}, {},source);
   check(simulation.object_lifetimes().pool().source_memory()==&source->objects().memory(),
       "Campaign simulation does not borrow its actual source object bank");
-  Mesh mesh;NativeWeaponHud hud(cache,content,mesh,cache.shared_directory()/"fonts",{});
+  Controls input;input.yaw=start->facing;
+  if(authored_bsp || rejected_bsp) {
+    check_authored_bsp_transition(cache,*source,simulation,input,rejected_bsp);
+    return 0;
+  }
+  Mesh mesh;NativeWeaponHud hud(cache,content,mesh,gameplay_font_directory(cache),{});
   const auto representation=cache.load_hud(content.player.datum,null_datum).unit_representation;
   check(representation.has_value(),"Campaign HUD has no authored biped representation");
-  Controls input;input.yaw=start->facing;
+  if(armory_hud) {
+    check(cache.path().filename()=="01a_tutorial.map","Supply the authored Armory map for the unit HUD regression");
+    for(unsigned tick=0;tick<3;++tick)simulation.step(input);
+    const auto player=source->hud_player(simulation);
+    const auto weapon=content.weapons.find(player.weapon);
+    const bool unarmed=player.weapon==null_datum ||
+        (weapon!=content.weapons.end() && weapon->second.name.ends_with("\\unarmed"));
+    check(player.connected && !player.dead && unarmed && player.shield>0.f,
+        "Armory HUD regression requires a living, shielded, unarmed player");
+    const auto vertices=hud.frame(player,std::uint32_t(simulation.ticks()),1280,720);
+    const auto submitted=[&](std::string_view material) {
+      return std::ranges::any_of(vertices,[&](const auto &vertex) {
+        return mesh.materials.at(vertex.material).name.ends_with(material);
+      });
+    };
+    check(submitted("shield_test"),"Unarmed Armory player did not submit the authored shield meter");
+    check(submitted("widget_flash_red_pulse"),"Unarmed Armory player did not submit the authored shield mask");
+    std::cout<<"Armory training submitted the authored shield meter and mask while unarmed\n";
+    return 0;
+  }
   for(unsigned tick=0;tick<3;++tick) {
     simulation.step(input);const auto player=source->hud_player(simulation);
     check(player.source_unit==simulation.player().source_datum && player.source_player!=null_datum,
@@ -47,6 +218,12 @@ int main(int argc,char **argv)try {
   }
   unsigned weapons{},optics{},binoculars{};
   unsigned expected_weapons{},expected_optics{};
+  const auto draws_primary_hud=[&](MultiplayerState::Player player) {
+    const auto tick=std::uint32_t(simulation.ticks());
+    const auto armed=hud.frame(player,tick,1280,720).size();
+    player.weapon=null_datum;
+    return armed>hud.frame(player,tick,1280,720).size();
+  };
   for(const auto &[id,definition]:content.weapons)if(definition.first_person_model!=null_datum) {
     const auto authored=cache.load_hud(content.player.datum,id);
     if(std::ranges::none_of(authored.widgets,[](const auto &row){return row.weapon_type==1;}))continue;
@@ -82,16 +259,19 @@ int main(int argc,char **argv)try {
         original.charge==projected.charge && original.magazine_working==projected.magazine_working &&
         original.charging==projected.charging && original.locking==projected.locking && original.locked==projected.locked,
         "Campaign HUD numeric inputs differ from complete original13DA89");
-    check(!hud.frame(player,std::uint32_t(simulation.ticks()),1280,720).empty(),"Actual selected campaign weapon has no authored crosshair");
+    check(draws_primary_hud(player),"Actual selected campaign weapon has no authored crosshair");
     const auto zoom_levels=binocular?content.binocular_zoom->levels:definition.zoom.levels;
     for(int zoom=0;zoom<zoom_levels;++zoom) {
       input.zoom=std::int16_t(zoom);input.zoom_reset_serial=simulation.player().zoom_reset_serial;
       simulation.step(input);const auto scoped=source->hud_player(simulation);
       check(scoped.source_zoom.current==int(zoom),"Actual campaign optic did not accept its delivered selector");
-      check(!hud.frame(scoped,std::uint32_t(simulation.ticks()),1280,720).empty(),"Actual campaign optic submitted no authored HUD");
       if(binocular) {
+        check(!hud.frame(scoped,std::uint32_t(simulation.ticks()),1280,720).empty(),"Campaign binoculars submitted no authored HUD");
         check(scoped.source_hud_zoom_mask&0x400u,"Campaign binocular selector lost its authored mask condition");++binoculars;
-      } else ++optics;
+      } else {
+        check(draws_primary_hud(scoped),"Actual campaign optic submitted no authored weapon HUD");
+        ++optics;
+      }
     }
     input.zoom=-1;input.zoom_reset_serial=simulation.player().zoom_reset_serial;simulation.step(input);
     ++weapons;std::cout<<"PASS actual campaign weapon="<<definition.name<<" zoom levels="<<definition.zoom.levels<<'\n';

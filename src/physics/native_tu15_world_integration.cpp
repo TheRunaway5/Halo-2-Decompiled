@@ -1,4 +1,5 @@
 #include "halo2/native_tu15_world_integration.hpp"
+#include "halo2/detail/native_tu15_cache_reference_range.hpp"
 #include <bit>
 #include <cstring>
 #include <stdexcept>
@@ -108,7 +109,9 @@ bool NativeTu15WorldIntegrationMemory::has_island_listeners(NativeTu15PhysicsWor
 NativeTu15PhysicsBody NativeTu15WorldIntegrationMemory::retired_body(NativeTu15PhysicsWorld p,std::uint32_t n)const{return{read(read(p.identity+0x114)+n*4u)};}
 std::uint16_t NativeTu15WorldIntegrationMemory::references(NativeTu15PhysicsBody p)const{return std::uint16_t(read(p.identity+6,2));}
 void NativeTu15WorldIntegrationMemory::references(NativeTu15PhysicsBody p,std::uint16_t n,bool reset){write(reset?0x31a19f:0x31a187,p.identity+6,n,2);}
-bool NativeTu15WorldIntegrationMemory::protected_reference(NativeTu15PhysicsBody p)const{constexpr std::uint32_t first=0x80061000;if(std::bit_cast<std::int32_t>(p.identity)<std::bit_cast<std::int32_t>(first))return false;const auto enabled=read(0x556588,1),size=read(0x5565ac);return std::bit_cast<std::int32_t>(p.identity)<=std::bit_cast<std::int32_t>(first+(enabled?size:0u));}
+bool NativeTu15WorldIntegrationMemory::protected_reference(NativeTu15PhysicsBody p)const {
+  return native_tu15_cache_reference_range::contains(memory_,p.identity);
+}
 void NativeTu15WorldIntegrationMemory::clear_retired_bodies(NativeTu15PhysicsWorld p){write(0x31a1ba,p.identity+0x118,0);}
 std::uint32_t NativeTu15WorldIntegrationMemory::seconds(NativeTu15PhysicsStepPacket p)const{return read(p.identity);}
 std::uint32_t NativeTu15WorldIntegrationMemory::inverse_seconds(NativeTu15PhysicsStepPacket p)const{return read(p.identity+4);}

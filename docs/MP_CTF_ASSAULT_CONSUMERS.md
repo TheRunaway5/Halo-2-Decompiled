@@ -54,6 +54,18 @@ a legacy disk cache or publish legacy ready bits. Original selector 6 supplies a
 selector 5 supplies a split-screen line height. Each actual local view rebinds
 that clearance before projection, including packets received from another peer.
 
+- [x] Use the retained TU1.5 active-talker decision in the native CTF and
+  Assault ally waypoint at `24B20D`. Verify both local-seat selectors and the
+  original remote roster lookup `33DBC3 → 33D73F`, including identity mismatch,
+  duplicate first match, missing registration, and unavailable decoder.
+  GCC and Clang each matched 1,248 original calls. Of those, 816 queried
+  `53780`, 576 reached the registered remote method, and 384 emitted the white
+  accent. All four focused linked regressions passed.
+  [Physical comparison](../build/test-results/native-ctf-ally-voice-tu15-20261128/physical-i386.json)
+  · [Linked tests](../build/test-results/native-ctf-ally-voice-tu15-20261128/linked-regression/report.json)
+- [ ] Bind and verify the port's live voice transport through prepared CTF and
+  Assault authority and replica rendering for quiet, speech, and mute.
+
 The indirect goal callback `24D760`, outside the earlier 57 direct mode entries,
 is a native circle/wall kernel: original 32-point circle, x87 sine/cosine spills,
 SSE rotation, exact UV/fade/color and 0.4 wall height. Its existing shared King

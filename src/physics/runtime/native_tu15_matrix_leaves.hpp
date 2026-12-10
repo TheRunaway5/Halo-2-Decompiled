@@ -22,6 +22,7 @@
 // re-enters the same routine with the native route bypassed so the original
 // body runs, then requires identical stored bytes, general registers, vector
 // registers and flags.
+#include "halo2/source_physics_store_observers_tu15.hpp"
 #include "physics/runtime/physics_step_internal.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
 #include <array>
@@ -558,7 +559,7 @@ template<class State,class Flags> void publish_machine(State &s,const Machine<Fl
 }
 // Admission: the TU1.5 image with a literal cursor (no trace, observation-only
 // stores), no callbacks, or the census switch. pc receives the cursor.
-template<class State> bool admitted(const State &s,std::uint32_t *&pc) {
+template<class State> bool admitted(const State &s,std::uint32_t *&pc,bool allow_known_read_only_stores=false) {
     if(reference_mode() || bypass() || s.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
     pc=nullptr;
     if(s.services.instruction) {
@@ -567,7 +568,8 @@ template<class State> bool admitted(const State &s,std::uint32_t *&pc) {
             if(native_census_detail::uncursored(s,1u,0u)) {} else {
             if(!s.literal_service_sites || !s.instruction_cursor || !s.instruction_cursor->position)return false;
             const auto *cursor=s.instruction_cursor;
-            if(s.observe && !cursor->observation_only_stores)return false;
+            if(s.observe && !cursor->observation_only_stores &&
+               !(allow_known_read_only_stores && source_physics_store_observer_is_read_only_tu15(s.observe)))return false;
             if((cursor->first_trace && *cursor->first_trace) || (cursor->second_trace && *cursor->second_trace))return false;
             pc=cursor->position;
             }
@@ -577,9 +579,9 @@ template<class State> bool admitted(const State &s,std::uint32_t *&pc) {
 }
 // Admission and dispatch. Reference re-enters the routine (verify mode only).
 template<class State,class Kernel,class Reference>
-bool run(State &s,Kernel kernel,Reference reference,std::uint32_t final_pc) {
+bool run(State &s,Kernel kernel,Reference reference,std::uint32_t final_pc,bool allow_known_read_only_stores=false) {
     std::uint32_t *pc=nullptr;
-    if(!admitted(s,pc))return false;
+    if(!admitted(s,pc,allow_known_read_only_stores))return false;
     using Flags=std::remove_cvref_t<decltype(s.flags)>;
     Machine<Flags> m{s.gp,{},s.flags};
     if constexpr(requires{s.other_flags;})m.other_flags=s.other_flags;

@@ -4,6 +4,7 @@ struct SourceRuntimeSoundAc97ChannelReset::ConsumerLease::Domain {
     std::shared_ptr<SourceRuntimeSoundPcmBuffers> pcm;
     std::shared_ptr<Endpoint> endpoint;
     std::shared_ptr<EndpointLease> receipts;
+    std::shared_ptr<SourceRuntimeSoundEpOutputResources::StereoDescriptorLease> stereo_descriptor;
     SourceRuntimeSoundPcmBuffers::Binding binding;
     const std::thread::id thread=std::this_thread::get_id();
     const std::uint64_t control_generation,endpoint_generation,context;
@@ -14,8 +15,9 @@ struct SourceRuntimeSoundAc97ChannelReset::ConsumerLease::Domain {
     static std::atomic<std::uint64_t> next_context;
     Domain(std::shared_ptr<SourceRuntimeSoundPcmBuffers> p,std::shared_ptr<Endpoint> e,
         std::shared_ptr<EndpointLease> r,SourceRuntimeSoundPcmBuffers::Binding b,
-        std::shared_ptr<const std::vector<float>> s,std::vector<std::byte> raw)
-        :pcm(std::move(p)),endpoint(std::move(e)),receipts(std::move(r)),binding(b),
+        std::shared_ptr<const std::vector<float>> s,std::vector<std::byte> raw,
+        std::shared_ptr<SourceRuntimeSoundEpOutputResources::StereoDescriptorLease> stereo)
+        :pcm(std::move(p)),endpoint(std::move(e)),receipts(std::move(r)),stereo_descriptor(std::move(stereo)),binding(b),
          control_generation(endpoint->control_generation),endpoint_generation(endpoint->generation),
          context(next_context.fetch_add(1)),samples(std::move(s)),source_bytes(std::move(raw)) {
         if(!context)throw std::overflow_error("Native codec consumer receipt context exhausted");
@@ -25,7 +27,8 @@ struct SourceRuntimeSoundAc97ChannelReset::ConsumerLease::Domain {
     }
     void require_binding()const {
         require_thread();if(cancelled||accounted)throw std::runtime_error("Native codec consumer is cancelled or already accounted");
-        endpoint->control.require_bank(pcm->memory_);endpoint->control.require_output(*endpoint->output);pcm->require_live();
+        endpoint->control.require_bank(pcm->memory_);endpoint->control.require_output(*endpoint->output);
+        pcm->require_live(stereo_descriptor.get());
         if(endpoint->control.generation()!=control_generation||pcm->retired_||pcm->fault_||
             pcm->generation_!=control_generation||!pcm->control_.same_owner(endpoint->control))
             throw std::runtime_error("Native codec consumer lost its exact PCM/control generation");
@@ -37,6 +40,7 @@ struct SourceRuntimeSoundAc97ChannelReset::ConsumerLease::Domain {
             at->second.buffer_physical!=binding.buffer_physical||at->second.bytes!=0x2000||
             at->second.native_voice!=binding.native_voice||pcm->channels_->endpoint(Kind::Analog)->native_voice()!=binding.native_voice)
             throw std::runtime_error("Native codec consumer descriptor ownership was replaced");
+        if(stereo_descriptor)stereo_descriptor->require(*pcm->ep_,binding.native_buffer);
         auto& m=pcm->memory_;
         if(m.native_address(binding.channel,0x30)!=binding.native_channel||
             m.native_address(binding.descriptor_source,0x100)!=binding.native_descriptors||
@@ -58,8 +62,11 @@ struct SourceRuntimeSoundAc97ChannelReset::ConsumerLease::Domain {
             endpoint->descriptors.native!=binding.native_descriptors||endpoint->descriptors.source!=binding.descriptor_source||
             endpoint->descriptors.channel!=binding.channel||endpoint->descriptors.field!=0x18||endpoint->descriptors.requested!=0x100)
             throw std::runtime_error("Native codec consumer lost its exclusive endpoint generation");
-        if(source_started&&submitted){const auto state=endpoint->output->status(endpoint->voice);
-            if(state.paused||state.device_removed)throw std::runtime_error("Source-start delivery lost its actual retained running endpoint");}
+        if(submitted&&(source_started||paused)) {
+            const auto state=endpoint->output->status(endpoint->voice);
+            if(state.paused!=paused||state.device_removed)
+                throw std::runtime_error("Codec delivery lost its retained endpoint run state");
+        }
     }
     bool success(const SdlSoundCompletion& c)const {
         return c.voice==binding.native_voice&&c.channel_context==binding.channel&&c.packet_context==context&&
@@ -74,11 +81,13 @@ SourceRuntimeSoundAc97ChannelReset::ConsumerLease::~ConsumerLease(){
 }
 std::shared_ptr<SourceRuntimeSoundAc97ChannelReset::ConsumerLease>
 SourceRuntimeSoundAc97ChannelReset::claim_default_analog_consumer(
-    std::shared_ptr<SourceRuntimeSoundPcmBuffers> pcm,std::shared_ptr<const std::vector<float>> samples) {
+    std::shared_ptr<SourceRuntimeSoundPcmBuffers> pcm,std::shared_ptr<const std::vector<float>> samples,
+    std::shared_ptr<SourceRuntimeSoundEpOutputResources::StereoDescriptorLease> stereo) {
     require_thread();require_live();
     if(!pcm||&pcm->memory_!=&memory_||pcm->channels_.get()!=this||!pcm->control_.same_owner(control_))
         throw std::invalid_argument("Native codec consumer lacks its identical PCM/channel/worker owner");
-    const auto view=pcm->buffer(Kind::Analog);const auto& b=view.binding;
+    if(!stereo)stereo=pcm->claim_analog_stereo_descriptor();
+    const auto view=pcm->buffer(Kind::Analog,stereo.get());const auto& b=view.binding;
     if(b.bytes!=0x2000||b.endpoint_generation==0||!samples||samples->size()!=4096||
         word(memory_,controller_+8)!=1||word(memory_,b.channel+0xc)||word(memory_,b.channel+0x10)||word(memory_,b.channel+0x14))
         throw std::invalid_argument("Native codec consumer only admits the default immediate analog descriptor");
@@ -94,7 +103,7 @@ SourceRuntimeSoundAc97ChannelReset::claim_default_analog_consumer(
     // Deep-copy the converter result: callers cannot mutate the retained PCM
     // through another shared_ptr while the actual SDL callback consumes it.
     auto pin=std::make_shared<const std::vector<float>>(*samples);
-    auto domain=std::make_unique<ConsumerLease::Domain>(pcm,endpoint,receipts,b,std::move(pin),std::move(raw));
+    auto domain=std::make_unique<ConsumerLease::Domain>(pcm,endpoint,receipts,b,std::move(pin),std::move(raw),std::move(stereo));
     auto lease=std::shared_ptr<ConsumerLease>(new ConsumerLease(std::move(domain)));
     // All allocation precedes the final lock/publication. On rejection the
     // guard unwinds before the staged lease destructor can cancel/fence.
@@ -107,6 +116,16 @@ SourceRuntimeSoundAc97ChannelReset::claim_default_analog_consumer(
     return lease;
 }
 void SourceRuntimeSoundAc97ChannelReset::ConsumerLease::validate_delivery()const{domain_->require_binding();}
+bool SourceRuntimeSoundAc97ChannelReset::ConsumerLease::prepare_registered_shutdown()const{
+    const auto& d=*domain_;
+    d.require_thread();
+    if(!d.stereo_descriptor)return false;
+    d.pcm->require_live(d.stereo_descriptor.get());
+    const auto ep=d.pcm->ep_->diagnostics();
+    if(ep.callback_leases!=1||ep.active_copies)
+        throw std::runtime_error("Registered AC97 shutdown requires the EP producer and byte transports to be released first");
+    return true;
+}
 void SourceRuntimeSoundAc97ChannelReset::ConsumerLease::submit_and_start(){
     auto& d=*domain_;d.require_binding();if(d.submitted)throw std::runtime_error("Native codec descriptor was already submitted");
     d.endpoint->control.run(d.control_generation,[&]{std::lock_guard lock(d.endpoint->mutex);
@@ -154,7 +173,12 @@ SourceRuntimeSoundAc97ChannelReset::ConsumerLease::receipt_owner()const{
 void SourceRuntimeSoundAc97ChannelReset::ConsumerLease::acknowledge(){
     auto& d=*domain_;d.require_binding();const auto receipt=d.receipts->completion();
     if((!d.paused&&!d.source_started)||!receipt||!d.success(*receipt))throw std::runtime_error("Native codec descriptor cannot acknowledge an unaccounted or unsuccessful receipt");
-    d.receipts->acknowledge(receipt->submission);d.accounted=true;
+    d.receipts->acknowledge(receipt->submission);
+    if(d.stereo_descriptor){
+        d.stereo_descriptor->account();
+        d.stereo_descriptor.reset();
+    }
+    d.accounted=true;
 }
 void SourceRuntimeSoundAc97ChannelReset::ConsumerLease::cancel(){
     auto& d=*domain_;d.require_thread();if(d.cancelled)return;
@@ -165,6 +189,7 @@ void SourceRuntimeSoundAc97ChannelReset::ConsumerLease::cancel(){
         if(d.endpoint->consumer==this){
             if(!d.endpoint->output->status(d.endpoint->voice).device_removed)d.endpoint->output->parameters(d.endpoint->voice,paused_stereo());
             d.endpoint->output->flush(d.endpoint->voice);d.endpoint->consumer=nullptr;}}
+    d.stereo_descriptor.reset();
     d.cancelled=true;
 }
 void SourceRuntimeSoundAc97ChannelReset::cancel_native_consumer(Kind kind){

@@ -31,6 +31,14 @@ ORDERED = {
 }
 INCLUDE = '#include "physics/runtime/native_tu15_world_leaves.hpp"\n'
 STATE = 'ObservedWorldState'
+BSP_BOUNDS_NAME = '1f2710'
+BSP_BOUNDS_PIN = 'f9eed8b135f47de4b52c3e468085b4c1e3cefa7a76b24e621f683004aad98ddf'
+BSP_BOUNDS_OPERANDS = {
+    0x46fc80: 0x474d40, 0x526260: 0x52be74, 0x46502c: 0x46a0cc,
+    0x4e7910: 0x4ecc10, 0x45d278: 0x462110,
+}
+BSP_BOUNDS_INCLUDE = '#include "physics/runtime/native_tu15_bsp_collision_bounds.hpp"\n'
+BSP_BOUNDS_PREFIX = '\n    if (halo2::native_bsp_collision_bounds_detail::bridge(s)) return;'
 
 
 def body(text, name):
@@ -91,4 +99,17 @@ def install(canonical, output):
         installed.append(PINS[name][1])
     if installed and INCLUDE not in output:
         output = INCLUDE + output
+    bounds = body(canonical, BSP_BOUNDS_NAME)
+    if bounds and bounds[1] == STATE and digest(bounds) == BSP_BOUNDS_PIN:
+        resolved = mapping(canonical)
+        used = {int(value, 16) for value in re.findall(r'selected\(0x([0-9a-f]+)u,s\.image\)', bounds[0])}
+        if used != set(BSP_BOUNDS_OPERANDS) or any(resolved.get(a) != b for a, b in BSP_BOUNDS_OPERANDS.items()):
+            raise ValueError('TU1.5 BSP collision bounds operands changed')
+        current = body(output, BSP_BOUNDS_NAME)
+        if not current or current[1] != STATE:
+            raise ValueError('TU1.5 BSP collision bounds build owner missing')
+        if BSP_BOUNDS_PREFIX not in current[0]:
+            start = current.start() + current[0].index('{') + 1
+            output = BSP_BOUNDS_INCLUDE + output[:start] + BSP_BOUNDS_PREFIX + output[start:]
+            installed.append('1f7000')
     return output, installed

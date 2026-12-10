@@ -13,9 +13,35 @@ REGS={r:(i,4) for i,r in enumerate(('eax','ecx','edx','ebx','esp','ebp','esi','e
 REGS.update({r:(i,2) for i,r in enumerate(('ax','cx','dx','bx','sp','bp','si','di'))})
 REGS.update({r:(i,1) for i,r in enumerate(('al','cl','dl','bl'))})
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+def bind_native(text):
+ bindings={
+  0x800195d6:'set_one_shot',
+  0x8001951c:'set_timer',
+  0x80014348:'raise_dispatch_level',
+  0x8001cd34:'initialize_timer_tables',
+  0x8001a384:'initialize_dpc',
+  0x800194c0:'initialize_timer',
+  0x8001c4cf:'queue_timer_interval',
+  0x8001c3cf:'insert_timer',
+  0x8001ccac:'select_bucket',
+ }
+ start=text.index('std::uint32_t kernel_read(')
+ end=text.index('void source_run_tu15_timer_runtime',start)
+ text=text[:start]+'}\n'+text[end:]
+ for entry,operation in bindings.items():
+  original=f'case 0x{entry:x}u:run_{entry:x}(s);break;'
+  assert text.count(original)==1
+  text=text.replace(original,f'case 0x{entry:x}u:timer.{operation}();break;',1)
+ return text.replace(' try {switch(entry) {',' native_tu15_kernel_timer::TimerProcedures<TimerState> timer{{s}};\n try {switch(entry) {',1).replace(
+    '// Generated complete owned modified Complex4627 timer bodies; no runtime decoder.',
+    '// Native bindings for the authenticated modified Complex4627 timer procedures.',1).replace(
+    '#include "halo2/source_tu15_timer.hpp"\n',
+    '#include "halo2/source_tu15_timer.hpp"\n#include "halo2/detail/native_tu15_kernel_timer.hpp"\n',1)
+
 def main():
  ap=argparse.ArgumentParser(description=__doc__)
  for n in ('function','output','manifest'):ap.add_argument('--'+n,type=Path,required=True)
+ ap.add_argument('--translated-reference',action='store_true',help='Emit the pinned lowering for offline comparison')
  a=ap.parse_args();assert sha(a.function)==PIN
  dis=Cs(CS_ARCH_X86,CS_MODE_32);dis.detail=True;raw=a.function.read_bytes();base=0x800102c0;bodies={};rows={};lines=[]
  for entry in ENTRIES:
@@ -113,6 +139,7 @@ std::uint32_t double_right(TimerState &s,std::uint32_t a,std::uint32_t b,unsigne
 }
 } // namespace halo2
 '''
+ if not a.translated_reference:text=bind_native(text)
  a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(text)
  result=dict(schema=1,parity_target='English TU1.5 caller only',reference='owned modified Complex4627 timer dependencies',
   function_sha256=PIN,generator_sha256=sha(__file__),generated_sha256=sha(a.output),source_instructions=rows,

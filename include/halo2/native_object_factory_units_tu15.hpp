@@ -147,7 +147,7 @@ void unit_animation_channels_refresh(SourcePhysicsContactMemory&,std::uint32_t u
 // (aim byte bit 1) for a new mode or an urgent change, 115E90's blend into
 // BC380, and 115AF0. Returns 1D5320's result (true when skipped).
 bool unit_animation_state_set(SourcePhysicsContactMemory&,std::uint32_t unit,std::uint32_t flags,
-    const std::array<std::uint32_t,6>& state,const UnitFp&);
+    const std::array<std::uint32_t,6>& state,const UnitFp&,std::uint32_t *retained_mxcsr=nullptr);
 // An override of the 111B10 call in C6440/F10E0 (unit, flags, state words);
 // empty means the native unit_animation_state_set.
 using UnitAnimationStateService=std::function<bool(SourcePhysicsContactMemory&,std::uint32_t unit,std::uint32_t flags,

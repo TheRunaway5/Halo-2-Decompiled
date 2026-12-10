@@ -213,6 +213,8 @@ MenuState::MenuState(const FrontendContent &content,
           unsigned enabled{};if(file>>enabled && enabled<2)pc_display_.crt_filter=enabled!=0;
         } else if(kind=="pc_object_motion_blur") {
           unsigned enabled{};if(file>>enabled && enabled<2)pc_display_.object_motion_blur=enabled!=0;
+        } else if(kind=="pc_framerate_counter") {
+          unsigned enabled{};if(file>>enabled && enabled<2)pc_display_.framerate_counter=enabled!=0;
         } else if(kind=="pc_graphics_mode") {
           unsigned mode{};if(file>>mode && mode<=unsigned(pstencil::GraphicsMode::PathTracing))
             pc_display_.graphics_mode=pstencil::GraphicsMode(mode);
@@ -1877,6 +1879,8 @@ bool MenuState::activate_pointer(FrontendPointerTarget target) {
     if(target.index>1)return false;
     return switch_pcr_tab(target.index?1:-1);
   case Action::PriorStats: return review_online_postgame();
+  case Action::SettingsTab: return select_video_settings_tab(target.index);
+  case Action::SoundVolume: return adjust_sound_volume(target.index);
   case Action::Entry:
     if (target.index >= frame().entries.size() ||
         (frame().screen == 167 && !keyboard_key_enabled(target.index)) ||
@@ -2062,6 +2066,14 @@ void MenuState::navigate(int horizontal, int vertical) {
     open(26, tab);
     return;
   }
+  if (horizontal && !vertical && switch_video_settings_tab(horizontal))
+    return;
+  if (horizontal && !vertical && is_vista_settings(frame().screen, 257) &&
+      frame().selected == 0) {
+    const int step = horizontal < 0 ? -1 : 1;
+    adjust_sound_volume(unsigned(std::clamp(int(pc_display_.volume) + step, 0, 10)));
+    return;
+  }
   if (frame().screen != 167) {
     move(vertical ? vertical : horizontal);
     return;
@@ -2179,6 +2191,7 @@ void MenuState::save() const {
   file << "pc_fov " << pc_display_.field_of_view << ' ' << pc_display_.vehicle_field_of_view << '\n';
   file << "pc_crt_filter " << pc_display_.crt_filter << '\n';
   file << "pc_object_motion_blur " << pc_display_.object_motion_blur << '\n';
+  file << "pc_framerate_counter " << pc_display_.framerate_counter << '\n';
   file << "pc_graphics_mode " << unsigned(pc_display_.graphics_mode) << '\n';
   file << "pc_path_tracing " << pc_display_.path_tracing_samples << ' ' << pc_display_.path_tracing_bounces << '\n';
   file << "pc_two_player_split " << unsigned(pc_display_.two_player_split) << '\n';

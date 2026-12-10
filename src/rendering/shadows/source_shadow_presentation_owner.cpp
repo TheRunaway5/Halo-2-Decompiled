@@ -88,8 +88,9 @@ bool SourceShadowPresentationOwner::adopt(const LanClient &client,const Accepted
         admitted.push_back(*found);
     }
     const auto import_started=measure?Clock::now():Clock::time_point{};
+    const std::function<void()> online_progress=current.context()?progress:std::function<void()>{};
     p.work_authority->import_presentation(checkpoint,cut.binding(),admitted,
-        cut.admissions(),producer,*p.authority);
+        cut.admissions(),producer,*p.authority,online_progress);
     const auto imported=measure?Clock::now():Clock::time_point{};
     progress();
     // Authentication/generation can retire while the large native cut stages.

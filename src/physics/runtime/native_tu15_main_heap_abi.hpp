@@ -3,9 +3,49 @@
 #include "physics/runtime/native_tu15_partition_temporary_abi.hpp"
 
 namespace halo2::native_main_heap_detail {
-struct Activity {std::uint64_t release_wrappers{},ledger_releases{},release_owners{};std::uint32_t last_owner{};};
+inline constexpr std::uint32_t raw_allocate_entry = 0x232aa0u;
+inline constexpr std::uint32_t raw_release_entry = 0x232ac0u;
+struct Activity {std::uint64_t release_wrappers{},raw_allocate_wrappers{},raw_release_wrappers{},ledger_releases{},release_owners{};std::uint32_t last_owner{};};
 inline Activity &activity(){thread_local Activity value;return value;}
 inline bool reference_mode(){static const bool enabled=[]{const auto *p=std::getenv("HALO2_REFERENCE_MAIN_HEAP");return p&&*p;}();return enabled;}
+template<class State,class Call>
+void allocate_raw(State &s, Call &&call) {
+    ++activity().raw_allocate_wrappers;
+    auto &g = s.gp;
+    s.instruction_literal(raw_allocate_entry);
+    g[2] = physics_step_detail::r(s.memory, g[4] + 8u, 4);
+    s.instruction_literal(0x232aa4u);
+    g[0] = physics_step_detail::r(s.memory, g[1], 4);
+    s.instruction_literal(0x232aa6u);
+    s.push(0x232aa6u, g[2]);
+    s.instruction_literal(0x232aa7u);
+    g[2] = physics_step_detail::r(s.memory, g[4] + 8u, 4);
+    s.instruction_literal(0x232aabu);
+    s.push(0x232aabu, g[2]);
+    s.instruction_literal(0x232aacu);
+    s.push(0x232aacu, 1u);
+    constexpr std::uint32_t dispatch = 0x232aaeu;
+    constexpr std::uint32_t resume = 0x232ab1u;
+    s.instruction_literal(dispatch);
+    const auto owner = physics_step_detail::r(s.memory, g[0] + 8u, 4);
+    s.push(dispatch, resume);
+    call(s, owner, dispatch, false);
+    s.instruction_literal(resume);
+    s.pop();
+    g[4] += 8u;
+}
+
+template<class State,class Call>
+void release_raw(State &s, Call &&call) {
+    ++activity().raw_release_wrappers;
+    s.instruction_literal(raw_release_entry);
+    s.gp[0] = physics_step_detail::r(s.memory, s.gp[1], 4);
+    constexpr std::uint32_t tail = 0x232ac2u;
+    s.instruction_literal(tail);
+    const auto owner = physics_step_detail::r(s.memory, s.gp[0] + 12u, 4);
+    call(s, owner, tail, true);
+}
+
 template<class State> bool remove_allocation(State &s) {
     if(reference_mode()||!native_partition_temporary_detail::admitted(s))return false;
     ++activity().ledger_releases;auto &g=s.gp;const auto allocator=g[1];bool active=false,matched=false;

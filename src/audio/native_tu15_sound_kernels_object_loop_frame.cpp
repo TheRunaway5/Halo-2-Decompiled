@@ -477,8 +477,8 @@ void r_18ed80(LoopContext &c,Abi &a) {
 // 223DA0: walks the platform voice array ([52D670]). A voice whose channel
 // is done (+4 bit 0) releases its channel reference (the channel's +2 count,
 // low 7 bits; 16E8A0 deletes the channel at zero), clears +8 and is deleted
-// (16E8A0: EAX handle, EDX array); any other voice that 223FB0 (ECX) reports
-// finished is stopped (224040: handle, 1; ret 8). ret.
+// (16E8A0: EAX handle, EDX array). Any other voice allowed by 223FB0 (ECX)
+// receives a phase-1 update (224040: handle, 1; ret 8). ret.
 // =====================================================================
 void r_223da0(LoopContext &c,Abi &a) {
     Cpu x(c,a);

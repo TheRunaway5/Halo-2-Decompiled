@@ -3,6 +3,7 @@
 #include "halo2/native_campaign_ai_vector_math_tu15.hpp"
 #include "halo2/native_tu15_retained_store_observation.hpp"
 #include "native_campaign_ai_behavior_129_obstacle_probe.hpp"
+#include "native_campaign_ai_floor_world_ray_tu15.hpp"
 #include <bit>
 #include <vector>
 namespace halo2 {
@@ -58,7 +59,8 @@ struct Probe {
         w(first_push,sp-4u,request);w(second_push,sp-8u,direction);
         w(third_push,sp-12u,actor);w(site,sp-16u,site+5u);
         abi.gp[4]=sp-16u;
-        behavior_129_direction::ObstacleProbe(memory,abi,fp,services,observe).run();
+        behavior_129_direction::ObstacleProbe(memory,abi,fp,services,observe,
+            campaign_ai_floor_probe::bind_world_ray({memory, observe})).run();
         if(abi.gp[4]!=sp)throw std::runtime_error("Native behavior129 probe returned another stack");
         return (abi.gp[0]&0xffu)!=0;
     }

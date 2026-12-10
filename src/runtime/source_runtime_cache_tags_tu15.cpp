@@ -14,6 +14,86 @@ void put(SourceRuntimeMemory &m,std::uint32_t p,std::uint32_t v) {
   std::array<std::byte,4> b;for(unsigned i=0;i<4;++i)b[i]=std::byte(v>>(8*i));m.write(p,b);
 }
 }
+
+SourceRuntimePreparedCacheTagStream::SourceRuntimePreparedCacheTagStream(
+    const SourceRuntimeCacheTagImage &image) {
+  if(image.regions.size()!=2 || image.regions[0].address!=image.index ||
+      image.index%4096 || !image.reservation_bytes || image.reservation_bytes%4096)
+    throw FormatError("Prepared tag stream requires its two regions and aligned reservation");
+  const auto end=std::uint64_t(image.index)+image.reservation_bytes;
+  if(end>0x100000000ull)throw FormatError("Prepared tag stream reservation wraps");
+  std::uint64_t offset=first_offset;
+  std::uint64_t last_destination=image.index;
+  std::uint64_t file_end=offset;
+  for(std::size_t i=0;i<sections_.size();++i) {
+    const auto &region=image.regions[i];
+    const auto length=std::uint64_t(region.bytes.size());
+    if(!length || length>UINT32_MAX || region.address%512)
+      throw FormatError("Prepared tag stream has an invalid section extent or alignment");
+    const auto rounded=(length+511u)&~std::uint64_t{511u};
+    if(region.address<last_destination || std::uint64_t(region.address)+rounded>end ||
+        offset+rounded>UINT32_MAX)
+      throw FormatError("Prepared tag stream read escapes its file or resident reservation");
+    sections_[i]={std::uint32_t(offset),region.address,std::uint32_t(length),std::uint32_t(rounded)};
+    bytes_[i]=region.bytes;
+    last_destination=std::uint64_t(region.address)+rounded;
+    file_end=std::max(file_end,offset+rounded);
+    offset+=length;
+  }
+  const auto &metadata=sections_.back();
+  logical_reservation_=std::uint32_t(std::uint64_t(metadata.address)-image.index+metadata.logical_bytes);
+  file_size_=std::uint32_t(file_end);
+}
+
+std::array<std::byte,0x800> SourceRuntimePreparedCacheTagStream::registry_header(
+    std::string_view path,std::string_view name,std::string_view scenario,std::int16_t kind) const {
+  if(kind<0 || kind>2 || file_size_>0x20800000u)
+    throw FormatError("Prepared tag stream exceeds the supported cache header kind or size");
+  std::array<std::byte,0x800> header{};
+  const auto write_word=[&](std::size_t at,std::uint32_t value) {
+    for(unsigned i=0;i<4;++i)header[at+i]=std::byte(value>>(i*8));
+  };
+  const auto write_string=[&](std::size_t at,std::size_t capacity,std::string_view value) {
+    if(value.empty() || value.size()>=capacity || value.find('\0')!=std::string_view::npos)
+      throw FormatError("Prepared cache registry identity exceeds its source header field");
+    std::ranges::copy(std::as_bytes(std::span(value)),header.begin()+at);
+  };
+  write_word(0,0x68656164u);
+  write_word(4,8);
+  write_word(8,file_size_);
+  write_word(0x10,sections_.front().offset);
+  write_word(0x14,sections_.front().logical_bytes);
+  write_word(0x18,sections_.back().logical_bytes);
+  write_word(0x1c,logical_reservation_);
+  write_string(0x20,0x100,path);
+  write_string(0x120,32,"02.09.27.09809");
+  write_word(0x140,std::uint32_t(kind));
+  write_string(0x198,32,name);
+  write_string(0x1bc,0x100,scenario);
+  write_word(0x7fc,0x666f6f74u);
+  return header;
+}
+
+void SourceRuntimePreparedCacheTagStream::read(SourceRuntimeMemory &memory,std::uint32_t offset,
+    std::uint32_t destination,std::uint32_t transfer_bytes) const {
+  const auto section=std::ranges::find(sections_,offset,&Section::offset);
+  if(section==sections_.end() || section->address!=destination || section->transfer_bytes!=transfer_bytes)
+    throw FormatError("Prepared tag read differs from its retained section frame");
+  memory.validate_mutable_view(destination,transfer_bytes);
+  const auto i=std::size_t(section-sections_.begin());
+  memory.write(destination,bytes_[i]);
+  const auto remaining=section->transfer_bytes-section->logical_bytes;
+  if(!remaining)return;
+
+  // Both reads address the same file, with no gap between the logical
+  // sections. If the first sector crosses that boundary, it sees metadata.
+  // The last file sector has zero padding owned by the prepared stream.
+  std::array<std::byte,511> tail{};
+  if(i==0)
+    std::ranges::copy(bytes_[1].first(std::min<std::size_t>(remaining,bytes_[1].size())),tail.begin());
+  memory.write(destination+section->logical_bytes,std::span(tail).first(remaining));
+}
+
 namespace {
 std::uint32_t native_cache_base(SourceRuntimeMemory& memory,SourceRuntimeNativeCacheRange range) {
   if(!range.bytes || range.bytes%4096 || range.allocation.is_null())
@@ -29,7 +109,9 @@ std::uint32_t native_cache_base(SourceRuntimeMemory& memory,SourceRuntimeNativeC
 }
 template<class Image>
 void bind_cache_tags_tu15(SourceRuntimeMemory &m,const Image &image,bool independent_source,
-    const SourceRuntimeNativeCacheRange* native=nullptr) {
+    const SourceRuntimeNativeCacheRange* native=nullptr,
+    const SourceRuntimePreparedCacheTagStream* prepared=nullptr,
+    const SourceRuntimePreparedCacheTagLoad *prepared_load=nullptr) {
   if(image.regions.size()!=2 || !image.count || image.count>65536 || image.scenario==0xffffffffu || image.globals==0xffffffffu)
     throw FormatError("Native source cache tag delivery shape is unavailable");
   const auto read=[&](std::uint32_t p,std::size_t bytes)->std::span<const std::byte> {
@@ -60,12 +142,14 @@ void bind_cache_tags_tu15(SourceRuntimeMemory &m,const Image &image,bool indepen
     throw FormatError("Native cache image differs from its complete allocation owner");
   std::array<std::span<std::byte>,2> destinations{};
   for(std::size_t i=0;i<image.regions.size();++i) {
-    const auto&r=image.regions[i];const auto end=std::uint64_t(r.address)+r.bytes.size();
+    const auto&r=image.regions[i];
+    const auto length=prepared?prepared->sections()[i].transfer_bytes:r.bytes.size();
+    const auto end=std::uint64_t(r.address)+length;
     if(r.bytes.empty() || (native?
         (r.address<native_base || end>std::uint64_t(native_base)+native->bytes):
         (r.address<0x80061000u || end>arena)))
       throw FormatError("Native cache delivery overlaps the source-created game arena");
-    destinations[i]=m.mutable_view(r.address,r.bytes.size());
+    destinations[i]=m.mutable_view(r.address,length);
     for(std::size_t j=0;j<i;++j) {
       const auto&other=image.regions[j];
       if(r.address<std::uint64_t(other.address)+other.bytes.size() && other.address<end)
@@ -73,6 +157,7 @@ void bind_cache_tags_tu15(SourceRuntimeMemory &m,const Image &image,bool indepen
     }
   }
   constexpr std::array outputs{0x556d90u,0x4f0414u,0x474c20u,0x4ecc20u,0x4ecc1cu};
+  const std::array expected{image.index,image.table,image.scenario,scenario,globals};
   std::array<std::span<std::byte>,outputs.size()> output_destinations{};
   std::size_t output_index{};
   for(auto p:outputs)output_destinations[output_index++]=m.mutable_view(p,4);
@@ -96,11 +181,22 @@ void bind_cache_tags_tu15(SourceRuntimeMemory &m,const Image &image,bool indepen
         throw FormatError("Native cache source aliases its publication outputs");
     }
   }
-  for(const auto&r:image.regions)m.write(r.address,r.bytes);
+  if(prepared) {
+    if(prepared_load && *prepared_load) {
+      if((*prepared_load)(*prepared,native_base)==SourceRuntimePreparedCacheTagPublication::activated) {
+        for(std::size_t i=0;i<outputs.size();++i)
+          if(word(m.view(outputs[i],4),0)!=expected[i])
+            throw FormatError("Native cache activation did not publish its admitted tag bindings");
+        return;
+      }
+    } else for(const auto &section:prepared->sections())
+      prepared->read(m,section.offset,section.address,section.transfer_bytes);
+  } else {
+    for(const auto&r:image.regions)m.write(r.address,r.bytes);
+  }
   // Native cache bindings: actual TU1.5 operands125437..125474.
   // These stores are native inputs, not execution attributed to source PCs.
-  put(m,0x556d90,image.index);put(m,0x4f0414,image.table);put(m,0x474c20,image.scenario);
-  put(m,0x4ecc20,scenario);put(m,0x4ecc1c,globals);
+  for(std::size_t i=0;i<outputs.size();++i)put(m,outputs[i],expected[i]);
 }
 } // namespace
 void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheTagImage &image) {
@@ -108,7 +204,12 @@ void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &m,const SourceRunt
 }
 void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheTagImage &image,
     SourceRuntimeNativeCacheRange native) {
-  bind_cache_tags_tu15(m,image,true,&native);
+  source_bind_runtime_cache_tags_tu15(m,image,native,{});
+}
+void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheTagImage &image,
+    SourceRuntimeNativeCacheRange native,const SourceRuntimePreparedCacheTagLoad &load) {
+  const SourceRuntimePreparedCacheTagStream prepared(image);
+  bind_cache_tags_tu15(m,image,true,&native,&prepared,&load);
 }
 void source_bind_runtime_cache_tags_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheTagView &image) {
   bind_cache_tags_tu15(m,image,true);
@@ -129,8 +230,8 @@ void source_bind_runtime_cache_sound_gestalt_tu15(SourceRuntimeMemory &m) {
   m.mutable_view(0x52d664u,4);put(m,0x52d664u,address);
 }
 namespace {
-void deliver_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheBspImage &image,
-    const SourceRuntimeNativeCacheRange* native) {
+bool deliver_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheBspImage &image,
+    const SourceRuntimeNativeCacheRange* native,const SourceRuntimePreparedCacheBspRead* read=nullptr) {
   const auto &r=image.region;const auto raw=std::span(r.bytes);
   const auto scenario=word(m.view(0x4ecc20,4),0);
   if(!scenario || image.index>=word(m.view(scenario+0x210,4),0) ||
@@ -151,18 +252,25 @@ void deliver_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheBspIm
   identity(image.bsp,0x73627370u);
   if(image.lightmap!=0xffffffffu)identity(image.lightmap,0x6c746d70u);
   const auto end=std::uint64_t(r.address)+r.bytes.size();
+  const auto transfer_bytes=read?(std::uint64_t(r.bytes.size())+511u)&~std::uint64_t{511u}:r.bytes.size();
+  const auto transfer_end=std::uint64_t(r.address)+transfer_bytes;
   const auto table_bytes=std::uint64_t(count)*16;
   const auto meta=word(m.view(table+8,4),0),arena=word(m.view(0x4f2950,4),0);
   const auto native_base=native?native_cache_base(m,*native):0;
   if(native && (index!=native_base || r.address<native_base ||
-      end>std::uint64_t(native_base)+native->bytes || meta<native_base ||
+      transfer_end>std::uint64_t(native_base)+native->bytes || meta<native_base ||
       meta>=std::uint64_t(native_base)+native->bytes))
     throw FormatError("Native BSP resource escapes its complete allocation owner");
-  if(r.address<std::uint64_t(table)+table_bytes || end>meta || (!native && end>arena) ||
+  if(r.address<std::uint64_t(table)+table_bytes || transfer_end>meta || (!native && end>arena) ||
       word(raw,4)<r.address+16u || word(raw,4)>=end ||
       (image.lightmap!=0xffffffffu && (word(raw,8)<r.address+16u || word(raw,8)>=end)))
     throw FormatError("Native BSP resource escapes its physical cache reservation");
+  if(read) {
+    m.validate_mutable_view(r.address,transfer_bytes);
+    return (*read)();
+  }
   m.mutable_view(r.address,r.bytes.size());m.write(r.address,r.bytes);
+  return true;
 }
 } // namespace
 void source_deliver_runtime_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheBspImage &image) {
@@ -172,8 +280,14 @@ void source_deliver_runtime_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRu
     SourceRuntimeNativeCacheRange native) {
   deliver_cache_bsp_tu15(m,image,&native);
 }
+bool source_deliver_runtime_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheBspImage &image,
+    SourceRuntimeNativeCacheRange native,const SourceRuntimePreparedCacheBspRead &read) {
+  if(!read)throw FormatError("Native BSP resource requires a prepared file reader");
+  return deliver_cache_bsp_tu15(m,image,&native,&read);
+}
 // Actual TU1.5 selected-BSP operands11EA1D..11EA69.
-void source_bind_runtime_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheBspImage &image) {
+void source_bind_runtime_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRuntimeCacheBspImage &image,
+    SourceRuntimeCacheBspBinding binding) {
   const auto table=word(m.view(0x4f0414,4),0);
   const auto bsp=word(m.view(table+(image.bsp&65535u)*16+8,4),0);
   const auto lightmap=image.lightmap==0xffffffffu?0u:word(m.view(table+(image.lightmap&65535u)*16+8,4),0);
@@ -182,9 +296,16 @@ void source_bind_runtime_cache_bsp_tu15(SourceRuntimeMemory &m,const SourceRunti
       (image.lightmap!=0xffffffffu && lightmap!=word(raw,8)))
     throw FormatError("Native BSP binding precedes original tag-table publication");
   const auto collision=word(m.view(bsp+0x18,4),0);
-  constexpr std::array outputs{0x474c24u,0x4ecc14u,0x4ecc18u,0x4ecc10u,0x4ecc0cu};
-  for(auto p:outputs)m.mutable_view(p,p==0x474c24u?2:4);
-  auto selected=m.mutable_view(0x474c24,2);selected[0]=std::byte(image.index);selected[1]=std::byte(image.index>>8);
+  constexpr std::array outputs{0x4ecc14u,0x4ecc18u,0x4ecc10u,0x4ecc0cu};
+  for(auto p:outputs)m.validate_mutable_view(p,4);
+  if(binding==SourceRuntimeCacheBspBinding::staged) {
+    const auto selected=m.view(0x474c24u,2);
+    const auto ordinal=std::to_integer<unsigned>(selected[0]) | (std::to_integer<unsigned>(selected[1])<<8u);
+    if(ordinal!=image.index)throw FormatError("Native BSP consumer differs from the staged ordinal");
+  } else {
+    auto selected=m.mutable_view(0x474c24u,2);
+    selected[0]=std::byte(image.index);selected[1]=std::byte(image.index>>8u);
+  }
   put(m,0x4ecc14,lightmap);put(m,0x4ecc18,bsp);put(m,0x4ecc10,collision);put(m,0x4ecc0c,collision);
 }
 } // namespace halo2

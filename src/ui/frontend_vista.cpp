@@ -661,7 +661,7 @@ load_vista_ui(const std::filesystem::path &map, bool gameplay) {
             l.labels.push_back(b.u32(v + 16));
           // Video Options can fit twelve rows at the authored pitch, with
           // space for the down arrow inside the full-screen frame.
-          if (id == 256)
+          if (id == 256 || id == 261)
             l.visible = 12;
           skins.insert(l.skin);
           pane.lists.push_back(std::move(l));

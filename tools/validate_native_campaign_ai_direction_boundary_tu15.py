@@ -281,7 +281,9 @@ def main():
     header = ROOT / 'src/campaign/ai/native_campaign_ai_behavior_129_obstacle_probe.hpp'
     source, binary = scratch / 'prefix.cpp', scratch / 'prefix'
     source.write_text(NATIVE)
-    subprocess.run(['c++', '-std=c++20', '-O2', '-Isrc', '-Iinclude', str(source), '-o', str(binary)],
+    subprocess.run(['c++', '-std=c++20', '-O2', '-Isrc', '-Iinclude', str(source),
+                    'src/campaign/ai/native_campaign_ai_navigation_lookup_tu15.cpp',
+                    'src/physics/native_tu15_camera_query_object_context.cpp', '-o', str(binary)],
                    cwd=ROOT, check=True)
     paths = scratch / 'prefix-input.json', scratch / 'prefix-output.json'
     paths[0].write_text(json.dumps(rows + returning))

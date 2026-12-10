@@ -122,11 +122,20 @@ The source contracts remain in `MP_CAMOUFLAGE_OVERLAY_SOURCE_RESEARCH.md`,
 
 ## Integrated acceptance and validation limits
 
-Pending: `native_mcc_equipment_ammo`, the final all-map recheck, and
-`native_mcc_equipment_render`. The live renderer check requires actual source
-pickups, both species, world/FP draws, partial and full camouflage, simultaneous
-overshield layers, and expiry without a stale clone. Its callbacks observe
-actual Vulkan camouflage draws, not a manually assigned activation result.
+- [x] Verify prepared Headlong grenade and powerup pickups, including camouflage expiry,
+  overshield charge and drain, and the nonmatching ammo control.
+  [Headlong results](../build/test-results/equipment-native-current-20261202/native-execution/equipment-pickups.json)
+- [x] Verify original Headlong sniper transfer and the later pending-pickup selection.
+  [Original retirement comparison](../build/test-results/equipment-sniper-retirement-20261202/physical-transfer.json)
+- [x] Bind and compare isolated native Havok component constraint draining with zero,
+  one, and three retained constraints. [Original component comparison](../build/test-results/equipment-native-havok-retirement-20261202/physical-component-drain.json)
+- [ ] Verify the corrected `native_mcc_equipment_ammo` fixture through authored respawn.
+- [ ] Verify the all-map run after native Havok cleanup changes. The previous run recorded
+  20 successful cases and reached component teardown after overshield pickup on Gemini
+  and Triplicate. [All-map results](../build/test-results/equipment-native-current-20261202/native-execution/equipment-all-map-powerups.json)
+- [ ] Verify `native_mcc_equipment_render` using actual Vulkan camouflage draws from source
+  pickups, both species, world and first-person draws, partial and full camouflage,
+  simultaneous overshield layers, and expiry without a stale clone.
 
 Nine additional camouflage/shield/scene-copy CTests pass. Their GPU cases use
 the Vulkan validation layer. Both original camouflage bank regressions and all 11

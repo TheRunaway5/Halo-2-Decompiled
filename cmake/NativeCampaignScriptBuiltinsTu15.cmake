@@ -10,10 +10,24 @@ target_sources(halo2_systems PRIVATE ${_halo2_script_builtin_kernels}
     src/campaign/scripting/native_campaign_script_host_tu15.cpp
     src/campaign/scripting/native_campaign_script_world_tu15.cpp)
 target_link_libraries(halo2_systems PRIVATE halo2_native_tu15_data_array_delete)
+set(_halo2_cinematic_clone
+    src/campaign/scripting/native_campaign_cinematic_clone_active_cluster_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_attachment_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_basis_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_bind_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_connected_refresh_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_interpolation_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_link_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_physics_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_position_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_wake_tu15.cpp
+    src/campaign/scripting/native_campaign_cinematic_clone_weapon_tu15.cpp)
+target_sources(halo2_physics_world_runtime PRIVATE ${_halo2_cinematic_clone})
 if(MSVC)
-    set_source_files_properties(${_halo2_script_builtin_kernels} PROPERTIES COMPILE_OPTIONS /fp:strict)
+    set_source_files_properties(${_halo2_script_builtin_kernels} ${_halo2_cinematic_clone}
+        PROPERTIES COMPILE_OPTIONS /fp:strict)
 else()
-    set_source_files_properties(${_halo2_script_builtin_kernels} PROPERTIES
+    set_source_files_properties(${_halo2_script_builtin_kernels} ${_halo2_cinematic_clone} PROPERTIES
         COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-frounding-math")
 endif()
 if(BUILD_TESTING)

@@ -3,6 +3,7 @@
 #include "rendering/renderer/renderer_pipeline_cache.hpp"
 #include "rendering/renderer/scene_pass_dependencies.hpp"
 #include "rendering/renderer/renderer_gpu_timings.hpp"
+#include "rendering/renderer/framerate_counter.hpp"
 #include "rendering/renderer/renderer_shadow_bitmap_pages.hpp"
 #include "rendering/renderer/renderer_upload_batch.hpp"
 #include "halo2/vulkan_portability.hpp"
@@ -289,6 +290,7 @@ struct Renderer::Impl {
     SourceShadowNativePrefixTu15Stats timing_previous_shadow_prefix{};
     unsigned timing_frame{};
     std::chrono::steady_clock::time_point timing_previous{};
+    FramerateCounter framerate_counter;
     bool group_input_diagnostic_done{};
     std::vector<Vertex> dynamic_vertex_staging;
     struct DynamicImageUpdate {std::vector<std::byte> pixels;bool pending{};};
@@ -5349,6 +5351,9 @@ struct Renderer::Impl {
         std::optional<std::filesystem::path> haze_trace_path;
         frame_timing={};campaign_capture_completed=false;
         const auto display=*shared_display;
+        const bool minimized = SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED;
+        if (!display.framerate_counter || minimized)
+            framerate_counter = {};
         const bool path_tracing_enabled=display.graphics_mode==pstencil::GraphicsMode::PathTracing && !mainmenu_world &&
             (vertex_count || !debug.empty() || !first_person.empty() ||
              std::any_of(views.begin(),views.end(),[](const auto& view){return view.full_surface;}));
@@ -5361,7 +5366,7 @@ struct Renderer::Impl {
         std::optional<std::array<PathTracingCaptureView,5>> path_tracing_capture;
         if(path_tracing_enabled && !screenshot.empty())path_tracing_capture.emplace();
         if(!path_tracing_enabled)release_path_tracing();
-        if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+        if (minimized) {
             release_path_tracing();return false;
         }
         const bool game_world=std::all_of(views.begin(),views.end(),[](const auto& view){return view.full_surface;});
@@ -8148,6 +8153,15 @@ struct Renderer::Impl {
             const auto &view=views[i];
             auto& range=raw_light_record_ranges[i];
             range[0]=prepared_light_draws;
+            bool packed_bsp_view=false;
+            if(pstencil_enabled && campaign_cinematic && !temporal_upscaler && !view.source_world_depth &&
+               view.full_surface && !view.source_ui_viewport && view.source_view_shader_constants &&
+               !view.raw_effect_lights.empty()) {
+                const auto viewport=model_viewport(view,extent);
+                packed_bsp_view=viewport.left==0.f && viewport.top==0.f &&
+                    viewport.width==float(extent.width) && viewport.height==float(extent.height);
+            }
+            const std::array<float,2> half_surface{float(extent.width)*.5f,float(extent.height)*.5f};
             for(std::size_t j=0;j<view.raw_effect_lights.size();++j) {
                 const auto &draw=view.raw_effect_lights[j];const auto slot=draw.material_slot;
                 const auto upload=raw_light_views[i][j];
@@ -8226,6 +8240,19 @@ struct Renderer::Impl {
                     const auto jitter=temporal_upscaler->jitter();packet.raster_offset={jitter.x,jitter.y};
                 }
                 packet.depth_neighbour_steps=draw.depth_neighbour_steps;
+                if(packed_bsp_view && packet.vertex_shader->packed_bsp_receiver_depth &&
+                   draw.pstencil_light_domain==2 && !draw.shadow_generate && !draw.shadow_sample &&
+                   !draw.texture_accumulation_write && !packet.depth_neighbour_steps &&
+                   packet.forward.depth_enable && !packet.forward.depth_write && packet.forward.depth_function==0x202u &&
+                   packet.w_clip_mode==MenuWorldWClipMode::cull && packet.raster.depth_factor_offset==std::array<float,2>{}) {
+                    const auto owner=draw.source.owner().kind;
+                    const auto &constants=packet.vertex.constants;
+                    // The packed base and raw receiver must share the same 12FA0 raster basis.
+                    packet.packed_bsp_receiver_depth=
+                        (owner==MenuWorldSourceOwnerKind::bsp_cluster || owner==MenuWorldSourceOwnerKind::bsp_instance) &&
+                        constants[10][0]==half_surface[0] && constants[10][1]==-half_surface[1] &&
+                        constants[11][0]==half_surface[0]+.5f && constants[11][1]==half_surface[1]+.5f;
+                }
                 if(draw.shadow_generate)raw_light_casters.emplace(prepared_light_draws,std::pair{unsigned(draw.shadow_generate),draw.shadow_extent});
                 raw_light_inputs.push_back(std::move(packet));
                 prepared_light_draws+=draw.draw_count();
@@ -8250,7 +8277,12 @@ struct Renderer::Impl {
         if(effect_light_native)prepare_native_world(*effect_light_native,raw_light_inputs,
             frame_timing.world_native_light_prepared_draws,sample_projected_depth?&projected_depth:nullptr);
         if(pstencil_enabled)for(std::size_t i=0;i<views.size();++i) {
-            for(const auto& caster:views[i].pstencil_point_casters)pstencil_frame.add_caster(i,caster);
+            // The ordinary campaign model pipeline writes a varying dot(c3)
+            // depth. Coincident point-shadow caps must compare in that same
+            // arithmetic domain without changing the retained scene depth.
+            const bool legacy_model_depth=campaign_cinematic && !views[i].source_world_depth;
+            for(const auto& caster:views[i].pstencil_point_casters)
+                pstencil_frame.add_caster(i,caster,legacy_model_depth);
             for(const auto& caster:views[i].pstencil_lightmap_casters)
                 pstencil_frame.add_lightmap(i,caster,pstencil_caster_materials);
             if(!views[i].pstencil_native_point_casters)for(const auto& object:views[i].objects)
@@ -10030,7 +10062,8 @@ struct Renderer::Impl {
             return view.full_surface && view.atmosphere.has_value();
         });
         if(!full_surface_world)draw_screen_effects();
-        if (!ui.empty() || !views.empty() || !backdrops.empty() || effects.flash.intensity>0 || (temporal_upscaler && reticle)) {
+        if (!ui.empty() || !views.empty() || !backdrops.empty() || effects.flash.intensity>0 ||
+            (temporal_upscaler && (reticle || display.framerate_counter))) {
             float scale{},x{},y{};int canvas_left{},canvas_right{},canvas_top{},canvas_bottom{};
             VkViewport ui_view{},hud_view{},wide_ui_view{};VkRect2D wide_ui_clip{},ui_clip{};
             auto ui_canvas=menu_canvas;
@@ -11282,6 +11315,8 @@ struct Renderer::Impl {
             resumed.clearValueCount=0;resumed.pClearValues=nullptr;
             {vkCmdBeginRenderPass(command,&resumed,VK_SUBPASS_CONTENTS_INLINE);capture_target(resumed);}
         }
+        if (display.framerate_counter)
+            framerate_counter.draw(command, extent);
         vkCmdEndRenderPass(command);
         VkImage native_composite=VK_NULL_HANDLE;
         if(native_ui_active) {
@@ -11399,6 +11434,8 @@ struct Renderer::Impl {
         const auto presented = vkQueuePresentKHR(queue, &present);
         if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) dirty = true;
         else check(presented, "present frame");
+        if (display.framerate_counter && (presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR))
+            framerate_counter.presented();
         if(haze_trace_path) {
             std::ofstream submission(*haze_trace_path/"submission.tsv");
             submission<<"submitted\t1\npresent_result\t"<<int(presented)<<'\n';

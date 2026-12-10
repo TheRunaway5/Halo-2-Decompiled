@@ -8,6 +8,66 @@
 #include "halo2/native_weapon_effect_dispatch_tu15.hpp"
 // END native paired weapon owner include
 #include "halo2/source_damage_delivery_runtime.hpp"
+// BEGIN native damage impulse delivery include
+#include "gameplay/units/native_tu15_damage_impulse_delivery.hpp"
+// END native damage impulse delivery include
+// BEGIN native damage report impulse include
+#include "gameplay/units/native_tu15_damage_report_impulse.hpp"
+// END native damage report impulse include
+// BEGIN native damage epilogue include
+#include "gameplay/units/native_tu15_damage_epilogue.hpp"
+// END native damage epilogue include
+// BEGIN native damage iteration finish include
+#include "gameplay/units/native_tu15_damage_iteration_finish.hpp"
+// END native damage iteration finish include
+// BEGIN native damage report delivery include
+#include "gameplay/units/native_tu15_damage_report_delivery.hpp"
+// END native damage report delivery include
+// BEGIN native damage report dispatch include
+#include "gameplay/units/native_tu15_damage_report_dispatch.hpp"
+// END native damage report dispatch include
+// BEGIN native damage reporting aftermath include
+#include "gameplay/units/native_tu15_damage_reporting_aftermath.hpp"
+// END native damage reporting aftermath include
+// BEGIN native damage reporting setup include
+#include "gameplay/units/native_tu15_damage_reporting_setup.hpp"
+// END native damage reporting setup include
+// BEGIN native body dispatch include
+#include "gameplay/units/native_tu15_damage_body_dispatch.hpp"
+// END native body dispatch include
+// BEGIN native vitality dispatch include
+#include "gameplay/units/native_tu15_damage_vitality_dispatch.hpp"
+// END native vitality dispatch include
+// BEGIN native damage shield include
+#include "gameplay/units/native_tu15_damage_shield.hpp"
+// END native damage shield include
+// BEGIN native damage ancestor amount include
+#include "gameplay/units/native_tu15_damage_ancestor_amount.hpp"
+// END native damage ancestor amount include
+// BEGIN native damage expansion include
+#include "gameplay/units/native_tu15_damage_expansion.hpp"
+// END native damage expansion include
+// BEGIN native damage attribution publication include
+#include "gameplay/units/native_tu15_damage_attribution_publish.hpp"
+// END native damage attribution publication include
+// BEGIN native damage lane include
+#include "gameplay/units/native_tu15_damage_lane.hpp"
+// END native damage lane include
+// BEGIN native damage vitality setup include
+#include "gameplay/units/native_tu15_damage_vitality_setup.hpp"
+// END native damage vitality setup include
+// BEGIN native damage amount include
+#include "gameplay/units/native_tu15_damage_amount.hpp"
+// END native damage amount include
+// BEGIN native damage attacker amount include
+#include "gameplay/units/native_tu15_damage_attacker_amount.hpp"
+// END native damage attacker amount include
+// BEGIN native damage engine amount include
+#include "gameplay/units/native_tu15_damage_engine_amount.hpp"
+// END native damage engine amount include
+// BEGIN native damage attribution include
+#include "gameplay/units/native_tu15_damage_attribution.hpp"
+// END native damage attribution include
 // BEGIN native damage region eligibility include
 #include "gameplay/objects/source_damage_region_eligibility_native_tu15_internal.hpp"
 // END native damage region eligibility include
@@ -24,6 +84,8 @@
 // BEGIN native damage model lookup include
 #include "gameplay/objects/source_damage_model_native_tu15_internal.hpp"
 // END native damage model lookup include
+#include "gameplay/units/native_tu15_damage_material_lookup.hpp"
+#include "gameplay/units/native_tu15_damage_body_health.hpp"
 namespace halo2 {
 namespace {
 using namespace physics_world_runtime_detail;
@@ -3227,6 +3289,11 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_d7cd0(ObservedDamageState &s) {
+    // Native paired attribution owns both images.
+    native_tu15_damage_attribution::DamageAttribution{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.resolve();
+#if 0  // Retained source reference for the paired observation audit.
 Ld7cd0: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd7cd0u,0xd8c20u,s));} s.push(damage_observation_pc(0xd7cd0u,0xd8c20u,s),s.reg(6,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd7cd1u,0xd8c21u,s));} s.set(6,r(s.memory,(0x8u+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd7cd5u,0xd8c25u,s));} s.flags.minus(s.reg(6,4,0),0xffffffffu,4);
@@ -3280,6 +3347,7 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd7d87u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd7d8au,0xd8cdau,s));} s.set(6,s.pop(),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd7d8bu,0xd8cdbu,s));} s.pop();s.gp[4]+=8u;return;
 throw std::runtime_error("Original solver fell outside authenticated CFG");
+#endif
 }
 
 static void run_d7d90(ObservedDamageState &s) {
@@ -3680,6 +3748,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd921au
 Ld921c: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd921cu,0xda16cu,s));} w(s.memory,s.observe,damage_observation_pc(0xd921cu,0xda16cu,s),(0x6cu+s.gp[4]),4,s.reg(3,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9220u,0xda170u,s));} s.set(7,0x1u,4,0);
 Ld9225: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9225u,0xda175u,s));} w(s.memory,s.observe,damage_observation_pc(0xd9225u,0xda175u,s),(0x28u+s.gp[4]),4,s.reg(7,4,0));
+Ld9229:
+    if (!native_tu15_damage_vitality_setup::DamageVitalitySetup{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.begin([](auto &value) { run_d7160(value); })) goto Ld98cc;
+    goto Ld9270;
+#if 0  // Retained source reference for the paired observation audit.
 Ld9229: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9229u,0xda179u,s));} s.set(1,s.reg(3,4,0),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd922bu,0xda17bu,s));} s.push(damage_observation_pc(0xd922bu,0xda17bu,s),selected(0xd9230u,s.image));run_d7160(s);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9230u,0xda180u,s));} s.flags.logic((s.reg(0,4,0))&(s.reg(0,4,0)),4);
@@ -3701,8 +3775,14 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9255u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9259u,0xda1a9u,s));} if(s.flags.sf!=s.flags.of)goto Ld98cc;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd925fu,0xda1afu,s));} s.push(damage_observation_pc(0xd925fu,0xda1afu,s),s.reg(6,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9260u,0xda1b0u,s));} goto Ld9270;
+#endif
 Ld9262: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9262u,0xda1b2u,s));} s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x68u+s.gp[4]),4)));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9268u,0xda1b8u,s));} goto Ld9270;
+Ld9270:
+    native_tu15_damage_vitality_setup::DamageVitalitySetup{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.prepare_target();
+#if 0  // Retained source reference for the paired observation audit.
 Ld9270: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9270u,0xda1c0u,s));} s.set(3,r(s.memory,(0x1cu+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9274u,0xda1c4u,s));} s.set(1,r(s.memory,(0x70u+s.gp[4]+s.gp[3]*4u),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9278u,0xda1c8u,s));} s.set(2,r(s.memory,(selected(0x4e78d0u,s.image)),4),4,0);
@@ -3749,6 +3829,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd930au
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9310u,0xda260u,s));} w(s.memory,s.observe,damage_observation_pc(0xd9310u,0xda260u,s),(0x3cu+s.gp[4]),2,0xffffu);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9317u,0xda267u,s));} if(!s.flags.zf)goto Ld9321;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9319u,0xda269u,s));} w(s.memory,s.observe,damage_observation_pc(0xd9319u,0xda269u,s),(0x64u+s.gp[4]),4,s.flags.logic((r(s.memory,(0x64u+s.gp[4]),4))|(0x200u),4));
+#endif
+Ld9321:
+    if (!native_tu15_damage_lane::DamageLane{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.admits_vitality([](auto &value) { run_15e3f0(value); })) goto Ld9827;
+#if 0  // Retained source reference for the paired observation audit.
 Ld9321: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9321u,0xda271u,s));} s.set(0,r(s.memory,(0x7eu+s.gp[5]),2),2,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9325u,0xda275u,s));} s.flags.minus(s.reg(0,2,0),0xffffu,2);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9329u,0xda279u,s));} if(s.flags.zf)goto Ld9365;
@@ -3868,6 +3954,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd94c7u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd94c9u,0xda419u,s));} s.xmm[1]=_mm_set_ss(f(r(s.memory,(0x58u+s.gp[5]),4)));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd94ceu,0xda41eu,s));} s.flags.scalar_compare(s.xmm[1],s.xmm[0],false);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd94d1u,0xda421u,s));} if(s.flags.cf||s.flags.zf)goto Ld9827;
+#endif
+Ld94d7:
+    native_tu15_damage_attribution_publish::DamageAttributionPublish{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_1e2f50(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld94d7: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd94d7u,0xda427u,s));} s.set(1,r(s.memory,(selected(0x4e78d0u,s.image)),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd94ddu,0xda42du,s));} s.set(2,r(s.memory,(0x44u+s.gp[1]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd94e0u,0xda430u,s));} s.set(1,r(s.memory,(0xcu+s.gp[5]),4),4,0);
@@ -3900,6 +3992,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9544u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9549u,0xda499u,s));} s.flags.logic((s.reg(0,1,0))&(s.reg(0,1,0)),1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd954bu,0xda49bu,s));} if(!s.flags.zf)goto Ld9552;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd954du,0xda49du,s));} w(s.memory,s.observe,damage_observation_pc(0xd954du,0xda49du,s),(0x64u+s.gp[4]),4,s.flags.logic((r(s.memory,(0x64u+s.gp[4]),4))|(0x10u),4));
+#endif
+Ld9552:
+    native_tu15_damage_expansion::DamageExpansion{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_cd460(value); }, [](auto &value) { run_1e2f50(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld9552: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9552u,0xda4a2u,s));} s.set(7,r(s.memory,(0x1cu+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9556u,0xda4a6u,s));} s.flags.logic((s.reg(7,4,0))&(s.reg(7,4,0)),4);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9558u,0xda4a8u,s));} if(!s.flags.zf)goto Ld95e8;
@@ -3943,6 +4041,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95dau
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95ddu,0xda52du,s));} s.set(1,s.flags.logic((s.reg(1,1,0))|(0x80u),1),1,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95e0u,0xda530u,s));} s.set(3,0x1u,1,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95e2u,0xda532u,s));} w(s.memory,s.observe,damage_observation_pc(0xd95e2u,0xda532u,s),(0x84u+s.gp[5]),1,s.reg(1,1,0));
+#endif
+Ld95e8:
+    native_tu15_damage_ancestor_amount::DamageAncestorAmount{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }, damage_mulss}.apply([](auto &value) { run_dd830(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld95e8: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95e8u,0xda538u,s));} s.set(0,r(s.memory,(0x2cu+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95ecu,0xda53cu,s));} s.set(2,(0x1u+s.gp[7]),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95efu,0xda53fu,s));} s.flags.minus(s.reg(2,4,0),s.reg(0,4,0),4);
@@ -3953,6 +4057,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95fbu
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd95fdu,0xda54du,s));} s.push(damage_observation_pc(0xd95fdu,0xda54du,s),selected(0xd9602u,s.image));run_dd830(s);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9602u,0xda552u,s));} s.xmm[0]=damage_mulss(s.xmm[0],_mm_set_ss(f(r(s.memory,(0x28u+s.gp[4]),4))));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9608u,0xda558u,s));} w(s.memory,s.observe,damage_observation_pc(0xd9608u,0xda558u,s),(0x50u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[0])));
+#endif
+Ld960e:
+    native_tu15_damage_shield::DamageShield{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_d8070(value); }, [](auto &value) { run_d7e00(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld960e: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd960eu,0xda55eu,s));} s.set(6,r(s.memory,(0x24u+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9612u,0xda562u,s));} s.flags.minus(r(s.memory,(0x0u+s.gp[6]),1),0x0u,1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9615u,0xda565u,s));} if(s.flags.sf)goto Ld9687;
@@ -3989,6 +4099,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9678u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd967cu,0xda5ccu,s));} s.set(7,r(s.memory,(0x1cu+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9680u,0xda5d0u,s));} s.set(0,s.flags.logic((s.reg(0,4,0))|(0x41u),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9683u,0xda5d3u,s));} w(s.memory,s.observe,damage_observation_pc(0xd9683u,0xda5d3u,s),(0x64u+s.gp[4]),4,s.reg(0,4,0));
+#endif
+Ld9687:
+    native_tu15_damage_vitality_dispatch::DamageVitalityDispatch{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_da710(value); }, [](auto &value) { run_dc810(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld9687: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9687u,0xda5d7u,s));} s.flags.logic((r(s.memory,(0x4u+s.gp[5]),1))&(0x20u),1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd968bu,0xda5dbu,s));} if(!s.flags.zf)goto Ld96e3;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd968du,0xda5ddu,s));} s.set(1,r(s.memory,(0x20u+s.gp[4]),4),4,0);
@@ -4046,6 +4162,12 @@ Ld9726: if(s.services.instruction){s.services.instruction(damage_observation_pc(
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd972au,0xda67au,s));} s.push(damage_observation_pc(0xd972au,0xda67au,s),s.reg(0,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd972bu,0xda67bu,s));} s.push(damage_observation_pc(0xd972bu,0xda67bu,s),s.reg(5,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd972cu,0xda67cu,s));} s.push(damage_observation_pc(0xd972cu,0xda67cu,s),selected(0xd9731u,s.image));run_dc810(s);
+#endif
+Ld9731:
+    native_tu15_damage_body_dispatch::DamageBodyDispatch{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_d98e0(value); }, [](auto &value) { run_da2b0(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld9731: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9731u,0xda681u,s));} s.set(1,r(s.memory,(0x20u+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9735u,0xda685u,s));} s.flags.logic((r(s.memory,(0x4u+s.gp[1]),1))&(0x40u),1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9739u,0xda689u,s));} if(!s.flags.zf)goto Ld978d;
@@ -4079,6 +4201,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd977fu
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9780u,0xda6d0u,s));} s.set(7,(0x40u+s.gp[4]),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9784u,0xda6d4u,s));} s.push(damage_observation_pc(0xd9784u,0xda6d4u,s),selected(0xd9789u,s.image));run_da2b0(s);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9789u,0xda6d9u,s));} s.set(7,r(s.memory,(0x1cu+s.gp[4]),4),4,0);
+#endif
+Ld978d:
+    native_tu15_damage_reporting_setup::DamageReportingSetup{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_b8250(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld978d: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd978du,0xda6ddu,s));} s.set(0,r(s.memory,(0x15u+s.gp[4]),1),1,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9791u,0xda6e1u,s));} s.flags.logic((s.reg(0,1,0))&(s.reg(0,1,0)),1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9793u,0xda6e3u,s));} if(!s.flags.zf)goto Ld9827;
@@ -4117,6 +4245,12 @@ Ld9814: if(s.services.instruction){s.services.instruction(damage_observation_pc(
 Ld9819: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9819u,0xda769u,s));} s.set(0,r(s.memory,(0x70u+s.gp[4]+s.gp[7]*4u),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd981du,0xda76du,s));} s.push(damage_observation_pc(0xd981du,0xda76du,s),selected(0xd9822u,s.image));run_b8250(s);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9822u,0xda772u,s));} w(s.memory,s.observe,damage_observation_pc(0xd9822u,0xda772u,s),(0x15u+s.gp[4]),1,0x1u);
+#endif
+Ld9827:
+    native_tu15_damage_reporting_aftermath::DamageReportingAftermath{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_dd280(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld9827: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9827u,0xda777u,s));} s.set(2,r(s.memory,(0x18u+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd982bu,0xda77bu,s));} s.flags.minus(r(s.memory,(0xb4u+s.gp[2]),4),0xffffffffu,4);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9832u,0xda782u,s));} if(s.flags.zf)goto Ld985b;
@@ -4131,6 +4265,12 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9853u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9854u,0xda7a4u,s));} s.push(damage_observation_pc(0xd9854u,0xda7a4u,s),s.reg(1,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9855u,0xda7a5u,s));} s.push(damage_observation_pc(0xd9855u,0xda7a5u,s),s.reg(2,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9856u,0xda7a6u,s));} s.push(damage_observation_pc(0xd9856u,0xda7a6u,s),selected(0xd985bu,s.image));run_dd280(s);
+#endif
+Ld985b:
+    native_tu15_damage_report_dispatch::DamageReportDispatch{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_daa90(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ld985b: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd985bu,0xda7abu,s));} s.set(0,r(s.memory,(0x1cu+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd985fu,0xda7afu,s));} s.set(3,r(s.memory,(0x70u+s.gp[4]+s.gp[0]*4u),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9863u,0xda7b3u,s));} s.push(damage_observation_pc(0xd9863u,0xda7b3u,s),s.reg(3,4,0));
@@ -4138,6 +4278,11 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9864u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd986bu,0xda7bbu,s));} s.set(7,(0x38u+s.gp[4]),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd986fu,0xda7bfu,s));} s.set(6,s.reg(5,4,0),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9871u,0xda7c1u,s));} s.push(damage_observation_pc(0xd9871u,0xda7c1u,s),selected(0xd9876u,s.image));run_daa90(s);
+#endif
+    native_tu15_damage_report_delivery::DamageReportDelivery{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_dac40(value); });
+#if 0  // Retained source reference for the paired observation audit.
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9876u,0xda7c6u,s));} s.set(1,r(s.memory,(selected(0x4edf18u,s.image)),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd987cu,0xda7ccu,s));} s.flags.minus(r(s.memory,(0xcu+s.gp[1]),1),0x4u,1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9880u,0xda7d0u,s));} if(!s.flags.zf)goto Ld988a;
@@ -4145,6 +4290,11 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9882u
 Ld988a: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd988au,0xda7dau,s));} s.push(damage_observation_pc(0xd988au,0xda7dau,s),s.reg(3,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd988bu,0xda7dbu,s));} s.set(7,(0xb4u+s.gp[4]),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9892u,0xda7e2u,s));} s.push(damage_observation_pc(0xd9892u,0xda7e2u,s),selected(0xd9897u,s.image));run_dac40(s);
+#endif
+    if (native_tu15_damage_iteration_finish::DamageIterationFinish{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.advance([](auto &value) { run_b9430(value); })) goto Ld9262;
+#if 0  // Retained source reference for the paired observation audit.
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd9897u,0xda7e7u,s));} s.flags.logic((r(s.memory,(0x64u+s.gp[4]),1))&(0x4u),1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd989cu,0xda7ecu,s));} if(s.flags.zf)goto Ld98b0;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd989eu,0xda7eeu,s));} s.set(2,r(s.memory,(selected(0x4edf18u,s.image)),4),4,0);
@@ -4159,11 +4309,19 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98bbu
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98c1u,0xda811u,s));} w(s.memory,s.observe,damage_observation_pc(0xd98c1u,0xda811u,s),(0x1cu+s.gp[4]),4,s.reg(0,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98c5u,0xda815u,s));} if(!s.flags.sf)goto Ld9262;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98cbu,0xda81bu,s));} s.set(6,s.pop(),4,0);
+#endif
+Ld98cc:
+    native_tu15_damage_epilogue::DamageEpilogue{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.finish();
+    return;
+#if 0  // Retained source reference for the paired observation audit.
 Ld98cc: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98ccu,0xda81cu,s));} s.set(7,s.pop(),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98cdu,0xda81du,s));} s.set(5,s.pop(),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98ceu,0xda81eu,s));} s.set(3,s.pop(),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98cfu,0xda81fu,s));} s.set(4,s.flags.plus(s.reg(4,4,0),0xf4u,4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xd98d5u,0xda825u,s));} s.pop();s.gp[4]+=24u;return;
+#endif
 throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
@@ -4696,6 +4854,10 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda3e3u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda3e7u,0xdb337u,s));} s.push(damage_observation_pc(0xda3e7u,0xdb337u,s),s.reg(0,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda3e8u,0xdb338u,s));} s.set(1,s.reg(3,4,0),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda3eau,0xdb33au,s));} s.push(damage_observation_pc(0xda3eau,0xdb33au,s),selected(0xda3efu,s.image));run_dc690(s);
+    native_tu15_damage_body_health::apply(s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }, damage_mulss);
+#if 0  // Preserved original paired instructions for source audits.
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda3efu,0xdb33fu,s));} s.xmm[1]=_mm_set_ss(f(r(s.memory,(0x10u+s.gp[4]),4)));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda3f5u,0xdb345u,s));} w(s.memory,s.observe,damage_observation_pc(0xda3f5u,0xdb345u,s),(0xcu+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[0])));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda3fbu,0xdb34bu,s));} s.xmm[1]=damage_mulss(s.xmm[1],s.xmm[0]);
@@ -4713,7 +4875,8 @@ Lda429: if(s.services.instruction){s.services.instruction(damage_observation_pc(
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda431u,0xdb381u,s));} s.flags.scalar_compare(s.xmm[2],s.xmm[0],false);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda434u,0xdb384u,s));} if(s.flags.cf||s.flags.zf)goto Lda43e;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda436u,0xdb386u,s));} w(s.memory,s.observe,damage_observation_pc(0xda436u,0xdb386u,s),(0xecu+s.gp[5]),4,u(_mm_cvtss_f32(s.xmm[2])));
-Lda43e: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda43eu,0xdb38eu,s));} s.set(2,r(s.memory,(selected(0x4e78d0u,s.image)),4),4,0);
+#endif
+if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda43eu,0xdb38eu,s));} s.set(2,r(s.memory,(selected(0x4e78d0u,s.image)),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda444u,0xdb394u,s));} s.set(0,r(s.memory,(0x44u+s.gp[2]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda447u,0xdb397u,s));} s.set(0,r(s.memory,(0x8u+s.gp[0]+s.gp[6]*1u),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xda44bu,0xdb39bu,s));} s.set(0,r(s.memory,(0xd4u+s.gp[0]),4),4,0);
@@ -5483,6 +5646,12 @@ Ldaf3a: if(s.services.instruction){s.services.instruction(damage_observation_pc(
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf42u,0xdbe92u,s));} s.set(0,(0x18u+s.gp[4]),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf46u,0xdbe96u,s));} w(s.memory,s.observe,damage_observation_pc(0xdaf46u,0xdbe96u,s),(0x20u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[1])));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf4cu,0xdbe9cu,s));} {const auto target=0x30bd0u;s.push(damage_observation_pc(0xdaf4cu,0xdbe9cu,s),selected(0xdaf51u,s.image));dispatch(s,target,0xdaf4cu,false);}
+    native_tu15_damage_report_impulse::DamageReportImpulse{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }, damage_mulss, damage_addss}.prepare_second_direction([](auto &value) {
+        dispatch(value, 0x30bd0u, 0xdaf9cu, false);
+    });
+#if 0  // Retained source reference for the paired observation audit.
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf51u,0xdbea1u,s));} s.xmm[1]=_mm_set_ss(f(r(s.memory,(0x10u+s.gp[4]),4)));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf57u,0xdbea7u,s));} s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x18u+s.gp[4]),4)));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf5du,0xdbeadu,s));} s.xmm[0]=damage_mulss(s.xmm[0],s.xmm[1]);
@@ -5498,6 +5667,18 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf8cu
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf90u,0xdbee0u,s));} w(s.memory,s.observe,damage_observation_pc(0xdaf90u,0xdbee0u,s),(0x38u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[2])));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf96u,0xdbee6u,s));} w(s.memory,s.observe,damage_observation_pc(0xdaf96u,0xdbee6u,s),(0x20u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[0])));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaf9cu,0xdbeecu,s));} {const auto target=0x30bd0u;s.push(damage_observation_pc(0xdaf9cu,0xdbeecu,s),selected(0xdafa1u,s.image));dispatch(s,target,0xdaf9cu,false);}
+#endif
+    switch (canonical_branch(native_tu15_damage_impulse_delivery::DamageImpulseDispatch{s,
+        [&](auto canonical, auto actual) { return damage_observation_pc(canonical, actual, s); }, damage_mulss}.target(), s.image)) {
+    case 0xdb003u: goto Ldb003;
+    case 0xdb039u: goto Ldb039;
+    case 0xdb048u: goto Ldb048;
+    case 0xdb05du: goto Ldb05d;
+    case 0xdb06eu: goto Ldb06e;
+    case 0xdb07cu: goto Ldb07c;
+    default: throw std::runtime_error("Required original solver dispatch target unavailable");
+    }
+#if 0  // Retained source reference for the paired observation audit.
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdafa1u,0xdbef1u,s));} s.flags.logic((s.reg(3,4,0))&(0x1883u),4);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdafa7u,0xdbef7u,s));} s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x10u+s.gp[4]),4)));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdafadu,0xdbefdu,s));} s.xmm[1]=_mm_set_ss(f(r(s.memory,(0x18u+s.gp[4]),4)));
@@ -5516,6 +5697,7 @@ Ldafec: if(s.services.instruction){s.services.instruction(damage_observation_pc(
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdafefu,0xdbf3fu,s));} if(!s.flags.cf&&!s.flags.zf)goto Ldb07c;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaff5u,0xdbf45u,s));} s.set(0,r(s.memory,(selected(0xdb14cu,s.image)+s.gp[6]),1),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdaffcu,0xdbf4cu,s));} switch(canonical_branch(r(s.memory,(selected(0xdb134u,s.image)+s.gp[0]*4u),4),s.image)){case 0xdb003u:goto Ldb003;case 0xdb039u:goto Ldb039;case 0xdb048u:goto Ldb048;case 0xdb05du:goto Ldb05d;case 0xdb06eu:goto Ldb06e;case 0xdb07cu:goto Ldb07c;default:throw std::runtime_error("Required original solver dispatch target unavailable");}
+#endif
 Ldb003: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb003u,0xdbf53u,s));} s.flags.logic((r(s.memory,(0x4u+s.gp[7]),1))&(0x4u),1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb007u,0xdbf57u,s));} s.set(2,(0x24u+s.gp[7]),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb00au,0xdbf5au,s));} s.push(damage_observation_pc(0xdb00au,0xdbf5au,s),0x0u);
@@ -5625,6 +5807,12 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_db160(ObservedDamageState &s) {
+    native_tu15_damage_amount::DamageAmount amount{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }, damage_mulss, damage_addss};
+    if (amount.needs_sample()) goto Ldb177;
+    goto Ldb1c3;
+#if 0  // Retained source reference for the paired observation audit.
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb160u,0xdc0b0u,s));} s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x10u+s.gp[1]),4)));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb165u,0xdc0b5u,s));} s.set(4,s.flags.minus(s.reg(4,4,0),0x8u,4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb168u,0xdc0b8u,s));} s.flags.scalar_compare(s.xmm[0],_mm_set_ss(f(r(s.memory,(0x14u+s.gp[1]),4))),true);
@@ -5634,6 +5822,10 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb16fu
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb170u,0xdc0c0u,s));} s.flags.logic((s.reg(0,1,8))&(0x44u),1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb173u,0xdc0c3u,s));} if(s.flags.pf)goto Ldb177;
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb175u,0xdc0c5u,s));} goto Ldb1c3;
+#endif
+Ldb177:
+    amount.sample();
+#if 0  // Retained source reference for the paired observation audit.
 Ldb177: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb177u,0xdc0c7u,s));} s.set(2,r(s.memory,(selected(0x4ee9d8u,s.image)),4),4,0);
 s.require_x87();if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb17du,0xdc0cdu,s));} s.fp.push(ext(f(r(s.memory,(0x14u+s.gp[1]),4))));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb180u,0xdc0d0u,s));} s.set(0,r(s.memory,(0x0u+s.gp[2]),4),4,0);
@@ -5656,6 +5848,10 @@ s.require_x87();if(s.services.instruction){s.services.instruction(damage_observa
 s.require_x87();if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1b7u,0xdc107u,s));} w(s.memory,s.observe,damage_observation_pc(0xdb1b7u,0xdc107u,s),(0x8u+s.gp[4]),4,u(spill(s.fp.st(0))));s.fp.pop();
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1bbu,0xdc10bu,s));} s.xmm[0]=_mm_set_ss(f(r(s.memory,(0x8u+s.gp[4]),4)));
 s.require_x87();if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1c1u,0xdc111u,s));} s.fp.st(0)=s.fp.st(0);s.fp.pop();
+#endif
+Ldb1c3:
+    if (amount.stage_amount()) goto Ldb297;
+#if 0  // Retained source reference for the paired observation audit.
 Ldb1c3: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1c3u,0xdc113u,s));} s.xmm[1]=_mm_set_ss(f(r(s.memory,(selected(0x465030u,s.image)),4)));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1cbu,0xdc11bu,s));} s.xmm[1]=_mm_sub_ss(s.xmm[1],_mm_set_ss(f(r(s.memory,(0x54u+s.gp[6]),4))));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1d0u,0xdc120u,s));} s.xmm[1]=damage_mulss(s.xmm[1],_mm_set_ss(f(r(s.memory,(0xcu+s.gp[1]),4))));
@@ -5666,6 +5862,11 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1e0u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1e4u,0xdc134u,s));} s.xmm[1]=damage_mulss(s.xmm[1],_mm_set_ss(f(r(s.memory,(0x5cu+s.gp[6]),4))));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1e9u,0xdc139u,s));} w(s.memory,s.observe,damage_observation_pc(0xdb1e9u,0xdc139u,s),(0x8u+s.gp[4]),4,u(_mm_cvtss_f32(s.xmm[1])));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1efu,0xdc13fu,s));} if(s.flags.zf)goto Ldb297;
+#endif
+    native_tu15_damage_attacker_amount::DamageAttackerAmount{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_bbcb0(value); }, [](auto &value) { run_1cbe30(value); });
+#if 0  // Retained source reference for the paired observation audit.
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1f5u,0xdc145u,s));} s.push(damage_observation_pc(0xdb1f5u,0xdc145u,s),s.reg(7,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1f6u,0xdc146u,s));} s.push(damage_observation_pc(0xdb1f6u,0xdc146u,s),0x3u);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb1f8u,0xdc148u,s));} s.push(damage_observation_pc(0xdb1f8u,0xdc148u,s),selected(0xdb1fdu,s.image));run_bbcb0(s);
@@ -5712,6 +5913,13 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb28cu
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb292u,0xdc1e2u,s));} s.xmm[1]=s.xmm[0];
 Ldb295: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb295u,0xdc1e5u,s));} s.set(5,s.pop(),4,0);
 Ldb296: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb296u,0xdc1e6u,s));} s.set(7,s.pop(),4,0);
+#endif
+Ldb297:
+    native_tu15_damage_engine_amount::DamageEngineAmount{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }, damage_mulss}.finish([](auto &value) { run_d90e0(value); }, [](auto &value) { run_15f520(value); },
+                            [](auto &value) { run_12c740(value); }, [](auto &value) { run_1ed090(value); });
+#if 0  // Retained source reference for the paired observation audit.
 Ldb297: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb297u,0xdc1e7u,s));} s.set(1,r(s.memory,(selected(0x4f10b8u,s.image)),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb29du,0xdc1edu,s));} s.set(2,r(s.memory,(0xc14u+s.gp[1]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb2a3u,0xdc1f3u,s));} s.set(0,r(s.memory,(selected(0x566084u,s.image)+s.gp[2]*4u),4),4,0);
@@ -5771,6 +5979,7 @@ Ldb352: if(s.services.instruction){s.services.instruction(damage_observation_pc(
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb353u,0xdc2a3u,s));} s.set(4,s.flags.plus(s.reg(4,4,0),0x8u,4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdb356u,0xdc2a6u,s));} s.pop();s.gp[4]+=4u;return;
 throw std::runtime_error("Original solver fell outside authenticated CFG");
+#endif
 }
 
 static void run_db360(ObservedDamageState &s) {
@@ -7710,6 +7919,13 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdfee0u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdfee6u,0xe0e06u,s));} s.set(0,r(s.memory,(0x3cu+s.gp[4]),1),1,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdfeeau,0xe0e0au,s));} s.flags.logic((s.reg(0,1,0))&(s.reg(0,1,0)),1);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdfeecu,0xe0e0cu,s));} if(s.flags.zf)goto Ldff24;
+Ldfeee:
+    native_tu15_damage_impulse_delivery::DamageBipedImpulse{s, [&](auto canonical, auto actual) {
+        return damage_observation_pc(canonical, actual, s);
+    }}.apply([](auto &value) { run_bacc0(value); }, [](auto &value) {
+        dispatch(value, selected(0xb8770u, value.image), 0xdff19u, false);
+    });
+#if 0  // Retained source reference for the paired observation audit.
 Ldfeee: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdfeeeu,0xe0e0eu,s));} s.set(6,(0x20u+s.gp[4]),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdfef2u,0xe0e12u,s));} s.set(0,s.reg(5,4,0),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdfef4u,0xe0e14u,s));} s.push(damage_observation_pc(0xdfef4u,0xe0e14u,s),selected(0xdfef9u,s.image));run_bacc0(s);
@@ -7729,6 +7945,7 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdff15u
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdff16u,0xe0e36u,s));} s.push(damage_observation_pc(0xdff16u,0xe0e36u,s),0xffffffffu);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdff18u,0xe0e38u,s));} s.push(damage_observation_pc(0xdff18u,0xe0e38u,s),s.reg(5,4,0));
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdff19u,0xe0e39u,s));} {const auto target=selected(0xb8770u,s.image);s.push(damage_observation_pc(0xdff19u,0xe0e39u,s),selected(0xdff1eu,s.image));dispatch(s,target,0xdff19u,false);}
+#endif
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdff1eu,0xe0e3eu,s));} s.set(6,r(s.memory,(selected(0x46fc50u,s.image)),4),4,0);
 Ldff24: if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdff24u,0xe0e44u,s));} s.set(1,r(s.memory,(0x14u+s.gp[7]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0xdff27u,0xe0e47u,s));} s.set(0,s.flags.logic((s.reg(0,4,0))|(0xffffffffu),4),4,0);
@@ -9307,6 +9524,10 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_18a0c0(ObservedDamageState &s) {
+    native_tu15_damage_material_lookup::find(s, selected(0x4e791cu, s.image), [&](std::uint32_t pc) {
+        return damage_observation_pc(pc - 0x3c0u, pc, s);
+    });
+#if 0  // Preserved original paired instructions for source audits.
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0x18a0c0u,0x18b480u,s));} s.set(1,r(s.memory,(0x4u+s.gp[4]),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0x18a0c4u,0x18b484u,s));} s.set(0,s.flags.logic((s.reg(0,4,0))^(s.reg(0,4,0)),4),4,0);
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0x18a0c6u,0x18b486u,s));} s.flags.minus(s.reg(1,2,0),0xffffffffu,2);
@@ -9326,6 +9547,7 @@ if(s.services.instruction){s.services.instruction(damage_observation_pc(0x18a0f2
 if(s.services.instruction){s.services.instruction(damage_observation_pc(0x18a0f4u,0x18b4b4u,s));} s.set(0,s.reg(1,4,0),4,0);
 L18a0f6: if(s.services.instruction){s.services.instruction(damage_observation_pc(0x18a0f6u,0x18b4b6u,s));} s.pop();s.gp[4]+=4u;return;
 throw std::runtime_error("Original solver fell outside authenticated CFG");
+#endif
 }
 
 static void run_1cbe30(ObservedDamageState &s) {

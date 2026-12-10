@@ -34,6 +34,86 @@ struct Memory final:SourcePhysicsContactMemory {
 std::uint16_t control(){std::uint16_t value;asm volatile("fnstcw %0":"=m"(value));return value;}
 std::uint16_t status(){std::uint16_t value;asm volatile("fnstsw %0":"=a"(value));return value;}
 void run(const char* path) {
+    check(native_tu15_sound_manager_owns_entry(0x127aa0u) && !native_tu15_sound_manager_calls_out(0x127aa0u),
+        "Sound-class predicate lost its native World owner");
+    for(const auto entry:{0x12aa20u,0x12aad0u,0x18f700u,0x223fb0u,0x224400u,0x2244a0u,0x224540u,0x224590u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "Source eligibility entry lost its native World owner or callback contract");
+    for(const auto entry:{0x129e30u,0x12d0e0u,0x224a60u,0x2b81c0u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "Source stop entry lost its native World owner or callback contract");
+    check(native_tu15_sound_manager_owns_entry(0x389671u) && !native_tu15_sound_manager_calls_out(0x389671u),
+        "Retained stream status lost its native World owner");
+    for(const auto entry:{0x2b7e80u,0x2b80f0u,0x384db4u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "Stream flush or SDK status entry lost its native World owner or callback contract");
+    for(const auto entry:{0x384e7cu,0x385902u,0x384ecdu,0x385907u,0x38a154u,0x389ab0u,0x3895ffu})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "SDK stop entry lost its native World owner or device callback contract");
+    for(const auto entry:{0x3914c4u,0x3919e0u,0x391b0bu,0x391d94u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "PCM media release lost its native World owner or platform callback contract");
+    for(const auto entry:{0x2b7f50u,0x2b8120u,0x2b81a0u,0x3914dau,0x391d26u,0x391defu,0x391e90u,0x391f11u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "PCM media factory lost its native World owner or decoder callback contract");
+    for(const auto entry:{0x3920d7u,0x3921beu,0x392b89u,0x3941a5u,0x39421fu,0x3942d6u,0x3942fau,0x39551fu})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "PCM decoder lost its native World owner or heap callback contract");
+    check(native_tu15_sound_manager_owns_entry(0x39220au) && !native_tu15_sound_manager_calls_out(0x39220au),
+        "PCM decoder format lost its native World owner");
+    for(const auto entry:{0x394f57u,0x39527fu,0x396674u,0x3966b1u,0x396bd0u,0x39a5e7u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "PCM codec initialization lost its native World owner or workspace callback");
+    for(const auto entry:{0x3943b3u,0x395166u,0x395635u,0x396efau,0x39bafcu})
+        check(native_tu15_sound_manager_owns_entry(entry) && !native_tu15_sound_manager_calls_out(entry),
+            "PCM frame sizing, channel initialization or reader lost its native World owner");
+    for(const auto entry:{0x391b2bu,0x391aaau,0x3915e3u,0x391f1au,0x392613u,0x392790u,0x39424bu,0x394269u,
+            0x394287u,0x3942acu,0x39458fu,0x394935u,0x396b38u,0x393aa3u,0x393eabu,0x392857u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "PCM packet processing lost its native World owner or codec callback contract");
+    check(native_tu15_sound_manager_owns_entry(0x396f35u) && !native_tu15_sound_manager_calls_out(0x396f35u),
+        "PCM reader reset lost its native World owner");
+    check(native_tu15_sound_manager_owns_entry(0x3970dau) && !native_tu15_sound_manager_calls_out(0x3970dau),
+        "WMA packet rewind lost its native World owner");
+    check(native_tu15_sound_manager_owns_entry(0x396520u) && !native_tu15_sound_manager_calls_out(0x396520u),
+        "WMA overlap selection lost its native World owner");
+    check(native_tu15_sound_manager_owns_entry(0x3974a3u) && !native_tu15_sound_manager_calls_out(0x3974a3u),
+        "WMA channel history lost its native World owner");
+    check(native_tu15_sound_manager_owns_entry(0x396637u) && !native_tu15_sound_manager_calls_out(0x396637u),
+        "WMA first-frame channel detection lost its native World owner");
+    for(const auto entry:{0x394c8cu,0x3961b5u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "WMA coefficients lost their native World owner or codec callback contract");
+    for(const auto entry:{0x394bcfu,0x396149u,0x39971fu,0x33c2b5u,0x39a282u})
+        check(native_tu15_sound_manager_owns_entry(entry) && !native_tu15_sound_manager_calls_out(entry),
+            "WMA subframe state lost its native World owner");
+    for(const auto entry:{0x399c72u,0x395edeu,0x39c527u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "WMA subframe header lost its native World owner or reader callback contract");
+    check(native_tu15_sound_manager_owns_entry(0x396226u) && !native_tu15_sound_manager_calls_out(0x396226u),
+        "WMA band gain lost its native World owner");
+    for(const auto entry:{0x396260u,0x39954bu})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "WMA channel unpacking lost its native World owner or reader callback contract");
+    for(const auto entry:{0x39b4adu,0x39b2b1u,0x398b65u,0x396aecu})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "WMA transform or sample renderer lost its native World owner or callback contract");
+    check(native_tu15_sound_manager_owns_entry(0x395bd0u) && !native_tu15_sound_manager_calls_out(0x395bd0u),
+        "WMA scalar channel renderer lost its native World owner");
+    check(native_tu15_sound_manager_owns_entry(0x2b7fa0u) && native_tu15_sound_manager_calls_out(0x2b7fa0u),
+        "PCM producer lost its native World owner or media callback contract");
+    for(const auto entry:{0x2b80e0u,0x2b8100u})
+        check(native_tu15_sound_manager_owns_entry(entry) && !native_tu15_sound_manager_calls_out(entry),
+            "PCM submission bookkeeping lost its native World owner");
+    for(const auto entry:{0x3945c3u,0x39479du,0x396853u,0x396f4eu,0x397139u,0x3971bau,0x39723eu,0x3972adu,0x39731fu,0x3973c5u})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "WMA bit reader lost its native World owner or refill callback contract");
+    for(const auto entry:{0x391c21u,0x391dcau,0x392dc0u,0x392d09u,0x392eb1u,0x392f6au,0x393467u,0x393507u,0x39393au})
+        check(native_tu15_sound_manager_owns_entry(entry) && native_tu15_sound_manager_calls_out(entry),
+            "PCM parser lost its native World owner or media callback contract");
+    for(const auto entry:{0x391979u,0x392c5du})
+        check(native_tu15_sound_manager_owns_entry(entry) && !native_tu15_sound_manager_calls_out(entry),
+            "PCM buffered reads or duration calculation lost their native World owner");
     std::ifstream input(path);check(bool(input),"Physical original stop_callback fixture absent");const auto fixture=J::parse(input);
     check(fixture.at("image_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd","Stop callback reference image changed");
     check(fixture.at("backend")=="unchanged-tu15-physical-i386-interleaved-inputs-stores-fp","Independent original stop_callback backend absent");

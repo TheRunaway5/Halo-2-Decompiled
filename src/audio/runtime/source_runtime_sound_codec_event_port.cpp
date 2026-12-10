@@ -32,9 +32,9 @@ struct SourceRuntimeSoundCodecEventPort::Impl {
     const NativeRuntimeAddress native_controller;
     std::unique_ptr<native_events::Signal> event,shutdown_event;
     std::unique_ptr<native_events::Poller> dispatcher;
-    bool source_start_mode{};
-    bool claimed{},initialized{},connected{},registered{},registration_attempted{},shutdown_connected{},pending{},shutdown_pending{},retired{},fault{},running{},channel_ack{},global_ack{};
-    std::uint32_t pc{};std::uint64_t delivered{},cancelled{};
+    bool source_start_mode{},descriptor_control{};
+    bool claimed{},initialized{},connected{},registered{},registration_attempted{},shutdown_connected{},pending{},shutdown_pending{},retired{},fault{},channel_ack{},global_ack{};
+    std::uint32_t pc{},active_entry{};std::uint64_t delivered{},cancelled{};
     std::shared_ptr<SourceRuntimeSoundAc97ChannelReset::ConsumerLease> consumer;
     std::shared_ptr<SourceRuntimeSoundAc97ChannelReset::EndpointLease> receipts;
     std::optional<SdlSoundCompletion> success;
@@ -43,12 +43,14 @@ struct SourceRuntimeSoundCodecEventPort::Impl {
         void read(std::uint32_t at,std::span<std::byte> bytes)const override {
             p.require_live();
             if(at>=0xfec00000){const auto v=p.read_status(at,unsigned(bytes.size()));for(unsigned i=0;i<bytes.size();++i)bytes[i]=std::byte(v>>(8*i));return;}
-            p.pcm->pages_->cpu_memory().read(at,bytes);
+            auto& source=p.descriptor_control?p.pcm->pages_->descriptor_cpu_memory(at,bytes.size()):p.pcm->pages_->cpu_memory();
+            source.read(at,bytes);
         }
         void write(std::uint32_t at,std::span<const std::byte> bytes)override {
             p.require_live();
             if(at>=0xfec00000){std::uint32_t v{};if(bytes.size()!=2&&bytes.size()!=4)throw std::invalid_argument("Unowned native codec acknowledgement width");for(unsigned i=0;i<bytes.size();++i)v|=std::to_integer<unsigned>(bytes[i])<<(8*i);p.write_status(at,unsigned(bytes.size()),v);return;}
-            p.pcm->pages_->cpu_memory().write(at,bytes);
+            auto& source=p.descriptor_control?p.pcm->pages_->descriptor_cpu_memory(at,bytes.size()):p.pcm->pages_->cpu_memory();
+            source.write(at,bytes);
         }
     } cpu_memory{*this};
     Impl(SourceRuntimeMemory& m,std::shared_ptr<SdlSoundPlatform> o,SourceRuntimeSoundResetResources::ControlLease c,
@@ -105,27 +107,30 @@ struct SourceRuntimeSoundCodecEventPort::Impl {
             c->status==SdlSoundCompletionStatus::Success&&c->pcm_frames==2048;
     }
     std::uint32_t read_status(std::uint32_t at,unsigned bytes)const{
-        if(!running||!pending||!authentic_success())throw std::runtime_error("Codec source status lacks its actual descriptor Success receipt");
+        if(active_entry!=0x38f378||!pending||!authentic_success())throw std::runtime_error("Codec source status lacks its actual descriptor Success receipt");
         if(at==0xfec00130&&bytes==4&&(pc==0x38f254||pc==0x38f30d))return 0x40;
         if(at==0xfec00116&&bytes==2&&(pc==0x38f299||pc==0x38f2d6))return 8;
         throw std::runtime_error("Unowned codec source status/descriptor branch remains required");
     }
     void write_status(std::uint32_t at,unsigned bytes,std::uint32_t v){
-        if(!running||!pending||!authentic_success())throw std::runtime_error("Codec source acknowledgement lacks its actual descriptor Success receipt");
+        if(active_entry!=0x38f378||!pending||!authentic_success())throw std::runtime_error("Codec source acknowledgement lacks its actual descriptor Success receipt");
         if(pc==0x38f2d6&&at==0xfec00116&&bytes==2&&v==8&&!channel_ack){channel_ack=true;return;}
         if(pc==0x38f30d&&at==0xfec00130&&bytes==4&&v==0x40&&channel_ack&&!global_ack){global_ack=true;return;}
         throw std::runtime_error("Unowned codec source cause acknowledgement remains required");
     }
     void run(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi& abi,SourcePhysicsFactoryFloatingPoint fp,
-        const SourcePhysicsWorldRuntimeServices& services,const SourcePhysicsContactRecordObserver& observe){
-        if(running)throw std::runtime_error("Native codec callback reentry is unsupported");running=true;auto scoped=services;
+        const SourcePhysicsWorldRuntimeServices& services,const SourcePhysicsContactRecordObserver& observe,bool retain_descriptor){
+        if(active_entry)throw std::runtime_error("Native codec callback reentry is unsupported");auto scoped=services;
         scoped.instruction=[&](auto site){pc=site;if(services.instruction)services.instruction(site);};
         scoped.required_owner=[&](auto&,const auto& call,auto& cpu,const auto& record){
-            if(pcm->pages_->try_exclusion(call,cpu))return;
+            if(pcm->pages_->try_exclusion(call,cpu,descriptor_control))return;
             if(call.instruction==0x38f3f7){
                 frame(memory,call,cpu,0x80000064,0x41b7dc,0x38f3fd,8);
                 if(word(memory,cpu.gp[4]+4)!=0x391208||!connected)throw std::invalid_argument("Native codec disconnect lacks its exact live registration");
-                disconnect();cpu.gp[0]=(cpu.gp[0]&0xffffff00u)|1;cpu.gp[4]+=8;return;
+                // Original shutdown disconnects before touching the channel
+                // descriptor pages. From here on the normal quiescence guard applies.
+                disconnect();descriptor_control=false;
+                cpu.gp[0]=(cpu.gp[0]&0xffffff00u)|1;cpu.gp[4]+=8;return;
             }
             if(call.instruction==0x38f420){
                 frame(memory,call,cpu,0x8000002f,0x41b670,0x38f426,12);
@@ -142,12 +147,14 @@ struct SourceRuntimeSoundCodecEventPort::Impl {
                 if(services.required_owner){services.required_owner(memory,call,cpu,record);return;}
                 pcm->channels_->run_cpu(call.target,cpu,fp,scoped,record);return;
             }
-            if(call.target==0x38edf4){pcm->channels_->run_cpu(call.target,cpu,fp,scoped,record);return;}
+            if(call.target==0x38edf4){pcm->channels_->run_cpu(call.target,cpu,fp,scoped,record,entry==0x38f378);return;}
             if(services.required_owner){services.required_owner(memory,call,cpu,record);return;}
             throw std::runtime_error("Unowned original codec callback resource remains required");
         };
-        try{source_run_sound_codec_events_tu15(cpu_memory,entry,abi,fp,scoped,observe);running=false;}
-        catch(...){running=false;throw;}
+        active_entry=entry;descriptor_control=retain_descriptor;
+        try{source_run_sound_codec_events_tu15(cpu_memory,entry,abi,fp,scoped,observe);}
+        catch(...){active_entry=0;descriptor_control=false;throw;}
+        active_entry=0;descriptor_control=false;
     }
 };
 SourceRuntimeSoundCodecEventPort::SourceRuntimeSoundCodecEventPort(SourceRuntimeMemory& m,std::shared_ptr<SdlSoundPlatform> o,
@@ -213,10 +220,13 @@ void SourceRuntimeSoundCodecEventPort::cancel_source_start(){auto& p=*impl_;p.re
 void SourceRuntimeSoundCodecEventPort::consume_default_analog(){
     auto& p=*impl_;p.require_live();if(!p.connected||!p.registered||p.consumer||p.pending||word(p.memory,p.controller+8)!=1)
         throw std::runtime_error("Native codec default descriptor has no unique registered consumer");
-    const auto view=p.pcm->buffer(SourceRuntimeSoundPcmBuffers::Kind::Analog);std::vector<std::int16_t> source(4096);
+    auto stereo=p.pcm->claim_analog_stereo_descriptor();
+    const auto view=p.pcm->buffer(SourceRuntimeSoundPcmBuffers::Kind::Analog,stereo.get());
+    std::vector<std::int16_t> source(4096);
     for(unsigned i=0;i<source.size();++i){const std::uint16_t bits=std::to_integer<unsigned>(view.bytes[i*2])|(std::to_integer<unsigned>(view.bytes[i*2+1])<<8);source[i]=std::bit_cast<std::int16_t>(bits);}
     auto converted=std::make_shared<const std::vector<float>>(p.codec->convert_native(SourceRuntimeSoundCodecRoute::Kind::Analog,source));
-    p.consumer=p.pcm->channels_->claim_default_analog_consumer(p.pcm,std::move(converted));p.receipts=p.consumer->receipt_owner();
+    p.consumer=p.pcm->channels_->claim_default_analog_consumer(p.pcm,std::move(converted),std::move(stereo));
+    p.receipts=p.consumer->receipt_owner();
     try{p.consumer->submit_and_start();}catch(...){abort();throw;}
 }
 bool SourceRuntimeSoundCodecEventPort::collect_success(){
@@ -235,8 +245,8 @@ bool SourceRuntimeSoundCodecEventPort::dispatch(SourcePhysicsWorldRuntimeAbi& ab
     if(!p.ready(1))return false;
     if(!p.pending||!p.authentic_success())throw std::runtime_error("Native codec event has no retained descriptor Success receipt");
     p.consumer->validate_delivery();
-    if(!p.source_start_mode)(void)p.pcm->buffer(SourceRuntimeSoundPcmBuffers::Kind::Analog);const auto channel=word(p.memory,p.controller),before=word(p.memory,channel+4);
-    try{Impl::take(p.event);p.run(0x38f378,abi,fp,services,observe);
+    const auto channel=word(p.memory,p.controller),before=word(p.memory,channel+4);
+    try{Impl::take(p.event);p.run(0x38f378,abi,fp,services,observe,true);
         if(!p.channel_ack||!p.global_ack||!(abi.gp[0]&255)||abi.gp[4]!=sp+12||word(p.memory,channel+4)!=before+0x1000||
             p.memory.view(channel+0x24,2)[0]!=std::byte{1}||p.memory.view(channel+0x24,2)[1]!=std::byte{})
             throw std::runtime_error("Whole original codec ISR failed its actual descriptor/accounting postcondition");
@@ -251,7 +261,9 @@ bool SourceRuntimeSoundCodecEventPort::dispatch_shutdown(SourcePhysicsWorldRunti
     if(!p.registered||row==records.end()||word(p.memory,abi.gp[4]+4)!=p.controller+0xc||word(p.memory,p.controller+0xc)!=0x38f443||word(p.memory,p.controller+0x1c,2)==0x13)
         throw std::invalid_argument("Native codec shutdown frame/registration or optional DPC differs before delivery");
     if(!p.ready(2))return false;
-    try{Impl::take(p.shutdown_event);p.shutdown_pending=false;p.run(0x38f443,abi,fp,services,observe);
+    const bool retain_descriptor=p.consumer&&p.consumer->prepare_registered_shutdown();
+    if(!retain_descriptor)(void)p.pcm->pages_->cpu_memory();
+    try{Impl::take(p.shutdown_event);p.shutdown_pending=false;p.run(0x38f443,abi,fp,services,observe,retain_descriptor);
         if(p.connected||p.registered||word(p.memory,0x391208)||word(p.memory,p.controller+0xc))
             throw std::runtime_error("Original registered codec shutdown did not finish disconnect/unregister");
         if(p.source_start_mode&&p.pcm->channels_->cold_start_owner_)

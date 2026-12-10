@@ -13,10 +13,16 @@ import re
 from pathlib import Path
 from oracle_smg_firing_1_1 import ROOT, Xbe, _Code, _trace, PIN
 from research_mp_sandbox_update_functions import NEW_DEFAULT, NEW_PIN, full_tokens
+from native_damage_amount_replacements import install as install_damage_amount, strip as strip_damage_amount
+from native_damage_attribution_replacements import install as install_damage_attribution, strip as strip_damage_attribution
+from native_damage_vitality_setup_replacements import install_epilogue, strip as strip_vitality_setup
+from native_damage_report_impulse_replacements import install as install_report_impulse, strip as strip_report_impulse
+from native_damage_impulse_delivery_replacements import install as install_impulse_delivery, strip as strip_impulse_delivery
 from native_damage_model_kernel_tu15 import install_native_model_lookup,strip_native_model_lookup
 from native_damage_voice_request_tu15 import install_native_damage_voice_request,strip_native_damage_voice_request
 from native_pending_response_kernel_tu15 import install_native_pending_response,strip_native_pending_response
 from native_damage_region_eligibility_kernel_tu15 import install_damage_region_eligibility,strip_damage_region_eligibility
+from native_damage_contact_publication_replacements import install as install_contact_publication, strip as strip_contact_publication
 
 BASELINE_SHA256='32a7d51b0159e2927cf34a75dcf5d00b6be28c42bd2ae42b3e5465c7f45a6142'
 # The coherent374-case vehicle build pins the newer complete source at
@@ -58,6 +64,12 @@ def sha(path):
 
 def canonical(source):
     from native_weapon_effect_paired_bridge_tu15 import strip_native_paired_weapon_owners
+    source=strip_contact_publication(source)
+    source=strip_impulse_delivery(source)
+    source=strip_report_impulse(source)
+    source=strip_vitality_setup(source)
+    source=strip_damage_amount(source)
+    source=strip_damage_attribution(source)
     source=strip_native_paired_weapon_owners(source)
     source=strip_damage_region_eligibility(source)
     source=strip_native_pending_response(source)
@@ -128,6 +140,12 @@ def main():
     output=install_damage_region_eligibility(output,True)
     from native_weapon_effect_paired_bridge_tu15 import install_native_paired_weapon_owners
     output=install_native_paired_weapon_owners(output,'damage-observed')
+    output=install_damage_attribution(output)
+    output=install_damage_amount(output)
+    output=install_epilogue(output)
+    output=install_report_impulse(output)
+    output=install_impulse_delivery(output)
+    output=install_contact_publication(output)
     assert canonical(output)==source
     args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(output)
     report=dict(scope=__doc__,source_sha256=sha(args.source),canonical_baseline_sha256=canonical_pin,

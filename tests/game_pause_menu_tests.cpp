@@ -10,6 +10,9 @@ namespace {
 unsigned checks{};
 void check(bool value,const char *message) {++checks;if(!value)throw FormatError(message);}
 void choose(MenuState &state,unsigned row) {state.select(row);state.accept();}
+bool select_tab(MenuState &state, unsigned tab) {
+    return state.activate_pointer({FrontendPointerAction::SettingsTab, tab, state.revision});
+}
 int source_key(unsigned key) {
   if(key>='A' && key<='Z')return SDL_SCANCODE_A+int(key-'A');
   switch(key) {
@@ -140,6 +143,7 @@ int main(int argc,char **argv) try {
   }
   menu.set_pc_display_adapter([](const DisplaySettings &){return std::string{};});
   menu.open_game_pause(false);choose(menu,1);choose(menu,3);
+  check(select_tab(menu,1),"pause Video could not open Graphics");
   check(menu.pc_display_settings().graphics_mode==pstencil::GraphicsMode::Original,
       "pause graphics mode did not start with Original");
   choose(menu,0);
@@ -160,10 +164,10 @@ int main(int argc,char **argv) try {
       menu.pc_display_settings().graphics_mode==pstencil::GraphicsMode::PathTracing &&
       menu.pc_value_label(menu.frame(),0)=="Path Tracing",
       "pause Graphics Mode did not apply Path Tracing and return");
-  check(menu.frame().entries.at(15).label=="Path Tracing Quality" &&
+  check(menu.frame().entries.at(6).label=="Path Tracing Quality" &&
       menu.pc_display_settings().path_tracing_samples==1 && menu.pc_display_settings().path_tracing_bounces==1,
       "pause Path Tracing quality defaults missing");
-  choose(menu,15);choose(menu,0);
+  choose(menu,6);choose(menu,0);
   check(menu.frame().context==video_path_tracing_samples_context && menu.frame().entries.size()==2,
       "pause ray choices did not cap samples at two");
   choose(menu,1);choose(menu,1);
@@ -175,49 +179,55 @@ int main(int argc,char **argv) try {
       !painter.draw(menu,2,-1,2000).vertices.empty(),"pause RT quality did not apply or render");
   menu.back();
   choose(menu,0);choose(menu,0);
-  check(menu.pc_display_settings().graphics_mode==pstencil::GraphicsMode::Original && menu.frame().entries.size()==15 &&
+  check(menu.pc_display_settings().graphics_mode==pstencil::GraphicsMode::Original && menu.frame().entries.size()==7 &&
       menu.pc_display_settings().path_tracing_samples==2 && menu.pc_display_settings().path_tracing_bounces==2,
       "pause Graphics Mode did not select Original directly");
-  menu.open_game_pause(false);choose(menu,1);choose(menu,3);choose(menu,9);choose(menu,50);
+  menu.open_game_pause(false);choose(menu,1);choose(menu,3);
+  check(select_tab(menu,2),"pause Video could not open View");
+  choose(menu,0);choose(menu,50);
   check(menu.frame().screen==vista_menu(261) && menu.pc_display_settings().field_of_view==120 &&
       menu.pc_display_settings().vehicle_field_of_view==70,"pause on-foot FOV did not apply independently");
-  choose(menu,10);choose(menu,20);
+  choose(menu,1);choose(menu,20);
   check(menu.frame().screen==vista_menu(261) && menu.pc_display_settings().vehicle_field_of_view==90,
       "pause vehicle FOV did not return to the video menu");
   check(!painter.draw(menu,2,-1,2000).vertices.empty(),"pause FOV rows did not render");
-  choose(menu,11);
+  select_tab(menu,1);
+  choose(menu,5);
   check(menu.frame().screen==vista_menu(261) && menu.pc_display_settings().crt_filter &&
-      menu.pc_value_label(menu.frame(),11)=="On" && menu.pc_display_settings().field_of_view==120,
+      menu.pc_value_label(menu.frame(),5)=="On" && menu.pc_display_settings().field_of_view==120,
       "pause CRT toggle did not apply in place or changed FOV");
-  choose(menu,11);
-  check(!menu.pc_display_settings().crt_filter && menu.pc_value_label(menu.frame(),11)=="Off",
+  choose(menu,5);
+  check(!menu.pc_display_settings().crt_filter && menu.pc_value_label(menu.frame(),5)=="Off",
       "pause CRT toggle could not disable the filter");
-  check(menu.pc_value_label(menu.frame(),12)=="Horizontal","pause two-player default is not horizontal");
-  choose(menu,12);
+  select_tab(menu,2);
+  check(menu.pc_value_label(menu.frame(),3)=="Horizontal","pause two-player default is not horizontal");
+  choose(menu,3);
   check(menu.frame().screen==vista_menu(261) && menu.pc_display_settings().two_player_split==TwoPlayerSplit::Vertical &&
       menu.pc_display_settings().field_of_view==120 && !menu.pc_display_settings().crt_filter,
       "pause split toggle did not apply in place or changed other preferences");
-  choose(menu,12);check(menu.pc_display_settings().two_player_split==TwoPlayerSplit::Horizontal,
+  choose(menu,3);check(menu.pc_display_settings().two_player_split==TwoPlayerSplit::Horizontal,
       "pause split toggle could not restore horizontal layout");
-  check(menu.pc_value_label(menu.frame(),13)=="Off","pause per-object motion blur default is not Off");
-  choose(menu,13);
+  select_tab(menu,1);
+  check(menu.pc_value_label(menu.frame(),4)=="Off","pause per-object motion blur default is not Off");
+  choose(menu,4);
   check(menu.frame().screen==vista_menu(261) && menu.pc_display_settings().object_motion_blur &&
-      menu.pc_value_label(menu.frame(),13)=="On","pause per-object motion blur did not enable in place");
-  choose(menu,13);
-  check(!menu.pc_display_settings().object_motion_blur && menu.pc_value_label(menu.frame(),13)=="Off",
+      menu.pc_value_label(menu.frame(),4)=="On","pause per-object motion blur did not enable in place");
+  choose(menu,4);
+  check(!menu.pc_display_settings().object_motion_blur && menu.pc_value_label(menu.frame(),4)=="Off",
       "pause per-object motion blur did not disable in place");
-  menu.select(11);
   for(const auto size:{std::array<unsigned,2>{640,480},{1280,720},{2560,720}}) {
+    select_tab(menu,1);menu.select(5);
     painter.draw(menu,2,-1,2000,size);bool hit_crt=false;
     for(int y=0;y<480 && !hit_crt;y+=2)for(int x=0;x<640 && !hit_crt;x+=2)
-      if(auto hit=painter.pointer_hit(x,y);hit && hit->action==FrontendPointerAction::Entry && hit->index==11)
+      if(auto hit=painter.pointer_hit(x,y);hit && hit->action==FrontendPointerAction::Entry && hit->index==5)
         hit_crt=true;
     check(hit_crt,"pause CRT row has no mouse target after scrolling");
-    menu.select(12);painter.draw(menu,2,-1,2000,size);bool hit_split=false;
+    select_tab(menu,2);menu.select(3);
+    painter.draw(menu,2,-1,2000,size);bool hit_split=false;
     for(int y=0;y<480 && !hit_split;y+=2)for(int x=0;x<640 && !hit_split;x+=2)
-      if(auto hit=painter.pointer_hit(x,y);hit && hit->action==FrontendPointerAction::Entry && hit->index==12)
+      if(auto hit=painter.pointer_hit(x,y);hit && hit->action==FrontendPointerAction::Entry && hit->index==3)
         hit_split=true;
-    check(hit_split,"pause split row has no mouse target after scrolling");menu.select(11);
+    check(hit_split,"pause split row has no mouse target on View");
   }
   for(unsigned row=0;row<6;++row) {
     menu.open_game_pause(false);choose(menu,1);choose(menu,0);choose(menu,row);

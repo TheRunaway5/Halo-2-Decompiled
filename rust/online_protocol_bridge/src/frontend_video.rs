@@ -74,6 +74,7 @@ enum Readout {
     Crt,
     Split,
     ObjectMotionBlur,
+    FramerateCounter,
     PathTracing,
     RaySamples,
     BounceDepth,
@@ -93,12 +94,10 @@ const fn row(caption: Caption, action: Action, readout: Readout) -> LayoutRow {
     }
 }
 
-const VIDEO: &[LayoutRow] = &[
-    row(
-        Text("Graphics Mode"),
-        Open(Screen::DisplayMode, GRAPHICS_MODE),
-        Readout::GraphicsMode,
-    ),
+const GRAPHICS_TAB: u32 = 1;
+const VIEW_TAB: u32 = 2;
+
+const DISPLAY: &[LayoutRow] = &[
     row(
         Text("Fullscreen Mode"),
         Open(Screen::DisplayMode, 0),
@@ -110,16 +109,28 @@ const VIDEO: &[LayoutRow] = &[
         Readout::Resolution,
     ),
     row(
-        Text("Internal Resolution"),
-        Open(Screen::Resolution, INTERNAL_RESOLUTION),
-        Readout::InternalResolution,
-    ),
-    row(
         Authored(0x89a),
         Open(Screen::Brightness, 0),
         Readout::Brightness,
     ),
     row(Authored(0x89c), Open(Screen::Gamma, 0), Readout::Gamma),
+    row(
+        Text("Framerate Counter"),
+        Apply(3),
+        Readout::FramerateCounter,
+    ),
+];
+const GRAPHICS: &[LayoutRow] = &[
+    row(
+        Text("Graphics Mode"),
+        Open(Screen::DisplayMode, GRAPHICS_MODE),
+        Readout::GraphicsMode,
+    ),
+    row(
+        Text("Internal Resolution"),
+        Open(Screen::Resolution, INTERNAL_RESOLUTION),
+        Readout::InternalResolution,
+    ),
     row(
         Text("Upscaling"),
         Open(Screen::Upscaling, 0),
@@ -127,10 +138,13 @@ const VIDEO: &[LayoutRow] = &[
     ),
     row(Authored(0x95e), Open(Screen::Detail, 0), Readout::Detail),
     row(
-        Authored(0x907),
-        Open(Screen::SafeArea, 0),
-        Readout::SafeArea,
+        Text("Per-Object Motion Blur"),
+        Apply(2),
+        Readout::ObjectMotionBlur,
     ),
+    row(Text("CRT Filter"), Apply(0), Readout::Crt),
+];
+const VIEW: &[LayoutRow] = &[
     row(
         Text("Field of View"),
         Open(Screen::Brightness, ON_FOOT_FOV),
@@ -141,24 +155,49 @@ const VIDEO: &[LayoutRow] = &[
         Open(Screen::Brightness, VEHICLE_FOV),
         Readout::VehicleFov,
     ),
-    row(Text("CRT Filter"), Apply(0), Readout::Crt),
+    row(
+        Authored(0x907),
+        Open(Screen::SafeArea, 0),
+        Readout::SafeArea,
+    ),
     row(Text("2-Player Split Screen"), Apply(1), Readout::Split),
-    row(
-        Text("Per-Object Motion Blur"),
-        Apply(2),
-        Readout::ObjectMotionBlur,
-    ),
-    row(
-        Authored(0x89f),
-        Open(Screen::RestoreDefaults, 0),
-        Readout::None,
-    ),
 ];
 const PATH_TRACING_ROW: LayoutRow = row(
     Text("Path Tracing Quality"),
     Open(Screen::Upscaling, PATH_TRACING),
     Readout::PathTracing,
 );
+const RESTORE_DEFAULTS: LayoutRow = row(
+    Authored(0x89f),
+    Open(Screen::RestoreDefaults, 0),
+    Readout::None,
+);
+
+fn video_tab(context: u32) -> (&'static [LayoutRow], &'static str) {
+    match context {
+        GRAPHICS_TAB => (
+            GRAPHICS,
+            "With upscaling enabled, internal resolution is automatic.",
+        ),
+        VIEW_TAB => (
+            VIEW,
+            "Set the cameras, HUD safe area, and split-screen orientation.",
+        ),
+        _ => (
+            DISPLAY,
+            "Adjust the screen mode, resolution, brightness, and gamma.",
+        ),
+    }
+}
+
+fn video_rows(context: u32, path_tracing: bool) -> impl Iterator<Item = &'static LayoutRow> {
+    video_tab(context)
+        .0
+        .iter()
+        .chain((context == GRAPHICS_TAB && path_tracing).then_some(&PATH_TRACING_ROW))
+        .chain(std::iter::once(&RESTORE_DEFAULTS))
+}
+
 const UPSCALING: &[LayoutRow] = &[
     row(
         WithValue("Method: "),
@@ -236,6 +275,7 @@ fn readout(value: Readout, facts: &VideoPanelFacts) -> SettingsText {
         } else {
             "Off"
         }),
+        Readout::FramerateCounter => literal(if facts.framerate_counter { "On" } else { "Off" }),
         Readout::RaySamples => literal(facts.ray_samples.to_string()),
         Readout::BounceDepth => literal(facts.bounce_depth.to_string()),
         Readout::PathTracing => literal(format!(
@@ -375,12 +415,9 @@ pub(crate) fn frontend_video_panel(
     match screen {
         id if id == Screen::Video.id() => panel(
             "",
-            literal(""),
+            literal(video_tab(context).1),
             0,
-            VIDEO
-                .iter()
-                .chain(facts.path_tracing.then_some(&PATH_TRACING_ROW))
-                .map(|row| layout_entry(row, facts)),
+            video_rows(context, facts.path_tracing).map(|row| layout_entry(row, facts)),
         ),
         id if id == Screen::Resolution.id() => {
             size_choices(context == INTERNAL_RESOLUTION, facts, modes)
@@ -445,9 +482,7 @@ pub(crate) fn frontend_video_value(
 ) -> SettingsText {
     let index = index as usize;
     let row = if screen == Screen::Video.id() {
-        VIDEO
-            .get(index)
-            .or_else(|| (index == VIDEO.len()).then_some(&PATH_TRACING_ROW))
+        video_rows(context, facts.path_tracing).nth(index)
     } else if context == 0 {
         UPSCALING.get(index)
     } else if context == PATH_TRACING {
@@ -487,6 +522,7 @@ mod tests {
             crt_filter: false,
             vertical_split: false,
             object_motion_blur: false,
+            framerate_counter: false,
             ray_samples: 1,
             bounce_depth: 2,
         }
@@ -497,51 +533,76 @@ mod tests {
     }
 
     #[test]
-    fn overview_keeps_labels_readouts_and_actions_in_the_same_order() {
+    fn video_tabs_keep_labels_readouts_and_actions_in_the_same_order() {
         let mut facts = facts();
-        let panel = view(Screen::Video, 0, &facts);
-        assert_eq!(panel.rows.len(), 15);
-        let actions: Vec<_> = panel
-            .rows
-            .iter()
-            .map(|row| (row.destination, row.value))
-            .collect();
+        let actions = |context, facts: &VideoPanelFacts| {
+            view(Screen::Video, context, facts)
+                .rows
+                .iter()
+                .map(|row| (row.destination, row.value))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            actions,
+            actions(0, &facts),
+            [(271, 0), (269, 0), (272, 0), (273, 0), (-2, 3), (276, 0)]
+        );
+        assert_eq!(
+            actions(GRAPHICS_TAB, &facts),
             [
                 (271, 1),
-                (271, 0),
-                (269, 0),
                 (269, 1),
-                (272, 0),
-                (273, 0),
                 (274, 0),
                 (290, 0),
-                (285, 0),
-                (272, 2),
-                (272, 3),
-                (-2, 0),
-                (-2, 1),
                 (-2, 2),
+                (-2, 0),
                 (276, 0)
             ]
         );
-        assert_eq!(frontend_video_value(256, 0, 3, &facts).text, "800 x 600");
-        assert_eq!(frontend_video_value(256, 0, 4, &facts).key, 0x8af);
-        let safe_area = frontend_video_value(256, 0, 8, &facts);
-        assert_eq!((safe_area.screen, safe_area.key), (285, 0x183));
-        assert_eq!(frontend_video_value(256, 0, 13, &facts).text, "Off");
-        facts.object_motion_blur = true;
-        assert_eq!(frontend_video_value(256, 0, 13, &facts).text, "On");
-        facts.upscaling_enabled = true;
-        facts.path_tracing = true;
-        assert_eq!(frontend_video_value(256, 0, 3, &facts).text, "Automatic");
-        let panel = view(Screen::Video, 0, &facts);
-        assert_eq!(panel.rows.len(), 16);
-        assert_eq!((panel.rows[15].destination, panel.rows[15].value), (274, 3));
         assert_eq!(
-            frontend_video_value(256, 0, 15, &facts).text,
+            actions(VIEW_TAB, &facts),
+            [(272, 2), (272, 3), (285, 0), (-2, 1), (276, 0)]
+        );
+        assert_eq!(frontend_video_value(256, 0, 1, &facts).text, "1280 x 720");
+        assert_eq!(frontend_video_value(256, 0, 2, &facts).key, 0x8af);
+        assert_eq!(frontend_video_value(256, 0, 4, &facts).text, "Off");
+        facts.framerate_counter = true;
+        assert_eq!(frontend_video_value(256, 0, 4, &facts).text, "On");
+        assert_eq!(
+            frontend_video_value(256, GRAPHICS_TAB, 1, &facts).text,
+            "800 x 600"
+        );
+        let safe_area = frontend_video_value(256, VIEW_TAB, 2, &facts);
+        assert_eq!((safe_area.screen, safe_area.key), (285, 0x183));
+        assert_eq!(
+            frontend_video_value(256, GRAPHICS_TAB, 4, &facts).text,
+            "Off"
+        );
+        facts.object_motion_blur = true;
+        assert_eq!(
+            frontend_video_value(256, GRAPHICS_TAB, 4, &facts).text,
+            "On"
+        );
+        facts.upscaling_enabled = true;
+        assert_eq!(
+            frontend_video_value(256, GRAPHICS_TAB, 1, &facts).text,
+            "Automatic"
+        );
+        let display_and_view = [actions(0, &facts), actions(VIEW_TAB, &facts)];
+        facts.path_tracing = true;
+        let graphics = actions(GRAPHICS_TAB, &facts);
+        assert_eq!(&graphics[6..], &[(274, 3), (276, 0)]);
+        assert_eq!(
+            [actions(0, &facts), actions(VIEW_TAB, &facts)],
+            display_and_view
+        );
+        assert_eq!(
+            frontend_video_value(256, GRAPHICS_TAB, 6, &facts).text,
             "1 sample, 2 bounces"
+        );
+        assert!(
+            frontend_video_value(256, GRAPHICS_TAB, 7, &facts)
+                .text
+                .is_empty()
         );
     }
 

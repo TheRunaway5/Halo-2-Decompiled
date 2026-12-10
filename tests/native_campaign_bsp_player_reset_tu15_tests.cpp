@@ -10,6 +10,7 @@
 using namespace halo2;
 using Json=nlohmann::json;
 namespace {
+struct PlacementBoundary {};
 constexpr std::uint32_t base=0x1000000u;
 std::vector<std::byte> unhex(const std::string &hex) {
     if(hex.size()%2)throw std::runtime_error("Odd fixture hex length");
@@ -42,9 +43,14 @@ struct Memory final:SourcePhysicsContactMemory {
         throw std::runtime_error("Read escaped declared BSP reset banks");
     }
     void write(std::uint32_t p,std::span<const std::byte> in) override {
-        if(p<base || std::uint64_t(p-base)+in.size()>heap.size())
-            throw std::runtime_error("Write escaped declared BSP reset bank");
-        std::ranges::copy(in,heap.begin()+(p-base));
+        if(p>=base && std::uint64_t(p-base)+in.size()<=heap.size()) {
+            std::ranges::copy(in,heap.begin()+(p-base));return;
+        }
+        for(auto &[address,bytes]:cells)
+            if(p>=address && std::uint64_t(p-address)+in.size()<=bytes.size()) {
+                std::ranges::copy(in,bytes.begin()+(p-address));return;
+            }
+        throw std::runtime_error("Write escaped declared BSP reset bank");
     }
 };
 }
@@ -65,16 +71,31 @@ int main(int argc,char **argv) try {
         const SourcePhysicsContactRecordObserver observe=[&](const auto &store) {
             events.push_back(Json::array({store.instruction,store.address,hex(store.before),hex(store.written)}));
         };
-        bool refused=false;
+        std::string_view refused;
+        Json placement=nullptr;
+        NativeTu15PhysicsFrameFp fp{0x27fu,0, row.at("mxcsr").get<std::uint32_t>()};
+        const NativeCampaignBspPlayerRelocationTu15 relocate{fp,
+            [&](std::uint32_t object,const auto &point) {
+                placement=Json::array({object,point[0],point[1],point[2]});
+                throw PlacementBoundary{};
+            }};
         try {
             if(row.at("visibility")==true)native_campaign_bsp_reset_visibility_tu15(memory,observe);
-            else native_campaign_bsp_reset_players_tu15(memory,observe);
+            else native_campaign_bsp_reset_players_tu15(memory,observe,
+                row.at("relocation").get<bool>()?&relocate:nullptr);
+        } catch(const PlacementBoundary &) {
+            // The independent original also stops before executing B95D0.
         } catch(const std::runtime_error &e) {
-            if(std::string_view(e.what())!="TU1.5 BSP player transition requires native 14E1F4 relocation")throw;
-            refused=true;
+            const std::string_view error=e.what();
+            if(error=="TU1.5 BSP player transition requires native 14E1F4 relocation")refused="unbound";
+            else if(error=="TU1.5 BSP player transition requires native co-op relocation at 14E3C0")refused="coop";
+            else throw;
         }
-        if(refused!=row.at("refused").get<bool>() || events!=row.at("stores") ||
-            hex(memory.heap)!=row.at("after").get<std::string>())
+        Json after_cells=Json::array();
+        for(const auto &[address,bytes]:memory.cells)after_cells.push_back(Json::array({address,hex(bytes)}));
+        if(refused!=row.at("refused").get<std::string>() || events!=row.at("stores") ||
+            hex(memory.heap)!=row.at("after").get<std::string>() || after_cells!=row.at("after_cells") ||
+            placement!=row.at("placement") || fp.mxcsr!=row.at("final_mxcsr"))
             throw std::runtime_error("Original BSP reset mismatch: "+row.at("name").get<std::string>());
         ++count;
     }

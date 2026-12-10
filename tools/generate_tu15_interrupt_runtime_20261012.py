@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lower both complete owned Complex4627 interrupt-lowering routines.
+"""Bind native IRQL lowering to both authenticated Complex4627 interrupt entries.
 
 All context reads, interrupt dispatch and PIC port writes require named owners.
 Production neither decodes original bytes nor executes guest instructions.
@@ -12,9 +12,21 @@ ENTRIES=(0x80018ba0,0x80014368)
 REGS={r:(i,4) for i,r in enumerate(('eax','ecx','edx','ebx','esp','ebp','esi','edi'))}
 REGS.update({r:(i,1) for i,r in enumerate(('al','cl','dl','bl'))})
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+def bind_native(text):
+ start=text.index('std::uint32_t owned_read(')
+ end=text.index('void source_run_tu15_interrupt_runtime',start)
+ text=text[:start]+'}\n'+text[end:]
+ return text.replace('// Generated complete modified Complex4627 interrupt bodies; no runtime decoder.',
+    '// Native bindings for the authenticated modified Complex4627 interrupt entries.',1).replace(
+    '#include "halo2/source_tu15_interrupt.hpp"\n',
+    '#include "halo2/source_tu15_interrupt.hpp"\n#include "halo2/detail/native_tu15_interrupt.hpp"\n',1).replace(
+    'case 0x80018ba0:run_80018ba0(s);','case 0x80018ba0:native_tu15_interrupt::finish_dispatch(s);',1).replace(
+    'case 0x80014368:run_80014368(s);','case 0x80014368:native_tu15_interrupt::lower_irql(s);',1)
+
 def main():
  ap=argparse.ArgumentParser(description=__doc__)
  for n in ('kernel','output','manifest'):ap.add_argument('--'+n,type=Path,required=True)
+ ap.add_argument('--translated-reference',action='store_true',help='Emit the pinned lowering for offline comparison')
  a=ap.parse_args();assert sha(a.kernel)==PIN
  raw=a.kernel.read_bytes();base=0x800102c0;d=Cs(CS_ARCH_X86,CS_MODE_32);d.detail=True;bodies={}
  for entry in ENTRIES:
@@ -115,6 +127,7 @@ void source_run_tu15_interrupt_runtime(SourcePhysicsContactMemory &m,std::uint32
 }
 } // namespace halo2
 '''
+ if not a.translated_reference:text=bind_native(text)
  a.output.write_text(text)
  result=dict(schema=1,kernel_sha256=PIN,generator_sha256=sha(__file__),generated_sha256=sha(a.output),
   reference='owned modified Complex4627 only',source_bodies={hex(e):sorted(b) for e,b in bodies.items()},

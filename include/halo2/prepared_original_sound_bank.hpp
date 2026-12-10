@@ -43,6 +43,12 @@ public:
         TagHandle sound,gestalt,classes;
         friend bool operator==(const Origin&,const Origin&)=default;
     };
+    struct SpeechExtraInfo {
+        std::array<std::byte,44> literal;
+        std::array<std::array<std::byte,16>,2> descriptors;
+        std::vector<std::byte> block;
+        friend bool operator==(const SpeechExtraInfo&,const SpeechExtraInfo&)=default;
+    };
     struct Metadata {
         std::string name;
         std::array<std::byte,20> sound,scale;
@@ -50,6 +56,7 @@ public:
         std::array<std::byte,92> sound_class;
         std::vector<PitchRange> pitch_ranges;
         std::optional<Promotion> promotion;
+        std::optional<SpeechExtraInfo> speech_extra_info;
         // Native table construction needs the full original namespace and
         // complete class owner. Older offline V3 banks may omit these; they
         // remain readable but cannot supply a runtime binding.

@@ -4,6 +4,26 @@
 #include <nlohmann/json.hpp>
 namespace wheel_stage = halo2::native_vehicle_contact_query_20f3a8_detail;
 constexpr auto reference_flag = "HALO2_TEST_REFERENCE_VEHICLE_CONTACT_QUERY";
+#elif defined(HALO2_TEST_VEHICLE_SLIP_IMPULSE)
+#include "physics/vehicles/native_tu15_vehicle_slip_impulse_20f2d7.hpp"
+#include <nlohmann/json.hpp>
+namespace wheel_stage = halo2::native_vehicle_slip_impulse_20f2d7_detail;
+constexpr auto reference_flag = "HALO2_REFERENCE_VEHICLE_SLIP_IMPULSE_20F2D7";
+#elif defined(HALO2_TEST_VEHICLE_MOTION_RETURN)
+#include "physics/vehicles/native_tu15_vehicle_motion_return_20fb5b.hpp"
+#include <nlohmann/json.hpp>
+namespace wheel_stage = halo2::native_vehicle_motion_return_20fb5b_detail;
+constexpr auto reference_flag = "HALO2_REFERENCE_VEHICLE_MOTION_RETURN_20FB5B";
+#elif defined(HALO2_TEST_VEHICLE_CONTACT_WEIGHT)
+#include "physics/vehicles/native_tu15_vehicle_contact_weight_20f209.hpp"
+#include <nlohmann/json.hpp>
+namespace wheel_stage = halo2::native_vehicle_contact_weight_20f209_detail;
+constexpr auto reference_flag = "HALO2_REFERENCE_VEHICLE_CONTACT_WEIGHT_20F209";
+#elif defined(HALO2_TEST_VEHICLE_CONTACT_SURFACE)
+#include "physics/vehicles/native_tu15_vehicle_contact_surface_20f187.hpp"
+#include <nlohmann/json.hpp>
+namespace wheel_stage = halo2::native_vehicle_contact_surface_20f187_detail;
+constexpr auto reference_flag = "HALO2_REFERENCE_VEHICLE_CONTACT_SURFACE_20F187";
 #elif defined(HALO2_TEST_VEHICLE_CONTACT_PROJECTION)
 #include "physics/vehicles/native_tu15_vehicle_contact_projection_20ee92.hpp"
 namespace wheel_stage = halo2::native_vehicle_contact_projection_20ee92_detail;
@@ -162,11 +182,13 @@ Result run(Provider &memory, const Case &input, Policy policy, bool observe, boo
         if (silent) publisher.instruction = track;
     };
     try {
-#if defined(HALO2_TEST_VEHICLE_WHEEL_CURVE) || defined(HALO2_TEST_VEHICLE_CONTACT_QUERY)
+#if defined(HALO2_TEST_VEHICLE_WHEEL_CURVE) || defined(HALO2_TEST_VEHICLE_CONTACT_QUERY) || \
+    defined(HALO2_TEST_VEHICLE_CONTACT_WEIGHT)
         result.continuation = reference ? original::retained(state, input.policy) : original::selected(state, input.policy);
 #elif defined(HALO2_TEST_VEHICLE_WHEEL_FORCE) || defined(HALO2_TEST_VEHICLE_WHEEL_RESPONSE) || \
     defined(HALO2_TEST_VEHICLE_WHEEL_OUTPUT) || defined(HALO2_TEST_VEHICLE_SCRATCH_RESET) || \
-    defined(HALO2_TEST_VEHICLE_CONTACT_OUTPUT) || defined(HALO2_TEST_VEHICLE_CONTACT_PROJECTION)
+    defined(HALO2_TEST_VEHICLE_CONTACT_OUTPUT) || defined(HALO2_TEST_VEHICLE_CONTACT_PROJECTION) || \
+    defined(HALO2_TEST_VEHICLE_CONTACT_SURFACE)
         result.continuation = reference ? original::retained(state) : original::selected(state);
 #else
         if (reference) original::retained(state);
@@ -182,11 +204,11 @@ Result run(Provider &memory, const Case &input, Policy policy, bool observe, boo
 }
 
 Case fixture(std::mt19937 &random, unsigned i
-#ifdef HALO2_TEST_VEHICLE_CONTACT_QUERY
+#if defined(HALO2_TEST_VEHICLE_CONTACT_QUERY) || defined(HALO2_TEST_VEHICLE_CONTACT_SURFACE)
     , bool hardware = false
 #endif
 ) {
-#ifdef HALO2_TEST_VEHICLE_CONTACT_QUERY
+#if defined(HALO2_TEST_VEHICLE_CONTACT_QUERY) || defined(HALO2_TEST_VEHICLE_CONTACT_SURFACE)
     const auto sp = hardware ? 0x62000500u + 4u * (i % 16u) :
         i % 4 == 0 ? 0xffffff00u : 0x62000f01u + 4u * (i % 16u);
 #else
@@ -365,6 +387,78 @@ Case fixture(std::mt19937 &random, unsigned i
         input.memory.put(wheel + 0xcu, 0);
     }
 #endif
+#ifdef HALO2_TEST_VEHICLE_CONTACT_SURFACE
+    const auto material = 0x69100000u + i * 0x40u;
+    const auto coefficients = i % 7u == 0u ? sp + 0x20u : 0x69200000u + i * 0x40u;
+    input.abi.gp[1] = material;
+    input.abi.gp[6] = coefficients;
+    for (auto address : {sp + 0x28u, sp + 0x3cu, sp + 0x40u, sp + 0x60u, sp + 0x64u, sp + 0x68u,
+                         wheel + 0x90u, material + 4u, material + 0x10u, coefficients + 0x18u,
+                         coefficients + 0x1cu, coefficients + 0x20u, coefficients + 0x24u})
+        input.memory.put(address, next());
+    input.memory.put(wheel + 0x82u, i & 1u ? 0x80u : 0u, 1);
+    input.memory.put(wheel + 0x83u, i & 2u ? 0x02u : 0u, 1);
+    if (hardware) {
+        input.abi.x87_depth = 0;
+        input.abi.x87_status = 0;
+        input.abi.floating_point = SourcePhysicsFactoryFloatingPoint{0x37fu, 0x1f80u};
+        constexpr std::array finite{0u, 0x80000000u, 0x3f800000u, 0xbf800000u, 0x40000000u, 0x40400000u};
+        for (auto offset : {0x60u, 0x64u, 0x68u}) input.memory.put(sp + offset, finite[random()%finite.size()]);
+    }
+#endif
+#ifdef HALO2_TEST_VEHICLE_SLIP_IMPULSE
+    const auto axis = i%7u==0u ? sp+0x6cu : 0x6f200000u+i*0x40u;
+    input.abi.gp[0] = axis;
+    for (auto offset : {0x14u,0x54u,0x58u,0x5cu,0x6cu,0x70u,0x74u})
+        input.memory.put(sp+offset,next());
+    for (auto address : {axis,axis+4u,axis+8u,wheel+0x88u,coefficients+8u})
+        input.memory.put(address,next());
+    input.memory.put(wheel+0x81u,0u,1);
+    for (auto address : {0x4650f4u,0x46a194u}) input.memory.put(address,0x40800000u);
+    for (auto address : {0x46504cu,0x46a0ecu}) input.memory.put(address,0x3a83126fu);
+    if (hardware) {
+        input.memory.put(sp+0x40u,0x3f800000u);
+        input.memory.put(axis,i%2u ? 0x3f800000u : 0x39000000u);
+        input.memory.put(axis+4u,0u);
+        input.memory.put(axis+8u,0u);
+        input.memory.put(coefficients+8u,0x3f800000u);
+        input.memory.put(wheel+0x88u,0x3f800000u);
+        for (auto lane : {0u,1u,4u}) input.abi.xmm[lane][0]=0x3f800000u;
+    }
+#endif
+#ifdef HALO2_TEST_VEHICLE_MOTION_RETURN
+    const auto restored_stack = sp+16u;
+    const auto mode = i%5u;
+    const auto result_material = 0x6f000000u + i*0x40u;
+    const auto result_limits = 0x6f100000u + i*0x40u;
+    for (unsigned index=0; index<4; ++index) input.memory.put(sp+4u*index,random());
+    input.memory.put(sp+0x1bu,mode==0u ? 0x80u : 0u,1);
+    input.memory.put(restored_stack+0x10u,result_material);
+    input.memory.put(restored_stack+0x24u,mode==2u ? 10u : 2u);
+    input.memory.put(restored_stack+0x80u,3u);
+    input.memory.put(restored_stack+0x590u,result_limits);
+    input.memory.put(restored_stack+0x58cu,0x100f000u);
+    input.memory.put(result_material+0x44u,mode!=1u);
+    input.memory.put(result_material+0x18u,0x3f800000u);
+    input.memory.put(result_limits+0x2cu,mode==3u ? 0u : 0x40000000u);
+#endif
+#ifdef HALO2_TEST_VEHICLE_CONTACT_WEIGHT
+    input.policy = i & 1u ? wheel_stage::with_contact : wheel_stage::without_contact;
+    for (auto address : {material+0x14u,material+0x18u,wheel+0xa8u,sp+0x84u,sp+0x88u,sp+0x8cu,sp+0x98u})
+        input.memory.put(address,next());
+    if (hardware) {
+        input.abi.xmm[1][0] = 0x3f800000u;
+        input.abi.xmm[5][0] = i&4u ? 0x42c80000u : 0x3f800000u;
+        input.memory.put(sp+0x28u,0x40000000u);
+        input.memory.put(sp+0x84u,0x40400000u);
+        input.memory.put(sp+0x88u,0x40800000u);
+        input.memory.put(sp+0x8cu,0u);
+        input.memory.put(material+0x14u,0x40000000u);
+        input.memory.put(material+0x18u,0x3f800000u);
+        constexpr std::array weights{0x40400000u,0x3fc00000u,0u};
+        input.memory.put(wheel+0xa8u,weights[(i/2u)%weights.size()]);
+    }
+#endif
 #ifdef HALO2_TEST_VEHICLE_CONTACT_QUERY
     using namespace wheel_stage;
     constexpr std::uint32_t entries[]{loaded_force, projected_normal, unprojected_force};
@@ -447,6 +541,13 @@ unsigned compare(const Case &input, unsigned i, Policy policy, bool observe,
     const auto actual = run(native, input, policy, observe, false);
     bool expect_fault = fault != 0;
     bool stack_matches = input.abi.gp[4] == actual.abi.gp[4];
+    bool frame_matches = input.abi.gp[5] == actual.abi.gp[5];
+#ifdef HALO2_TEST_VEHICLE_MOTION_RETURN
+    stack_matches = expect_fault ? expected.abi.gp[4]==actual.abi.gp[4] : input.abi.gp[4]+0x5acu==actual.abi.gp[4];
+    frame_matches = expected.abi.gp[5]==actual.abi.gp[5];
+    if (!fault && actual.abi.gp[0] != (i%5u==4u ? 1u : 0u))
+        throw std::runtime_error("Vehicle motion changed the original support result");
+#endif
 #ifdef HALO2_TEST_VEHICLE_WHEEL_CURVE
     if (input.policy == 0u) {
         const auto variant = (i / 4u) % 16u;
@@ -485,7 +586,7 @@ unsigned compare(const Case &input, unsigned i, Policy policy, bool observe,
         expected.continuation != actual.continuation ||
         expected.fault != actual.fault || expected.fault.empty() == expect_fault ||
         reference.accesses != native.accesses || !reference.same(native) ||
-        !stack_matches || input.abi.gp[5] != actual.abi.gp[5]) {
+        !stack_matches || !frame_matches) {
         std::fprintf(stderr, "Wheel offset case %u policy %u fault %u trace %u PC %x/%x IO %zu/%zu\n",
             i, unsigned(policy), fault, transition, expected.cursor, actual.cursor,
             reference.accesses.size(), native.accesses.size());
@@ -496,6 +597,11 @@ unsigned compare(const Case &input, unsigned i, Policy policy, bool observe,
 #ifdef HALO2_TEST_VEHICLE_CONTACT_QUERY
     if (!fault && actual.continuation != (i % 8u < 2u ? wheel_stage::skip_query : wheel_stage::query_ready))
         throw std::runtime_error("Vehicle contact query changed its authored continuation");
+#endif
+#if defined(HALO2_TEST_VEHICLE_CONTACT_SURFACE) && !defined(HALO2_TEST_VEHICLE_CONTACT_WEIGHT) && \
+    !defined(HALO2_TEST_VEHICLE_MOTION_RETURN) && !defined(HALO2_TEST_VEHICLE_SLIP_IMPULSE)
+    if (!fault && actual.continuation != (i & 3u ? wheel_stage::with_contact : wheel_stage::without_contact))
+        throw std::runtime_error("Vehicle contact surface changed its authored continuation");
 #endif
 #ifdef HALO2_TEST_VEHICLE_WHEEL_FORCE
     if (!fault && actual.continuation != (i % 5u == 4 ? wheel_stage::call_site : wheel_stage::bypass))
@@ -587,7 +693,7 @@ void check_projection_spill() {
 #endif
 }
 
-#ifdef HALO2_TEST_VEHICLE_CONTACT_QUERY
+#if defined(HALO2_TEST_VEHICLE_CONTACT_QUERY) || defined(HALO2_TEST_VEHICLE_CONTACT_SURFACE)
 nlohmann::json hardware_fixture(unsigned count) {
     using namespace wheel_stage;
     using Json = nlohmann::json;
@@ -636,10 +742,35 @@ nlohmann::json hardware_fixture(unsigned count) {
         FpScope scope(*input.abi.floating_point);
         MotionState state{memory, observe, services, SourcePhysicsContactImage::TitleUpdate15};
         state.load(input.abi);
+#ifdef HALO2_TEST_VEHICLE_SLIP_IMPULSE
+        const auto entry = sites[0];
+        const auto exit = bridge(state);
+        const auto expected_exit = projected_normal;
+#elif defined(HALO2_TEST_VEHICLE_MOTION_RETURN)
+        const auto entry = sites[0];
+        const auto exit = bridge(state);
+        const auto expected_exit = returned;
+#elif defined(HALO2_TEST_VEHICLE_CONTACT_WEIGHT)
+        const auto entry = input.policy;
+        const auto exit = bridge(state,input.policy);
+        const auto expected_exit = i&4u ? regular_slip : high_slip;
+#elif defined(HALO2_TEST_VEHICLE_CONTACT_SURFACE)
+        const auto entry = sites[0];
+        const auto exit = bridge(state);
+        const auto expected_exit = i & 3u ? with_contact : without_contact;
+#else
+        const auto entry = input.policy;
         const auto exit = bridge(state, input.policy);
-        if (exit != (i % 8u < 2u ? skip_query : query_ready))
-            throw std::runtime_error("Contact query native hardware profile did not reach its expected exit");
-        cases.push_back({{"id", i}, {"entry", input.policy + image_delta}, {"exit_entry", exit + image_delta},
+        const auto expected_exit = i % 8u < 2u ? skip_query : query_ready;
+#endif
+        if (exit != expected_exit)
+            throw std::runtime_error("Native vehicle hardware fixture did not reach its expected exit");
+#ifdef HALO2_TEST_VEHICLE_MOTION_RETURN
+        const auto exit_entry = 0x100f000u;
+#else
+        const auto exit_entry = exit + image_delta;
+#endif
+        cases.push_back({{"id", i}, {"entry", entry + image_delta}, {"exit_entry", exit_entry},
             {"return_address", 0x100f000u}, {"initial_banks", format_memory(input.memory)},
             {"final_banks", format_memory(memory)}, {"entry_abi", format_abi(input.abi)},
             {"exit", format_abi(state.save())}, {"native_writes", writes}});
@@ -650,7 +781,7 @@ nlohmann::json hardware_fixture(unsigned count) {
 
 int main(int argc, char **argv) try {
     if (argc != 3) return 2;
-#ifdef HALO2_TEST_VEHICLE_CONTACT_QUERY
+#if defined(HALO2_TEST_VEHICLE_CONTACT_QUERY) || defined(HALO2_TEST_VEHICLE_CONTACT_SURFACE)
     if (std::string_view{argv[2]} == "hardware") {
         std::puts(hardware_fixture(std::stoul(argv[1])).dump().c_str());
         return 0;

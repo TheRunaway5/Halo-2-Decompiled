@@ -19,7 +19,6 @@
 
 namespace halo2::native_entry_kind {
 using native_object_update::at;
-using native_object_update::signed_value;
 namespace globals {
 inline constexpr std::uint32_t object_headers=0x4ecbd0u;   // DataArray* of 12-byte object headers
 inline constexpr std::uint32_t tag_instances=0x4f0414u;    // 16-byte tag instances (+8 the tag's address)
@@ -32,7 +31,7 @@ namespace entry_kind {
 enum class Access {headers,header_datums,object_address,tag,tags,tag_definition,count,state,entries,kind};
 // Frame: walking() enters the walk; stepped(state, offset, remaining) the
 // step past an entry.
-template<class Memory,class Frame> bool any(Memory &memory,Frame &frame,std::uint32_t handle) {
+template<class Memory,class Frame> void any(Memory &memory,Frame &frame,std::uint32_t handle) {
     using enum Access;
     const auto table=memory.load32(headers,globals::object_headers);
     const auto datums=memory.load32(header_datums,at(table,datum_data));
@@ -41,19 +40,22 @@ template<class Memory,class Frame> bool any(Memory &memory,Frame &frame,std::uin
     const auto instances=memory.load32(tags,globals::tag_instances);
     const auto owner=memory.load32(tag_definition,tag_size*(tag_handle&0xffffu)+instances+tag_address);
     const auto count_value=memory.load32(Access::count,at(owner,definition::count));
-    if(signed_value(count_value)<=0)return false;
+    if(!frame.has_entries())return;
     frame.walking();
-    bool found=false;
     std::uint32_t state_address=object+states,offset=0;
-    for(auto remaining=count_value;remaining!=0;--remaining) {
-        if((memory.load8(state,state_address)&0xffu)==0) {
+    bool more;
+    auto remaining=count_value;
+    do {
+        memory.load8(state,state_address);
+        if(frame.idle()) {
             const auto list=memory.load32(entries,at(owner,definition::entries));
-            if((memory.load16(kind,offset+list+definition::kind)&0xffffu)==wanted_kind)found=true;
+            memory.load16(kind,offset+list+definition::kind);
+            if(frame.wanted())frame.matched();
         }
-        frame.stepped(state_address,offset,remaining);
+        more=frame.stepped(state_address,offset,remaining);
         state_address+=state_size;offset+=definition::entry_size;
-    }
-    return found;
+        --remaining;
+    } while(more);
 }
 } // namespace entry_kind
 } // namespace halo2::native_entry_kind

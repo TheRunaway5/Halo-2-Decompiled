@@ -47,14 +47,14 @@ void SourceRuntimeSoundAc97OutputPages::require_control(const SourceRuntimeMemor
     require_bank(memory);if(!control_.same_owner(control))throw std::invalid_argument("Native AC97 pages belong to another actual control worker");
     control_.require_bank(memory);
 }
-void SourceRuntimeSoundAc97OutputPages::require_live()const{
+void SourceRuntimeSoundAc97OutputPages::require_live(bool descriptor_control)const{
     require_thread();
     if(fault_||!dma_||!ep_||!output_||control_.generation()!=generation_||!generation_||
         dma_->device_id()!=device_||output_->device_id()!=device_||output_->output_channels()!=2||
         SDL_GetAudioDeviceStatus(device_)!=SDL_AUDIO_PLAYING)
         throw std::runtime_error("Native AC97 page prerequisite lost its actual output/control lifetime");
     const auto ep=ep_->diagnostics();
-    if(ep.faulted||ep.retired||ep.output_device!=device_||ep.active_copies||ep.callback_leases)
+    if(ep.faulted||ep.retired||ep.output_device!=device_||(!descriptor_control&&(ep.active_copies||ep.callback_leases)))
         throw std::runtime_error("Native AC97 source construction requires quiescent unfaulted EP byte resources");
     const auto dma=dma_->allocations();
     if(dma.size()!=16)throw std::invalid_argument("Native AC97 pages require all sixteen actual DMA bindings");
@@ -131,6 +131,15 @@ bool SourceRuntimeSoundAc97OutputPages::dispatch(SourcePhysicsContactMemory& ban
     abi.gp[4]+=8;return true;
 }
 SourcePhysicsContactMemory& SourceRuntimeSoundAc97OutputPages::cpu_memory(){require_live();return *cpu_memory_;}
+SourcePhysicsContactMemory& SourceRuntimeSoundAc97OutputPages::descriptor_cpu_memory(
+    std::uint32_t address,std::size_t bytes) {
+    require_live(true);
+    const auto& data=ep_->diagnostics().layout.data;
+    if(std::uint64_t(address)<std::uint64_t(data.source)+data.requested&&
+       std::uint64_t(address)+bytes>data.source)
+        throw std::runtime_error("AC97 descriptor control cannot directly access live EP payload pages");
+    return *cpu_memory_;
+}
 void SourceRuntimeSoundAc97OutputPages::release_owned_page(const Allocation& expected){
     require_live();const auto at=allocations_.find(expected.source);
     if(at==allocations_.end())throw std::invalid_argument("Native AC97 page release is unowned");
@@ -144,8 +153,12 @@ void SourceRuntimeSoundAc97OutputPages::release_owned_page(const Allocation& exp
     (void)validate_channel(row.channel);physical_.release(row.source);allocations_.erase(at);
 }
 bool SourceRuntimeSoundAc97OutputPages::try_exclusion(const SourcePhysicsContactRuntimeCall& call,SourcePhysicsWorldRuntimeAbi& abi){
+    return try_exclusion(call,abi,false);
+}
+bool SourceRuntimeSoundAc97OutputPages::try_exclusion(const SourcePhysicsContactRuntimeCall& call,
+    SourcePhysicsWorldRuntimeAbi& abi,bool descriptor_control) {
     if(call.instruction!=0x383d88&&call.instruction!=0x383d9d)return false;
-    require_live();
+    require_live(descriptor_control);
     if(!abi.fs_base||abi.fs_base>0xffffffdbu||(fs_&&fs_!=abi.fs_base)||memory_.view(abi.fs_base+0x24,1)[0]!=std::byte{}||
         (call.instruction==0x383d88?source_level_!=0:source_level_!=2))
         throw std::invalid_argument("AC97 source exclusion is outside its actual native passive/serialized domain");

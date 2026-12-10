@@ -1,7 +1,7 @@
 #pragma once
 #include "halo2/source_sound_pio_storage_tu15.hpp"
 namespace halo2 {
-// Semantic native integer owners for complete38E0CE and its38E159 suffix.
+// Semantic native integer owners for 38E0CE and its 38E159/38E16D tails.
 // Instruction callbacks remain observation/cancellation boundaries. Actual
 // source storage and action owners supply every read/write; no FIFO capacity,
 // tracking method, device completion or startup result is manufactured.

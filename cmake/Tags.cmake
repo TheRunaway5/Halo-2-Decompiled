@@ -78,7 +78,7 @@ if(BUILD_TESTING)
     add_executable(tag_campaign_encounter_tests tests/tag_campaign_encounter_tests.cpp)
     target_link_libraries(tag_campaign_encounter_tests PRIVATE halo2_systems)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_library(tag_campaign_runtime_entry OBJECT src/app/main.cpp)
+        add_library(tag_campaign_runtime_entry OBJECT src/app/main.cpp src/app/steam_workshop.cpp)
         target_link_libraries(tag_campaign_runtime_entry PRIVATE halo2_renderer)
         target_compile_definitions(tag_campaign_runtime_entry PRIVATE main=tag_campaign_runtime_entry
             HALO2_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders")
@@ -89,6 +89,42 @@ if(BUILD_TESTING)
         target_link_options(tag_campaign_gameplay_tests PRIVATE
             "-Wl,--wrap=_ZN5halo210Simulation4stepERKNS_8ControlsE" "-Wl,--wrap=SDL_CreateWindow")
         add_dependencies(tag_campaign_gameplay_tests halo2_shaders)
+        if(HALO2_MCC_MULTIPLAYER_ENGINE_MAP AND EXISTS "${HALO2_TU15_GAMEPLAY_XBE}")
+            get_filename_component(campaign_menu_mcc_maps "${HALO2_MCC_MULTIPLAYER_ENGINE_MAP}" DIRECTORY)
+            if(EXISTS "${campaign_menu_mcc_maps}/07b_forerunnership.map")
+                add_executable(campaign_bsp_menu_recovery_tests tests/campaign_bsp_menu_recovery_tests.cpp
+                    src/ui/frontend.cpp src/gameplay/multiplayer/multiplayer_runtime.cpp
+                    $<TARGET_OBJECTS:tag_campaign_runtime_entry>)
+                target_link_libraries(campaign_bsp_menu_recovery_tests PRIVATE halo2_renderer)
+                target_compile_definitions(campaign_bsp_menu_recovery_tests PRIVATE HALO2_TEST_CAMPAIGN_BSP_DELIVERY_WRAP
+                    HALO2_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders")
+                target_link_options(campaign_bsp_menu_recovery_tests PRIVATE
+                    "LINKER:--wrap=_ZN5halo210Simulation4stepERKNS_8ControlsE"
+                    "LINKER:--wrap=_ZN5halo212run_frontendERKNS_15FrontendOptionsE"
+                    "LINKER:--wrap=_ZN5halo237source_deliver_runtime_cache_bsp_tu15ERNS_19SourceRuntimeMemoryERKNS_26SourceRuntimeCacheBspImageENS_29SourceRuntimeNativeCacheRangeERKSt8functionIFbvEE")
+                add_dependencies(campaign_bsp_menu_recovery_tests halo2_shaders)
+                set(campaign_menu_tag_activation_argument)
+                if((NOT DEFINED HALO2_SPECIALIZE_NATIVE_OPERANDS OR HALO2_SPECIALIZE_NATIVE_OPERANDS) AND
+                    EXISTS "${campaign_menu_mcc_maps}/../../native-operands/tu15-cache-signing.bin")
+                    set(campaign_menu_tag_activation_argument --require-native-tag-activation)
+                endif()
+                add_test(NAME campaign_rendered_bsp_menu_recovery_tu15 COMMAND campaign_bsp_menu_recovery_tests
+                    "${campaign_menu_mcc_maps}/07b_forerunnership.map" "${campaign_menu_mcc_maps}" "${HALO2_TU15_GAMEPLAY_XBE}"
+                    ${campaign_menu_tag_activation_argument})
+                add_test(NAME campaign_native_bsp_checkpoint_roundtrip_tu15 COMMAND campaign_bsp_menu_recovery_tests
+                    "${campaign_menu_mcc_maps}/07b_forerunnership.map" "${campaign_menu_mcc_maps}" "${HALO2_TU15_GAMEPLAY_XBE}"
+                    ${campaign_menu_tag_activation_argument} --verify-bsp-roundtrip)
+                add_test(NAME campaign_native_save_safety_tu15 COMMAND campaign_bsp_menu_recovery_tests
+                    "${campaign_menu_mcc_maps}/07b_forerunnership.map" "${campaign_menu_mcc_maps}" "${HALO2_TU15_GAMEPLAY_XBE}"
+                    ${campaign_menu_tag_activation_argument} --verify-save-safety)
+                add_test(NAME campaign_native_cinematic_clone_tu15 COMMAND campaign_bsp_menu_recovery_tests
+                    "${campaign_menu_mcc_maps}/07b_forerunnership.map" "${campaign_menu_mcc_maps}" "${HALO2_TU15_GAMEPLAY_XBE}"
+                    ${campaign_menu_tag_activation_argument} --verify-cinematic-clone)
+                set_tests_properties(campaign_rendered_bsp_menu_recovery_tu15 campaign_native_bsp_checkpoint_roundtrip_tu15
+                    campaign_native_save_safety_tu15 campaign_native_cinematic_clone_tu15 PROPERTIES
+                    TIMEOUT 240 SKIP_RETURN_CODE 77)
+            endif()
+        endif()
     endif()
     add_test(NAME tag_system_engine_access COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_engine_tag_access.py" "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -72,6 +72,8 @@ struct SourceShadowSnapshotStamp {
     std::array<std::byte,32> digest{};
     bool operator==(const SourceShadowSnapshotStamp&)const=default;
 };
+inline constexpr std::uint32_t source_shadow_control_magic=0x31504853u;
+inline constexpr unsigned source_shadow_bootstrap_declaration=4;
 struct SourceShadowPayload {
     SourceShadowSnapshotStamp snapshot;
     std::uint64_t serial{},generation{};
@@ -95,13 +97,15 @@ public:
     virtual void connection(const SourceShadowPeer&)=0;
     virtual void retire(std::uint64_t)=0;
     virtual void update_roster(std::span<const OnlineAdmission>)=0;
-    virtual bool ready(std::uint64_t)=0;
+    virtual bool initial_ready(bool wait_for_declarations)=0;
+    virtual bool ready(std::uint64_t connection,bool pregame)=0;
     virtual void emitted(const SourceShadowPeer&,const SourceShadowSnapshotStamp&,
         std::span<const std::byte> actual_body)=0;
     virtual bool pending()const noexcept=0;
     virtual bool capture()=0;
     virtual void receive(std::uint64_t,std::span<const std::byte>,std::uint64_t)=0;
-    virtual std::vector<std::vector<std::byte>> poll(std::uint64_t,std::uint64_t)=0;
+    virtual std::vector<std::vector<std::byte>> poll(std::uint64_t connection,std::uint64_t now,
+        unsigned packet_budget)=0;
     virtual SourceShadowTransportStatistics statistics()const=0;
 };
 class SourceShadowClientLane {

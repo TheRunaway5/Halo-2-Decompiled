@@ -47,7 +47,10 @@ int main(int argc,char**argv){try{
   const auto fault=c.value("fault",J::object());const std::string phase=fault.value("phase","");const auto ordinal=fault.value("ordinal",0u);
   for(;steps<300000;++steps){
    request(PTRACE_GETREGS,child.pid,nullptr,&regs);const auto pc=std::uint32_t(regs.rip);if(pc==c.at("return_pc")){finished=true;break;}if(pc==c.at("gameplay_entry")&&callee_entry.is_null()){user_fpregs_struct current{};request(PTRACE_GETFPREGS,child.pid,nullptr,&current);const auto width=c.at("gameplay_entry")==0x27d7d0u?12u:8u;const auto stack=memory(child.pid,std::uint32_t(regs.rsp),width);callee_entry=J{{"instruction",pc},{"gp",gp(regs)},{"eflags",std::uint32_t(regs.eflags)},{"stack_hex",hex(stack)},{"fp",J::array({current.cwd,current.swd,current.mxcsr})},{"xmm",simd(current)}};}if(metadata.at("required_owners").contains(std::to_string(pc))){boundary=J{{"phase","required_owner"},{"instruction",pc}};break;}const auto it=sites.find(pc);check(it!=sites.end(),("Original AI awareness escaped authenticated owners at "+std::to_string(pc)).c_str());executed.insert(pc);J pending_reads=J::array(),pending_writes=J::array();bool stop_before{};
-   for(const auto&o:it->second.at("operands")){const auto p=address(o,gp(regs)),n=o.at("bytes").get<unsigned>();if(!retained(p,n))continue;
+   const auto registers=gp(regs);
+   const bool repeat_empty=it->second.contains("repeat_count_register") &&
+       registers.at(it->second.at("repeat_count_register").get<unsigned>())==0;
+   for(const auto&o:it->second.at("operands")){if(repeat_empty)continue;const auto p=address(o,registers),n=o.at("bytes").get<unsigned>();if(!retained(p,n))continue;
     if(o.at("read").get<bool>()){if(phase=="before_read"&&read_count==ordinal){boundary=J{{"phase",phase},{"instruction",pc},{"address",p},{"bytes",n}};stop_before=true;break;}++read_count;pending_reads.push_back(J{{"instruction",pc},{"address",p},{"bytes",n},{"stores_before",writes.size()},{"value",hex(memory(child.pid,p,n))}});}
     if(o.at("write").get<bool>()){if(phase=="before_write"&&write_count==ordinal){boundary=J{{"phase",phase},{"instruction",pc},{"address",p},{"bytes",n}};stop_before=true;break;}pending_writes.push_back(J{{"instruction",pc},{"address",p},{"bytes",n},{"before",hex(memory(child.pid,p,n))}});}
    }

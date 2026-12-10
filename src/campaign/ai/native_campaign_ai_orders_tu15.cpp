@@ -109,4 +109,20 @@ void native_campaign_ai_order_script_assignment_tu15(SourcePhysicsContactMemory 
     std::uint32_t actor,std::uint32_t script_key) {
   OrderScriptAssignments(memory).assign(actor,script_key);
 }
+
+void native_campaign_ai_order_reset_assignment_tu15(SourcePhysicsContactMemory &memory,
+    SourcePhysicsWorldRuntimeAbi &abi) {
+  std::array<std::byte,12> frame{};
+  memory.read(abi.gp[4],frame);
+  const auto word=[&](unsigned offset) {
+    std::uint32_t value{};
+    for(unsigned byte=0;byte<4;++byte)
+      value|=std::to_integer<std::uint32_t>(frame[offset+byte])<<(8u*byte);
+    return value;
+  };
+  if(word(0)!=0x1ec85au || (abi.eflags&0x400u))
+    throw std::invalid_argument("Native order assignment lost its 1EC855 caller");
+  native_campaign_ai_order_script_assignment_tu15(memory,word(4),word(8));
+  abi.gp[4]+=12u;
+}
 }

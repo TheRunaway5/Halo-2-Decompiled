@@ -28,6 +28,7 @@ int main(int argc,char **argv){try{
   const bool keypad=scenario=="keypad" || scenario=="control";
   options.prepared_world=std::make_shared<MultiplayerPreparedWorld>(options);
   auto &world=*options.prepared_world;const auto slot=world.local_slots.at(0);
+  const bool source_controls=world.source_objects && world.source_objects->owns_physics();
   options.desktop=std::make_shared<DesktopSession>();auto *window=options.desktop->window(options.width,options.height,false);
   const bool virtual_pad=std::getenv("HALO2_TEST_PROMPT_GAMEPAD");
   const bool dual=std::getenv("HALO2_TEST_PROMPT_DUAL");
@@ -48,13 +49,17 @@ int main(int argc,char **argv){try{
   };
   SDL_RaiseWindow(window);SDL_SetWindowInputFocus(window);const auto window_id=SDL_GetWindowID(window);
   SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
-  std::optional<unsigned> placed,seen;std::uint32_t target=null_datum;bool used=false;
+  std::optional<unsigned> placed,seen;std::uint32_t target=null_datum;bool used=false,saw_pickup_input=false;
   float control_initial{};bool control_one_shot{};
   std::uint32_t initial_primary=null_datum,last_prompt=null_datum;
   options.frame_observer=[&](const MultiplayerFrameTiming &){
     if(!placed && SDL_GetKeyboardFocus()!=window){SDL_RaiseWindow(window);SDL_SetWindowInputFocus(window);}
   };
-  options.input_observer=[&](unsigned tick,std::span<const Controls>,const MultiplayerState &state){
+  options.input_observer=[&](unsigned tick,std::span<const Controls> controls,const MultiplayerState &state){
+    if(source_controls && virtual_pad && !dual) {
+      check(!controls[0].reload,"Physical X bypassed original pickup/reload arbitration");
+      saw_pickup_input|=controls[0].pickup;
+    }
     const auto &p=state.players[slot];last_prompt=p.action_prompt.target.object;
     if(!placed && tick>=30 && SDL_GetKeyboardFocus()==window){
       Vec3 position{};float yaw=0,pitch=0;
@@ -118,6 +123,8 @@ int main(int argc,char **argv){try{
   if(virtual_joystick)SDL_JoystickClose(virtual_joystick);
   if(pad_index>=0)SDL_JoystickDetachVirtual(pad_index);
   if(argc==5)check(used,"Actual SDL hold did not perform the displayed action");
+  if(argc==5 && source_controls && virtual_pad && !dual)
+    check(saw_pickup_input,"Physical X did not deliver its source interaction input");
   std::cout<<"PASS live "<<scenario<<(argc==6?" idle prompt capture":" SDL hold, action and prompt suppression")<<'\n';
   return 0;
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}}

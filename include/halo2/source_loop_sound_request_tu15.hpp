@@ -20,6 +20,22 @@ struct SourceLoopSoundRequestTu15 {
     std::uint32_t emitter_owner=0xffffffffu;
 };
 
+// An admitted script impulse and the node-local input to its object descriptor.
+// The marker is present for the ordinary attached spatial descriptor.
+struct SourceAttachedSoundLocationTu15 {
+    std::array<std::byte,68> location;
+    std::optional<std::array<std::byte,40>> marker;
+};
+
+enum class SourceSoundPlaybackExitTu15 { Reset, Natural, Interrupted };
+
+// 2244A0 skips the controller on reset. Every other reason reaches phase 2,
+// where 2244FE sets the interruption bit unless the source completed naturally.
+constexpr SourceSoundPlaybackExitTu15 source_sound_playback_exit_tu15(unsigned reason) {
+    if(reason==10u)return SourceSoundPlaybackExitTu15::Reset;
+    return reason==2u?SourceSoundPlaybackExitTu15::Natural:SourceSoundPlaybackExitTu15::Interrupted;
+}
+
 inline void source_sound_location_store_tu15(std::array<std::byte,68>& location,
     std::size_t offset,float value){
     const auto word=std::bit_cast<std::uint32_t>(value);

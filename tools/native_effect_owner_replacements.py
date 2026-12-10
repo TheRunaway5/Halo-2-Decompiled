@@ -3,7 +3,8 @@
 light view unit), the 176A40 / 252100 particle inputs (death cycle, combat
 action and particle frame units; 4EFA0 direct or dispatched) and the 251A60 /
 250450 particle location update (particle frame unit; its interface methods
-through the unit's dispatch).
+through the unit's dispatch). The 2516C0 / 2519F0 retirement functions use
+the native TU1.5 owner for all TU1.5 calls, including observation.
 
 The prefix is installed only into the build-local specialized copy, and only
 when every canonical body of the owner's closure matches its pin (state type
@@ -155,9 +156,57 @@ def admitted(canonical):
 # docs/native_replacement/EFFECT_OWNERS_20680_C35D0_176A40.md.
 BOUND = ('20680', 'c35d0', '176a40', '251a60', '2c2ad0')
 
+# The two owner units use different edges for the shared datum allocator.
+RETIREMENT_UNITS = {
+    'source_run_effect_particle_frame_tu15': {
+        '2516c0': '14e4a57b641a2ce39edf063c863eac161c0d4ac4049cd43a14f50d8eb6a95546',
+        '2519f0': '4da01cfd097186931a90cbe8c332bea9add2b14249ce8cdcbb50264faab5ef37',
+    },
+    'source_run_death_cycle_runtime_tu15': {
+        '2516c0': 'b3bae4e582095910034ec34f6d36f274a253e73ef8534b51f4b172928201c9f8',
+        '2519f0': 'c686828f7e3193f4cdfaafc780dd043bc7c364f8871936aded031df1e08795a7',
+    },
+}
+RETIREMENT_INCLUDE = '#include "rendering/effects/native_tu15_particle_retirement.hpp"\n'
+
+
+def install_retirement(canonical, output):
+    for unit, pins in RETIREMENT_UNITS.items():
+        if f'void {unit}(' in canonical:
+            break
+    else:
+        return output, []
+
+    if RETIREMENT_INCLUDE in output:
+        return output, []
+    if canonical.count('constexpr auto image=SourcePhysicsContactImage::TitleUpdate15;') != 1:
+        raise ValueError(f'Particle retirement image owner changed: {unit}')
+    direct = unit == 'source_run_effect_particle_frame_tu15'
+    delete = ('[](auto &v, std::uint32_t) { run_16e8a0(v); }' if direct else
+              '[](auto &v, std::uint32_t site) { dispatch(v,0x16e8a0u,site,false); }')
+    for entry, pin in pins.items():
+        original, prepared = body(canonical, entry), body(output, entry)
+        if (not original or not prepared or prepared[1] != 'WorldState' or
+                digest(original) != pin or not identity_operands(canonical, original) or
+                canonical.count(f'case 0x{entry}u:run_{entry}(s);break;') != 1 or
+                canonical.count(f'if(target==selected(0x{entry}u,s.image)){{run_{entry}(s);return;}}') != 1):
+            raise ValueError(f'Particle retirement owner or entry changed: {unit} {entry}')
+
+        if entry == '2516c0':
+            call = '    retirement.clear_particles(delete_datum);\n'
+        else:
+            call = ('    auto clear = [](auto &v, std::uint32_t) { run_2516c0(v); };\n'
+                    '    retirement.delete_location(clear, delete_datum);\n')
+        native = (f'static void run_{entry}(WorldState &s) {{\n'
+                  '    halo2::native_particle_retirement_detail::Retirement retirement{s};\n'
+                  f'    auto delete_datum = {delete};\n' + call + '}')
+        output = output[:prepared.start()] + native + output[prepared.end():]
+    return RETIREMENT_INCLUDE + output, list(pins)
+
 
 def install(canonical, output):
     """Return (output, installed entries)."""
+    output, retirements = install_retirement(canonical, output)
     installed, references = [], []
     for owner in admitted(canonical):
         if owner not in BOUND:
@@ -173,7 +222,7 @@ def install(canonical, output):
             references.append(reference(body(canonical, name), name, owner))
         installed.append(owner)
     if not installed:
-        return output, []
+        return output, retirements
     first = FIRST_BODY.search(output)
     if not first or REFERENCES_BEGIN in output:
         raise ValueError('Effect owner references need one unbound unit')
@@ -182,4 +231,4 @@ def install(canonical, output):
     for include in dict.fromkeys(ADAPTERS.get(owner, (INCLUDE, DETAIL))[0] for owner in installed):
         if include not in output:
             output = include + output
-    return output, installed
+    return output, retirements + installed

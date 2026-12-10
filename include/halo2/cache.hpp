@@ -352,6 +352,7 @@ struct SourceRuntimeCacheBspImage;
 struct SourceRuntimeCacheAnimationImage;
 struct MccPreparedMapOwner;
 class PreparedOriginalSoundCatalogBindingTu15;
+class PreparedCacheSigningDataTu15;
 // Exact relocation fields already verified/applied by the preserved native
 // library importer. Offsets belong to this allocation; file/resource offsets
 // are not included. owner retains the full salted directory identity.
@@ -402,6 +403,9 @@ public:
     // Native memory, publication and voice eligibility have separate owners.
     std::shared_ptr<const PreparedOriginalSoundCatalogBindingTu15> original_sound_catalog()const {
         return original_sound_catalog_;
+    }
+    const std::shared_ptr<const PreparedCacheSigningDataTu15>& prepared_cache_signing_data_tu15() const {
+        return prepared_cache_signing_data_tu15_;
     }
     const std::string& scenario() const { return scenario_; }
     // TU1.5 15643B reads bit 7 of the active scenario flags.
@@ -742,6 +746,7 @@ private:
     bool custom_mcc_{};
     bool preserve_mcc_authoring_{};
     std::shared_ptr<const PreparedOriginalSoundCatalogBindingTu15> original_sound_catalog_;
+    std::shared_ptr<const PreparedCacheSigningDataTu15> prepared_cache_signing_data_tu15_;
     struct MccTagResourceOwner {
         std::uint32_t sound_gestalt=0xffffffffu;
         bool inherited{}, split_banks{};

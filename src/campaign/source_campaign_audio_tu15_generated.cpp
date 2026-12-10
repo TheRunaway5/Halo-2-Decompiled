@@ -608,7 +608,7 @@ if(s.services.instruction){s.services.instruction(0x128709u);} s.push(0x128709u,
 if(s.services.instruction){s.services.instruction(0x12870eu);} s.set(0,r(s.memory,(0x7bu+s.gp[6]),1),1,0);
 if(s.services.instruction){s.services.instruction(0x128711u);} s.flags.logic((s.reg(0,1,0))&(s.reg(0,1,0)),1);
 if(s.services.instruction){s.services.instruction(0x128713u);} if(!s.flags.zf)goto L128720;
-if(s.services.instruction){s.services.instruction(0x128715u);} s.push(0x128715u,0x12871au);run_129500(s);
+if(s.services.instruction){s.services.instruction(0x128715u);} s.push(0x128715u,0x12871au);if(s.services.required_owner){s.required(0x128715u,0x129500u,false);}else run_129500(s);
 if(s.services.instruction){s.services.instruction(0x12871au);} s.set(6,r(s.memory,(0x4f2c50u),4),4,0);
 L128720: if(s.services.instruction){s.services.instruction(0x128720u);} s.xmm[1]=_mm_set_ss(f(r(s.memory,(0x1e0u+s.gp[6]),4)));
 if(s.services.instruction){s.services.instruction(0x128728u);} s.push(0x128728u,0x12872du);run_228310(s);

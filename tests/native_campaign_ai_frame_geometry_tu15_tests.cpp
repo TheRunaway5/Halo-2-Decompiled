@@ -79,6 +79,7 @@ int main(int argc,char **argv)try {
                 case 0x218fe0:native_campaign_ai_inverse_permute_point_tu15(memory,row.at("point_source"),row.at("destination"),row.at("axis"),row.at("variant"),observe);break;
                 case 0x218880:resolved=native_campaign_ai_resolve_direction_tu15(memory,row.at("frame"),row.at("point_source"),row.at("destination"),fp,observe);break;
                 case 0x218960:resolved=native_campaign_ai_inverse_frame_point_tu15(memory,row.at("frame"),row.at("point_source"),row.at("destination"),fp,observe);break;
+                case 0x218a40:resolved=native_campaign_ai_inverse_frame_direction_tu15(memory,row.at("frame"),row.at("point_source"),row.at("destination"),fp,observe);break;
                 case 0x218eb0:native_campaign_ai_framed_difference_tu15(memory,row.at("point_source"),row.at("second"),row.at("destination"),fp,observe);break;
                 default:throw std::runtime_error("Unknown native point owner");
                 }

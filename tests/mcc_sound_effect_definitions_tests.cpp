@@ -1,4 +1,6 @@
 #include "halo2/mcc_sound_effect_definitions.hpp"
+#include "halo2/mcc_mono_distortion_definition.hpp"
+#include "halo2/sound_i3dl2_tu15.hpp"
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <algorithm>
@@ -54,7 +56,8 @@ void classic_radio_rows(const std::filesystem::path& maps) {
         "feff3f40000040c00000803f";
     for(const auto* filename:{"01b_spacestation.map","04a_gasgiant.map","05a_deltaapproach.map","lockout.map"}) {
         auto cache=std::make_shared<Cache>(maps/filename,maps);
-        const Definitions bank(cache);
+        const auto definitions=std::make_shared<const Definitions>(cache);
+        const auto& bank=*definitions;
         const auto* globals=cache->query_tag({.group=TagGroup{"sfx+"},.name="sound\\global_fx",.require_address=true});
         check(globals,"Expected the resident global radio definition");
         const auto& source=bank.collection(globals->handle());
@@ -62,7 +65,14 @@ void classic_radio_rows(const std::filesystem::path& maps) {
             !bank.classic_radio_effect(globals->handle(),1),"Classic recovery admitted a foreign handle or unrelated row");
         for(const auto row:restored_rows) {
             const auto classic=bank.classic_radio_effect(globals->handle(),row);
-            if(!classic)throw std::runtime_error(std::string(filename)+" failed to authenticate Classic row "+std::to_string(row));
+            if(!classic){
+                const auto& raw=source.effects[row];
+                std::cerr<<filename<<" raw "<<raw.name.text.value_or("?")<<" flags="<<raw.flags
+                    <<" instances="<<raw.instances.size()<<" filter=";
+                for(const auto& filter:raw.filters)std::cerr<<hex(filter.bytes)<<' ';
+                std::cerr<<'\n';
+                throw std::runtime_error(std::string(filename)+" failed to authenticate Classic row "+std::to_string(row));
+            }
             const bool spatial=row==2 || row==10;
             check(classic->flags==unsigned(spatial) && classic->companion.flags==0 &&
                 classic->companion.gain_bits==(spatial?0u:0xc0400000u),"Classic radio flags or companion gain differ");
@@ -85,10 +95,31 @@ void classic_radio_rows(const std::filesystem::path& maps) {
                     mono->function.range_input==0 && mono->function.time_period_bits==0x3f800000 &&
                     hex(std::as_bytes(std::span(mono->function.curve_words)))==original_spatial_curve,
                     "Classic spatial curve or its original override context differs");
+                using namespace tu15_mono_parameter_conversion;
+                const auto compiled=CompiledMonoDefinition::compile(definitions,classic->mono_template);
+                // Retail 13DE70 and 228EC4, evaluated at eighths of linear gain.
+                constexpr std::array gains{0x3e800000u,0x3e800000u,0x3e800000u,0x3e800000u,
+                    0x3e7e9cc8u,0x3e655fbbu,0x3e367061u,0x3dd7e012u,0u};
+                for(std::size_t i=0;i<gains.size();++i){
+                    const auto output=compiled->classic_spatial_radio(*mono,float(i)*.125f,FpMode::double_53);
+                    check(output.bounded_float_bits==std::array{gains[i],0x458ca000u,0u,0x3f800000u,
+                        0x42a00000u,0xc1f00000u,0x3f000000u},"Classic 3D radio DSP words differ from the retail function");
+                }
+                constexpr std::array commands{
+                    SoundPlaybackFilterTu15{3,0,{0,0x8000,0xa546,0}},
+                    SoundPlaybackFilterTu15{3,0,{0xf46d,0x8000,0xa546,0xdf32}},
+                    SoundPlaybackFilterTu15{3,0,{0xd8cd,0x8000,0xa546,0xdffa}}};
+                for(std::size_t i=0;i<commands.size();++i)
+                    check(source_sound_playback_filter_tu15(filter,float(i)*.5f,0x12345678u,false)==commands[i],
+                        "Classic 3D radio SetFilter differs from retail");
             }else {
                 const auto& prototype=source.effects[row>=17?row:11].instances[0];
                 check(!classic->mono_override && classic->mono_instance==&prototype,
                     "Classic static mono profile lost its original-compatible resident instance");
+                const SoundPlaybackFilterTu15 expected{3,1,{0xd540,0x5a9d,0xa546,0xdffa}};
+                check(source_sound_playback_filter_tu15(filter,1.f,0x12345678u,false)==expected &&
+                    !source_sound_playback_filter_tu15(filter,1.f,0x12345678u,true),
+                    "Classic centered radio SetFilter words or source-format gate differ from retail");
             }
         }
         check(source.effects[0].instances.empty() && source.effects[8].instances.empty() && source.effects[10].instances.empty() &&

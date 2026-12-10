@@ -39,6 +39,9 @@ class NativeThreads {
 public:
   explicit NativeThreads(const NativeThreadConfiguration &);
   NativeThreadServices services() const;
+  // Retire the alias after join. A joinable worker or an outstanding
+  // operation on the alias returns device_or_resource_busy.
+  std::error_code close_joined(std::uint32_t handle);
   std::size_t worker_count() const;
 private:
   struct State;

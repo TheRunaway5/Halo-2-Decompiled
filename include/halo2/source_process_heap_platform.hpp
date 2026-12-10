@@ -12,14 +12,28 @@ struct SourceProcessHeapMemoryCall {
     SourceVirtualAllocationResult result;
 };
 using SourceProcessHeapMemoryObserver = std::function<void(const SourceProcessHeapMemoryCall &)>;
-// Actual constructor reserve/commit call frames, authenticated separately for
-// both images. Uses the same retained bank and actual host resource owner.
+// Constructor, segment and descriptor virtual-memory frames for both images.
+// Uses the retained bank and actual host resource owner.
 // Native success ABI: EAX=status, stdcall return, other CPU state preserved.
 // Host resource errors stop; no Xbox failure status or kernel clobber is guessed.
 bool source_try_native_process_heap_memory_call(SourceRuntimeMemory &,
     const SourcePhysicsContactRuntimeCall &, SourcePhysicsContactRuntimeAbi &,
     SourcePhysicsContactImage, SourceRuntimeHostVirtualMemory &,
     const SourceProcessHeapMemoryObserver & = {});
+// The ordinary TU1.5 growth providers report selected-image callsites.
+bool source_try_native_tu15_heap_growth_memory_call(SourceRuntimeMemory &,
+    const SourcePhysicsContactRuntimeCall &, SourcePhysicsContactRuntimeAbi &,
+    SourceRuntimeHostVirtualMemory &, const SourceProcessHeapMemoryObserver & = {});
+// Selected-image free-page and debug free-block validation imports.
+bool source_try_native_tu15_heap_free_call(SourceRuntimeMemory &,
+    const SourcePhysicsContactRuntimeCall &, SourcePhysicsContactRuntimeAbi &,
+    SourceRuntimeHostVirtualMemory &);
+// MapPack11 heap extension and release, entered through their original caller frames.
+bool source_try_native_mappack11_heap_call(SourceRuntimeMemory &, SourcePhysicsContactMemory &,
+    const SourcePhysicsContactRuntimeCall &, SourcePhysicsContactRuntimeAbi &,
+    SourcePhysicsFactoryFloatingPoint, const SourcePhysicsContactRuntimeServices &,
+    SourceRuntimeHostVirtualMemory &, PhysicsPlatformLocks &, const PhysicsPlatformLockServices &,
+    const SourcePhysicsContactRecordObserver & = {}, const SourceProcessHeapMemoryObserver & = {});
 bool source_try_native_process_shutdown_call(SourceRuntimeMemory &,
     const SourcePhysicsContactRuntimeCall &, SourcePhysicsContactRuntimeAbi &,
     SourcePhysicsContactImage, SourceProcessShutdownRegistry &,
