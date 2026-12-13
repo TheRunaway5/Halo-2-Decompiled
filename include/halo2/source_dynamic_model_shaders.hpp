@@ -37,20 +37,26 @@ public:
                 const SourceModelShaderCollector &,const SourceModelShaderView &,
                 unsigned material_base = 0,std::optional<SelectedOrdinals> ordinals = {})const;
 private:
-    // (section, part) → selected slot or NONE, in identity order.
-    using PartSlots=std::vector<std::pair<std::pair<unsigned,unsigned>,unsigned>>;
+    friend struct RetainedModelDraws;
+    // Resolve shader and material identities once. Bank indices remain valid
+    // when an owning model copies or moves its resident shader state.
+    using PartIdentity=std::pair<unsigned,unsigned>;
+    struct Part {float scale;std::size_t definition,slot_bank;};
+    using Parts=std::vector<std::pair<PartIdentity,Part>>;
+    Parts parts_;
+    std::vector<SourceShaderLodDefinition> definitions_;
+    std::vector<std::vector<unsigned>> slots_;
+    // Per-view selected slots or NONE, parallel to the sorted resident parts.
+    using PartSlots=std::vector<unsigned>;
     PartSlots select_parts(const SourceModelShaderCollector &,const SourceModelShaderView &)const;
     // Selected slot for one vertex; consecutive vertices of a part reuse the
     // previous lookup. A part absent from the model throws.
     struct PartLookup {
+        const Parts &parts;
         const PartSlots &slots;
-        std::pair<unsigned,unsigned> identity{~0u,~0u};
+        PartIdentity identity{~0u,~0u};
         unsigned slot{};bool valid{};
         unsigned operator()(const Vertex &);
     };
-    struct Part {unsigned source_material{};float scale=1;std::uint32_t shader{};unsigned input_class{};};
-    std::map<std::pair<unsigned,unsigned>,Part> parts_;
-    std::map<std::uint32_t,SourceShaderLodDefinition> definitions_;
-    std::map<std::pair<unsigned,unsigned>,std::vector<unsigned>> slots_;
 };
 }

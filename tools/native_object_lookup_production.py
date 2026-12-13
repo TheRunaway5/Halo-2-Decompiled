@@ -168,7 +168,8 @@ def main():
         owner = name.removeprefix('source_').removesuffix('_tu15_generated.cpp')
         if owner not in OWNERS or name != f'source_{owner}_tu15_generated.cpp':
             parser.error('Expected an authenticated object lookup source owner')
-    source = args.source.read_text()
+    original_source = args.source.read_text()
+    source = original_source
     _, original_reference, _ = reference_body(source, owner)
     receipt = {'canonical_sha256': unit_view.digest(source)}
     if args.specialize:
@@ -177,6 +178,80 @@ def main():
     output, lookup = bind_lookup(source, owner, prepared=args.specialize)
     lookup['original_body_sha256'] = unit_view.digest(original_reference)
     receipt['native_object_lookup'] = lookup
+    if owner == 'ai_frame':
+        from native_frame_misc_replacements import install_ai_frame_native_entries, install_crt_quick_sort
+        output, entries = install_ai_frame_native_entries(original_source, output, literal=args.specialize)
+        receipt['native_ai_frame_entries'] = entries
+        output, entries = install_crt_quick_sort(original_source, output, 'source_run_ai_frame_tu15',
+                                                 literal=args.specialize)
+        receipt['native_crt_quick_sort_entries'] = entries
+        if not args.specialize:
+            from native_frame_misc_replacements import install_ftol2
+            output, entries = install_ftol2(original_source, output, literal=False)
+            receipt['native_ftol2_entries'] = entries
+        from native_stack_probe_replacements import install_full_stack_probe
+        output, entries = install_full_stack_probe(original_source, output, literal=args.specialize)
+        receipt['native_full_stack_probe_entries'] = entries
+        from native_crt_pow_replacements import install as install_crt_pow
+        output, entries = install_crt_pow(original_source, output, literal=args.specialize)
+        receipt['native_crt_pow_entries'] = entries
+        from native_object_hierarchy_root_replacements import install_sibling
+        output, entries = install_sibling(original_source, output, 'source_run_ai_frame_tu15', literal=args.specialize)
+        receipt['native_observed_hierarchy_entries'] = entries
+        from native_observed_partition_removal_replacements import install_datum_copy
+        output, entries = install_datum_copy(original_source, output, 'source_run_ai_frame_tu15',
+                                             specialized=args.specialize)
+        receipt['native_observed_datum_delete_entries'] = entries
+        from native_tu15_segment_sphere_replacements import install as install_segment_sphere
+        output, entries = install_segment_sphere(original_source, output, 'source_run_ai_frame_tu15',
+                                                  literal=args.specialize)
+        receipt['native_tu15_segment_sphere_entries'] = entries
+        from native_bsp_oriented_plane_replacements import install as install_oriented_plane
+        output, entries = install_oriented_plane(original_source, output, 'source_run_ai_frame_tu15',
+                                                 literal=args.specialize)
+        receipt['native_bsp_oriented_plane_entries'] = entries
+        from native_tu15_dominant_axis_replacements import install as install_axis
+        output, entries = install_axis(original_source, output, 'source_run_ai_frame_tu15', literal=args.specialize)
+        receipt['native_dominant_axis_entries'] = entries
+        from native_observed_bsp_point_leaf_replacements import install as install_point_leaf
+        output, entries = install_point_leaf(original_source, output, 'source_run_ai_frame_tu15',
+                                             literal=args.specialize)
+        receipt['native_observed_bsp_point_leaf_entries'] = entries
+    if owner == 'scene_device_constructor':
+        from native_frame_misc_replacements import (
+            install_scene_crt_array_destruction, install_scene_crt_free, install_scene_placement_identity)
+        output, entries = install_scene_crt_free(original_source, output, literal=args.specialize)
+        receipt['native_scene_crt_entries'] = entries
+        output, entries = install_scene_crt_array_destruction(original_source, output, literal=args.specialize)
+        receipt['native_scene_crt_entries'].update(entries)
+        output, entries = install_scene_placement_identity(original_source, output, literal=args.specialize)
+        receipt['native_scene_placement_identity_entries'] = entries
+    if owner == 'model_render':
+        from native_model_color_production import install as install_color
+        output, entries = install_color(original_source, output, owner=owner, literal=args.specialize)
+        receipt['native_model_color_entries'] = entries
+    if owner == 'sandbox_special':
+        from native_virtual_alloc_wrapper_replacements import install as install_virtual_alloc
+        output, entries = install_virtual_alloc(original_source, output, literal=args.specialize)
+        receipt['native_virtual_alloc_entries'] = entries
+        from native_observed_point_transform_replacements import install as install_observed_point_transform
+        output, entries = install_observed_point_transform(original_source, output, 'source_run_sandbox_special_tu15',
+                                                           literal=args.specialize)
+        receipt['native_observed_point_transform_entries'] = entries
+        from native_observed_object_root_location_replacements import install as install_observed_root_location
+        output, entries = install_observed_root_location(original_source, output, 'source_run_sandbox_special_tu15',
+                                                          literal=args.specialize)
+        receipt['native_observed_root_location_entries'] = entries
+    if owner == 'unit_object':
+        from native_crt_bounded_bytes_legacy_replacements import install as install_legacy_bytes
+        from native_object_heap_pressure_replacements import install as install_heap_pressure
+        output, entry = install_legacy_bytes(original_source, output, owner='unit_object', specialized=args.specialize)
+        receipt['native_bounded_bytes_entries'] = {entry['entry']: entry}
+        output, entries = install_heap_pressure(original_source, output, specialized=args.specialize)
+        receipt['native_object_heap_pressure_entries'] = entries
+        from native_observed_partition_removal_replacements import install as install_observed_partition_removal
+        output, entries = install_observed_partition_removal(original_source, output, literal=args.specialize)
+        receipt['native_observed_partition_removal_entries'] = entries
     receipt['specialized_sha256'] = unit_view.digest(output)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     for path, content in ((args.output, output),

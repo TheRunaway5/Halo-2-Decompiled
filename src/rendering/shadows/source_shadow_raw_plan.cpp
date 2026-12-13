@@ -1,5 +1,6 @@
-#include "halo2/source_shadow_raw_plan.hpp"
+#include "source_shadow_raw_plan_internal.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -19,7 +20,11 @@ bool same_texture(const Texture& a,const Texture& b) {
     return true;
 }
 const SourceShadowRawPlanMaterial& resident_material(
-    std::span<const SourceShadowRawPlanMaterial> resident,unsigned slot) {
+    std::span<const SourceShadowRawPlanMaterial> resident,unsigned slot,bool contiguous) {
+    if(contiguous && !resident.empty() && slot>=resident.front().material_slot) {
+        const auto index=slot-resident.front().material_slot;
+        if(index<resident.size())return resident[index];
+    }
     const auto found=std::find_if(resident.begin(),resident.end(),
         [&](const auto& value){return value.material_slot==slot;});
     if(found==resident.end() || !found->authored)
@@ -59,11 +64,21 @@ bool same_command(const SourceShadowRawCommandTu15& a,const SourceShadowRawComma
         a.unit_ordinal==b.unit_ordinal && a.descriptor==b.descriptor &&
         a.command==b.command && a.unit==b.unit && a.geometry_owner==b.geometry_owner;
 }
-}
-SourceShadowRawPlanStats validate_source_shadow_raw_plan(const SourceShadowRawPlan& plan,
-    std::span<const SourceShadowRawPlanMaterial> resident) {
+SourceShadowRawPlanStats check_plan(const SourceShadowRawPlan& plan,
+    std::span<const SourceShadowRawPlanMaterial> resident,bool fresh) {
+    // Scene preload appends one mesh slot per pass. Prove that progression
+    // once per validation, including nonzero starting slots. A gap, reorder
+    // or duplicate falls back to the original checks from that row onward.
+    static const bool reference=[] {
+        const auto* value=std::getenv("HALO2_REFERENCE_SHADOW_COLLECTION");
+        return value && *value;
+    }();
+    bool contiguous=!reference;
     for(std::size_t n=0;n<resident.size();++n) {
         if(!resident[n].authored)throw FormatError("raw shadow residency has no authored pass");
+        const auto slot=resident[n].material_slot,first=resident.front().material_slot;
+        if(contiguous && slot>=first && slot-first==n)continue;
+        contiguous=false;
         for(std::size_t k=0;k<n;++k)if(resident[k].material_slot==resident[n].material_slot)
             throw FormatError("raw shadow resident material slot is duplicated");
     }
@@ -80,20 +95,30 @@ SourceShadowRawPlanStats validate_source_shadow_raw_plan(const SourceShadowRawPl
         ++result.roots;
         for(unsigned phase=0;phase<2;++phase) {
             const auto draws=phase?root.receivers:root.casters;
-            const SourceShadowRawCommandTu15* previous=nullptr;
+            const SourceShadowRawDraw* previous=nullptr;
             for(const auto& draw:draws) {
-                validate_source_shadow_raw_draw(draw,phase?SourceShadowPhase::Apply:
-                    SourceShadowPhase::Generate,root.uniforms);
+                const auto kind=phase?SourceShadowPhase::Apply:SourceShadowPhase::Generate;
+                if(!fresh || draw.command.phase!=kind)
+                    validate_source_shadow_raw_draw(draw,kind,root.uniforms);
                 const auto* camera=draw.entry_owner?draw.entry_owner->main_camera().data():draw.source.constants().data();
                 if(draw.command.root_owner!=root.root_owner ||
                    std::memcmp(plan.camera.data(),camera,sizeof(plan.camera)))
                     throw FormatError("raw shadow draw differs from its root/main camera bank");
-                if(previous && (draw.command.sorted_ordinal<previous->sorted_ordinal ||
-                   (draw.command.sorted_ordinal==previous->sorted_ordinal &&
-                    !same_command(*previous,draw.command))))
+                if(previous && (draw.command.sorted_ordinal<previous->command.sorted_ordinal ||
+                   (draw.command.sorted_ordinal==previous->command.sorted_ordinal &&
+                    !same_command(previous->command,draw.command))))
                     throw FormatError("raw shadow ranges lost their original sorted descriptor order");
-                previous=&draw.command;
-                same_pass(*draw.authored,*resident_material(resident,draw.material_slot).authored);
+                // Every draw above has already validated its completed
+                // material. Immutable residency is identical by construction
+                // for the resident itself, and one successful join covers
+                // consecutive ranges of the same exact pass in this walk.
+                // Never retain that conclusion across validation calls.
+                if(reference || !previous || previous->material_slot!=draw.material_slot ||
+                   previous->authored!=draw.authored) {
+                    const auto* expected=resident_material(resident,draw.material_slot,contiguous).authored;
+                    if(reference || draw.authored!=expected)same_pass(*draw.authored,*expected);
+                }
+                previous=&draw;
                 const auto count=draw.source.draw().index_range().count;
                 if(count>std::numeric_limits<std::size_t>::max()-result.indices)
                     throw FormatError("raw shadow index count overflows");
@@ -103,5 +128,14 @@ SourceShadowRawPlanStats validate_source_shadow_raw_plan(const SourceShadowRawPl
         }
     }
     return result;
+}
+}
+SourceShadowRawPlanStats validate_source_shadow_raw_plan(const SourceShadowRawPlan& plan,
+    std::span<const SourceShadowRawPlanMaterial> resident) {
+    return check_plan(plan,resident,false);
+}
+void detail::ShadowScenePlanChecks::validate_new_root(const SourceShadowRawPlan& plan,
+    std::span<const SourceShadowRawPlanMaterial> resident) {
+    (void)check_plan(plan,resident,true);
 }
 }

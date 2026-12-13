@@ -1,7 +1,9 @@
 #pragma once
 #include <atomic>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -42,6 +44,7 @@ public:
     SourceRuntimeNativeWriteLease(const SourceRuntimeNativeWriteLease&)=delete;
     SourceRuntimeNativeWriteLease(SourceRuntimeNativeWriteLease&&)=delete;
 private:
+    friend class SourceRuntimeNativeWriteWindow;
     friend bool source_runtime_try_write_words(SourceRuntimeMemory &,std::uint32_t,
         std::span<const std::uint32_t>,const SourceRuntimeWriteSerial &,std::span<const void *const>) noexcept;
     SourceRuntimeNativeWriteLease(const SourceRuntimeMemory &,
@@ -121,6 +124,7 @@ public:
     std::uint64_t load() const noexcept;
     struct Counters;
 private:
+    friend class SourceRuntimeNativeWriteWindow;
     friend bool source_runtime_try_write_words(SourceRuntimeMemory &,std::uint32_t,
         std::span<const std::uint32_t>,const SourceRuntimeWriteSerial &,std::span<const void *const>) noexcept;
     friend class SourceRuntimeNativeWriteLease;
@@ -128,6 +132,37 @@ private:
     std::shared_ptr<Counters> counters_;
     std::uint64_t base_{};
     const Visibility visibility_;
+};
+// A synchronous native kernel may touch its scratch and output in arbitrary
+// order. Borrow at most two ordinary extents under one permission check and
+// publish the exact store count on exit, including exception unwinding.
+// As with the lease, the caller owns the executor and stable bank topology.
+// End the borrow before a service call or an ordinary, possibly observed write.
+class SourceRuntimeNativeWriteWindow final {
+public:
+    SourceRuntimeNativeWriteWindow(SourceRuntimeMemory &,std::span<const SourceRuntimeNativeWriteRange>,
+        const SourceRuntimeWriteSerial &,std::span<const void *const> inert_observers={}) noexcept;
+    ~SourceRuntimeNativeWriteWindow();
+    explicit operator bool() const noexcept {return blocks_[0].bytes!=nullptr;}
+    bool store(std::uint32_t address,std::span<const std::byte> input) noexcept {
+        for(const auto& block:blocks_) {
+            const auto offset=address-block.base;
+            if(offset<block.size && input.size()<=block.size-offset && !input.empty()) {
+                if(input.size()==4)std::memmove(block.bytes+offset,input.data(),4);
+                else std::memmove(block.bytes+offset,input.data(),input.size());
+                ++writes_;
+                return true;
+            }
+        }
+        return false;
+    }
+    std::uint64_t writes() const noexcept {return writes_;}
+private:
+    struct Block {std::uint32_t base{};std::size_t size{};std::byte *bytes{};};
+    SourceRuntimeNativeWriteLease lease_;
+    const SourceRuntimeWriteSerial &serial_;
+    std::array<Block,2> blocks_{};
+    std::uint64_t writes_{};
 };
 // Permission is checked for all owners before any topology notification or
 // backing change. Observers must not throw and never grant permission.

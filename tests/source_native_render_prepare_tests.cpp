@@ -1,6 +1,10 @@
 #include "halo2/native_tu15_render_prepare.hpp"
 #include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/original_data.hpp"
+#include "halo2/source_physics_entry_observation.hpp"
+#include "halo2/source_runtime_write_protection.hpp"
+#include "../src/rendering/world/native_tu15_empty_attachments.hpp"
+#include <algorithm>
 #include <bit>
 #include <cstdlib>
 #include <iostream>
@@ -97,6 +101,60 @@ int main(int argc,char** argv)try {
         put(rows+12*i+8,body+0x100*i);put(body+0x100*i+0xc,0xffffffffu);put(body+0x100*i+0x10,0xffffffffu);
         put(body+0x100*i+0xdc,0xffffffffu); // genuine D7230 has no active attachment
     }
+    // Compare the *two public calls* used by the native walk. Whole 41C70
+    // places its locals elsewhere, so its non-stack comparison below cannot
+    // catch a missing push, stack probe, saved register or argument.
+    const auto sp=world.prepare_source_call().gp[4];
+    const auto snapshot=[&] {
+        const auto view=m.view(0x60000000u,0x100000u);
+        return std::vector<std::byte>(view.begin(),view.end());
+    };
+    const auto pristine=snapshot();
+    const std::vector<std::byte> poison(0x2000u+16u,std::byte{0xa5});
+    std::uint32_t cursor{};
+    const detail::EmptyRenderAttachments empty{m,nullptr,sp,cursor};
+    constexpr auto object=0xbabe0003u,flags=0xffff8001u;
+    put(body+0x300u,0xdead0000u);
+    for(unsigned mode:{0u,1u,0x10000u,0xffff8000u})for(unsigned count:{0u,0xffffffffu}) {
+        put(model+0x94u,count);
+        world.write_source_call_input(sp-0x2000u,poison);
+        auto update=world.prepare_source_call(std::array{flags});
+        update.gp[0]=object;update.gp[3]=mode;
+        const auto fp=arithmetic(update);
+        world.run_actual(0xd7230u,update);same_fp(update,fp);
+        auto schedule=world.prepare_source_call(std::array{mode,object});
+        world.run_actual(0x41970u,schedule);same_fp(schedule,fp);
+        const auto expected=snapshot();
+        world.write_source_call_input(sp-0x2000u,poison);
+        cursor=0;
+        check(empty.submit(object,mode,flags),"Ordinary empty attachment pair was declined");
+        check(cursor==0x41c02u && expected==snapshot(),"Empty attachment pair changed stack or return cursor");
+    }
+    world.write_source_call_input(sp-0x2000u,poison);
+    put(sp,0xffffffffu);
+    const auto untouched=snapshot();
+    const auto decline=[&](unsigned mode) {
+        cursor=0;
+        check(!empty.submit(object,mode,flags) && !cursor && untouched==snapshot(),
+            "Attachment preflight consumed a live or observed call");
+    };
+    put(model+0x94u,1);decline(0x10000u);
+    check(empty.submit(object,1u,flags),"Busy mode consulted the attachment count");
+    world.write_source_call_input(sp-0x2000u,poison);
+    put(sp,0xffffffffu);
+    put(model+0x94u,0);put(body+0x3dcu,0u);decline(1u);put(body+0x3dcu,0xffffffffu);
+    put(rows+12u*3u+8u,sp-0xdcu);decline(1);put(rows+12u*3u+8u,body+0x300u);
+    {
+        SourcePhysicsEntryObserverBinding observer(m,[](bool,auto,const auto&){});
+        decline(0);
+    }
+    unsigned stores{};
+    source_runtime_register_write_observer(m,&stores,[&](auto,auto){++stores;});
+    try{decline(0);}catch(...){source_runtime_unregister_write_observer(m,&stores);throw;}
+    source_runtime_unregister_write_observer(m,&stores);
+    check(!stores,"Declining attachment pair delivered writes");
+    world.write_source_call_input(sp-0x2000u,std::span(pristine).subspan(sp-0x60002000u,poison.size()));
+    put(body+0x300u,0);
     put(ctx+0x14,queue);put(queue+8,queue+0x100);put(queue+12,queue+0x200);
     put(queue+0x100,0x8001,2);put(queue+0x102,0xffff,2);put(queue+0x200,0xabcd0000);put(queue+0x204,0xbeef0006);
     for(unsigned mode:{0u,1u,2u,0x10000u})for(unsigned shape:{0u,1u,2u}) {
@@ -107,6 +165,6 @@ int main(int argc,char** argv)try {
         auto fp=arithmetic(world.prepare_source_call());source_native_render_prepare_tu15(world,ctx,mode,fp);
         equal(expected,m.checkpoint());same_fp(original,fp);++prepare_cases;
     }
-    std::cout<<"PASS "<<geometry_cases<<" complete449D0 World comparisons with genuine resident/unavailable130980 and "<<prepare_cases<<
+    std::cout<<"PASS 8 full-stack attachment pairs, fallback controls, "<<geometry_cases<<" complete449D0 World comparisons with genuine resident/unavailable130980 and "<<prepare_cases<<
         " complete41C70/41C10 World hierarchy comparisons with genuineD7230/41970, all non-stack bytes and FP\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

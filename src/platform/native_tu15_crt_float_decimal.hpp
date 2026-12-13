@@ -4,9 +4,9 @@
 
 namespace halo2::native_tu15_crt_float {
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void add_significands(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &right = state.gp[7];
     frame.push(0x333711u, frame.text);
     frame.text = frame.read(0x333712u, frame.stack + 8);
@@ -16,7 +16,7 @@ void add_significands(State &state) {
     frame.push(0x33371bu, frame.text);
     frame.forward(0x33371cu, right);
     frame.forward(0x33371eu, frame.text);
-    frame.call(0x333720u, 0x333725u, add_word_with_carry<State>);
+    frame.call(0x333720u, 0x333725u, add_word_with_carry<Image, State>);
     frame.discard_arguments(0x333725u, 12);
     frame.at(0x333728u);
     state.flags.logic(frame.result, 4);
@@ -27,7 +27,7 @@ void add_significands(State &state) {
         frame.push(0x33372fu, frame.result);
         frame.push(0x333730u, 1);
         frame.forward(0x333732u, frame.result);
-        frame.call(0x333734u, 0x333739u, add_word_with_carry<State>);
+        frame.call(0x333734u, 0x333739u, add_word_with_carry<Image, State>);
         frame.discard_arguments(0x333739u, 12);
         frame.at(0x33373cu);
         state.flags.logic(frame.result, 4);
@@ -43,7 +43,7 @@ void add_significands(State &state) {
     frame.push(0x333746u, frame.result);
     frame.forward(0x333747u, right + 4);
     frame.forward(0x33374au, frame.result);
-    frame.call(0x33374cu, 0x333751u, add_word_with_carry<State>);
+    frame.call(0x33374cu, 0x333751u, add_word_with_carry<Image, State>);
     frame.discard_arguments(0x333751u, 12);
     frame.at(0x333754u);
     state.flags.logic(frame.result, 4);
@@ -57,16 +57,16 @@ void add_significands(State &state) {
     frame.push(0x33375eu, frame.result);
     frame.forward(0x33375fu, right + 8);
     frame.forward(0x333762u, frame.result);
-    frame.call(0x333764u, 0x333769u, add_word_with_carry<State>);
+    frame.call(0x333764u, 0x333769u, add_word_with_carry<Image, State>);
     frame.discard_arguments(0x333769u, 12);
     right = frame.pop(0x33376cu);
     frame.text = frame.pop(0x33376du);
     (void)frame.pop(0x33376eu);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void shift_significand_left(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &middle = state.gp[7];
     frame.result = frame.read(0x33376fu, frame.stack + 4);
     frame.push(0x333773u, frame.text);
@@ -100,9 +100,9 @@ void shift_significand_left(State &state) {
     (void)frame.pop(0x33379cu);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void shift_significand_right(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &middle = state.gp[7];
     frame.result = frame.read(0x33379du, frame.stack + 4);
     frame.cursor = frame.read(0x3337a1u, frame.result + 8);
@@ -136,19 +136,19 @@ void shift_significand_right(State &state) {
     (void)frame.pop(0x3337c9u);
 }
 
-template<unsigned Width = 4, class State>
-void copy_word_and_advance(const FormatterCall<State> &frame, std::uint32_t site,
+template<unsigned Width = 4, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
+void copy_word_and_advance(const FormatterCall<State, Image> &frame, std::uint32_t site,
                            std::uint32_t &source, std::uint32_t &destination) {
     const auto word = frame.read(site, source, Width);
-    physics_step_detail::w(frame.state.memory, frame.state.observe, site, destination, Width, word);
+    physics_step_detail::w(frame.state.memory, frame.state.observe, frame.pc(site), destination, Width, word);
     const auto step = (frame.state.other_flags & 0x400u) ? std::uint32_t(-Width) : Width;
     source += step;
     destination += step;
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image, class State>
 struct DecimalSignificand {
-    FormatterCall<State> frame;
+    FormatterCall<State, Image> frame;
     std::uint32_t &significand = frame.state.gp[3];
     std::uint32_t &destination = frame.state.gp[7];
     auto &flags() const { return frame.state.flags; }
@@ -165,16 +165,16 @@ struct DecimalSignificand {
             copy_word_and_advance(frame, 0x3337f7u, frame.text, destination);
             frame.push(0x3337f8u, significand);
             copy_word_and_advance(frame, 0x3337f9u, frame.text, destination);
-            frame.call(0x3337fau, 0x3337ffu, shift_significand_left<State>);
+            frame.call(0x3337fau, 0x3337ffu, shift_significand_left<Image, State>);
             frame.push(0x3337ffu, significand);
-            frame.call(0x333800u, 0x333805u, shift_significand_left<State>);
+            frame.call(0x333800u, 0x333805u, shift_significand_left<Image, State>);
             frame.at(0x333805u);
             frame.result = frame.base - 16;
             frame.push(0x333808u, frame.result);
             frame.push(0x333809u, significand);
-            frame.call(0x33380au, 0x33380fu, add_significands<State>);
+            frame.call(0x33380au, 0x33380fu, add_significands<Image, State>);
             frame.push(0x33380fu, significand);
-            frame.call(0x333810u, 0x333815u, shift_significand_left<State>);
+            frame.call(0x333810u, 0x333815u, shift_significand_left<Image, State>);
 
             frame.result = frame.read(0x333815u, frame.base + 8);
             const auto digit = std::uint8_t(frame.read(0x333818u, frame.result, 1));
@@ -186,7 +186,7 @@ struct DecimalSignificand {
             frame.result = frame.base - 16;
             frame.push(0x333829u, frame.result);
             frame.push(0x33382au, significand);
-            frame.call(0x33382bu, 0x333830u, add_significands<State>);
+            frame.call(0x33382bu, 0x333830u, add_significands<Image, State>);
             frame.discard_arguments(0x333830u, 28);
             frame.modify(0x333833u, frame.base + 8, 4, [&](auto address) {
                 return flags().increment(address, 4, false);
@@ -243,7 +243,7 @@ struct DecimalSignificand {
             frame.at(0x333889u);
             if (!flags().zf) break;
             frame.push(0x333878u, significand);
-            frame.call(0x333879u, 0x33387eu, shift_significand_left<State>);
+            frame.call(0x333879u, 0x33387eu, shift_significand_left<Image, State>);
             frame.modify(0x33387eu, frame.base - 4, 4, [&](auto exponent) {
                 return flags().plus(exponent, 0xffffu, 4);
             });
@@ -252,9 +252,9 @@ struct DecimalSignificand {
     }
 };
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void digits_to_extended(State &state) {
-    DecimalSignificand<State> conversion{{state}};
+    DecimalSignificand<Image, State> conversion{{state}};
     auto &frame = conversion.frame;
     auto &flags = state.flags;
     auto &significand = conversion.significand;
@@ -286,9 +286,9 @@ void digits_to_extended(State &state) {
     (void)frame.pop(0x333897u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image, class State>
 struct ExtendedProduct {
-    FormatterCall<State> frame;
+    FormatterCall<State, Image> frame;
     std::uint32_t &right = frame.state.gp[3];
     std::uint32_t &sign = frame.state.gp[7];
     auto &flags() const { return frame.state.flags; }
@@ -452,7 +452,7 @@ struct ExtendedProduct {
             frame.push(0x33398bu, frame.scratch);
             frame.push(0x33398cu, frame.result);
             frame.forward(0x33398du, frame.scratch);
-            frame.call(0x33398fu, 0x333994u, add_word_with_carry<State>);
+            frame.call(0x33398fu, 0x333994u, add_word_with_carry<Image, State>);
             frame.discard_arguments(0x333994u, 12);
             frame.at(0x333997u);
             flags().logic(frame.result, 4);
@@ -481,7 +481,7 @@ struct ExtendedProduct {
                 frame.at(0x3339d2u);
                 frame.result = accumulator();
                 frame.push(0x3339d5u, frame.result);
-                frame.call(0x3339d6u, 0x3339dbu, shift_significand_left<State>);
+                frame.call(0x3339d6u, 0x3339dbu, shift_significand_left<Image, State>);
                 frame.modify(0x3339dbu, exponent_sum(), 4, [&](auto value) { return flags().plus(value, 0xffffu, 4); });
                 flags().minus(frame.read(0x3339e2u, exponent_sum(), 2), 0, 2);
                 frame.scratch = frame.pop(0x3339e7u);
@@ -514,7 +514,7 @@ struct ExtendedProduct {
             frame.at(0x333a13u);
             frame.result = accumulator();
             frame.push(0x333a16u, frame.result);
-            frame.call(0x333a17u, 0x333a1cu, shift_significand_right<State>);
+            frame.call(0x333a17u, 0x333a1cu, shift_significand_right<Image, State>);
             frame.at(0x333a1cu);
             right = flags().increment(right, 4, true);
             frame.scratch = frame.pop(0x333a1du);
@@ -607,11 +607,11 @@ struct ExtendedProduct {
     }
 };
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void multiply_extended(State &state) {
-    ExtendedProduct<State> product{{state}};
+    ExtendedProduct<Image, State> product{{state}};
     auto &frame = product.frame;
-    using Input = typename ExtendedProduct<State>::Input;
+    using Input = typename ExtendedProduct<Image, State>::Input;
     switch (product.load_operands()) {
     case Input::finite:
         product.multiply_significands();
@@ -639,14 +639,14 @@ void multiply_extended(State &state) {
     (void)frame.pop(0x333ab9u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void scale_power_of_ten(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &flags = state.flags;
     auto &table = state.gp[3];
     const auto exponent = [&] { return frame.base + 12; };
-    constexpr std::uint32_t positive_powers = 0x46ef60u;
-    constexpr std::uint32_t reciprocal_powers = 0x46f0c0u;
+    constexpr std::uint32_t positive_powers = native_crt_image::Addresses<Image>::data(0x46ef60u, 0x469ea0u);
+    constexpr std::uint32_t reciprocal_powers = native_crt_image::Addresses<Image>::data(0x46f0c0u, 0x46a000u);
     constexpr std::uint32_t factor_size = 12;
     constexpr std::uint32_t table_prefix = 8 * factor_size;
     constexpr std::uint32_t row_size = 7 * factor_size;
@@ -715,7 +715,7 @@ void scale_power_of_ten(State &state) {
                     }
                     frame.push(0x333b19u, frame.text);
                     frame.forward(0x333b1au, frame.base + 8);
-                    frame.call(0x333b1du, 0x333b22u, multiply_extended<State>);
+                    frame.call(0x333b1du, 0x333b22u, multiply_extended<Image, State>);
                     frame.scratch = frame.pop(0x333b22u);
                     frame.scratch = frame.pop(0x333b23u);
                     frame.at(0x333b24u);

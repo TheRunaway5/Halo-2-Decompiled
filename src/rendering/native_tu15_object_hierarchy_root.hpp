@@ -95,6 +95,9 @@ public:
 
     // ---- Frame
     std::uint32_t entry_handle()const{return s_.gp[ecx];}
+    void begin_object(){}
+    void inspect_object(){}
+    void advance_parent(){}
     // MOV AL,1 (BBD19) after ESI = table->data.
     void begin_walk(std::uint32_t){s_.set(eax,1u,1,0);}
     // LEA ECX,[ESI+ECX*4] (BBD32).

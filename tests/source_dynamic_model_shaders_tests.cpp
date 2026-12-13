@@ -246,6 +246,15 @@ void verify_model(const Cache &cache,const Assets &assets,const ModelAsset &asse
     std::set<std::pair<unsigned,unsigned>> source_parts;
     for(const auto&v:initial)source_parts.insert({v.source_section,v.source_part});
     counts.parts+=unsigned(source_parts.size());
+    // A copied bank must also work on a sparse, out-of-order subset of parts.
+    // Take the last vertex of each run, in reverse source order.
+    const auto copied=resident;
+    std::vector<std::uint32_t> ordinals;
+    for(auto i=posed.size();i>0;--i) {
+        const auto &v=posed[i-1];
+        if(i==posed.size() || v.source_section!=posed[i].source_section || v.source_part!=posed[i].source_part)
+            ordinals.push_back(std::uint32_t(i-1));
+    }
     for(unsigned players:std::array{1u,2u,4u}) {
         const auto policy=source_geometry_lod_policy(players);
         SourceModelShaderView view{{{0,0,-1,0},players==1?240.f:120.f},source_shader_lod_view(0,players==1?480:240,false,false),policy.coverage_multiplier,source_shader_lod_player_multiplier(players),false};
@@ -261,6 +270,15 @@ void verify_model(const Cache &cache,const Assets &assets,const ModelAsset &asse
             auto expected=prefix;
             for(auto v:*reference) {v.material+=base;expected.push_back(v);}
             same_vertices(expected,appended,true);
+            auto indices=ordinals;
+            std::vector<Vertex> subset,selected;
+            for(const auto i:ordinals) {
+                subset.push_back(posed.at(i));
+                selected.push_back(reference->at(i));
+            }
+            copied.select_indexed(subset,indices,collector,view);
+            require(indices==ordinals,"indexed part selection changed reverse source ordinals");
+            same_vertices(selected,subset,true);
         }
         const auto selected=[&](const auto &vertices,const auto &collector,bool lower) {
             for(unsigned i=0;i<vertices.size();++i) {

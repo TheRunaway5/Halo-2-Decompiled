@@ -3,6 +3,7 @@
 #include "halo2/native_player_animation.hpp"
 #include "halo2/frontend_model_locals.hpp"
 #include "halo2/multiplayer_audio.hpp"
+#include "halo2/multiplayer_sound_route_tu15.hpp"
 #include "halo2/multiplayer.hpp"
 #include "halo2/native_player_profile.hpp"
 #include "halo2/source_tag_metadata.hpp"
@@ -53,7 +54,8 @@ unsigned verify_float_tracks(const Cache &cache,const AnimationClip &clip) {
  return comparisons;
 }
 int main(int argc,char**argv){try{
- check(argc==5,"Supply MAP SHARED GAMEPLAY_XBE FOOTSTEP_FIXTURE");
+ const bool audio_only=argc==6 && std::string_view(argv[5])=="--footsteps-only";
+ check(argc==5 || audio_only,"Supply MAP SHARED GAMEPLAY_XBE FOOTSTEP_FIXTURE [--footsteps-only]");
  if(!std::filesystem::exists(argv[1])||!std::filesystem::exists(argv[3]))return 77;
  SDL_SetMainReady();auto data=OriginalData::load_xbe(argv[3]);Cache cache(argv[1],argv[2],data);
  check(data->unit_locomotion_deadzone_bits==0x3c23d70bu,"Original source deadzone operand changed");
@@ -67,6 +69,7 @@ int main(int argc,char**argv){try{
  while(fixtures>>material>>kind>>variant>>a>>c>>d){const auto result=authored_footstep_sounds(cache,foot,std::int16_t(material),kind,variant);
   check(result==std::array<std::uint32_t,3>{std::uint32_t(std::stoul(a,nullptr,16)),std::uint32_t(std::stoul(c,nullptr,16)),std::uint32_t(std::stoul(d,nullptr,16))},"Whole original footstep sound selection mismatch");++comparisons;}
  check(comparisons==154,"Footstep original fixture coverage missing");
+ if(!audio_only) {
  const auto fp_graph=content.weapons.at(weapon).first_person_models.front().animation;
  const auto fp_tag=cache.load_source_tag_metadata(fp_graph);
  const Bytes fp_root(fp_tag.bytes_at(fp_tag.source_address(),0x34));
@@ -75,11 +78,13 @@ int main(int argc,char**argv){try{
   fp_float_channels+=verify_float_tracks(cache,cache.load_animation(fp_graph,i));
  check(fp_float_channels>0,"Real codec8 component differential was not exercised");
  std::cout<<"original codec8 first-person component comparisons="<<fp_float_channels<<'\n';
+ }
  for(unsigned representation:{2u,3u}){
  const auto bipd=cache.load_source_tag_metadata(content.player_representations[representation].biped.datum);
  const Bytes b(bipd.bytes_at(bipd.source_address(),0x304));const auto foot=b.u32(0x58);
  const auto model=cache.load_source_tag_metadata(b.u32(0x38));const Bytes m(model.bytes_at(model.source_address(),0x94));
  const auto graph=m.u32(0x14);const auto ids=cache.load_weapon_animation_identifiers(weapon);
+ if(!audio_only) {
  NativeLocomotion gait(cache,graph,weapon,{0x12345678,0x23456789});
  gait.bind_facing(content.player_representations[representation].biped.datum,0);
  unsigned action_index=0;
@@ -283,9 +288,11 @@ int main(int argc,char**argv){try{
   }
  }
  std::cout<<"authored body animation combinations: representation="<<representation<<" cases="<<body_cases<<" original_codec8_channels="<<float_tracks<<'\n';
+ }
  SdlSoundPlatformConfiguration platform{SdlSoundPlatformConfiguration::Delivery::Manual,256,{}};
- unsigned footsteps=0;MultiplayerAudio audio(cache,0x10293847,platform,[&](const auto&s){if(s.kind==MultiplayerAudioKind::Footstep)++footsteps;});
- for(unsigned views: {1u,4u}){
+ for(unsigned views: {1u,2u,4u}){
+  unsigned footsteps=0,expected=0;bool audible=false;
+  MultiplayerAudio audio(cache,0x10293847,platform,[&](const auto&s){if(s.kind==MultiplayerAudioKind::Footstep)++footsteps;});
   SlayerRules rules;rules.weapon=weapon;rules.time_ticks=0;rules.score_limit=0;
   MultiplayerMatch match(content,0,cache.spawns(),rules);std::array<Controls,16> controls{};
   for(unsigned i=0;i<views;++i){std::array<std::uint8_t,9> appearance{10,0,0,10,std::uint8_t(representation-2),0,0,0,0};
@@ -293,22 +300,35 @@ int main(int argc,char**argv){try{
   NativeLocomotion live(cache,graph,weapon,{0x12345678,0x23456789});
   std::set<unsigned> frames;unsigned contacts=0,events=0;
   for(unsigned tick=0;tick<120;++tick){controls[0].forward=tick>=5&&tick<95?1.f:0.f;match.step(controls);const auto &u=match.unit(0);
+   // Only the last listener is in range. Exercise the same spatial cull
+   // and mixer as the host independently of the animation pose matrix.
+   const auto position=match.state().players[0].position;
+   std::array<Vec3,4> listeners{};
+   listeners.fill(position+Vec3{1000,0,0});listeners[views-1]=position+Vec3{0,0,0.5f};
+   const auto active=std::span(listeners).first(views);
+   audio.listeners(active);
    live.tick(controls[0].forward,0,u.body.grounded,false,u.body.velocity,[&](const auto&e){++events;
     if(!u.body.support_triangle)return;const auto tri=*u.body.support_triangle;
     if(tri>=content.collision.size())return;const auto &t=match.simulation().collision().triangles()[tri];
     check(match.state().players[0].native_support_material==t.material,
         "Snapshot changed the actual global support material");
     if(t.material==0xffff)return;++contacts;
+    check(multiplayer_footstep_audible(position,active),"Nearby listener lost the walking player");
     for(auto sound:authored_footstep_sounds(cache,foot,std::bit_cast<std::int16_t>(t.material),e.kind,int(std::to_integer<unsigned>(b.slice(0x1a,1)[0]))))
-      if(sound!=null_datum)audio.impulse(sound,1,MultiplayerAudioKind::Footstep,u.source_datum,0);
+      if(sound!=null_datum){++expected;audio.impulse_at(sound,position,1,MultiplayerAudioKind::Footstep,u.source_datum);}
    });
    frames.insert(unsigned(live.frame().frame));const auto p=live.sample(.5f);check(p.clip&&std::isfinite(p.frame),"Gait interpolation lost decoded clip");
-   audio.render(1600);audio.update();}
+   for(float sample:audio.render(1600)){
+    check(std::isfinite(sample),"Footstep produced a nonfinite mix");
+    audible|=sample!=0;
+   }
+   audio.update();}
   check(events>2&&contacts>2&&frames.size()>8&&footsteps>2,"Native grounded walking failed authored timing/material playback");
+  check(footsteps==expected && audible,"Authored footsteps were dropped, duplicated or silent");
   const auto before=footsteps;for(unsigned tick=0;tick<45;++tick){live.tick(0,0,true,false,{},[&](const auto&){throw FormatError("Idle invented footstep cadence");});audio.render(1600);audio.update();}
   check(before==footsteps,"Stopped walking replayed footstep sounds");
   std::cout<<"actual native walking: representation="<<representation<<" views="<<views<<" source_timing_events="<<events<<" ground_contacts="<<contacts<<" SDL_footstep_packets="<<footsteps<<'\n';
  }
  }
- std::cout<<"PASS 154 original selections, five authored gaits, actual grounded walking and real SDL footstep submissions\n";
+ std::cout<<"PASS 154 original selections, actual grounded walking and real SDL footstep submissions\n";
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

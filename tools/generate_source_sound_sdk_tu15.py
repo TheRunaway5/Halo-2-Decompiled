@@ -4,13 +4,34 @@
 Native synchronization/storage/settings/hardware remain reached required owners.
 No original positive settings/device/DSP result or free-counter value is supplied.
 """
-import argparse,json
+import argparse,json,re
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from oracle_smg_firing_1_1 import Xbe,_Code,_trace
 from research_mp_sandbox_update_functions import NEW_DEFAULT,NEW_PIN
 from generate_physics_live_support_tu15 import generate,sha
 CORE=(0x387877,0x383f7e,0x38780a,0x383d5f,0x387a32,0x38796c,0x384212,0x3876d1,0x386d4a,0x3841f0,0x37da9a,0x2e101c,0x33c29d,0x387baa,0x387bb5,0x38a988,0x38a993)
+BOOT_MODE_BODY_SHA256 = {
+    '8cda2f576ccf6491d4cce2b5e744fd5c7b7c89532c264459167a577fc87a79c8',  # checked-in resolver form
+    'c54b21dcab619e0b93b2313567a9531661a051c1e29c1f9462d384ea7323ddc9',  # current generator form
+}
+
+def install_boot_mode_reader(source):
+    match = re.search(r'^static void run_33c29d\(WorldState &s\) \{.*?^}', source, re.M | re.S)
+    if match is None or sha256(match[0].replace('WorldState &s', 'STATE &s', 1).encode()).hexdigest() not in BOOT_MODE_BODY_SHA256:
+        raise ValueError('TU1.5 boot-mode reader body changed')
+    if source.count('s.required(0x37dabau,0x33c29du,false);') != 1 or source.count('case 0x33c29du:run_33c29d(s);break;') != 1:
+        raise ValueError('TU1.5 boot-mode reader route changed')
+    include = '#include "halo2/source_sound_sdk_tu15.hpp"\n'
+    if source.count(include) != 1:
+        raise ValueError('TU1.5 sound SDK header changed')
+    replacement = '''static void run_33c29d(WorldState &s) {
+    halo2::native_sound_sdk_get_speaker_config_detail::read_boot_mode(s);
+}'''
+    source = source[:match.start()] + replacement + source[match.end():]
+    return source.replace(include, include + '#include "audio/native_tu15_sound_sdk_get_speaker_config.hpp"\n', 1)
+
 class Code:
  def __init__(self,image):self.text=_Code(image,'.text');self.sound=_Code(image,'DSOUND')
  def inside(self,p):return self.text.inside(p)or self.sound.inside(p)
@@ -71,7 +92,7 @@ void source_run_sound_sdk_native_mapping_tu15(M &m,std::uint32_t entry,
 }
 '''
  s=s.replace(lookup,wrappers+lookup)
- a.output.write_text(s)
+ a.output.write_text(install_boot_mode_reader(s))
  return dict(bodies=len(entries),instructions=len(instructions))
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,default=Path('src/audio/source_sound_sdk_tu15_generated.cpp'));p.add_argument('--directory',type=Path,required=True);a=p.parse_args()

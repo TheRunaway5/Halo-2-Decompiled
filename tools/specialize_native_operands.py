@@ -68,7 +68,6 @@ def group_literal_stack_pops(output):
 # bound to the exact canonical bodies they replace (state type normalized to
 # STATE). A changed or unknown body keeps its translated route.
 LEAF_INCLUDE = '#include "physics/runtime/native_tu15_matrix_leaves.hpp"\n'
-BSP_LEAF_INCLUDE = '#include "physics/runtime/native_tu15_bsp_leaves.hpp"\n'
 BROADPHASE_LEAF_INCLUDE = '#include "physics/runtime/native_tu15_broadphase_leaves.hpp"\n'
 PORTAL_LEAF_INCLUDE = '#include "physics/runtime/native_tu15_portal_predicate_leaves.hpp"\n'
 BOUNDS_LEAF_INCLUDE = '#include "physics/runtime/native_tu15_broadphase_bounds_leaves.hpp"\n'
@@ -208,13 +207,10 @@ LEAVES = {
     # The World copy uses canonical symbols and can publish selected TU1.5 PCs.
     '2e09e0': ('6a65335e40158ccee2ab6add74c0ed2d8ae4ce30791068a36abf4c293257747f', 'kernel_2e44d0', 0x2e4540),
     '2e46e0': ('198a8866775ff17db3d72b629e04d42e4b9772cddbe9e79257d986711ee667c9', 'kernel_2e46e0', 0x2e4753),
-    '14cdb0': ('f747aad6a36fcee70a3af5ab504d7fa8d9027e392c2175bee747f0bbb2752e30', 'kernel_14cdb0', 0),
-    '14ce30': ('e88ee3cb90b6c51bf61c5eeed47db65740c8eef039f31ae55adb65a05f55d069', 'kernel_14ce30', 0),
     '2e9df0': ('6d0173a5660575e2d10e605580b31fa4c5eaca12deb0f83607575e41b80dd3f7', 'kernel_2e9df0', 0x2e9ee6),
     '2e6240': ('2f8cc6c161f3f2f220916571455d2f5b57a11488928c48298d61b7c58ea086c0', 'kernel_2e9cf0', 0x2e9de6),
     '2e9fd0': ('19cb3e6987d8e8dab83d61963c5faf298ebf3839676d0a899d99e6079f3eb972', 'kernel_2e9fd0', 0x2ea020),
     '14cea0': (('8f35497269f2009c9b3c3d453e4b606b2d3abc8b09e573544fed5a69ebb628aa', 'f7ef481b3620719039ba8356992ba31ce37a8e980e418542ee0b65c9d74e9c74'), 'kernel_14cea0', 0),
-    '123210': (('8728c0405f5059e10d21fbbba7ccdee7494e1cd16f0c272f2884a3357c0b43ae', 'be69075d1612d6662186c8845da8834e82af5919cf744361842417c378754ebb'), 'kernel_123210', 0),
     '243450': (('a0308dda34f7a7f07103c6863266b0ba6a263b9d73f4e6d6f140226a700bb659', 'c966df7ae118b3c92387ceadfb02d3368e01f0189cba0f89e0fa23387063266a'), 'kernel_243450', 0),
     '2ea050': ('b60d187abad84cd9544150fb40183325fa20cbd6e3af70d32e6883d159ded7c2', 'kernel_2ea050', 0x2ea146),
     '2eb0c0': ('46e52cdff199e798899b7fb86f9c83e8ff00c93a0819efc0546fb061d1e2470a', 'kernel_2eb0c0', 0x2ea146),
@@ -320,7 +316,6 @@ def spatial_owner_bindings(canonical,output):
                         # physics world unit only.
                         ('static void run_1f16f0(ObservedWorldState','native_world_leaves_replacements'),
                         ('static void run_2e0ba0(ObservedWorldState','native_world_position_transform_2e4690_replacements'),
-                        ('static void run_22ecb0(ObservedWorldState','native_world_pressure_2335b0_replacements'),
                         ('static void run_2ffe20(','native_gsk_contact_pair_frame_replacements'),
                         ('static void run_32e35b(MathState','native_vehicle_x87_dispatch_331ecb_replacements'),
                         ('static void run_bb0c0(VehicleState','native_vehicle_velocity_bc200_replacements'),
@@ -485,7 +480,7 @@ def install_leaves(canonical, output):
         pin = digest(original[0].replace(state + ' &s', 'STATE &s'))
         if pin not in (expected if isinstance(expected, tuple) else (expected,)):
             continue
-        if name in ('14cea0', '123210', '243450', '145560', '144cf0', '14dd70', '2e44d0', '2e09e0'):
+        if name in ('14cea0', '243450', '145560', '144cf0', '14dd70', '2e44d0', '2e09e0'):
             mapping=MAPPING.search(canonical)
             addresses={int(a,16):int(b,16) for a,b in CASE.findall(mapping['cases'])}
             if any(addresses.get(int(call[1],16))!=int(call[1],16) for call in CALL.finditer(original[0])):
@@ -534,21 +529,18 @@ def install_leaves(canonical, output):
                         '        return value && *value;\n'
                         '    }();\n')
             admission += '!reference_transform && '
-        tagged_observer = ',true' if name == '14cdb0' else ''
         marker = (f'    // BEGIN native leaf{name}\n' + override +
                   f'    if({admission}halo2::native_tu15_leaves::run(s,[](auto &io,auto &m){{halo2::native_tu15_leaves::{kernel}(io,m);}},\n'
-                  f'        [](auto &r){{run_{name}(r);}},0x{final_pc:x}u{tagged_observer}))return;\n'
+                  f'        [](auto &r){{run_{name}(r);}},0x{final_pc:x}u))return;\n'
                   f'    // END native leaf{name}\n')
         body = current[0][:start] + marker + current[0][start:]
         output = output[:current.start()] + body + output[current.end():]
         installed.append(name)
     if installed:
         output = LEAF_INCLUDE + output
-        if any(name in installed for name in ('14cdb0', '14ce30')):
-            output = BSP_LEAF_INCLUDE + output
         if any(name in installed for name in ('2e6240', '2e9df0', '2e9fd0')):
             output = BROADPHASE_LEAF_INCLUDE + output
-        if any(name in installed for name in ('14cea0', '123210', '243450')):
+        if any(name in installed for name in ('14cea0', '243450')):
             output = PORTAL_LEAF_INCLUDE + output
         if any(name in installed for name in ('2ea050','2eb0c0')):
             output = BOUNDS_LEAF_INCLUDE + output
@@ -615,7 +607,13 @@ def install_array_abi(canonical,output):
     return output,installed,world_growth_entries
 
 
-def specialize(text):
+def prepare_operands(text, *, install_native_owners=False):
+    """Prepare mapped operands and source-owned bridges without the late owner installers.
+
+    The production pass includes spatial owners at their original ordering
+    point and groups their adjacent stack pops. File-local consumers can
+    replay the source-owned format independently of those installations.
+    """
     mopp_aabb_entries=[]
     if 'static void run_305e40(ObservedWorldState &s)' in text:
         from native_mopp_aabb_replacements import installed_entries as mopp_aabb_bindings
@@ -688,7 +686,7 @@ def specialize(text):
     if cursor_calls or '#include "physics/runtime/physics_world_runtime_internal.hpp"' in text:
         output, leaves = install_leaves(text, output)
     spatial_entries=[]
-    if cursor_calls or '#include "physics/runtime/physics_world_runtime_internal.hpp"' in text:
+    if install_native_owners and (cursor_calls or '#include "physics/runtime/physics_world_runtime_internal.hpp"' in text):
         output,spatial_entries=spatial_owner_bindings(text,output)
     output,temporary_entries=install_temporary_abi(text,output)
     output,array_entries,array_growth_world_entries=install_array_abi(text,output)
@@ -1687,9 +1685,17 @@ def specialize(text):
         particle_record_entries=particle_record.installed_entries(output)
     receipt['native_particle_record_entries']=particle_record_entries
     grouped_stack_pops=0
-    if cursor_calls and ('void source_run_ai_frame_tu15(' in text or 'void source_run_physics_live_support_tu15(' in text):
+    if install_native_owners and cursor_calls and (
+            'void source_run_ai_frame_tu15(' in text or 'void source_run_physics_live_support_tu15(' in text):
         output,grouped_stack_pops=group_literal_stack_pops(output)
     receipt['grouped_stack_pops']=grouped_stack_pops
+    if not install_native_owners:
+        receipt['specialized_sha256']=digest(output)
+    return output, receipt
+
+
+def specialize(text):
+    output, receipt = prepare_operands(text, install_native_owners=True)
     if 'void source_run_ai_frame_tu15(' in text:
         # The path ring adds a caller marker to LiveState. The earlier
         # object-owner checks must authenticate the original State first.
@@ -2845,6 +2851,11 @@ def specialize(text):
             receipt.setdefault('native_partial_frame_owners', {})[entry] = (
                 'Native TU1.5 World shape property scans (keys 0x2001/0x2002) and hit blocks. '
                 'The retained contact-material tail continues at 281939.')
+    if 'static void run_32cc0c(WorldState &s) {' in text:
+        from native_frame_misc_replacements import install_ftol2
+        output, entries = install_ftol2(text, output, literal=True)
+        if entries:
+            receipt['native_ftol2_entries'] = entries
     receipt['specialized_sha256']=digest(output)
     return output, receipt
 
@@ -2854,30 +2865,160 @@ def main():
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--bind-combat-native-entries', action='store_true')
-    parser.add_argument('--bind-live-support-slot-kinds', action='store_true')
+    parser.add_argument('--bind-live-support-native-entries', '--bind-live-support-slot-kinds', action='store_true')
+    parser.add_argument('--bind-stock-hostility-children', action='store_true')
+    parser.add_argument('--bind-arena-crc32-table', action='store_true')
+    parser.add_argument('--bind-tu15-crc32-initializer', action='store_true')
+    parser.add_argument('--bind-tu15-crc32-external-parent', action='store_true')
+    parser.add_argument('--emit-tu15-crc32-test-reference', action='store_true')
+    parser.add_argument('--bind-file-seek', action='store_true')
+    parser.add_argument('--bind-cache-language', action='store_true')
+    parser.add_argument('--bind-map-world-crt', action='store_true')
+    parser.add_argument('--bind-bounded-bytes', action='store_true')
+    parser.add_argument('--bind-reverse-byte-search', action='store_true')
+    parser.add_argument('--bind-full-stack-probe', action='store_true')
+    parser.add_argument('--bind-actor-behavior-crt-entries', action='store_true')
+    parser.add_argument('--bind-crt-pow', action='store_true')
     parser.add_argument('--bind-vehicle-magnification', action='store_true')
     parser.add_argument('--bind-mappack-related-object', action='store_true')
+    parser.add_argument('--bind-crt-allocation', action='store_true')
+    parser.add_argument('--bind-bsp-contact-visit', action='store_true')
+    parser.add_argument('--bind-mappack-segment-sphere', action='store_true')
+    parser.add_argument('--bind-object-heap-pressure', action='store_true')
+    parser.add_argument('--bind-legacy-crt-bounded-bytes', action='store_true')
     parser.add_argument('--without-operand-specialization', action='store_true')
     args = parser.parse_args()
     if args.source.resolve() == args.output.resolve():
         parser.error('Specialized operands must use a separate build-local output')
     if args.bind_mappack_related_object and not args.without_operand_specialization:
         parser.error('The MapPack11 linked object binding requires its raw compiler input')
+    if args.emit_tu15_crc32_test_reference and not args.bind_tu15_crc32_initializer:
+        parser.error('The CRC reference requires the TU1.5 initializer binding')
     source = args.source.read_text()
     if args.without_operand_specialization:
         output, receipt = source, {'canonical_sha256': digest(source), 'specialized_sha256': digest(source)}
+        if 'static void run_32cc0c(WorldState &s) {' in source:
+            from native_frame_misc_replacements import install_ftol2
+            output, entries = install_ftol2(source, output, literal=False)
+            if entries:
+                receipt['native_ftol2_entries'] = entries
+                receipt['specialized_sha256'] = digest(output)
     else:
         output, receipt = specialize(source)
+    if any(f'void {owner}(' in source for owner in (
+            'source_run_physics_world_runtime', 'source_run_physics_contact_runtime',
+            'source_run_physics_vehicle_motion_runtime')):
+        from native_convex_extents_replacements import install as install_convex_extents
+        output, entries = install_convex_extents(source, output, literal=not args.without_operand_specialization)
+        receipt['native_convex_extent_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if 'void source_run_physics_world_runtime(' in source:
+        from native_observed_body_property_replacements import install as install_body_property
+        output, entries = install_body_property(source, output, literal=not args.without_operand_specialization)
+        receipt['native_observed_body_property_entries'] = entries
+        from native_observed_world_manager_grid_replacements import install as install_world_grid
+        output, entries = install_world_grid(source, output, literal=not args.without_operand_specialization)
+        receipt['native_observed_world_manager_grid_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
     if args.bind_combat_native_entries:
-        from native_frame_misc_replacements import install_combat_native_entries
+        from native_frame_misc_replacements import install_combat_native_entries, install_crt_quick_sort
         output, entries = install_combat_native_entries(source, output, literal=not args.without_operand_specialization)
         receipt['native_combat_entries'] = entries
+        output, entries = install_crt_quick_sort(source, output, 'source_run_combat_action_tu15',
+                                                 literal=not args.without_operand_specialization)
+        receipt['native_crt_quick_sort_entries'] = entries
+        from native_observed_weapon_slot_replacements import install_removal as install_weapon_removal
+        output, entries = install_weapon_removal(source, output,
+            literal=not args.without_operand_specialization, combat_action=True)
+        receipt['native_observed_weapon_removal_entries'] = entries
         receipt.get('native_partial_frame_owners', {}).pop('1adc90', None)
         receipt['specialized_sha256'] = digest(output)
-    if args.bind_live_support_slot_kinds:
-        from native_frame_misc_replacements import install_live_support_slot_kinds
-        output, entries = install_live_support_slot_kinds(source, output, literal=not args.without_operand_specialization)
+    if args.bind_live_support_native_entries:
+        from native_frame_misc_replacements import install_live_support_native_entries
+        output, entries = install_live_support_native_entries(source, output, literal=not args.without_operand_specialization)
         receipt['native_live_support_entries'] = entries
+        if args.without_operand_specialization:
+            from native_crt_floor_replacements import install as install_crt_floor
+            output, controls = install_crt_floor(source, output, lens_query=False, literal=False)
+            receipt.setdefault('native_spatial_owners', []).extend(controls)
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_stock_hostility_children:
+        from native_frame_misc_replacements import install_multiplayer_crt, install_stock_hostility_children
+        output, entries = install_stock_hostility_children(source, output, literal=not args.without_operand_specialization)
+        receipt['native_stock_hostility_children'] = entries
+        if 'void source_run_multiplayer_engines_tu15(' in source:
+            output, entries = install_multiplayer_crt(source, output, literal=not args.without_operand_specialization)
+            receipt['native_multiplayer_crt_entries'] = entries
+        if args.without_operand_specialization and 'void source_run_lens_query_tu15(' in source:
+            from native_crt_floor_replacements import install as install_crt_floor
+            output, controls = install_crt_floor(source, output, lens_query=True, literal=False)
+            receipt.setdefault('native_spatial_owners', []).extend(controls)
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_cache_language:
+        from native_frame_misc_replacements import install_cache_language
+        output, entries = install_cache_language(source, output, literal=not args.without_operand_specialization)
+        receipt['native_cache_language_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_file_seek:
+        from native_frame_misc_replacements import install_file_seek
+        output, entries = install_file_seek(source, output, literal=not args.without_operand_specialization)
+        receipt['native_file_seek_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_arena_crc32_table:
+        from native_frame_misc_replacements import install_arena_crc32_table
+        output, entries = install_arena_crc32_table(source, output, literal=not args.without_operand_specialization)
+        receipt['native_arena_crc32_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_tu15_crc32_initializer:
+        from native_crc32_initializer_replacements import install as install_crc32_initializer
+        output, entries = install_crc32_initializer(source, output, literal=not args.without_operand_specialization,
+                                                    test_reference=args.emit_tu15_crc32_test_reference)
+        receipt['native_tu15_crc32_initializer_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_tu15_crc32_external_parent:
+        from native_crc32_initializer_replacements import install_external_parents
+        output, entries = install_external_parents(source, output, literal=not args.without_operand_specialization)
+        receipt['native_tu15_crc32_external_parent_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_map_world_crt:
+        from native_frame_misc_replacements import install_map_world_crt
+        output, entries = install_map_world_crt(source, output, literal=not args.without_operand_specialization)
+        receipt['native_map_world_crt_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_map_world_crt or args.bind_live_support_native_entries:
+        from native_bsp_surface_distance_replacements import install as install_surface_distance
+        output, entries = install_surface_distance(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bsp_surface_distance_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_bounded_bytes or args.bind_live_support_native_entries:
+        from native_frame_misc_replacements import install_bounded_bytes
+        output, entries = install_bounded_bytes(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bounded_byte_entries'] = entries
+        from native_virtual_alloc_wrapper_replacements import install as install_virtual_alloc
+        output, entries = install_virtual_alloc(source, output, literal=not args.without_operand_specialization)
+        if entries:
+            receipt['native_virtual_alloc_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+        if 'void source_run_level_handles_new_map_tu15(' in source:
+            from native_frame_misc_replacements import install_crt_quick_sort
+            output, entries = install_crt_quick_sort(source, output, 'source_run_level_handles_new_map_tu15',
+                                                     literal=not args.without_operand_specialization)
+            receipt['native_crt_quick_sort_entries'] = entries
+            receipt['specialized_sha256'] = digest(output)
+    if args.bind_reverse_byte_search:
+        from native_frame_misc_replacements import install_reverse_byte_search
+        output, entries = install_reverse_byte_search(source, output, literal=not args.without_operand_specialization)
+        receipt['native_reverse_byte_search_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_actor_behavior_crt_entries:
+        from native_frame_misc_replacements import install_actor_behavior_crt_entries
+        output, entries = install_actor_behavior_crt_entries(source, output, literal=not args.without_operand_specialization)
+        receipt['native_actor_behavior_crt_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_full_stack_probe:
+        from native_stack_probe_replacements import install_full_stack_probe
+        output, entries = install_full_stack_probe(source, output, literal=not args.without_operand_specialization)
+        receipt['native_full_stack_probe_entries'] = entries
         receipt['specialized_sha256'] = digest(output)
     if args.bind_vehicle_magnification:
         from native_frame_misc_replacements import install_vehicle_magnification
@@ -2889,6 +3030,183 @@ def main():
         output, entry = install_mappack_related_object(source)
         receipt['native_mappack_related_object'] = entry
         receipt['specialized_sha256'] = digest(output)
+    if args.bind_crt_allocation:
+        from native_crt_allocation_replacements import install as install_crt_allocation
+        output, entries = install_crt_allocation(source, output, specialized=not args.without_operand_specialization)
+        receipt['native_crt_allocation_entries'] = entries
+        if 'void source_run_physics_world_runtime_selected_observations(' in source:
+            from native_world_constant_query_replacements import install as install_constant_queries
+            output, entries = install_constant_queries(source, output, specialized=not args.without_operand_specialization)
+            receipt['native_world_constant_queries'] = entries
+            from native_object_heap_pressure_replacements import install as install_heap_pressure
+            output, entries = install_heap_pressure(source, output, specialized=not args.without_operand_specialization)
+            receipt['native_object_heap_pressure_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_object_heap_pressure:
+        from native_object_heap_pressure_replacements import install as install_heap_pressure
+        output, entries = install_heap_pressure(source, output, specialized=not args.without_operand_specialization)
+        receipt['native_object_heap_pressure_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_legacy_crt_bounded_bytes:
+        from native_crt_bounded_bytes_legacy_replacements import install as install_legacy_bytes
+        output, entry = install_legacy_bytes(source, output, owner='pool',
+                                             specialized=not args.without_operand_specialization)
+        receipt['native_bounded_bytes_entries'] = {entry['entry']: entry}
+        receipt['specialized_sha256'] = digest(output)
+    datum_owner = ('source_run_physics_pool_startup_runtime' if args.bind_legacy_crt_bounded_bytes else
+                   'source_run_effect_particle_frame_tu15' if args.bind_tu15_crc32_external_parent and
+                   'void source_run_effect_particle_frame_tu15(' in source else None)
+    if datum_owner:
+        from native_observed_partition_removal_replacements import install_datum_copy
+        output, entries = install_datum_copy(source, output, datum_owner,
+                                             specialized=not args.without_operand_specialization)
+        receipt['native_observed_datum_delete_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_crt_pow or args.bind_live_support_native_entries:
+        from native_crt_pow_replacements import install as install_crt_pow
+        output, entries = install_crt_pow(source, output, literal=not args.without_operand_specialization)
+        receipt['native_crt_pow_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_live_support_native_entries:
+        from native_crt_parser_emission_replacements import install as install_crt_parser_emission
+        output, entry = install_crt_parser_emission(source, output, literal=not args.without_operand_specialization,
+                                                     native_entries=receipt['native_live_support_entries'])
+        receipt['native_live_support_entries']['32d258'] = entry
+        receipt['specialized_sha256'] = digest(output)
+    color_owner = ('physics_live_support' if args.bind_live_support_native_entries else
+                   'lens_draw' if 'void source_run_lens_draw_tu15(' in source else None)
+    if color_owner:
+        from native_model_color_production import install as install_color
+        output, entries = install_color(source, output, owner=color_owner,
+                                        literal=not args.without_operand_specialization)
+        receipt['native_model_color_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_bsp_contact_visit:
+        from native_bsp_contact_visit_replacements import install as install_bsp_contact_visit
+        from native_bsp_contact_query_replacements import install as install_bsp_contact_query
+        from native_bsp_sphere_tree_replacements import install as install_bsp_sphere_tree
+        output, entries = install_bsp_contact_visit(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bsp_contact_visit_entries'] = entries
+        output, entries = install_bsp_sphere_tree(source, output, entries, literal=not args.without_operand_specialization)
+        receipt['native_bsp_sphere_tree_entries'] = entries
+        output, entries = install_bsp_contact_query(source, output, entries, literal=not args.without_operand_specialization)
+        receipt['native_bsp_contact_query_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_mappack_segment_sphere:
+        if not args.without_operand_specialization:
+            parser.error('The MapPack11 SegmentCollision sphere binding requires a raw operand input')
+        from native_mappack_segment_sphere_replacements import install as install_mappack_segment_sphere
+        output, entries = install_mappack_segment_sphere(source, output)
+        receipt['native_mappack_segment_sphere_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_live_support_native_entries or args.bind_mappack_related_object:
+        from native_observed_partition_removal_replacements import install as install_observed_partition_removal
+        output, entries = install_observed_partition_removal(source, output, literal=not args.without_operand_specialization)
+        receipt['native_observed_partition_removal_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_live_support_native_entries:
+        from native_observed_attachment_refresh_replacements import install as install_observed_attachment_refresh
+        output, entries = install_observed_attachment_refresh(source, output,
+                                                               literal=not args.without_operand_specialization)
+        receipt['native_observed_attachment_refresh_entries'] = entries
+        from native_observed_light_reconnect_replacements import install as install_observed_light_reconnect
+        output, entries = install_observed_light_reconnect(source, output,
+                                                           literal=not args.without_operand_specialization)
+        receipt['native_observed_light_reconnect_entries'] = entries
+        from native_observed_point_transform_replacements import install as install_observed_point_transform
+        output, entries = install_observed_point_transform(source, output, 'source_run_physics_live_support_tu15',
+                                                           literal=not args.without_operand_specialization)
+        receipt['native_observed_point_transform_entries'] = entries
+        from native_observed_object_root_location_replacements import install as install_observed_root_location
+        output, entries = install_observed_root_location(source, output, 'source_run_physics_live_support_tu15',
+                                                          literal=not args.without_operand_specialization)
+        receipt['native_observed_root_location_entries'] = entries
+        from native_observed_location_from_point_replacements import install_live as install_observed_location
+        output, entries = install_observed_location(source, output, literal=not args.without_operand_specialization)
+        receipt['native_observed_location_from_point_entries'] = entries
+        from native_observed_bsp_point_leaf_replacements import install as install_point_leaf
+        output, entries = install_point_leaf(source, output, 'source_run_physics_live_support_tu15',
+                                             literal=not args.without_operand_specialization)
+        receipt['native_observed_bsp_point_leaf_entries'] = entries
+        from native_tu15_segment_sphere_replacements import install as install_segment_sphere
+        output, entries = install_segment_sphere(source, output, 'source_run_physics_live_support_tu15',
+                                                  literal=not args.without_operand_specialization)
+        receipt['native_tu15_segment_sphere_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_map_world_crt or args.bind_live_support_native_entries:
+        from native_bsp_polygon_clip_replacements import install as install_polygon_clip
+        output, entries = install_polygon_clip(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bsp_polygon_clip_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_map_world_crt or args.bind_live_support_native_entries:
+        from native_bsp_surface_unproject_replacements import install as install_surface_unproject
+        output, entries = install_surface_unproject(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bsp_surface_unproject_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_map_world_crt or args.bind_live_support_native_entries:
+        from native_bsp_surface_scan_replacements import install as install_surface_scan
+        output, entries = install_surface_scan(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bsp_surface_scan_entries'] = entries
+        from native_bsp_projected_transform_replacements import install as install_projected_transform
+        output, entries = install_projected_transform(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bsp_projected_transform_entries'] = entries
+        from native_bsp_packed_normal_replacements import install as install_packed_normal
+        output, entries = install_packed_normal(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bsp_packed_normal_entries'] = entries
+        from native_bsp_contact_chain_replacements import install as install_contact_chain
+        output, entries = install_contact_chain(source, output, literal=not args.without_operand_specialization)
+        receipt['native_bsp_contact_chain_entries'] = entries
+        from native_tu15_normalized_direction_angle_replacements import install as install_direction_angle
+        output, entries = install_direction_angle(source, output, literal=not args.without_operand_specialization)
+        receipt['native_normalized_direction_angle_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_live_support_native_entries:
+        from native_bsp_oriented_plane_replacements import install as install_oriented_plane
+        output, entries = install_oriented_plane(source, output, 'source_run_physics_live_support_tu15',
+                                                 literal=not args.without_operand_specialization)
+        receipt['native_bsp_oriented_plane_entries'] = entries
+        from native_scenery_lightmap_lookup_replacements import install as install_scenery_lightmap_lookup
+        output, entries = install_scenery_lightmap_lookup(source, output, literal=not args.without_operand_specialization)
+        receipt['native_scenery_lightmap_lookup_entries'] = entries
+        from native_observed_inline_sphere_bounds_replacements import install as install_inline_sphere_bounds
+        output, entries = install_inline_sphere_bounds(source, output, literal=not args.without_operand_specialization)
+        receipt['native_observed_inline_sphere_bounds_entries'] = entries
+        from native_observed_havok_record_reset_replacements import install as install_havok_record_reset
+        output, entries = install_havok_record_reset(source, output, literal=not args.without_operand_specialization)
+        receipt['native_observed_havok_record_reset_entries'] = entries
+        from native_observed_weapon_slot_replacements import install as install_weapon_slot
+        output, entries = install_weapon_slot(source, output, literal=not args.without_operand_specialization)
+        receipt['native_observed_weapon_slot_entries'] = entries
+        from native_observed_physics_disconnect_replacements import install as install_physics_disconnect
+        output, entries = install_physics_disconnect(source, output, literal=not args.without_operand_specialization)
+        receipt['native_observed_physics_disconnect_entries'] = entries
+        from native_tu15_spatial_marker_filter_replacements import install as install_spatial_marker_filter
+        output, entries = install_spatial_marker_filter(source, output, literal=not args.without_operand_specialization)
+        receipt['native_spatial_marker_filter_entries'] = entries
+        from native_tu15_projectile_spin_replacements import install as install_projectile_spin
+        output, entries = install_projectile_spin(source, output, literal=not args.without_operand_specialization)
+        receipt['native_projectile_spin_entries'] = entries
+        from native_tu15_contact_material_groups_replacements import install as install_contact_material_groups
+        output, entries = install_contact_material_groups(source, output, literal=not args.without_operand_specialization)
+        receipt['native_contact_material_groups_entries'] = entries
+        from native_bsp_contact_orientation_blend_replacements import install as install_contact_orientation_blend
+        output, entries = install_contact_orientation_blend(source, output, literal=not args.without_operand_specialization)
+        receipt['native_contact_orientation_blend_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    if 'void source_run_shadow_frame_tu15(' in source:
+        from native_object_hierarchy_root_replacements import install_sibling
+        output, entries = install_sibling(source, output, 'source_run_shadow_frame_tu15',
+                                         literal=not args.without_operand_specialization)
+        receipt['native_observed_hierarchy_entries'] = entries
+        receipt['specialized_sha256'] = digest(output)
+    for axis_owner in ('source_run_physics_live_support_tu15', 'source_run_shadow_frame_tu15',
+                       'source_run_death_object_phase_bodies_1_1'):
+        if f'void {axis_owner}(' in source:
+            from native_tu15_dominant_axis_replacements import install as install_axis
+            output, entries = install_axis(source, output, axis_owner,
+                                           literal=not args.without_operand_specialization)
+            receipt['native_dominant_axis_entries'] = entries
+            receipt['specialized_sha256'] = digest(output)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # A binder update can rerun specialization for many independent units.
     # Keep their compiled objects reusable when their generated bytes agree.

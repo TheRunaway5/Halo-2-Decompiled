@@ -13,13 +13,16 @@ inline constexpr std::uint32_t invalid_operand_bias = 0x46a1d0u;
 inline constexpr std::uint32_t control_mask = 0xffffu;
 inline constexpr unsigned floor_operation = 11u;
 
-template<class State>
+template<class State, bool LiteralCallbacks = true>
 struct FloorFrame {
     State &state;
     decltype(State::gp) &gp = state.gp;
     decltype(State::flags) &flags = state.flags;
 
-    void at(std::uint32_t pc) { state.instruction_literal(pc); }
+    void at(std::uint32_t pc) {
+        if constexpr (LiteralCallbacks) state.instruction_literal(pc);
+        else if (state.services.instruction) state.services.instruction(pc);
+    }
     std::uint32_t read(std::uint32_t pc, std::uint32_t address, unsigned width = 4u) {
         at(pc);
         return r(state.memory, address, width);
@@ -65,9 +68,9 @@ struct FloorFrame {
 
 // The CRT replaces the selected control-word bits and returns the prior CW.
 // Use the real x87 word so its hardware-reserved bits and flags survive.
-template<class State, class ReadControl, class LoadControl>
+template<bool LiteralCallbacks = true, class State, class ReadControl, class LoadControl>
 void set_control(State &state, ReadControl read_control, LoadControl load_control) {
-    FloorFrame frame{state};
+    FloorFrame<State, LiteralCallbacks> frame{state};
     auto &[previous, requested, unused_dx, unused_bx, stack, base, unused_si, unused_di] = frame.gp;
     auto &flags = frame.flags;
     frame.push(0x32ece9u, base);

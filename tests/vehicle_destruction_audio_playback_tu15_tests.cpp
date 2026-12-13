@@ -1,4 +1,7 @@
 #include "halo2/multiplayer_audio.hpp"
+#include "halo2/multiplayer_sound_route_tu15.hpp"
+#include "halo2/multiplayer_sound_journal_tu15.hpp"
+#include "multiplayer_sound_request_fixture.hpp"
 #include "halo2/mcc_sound_metadata_publication.hpp"
 #include "halo2/prepared_original_sound_catalog_tu15.hpp"
 #include <algorithm>
@@ -12,12 +15,13 @@ using namespace halo2;
 namespace {
 using Json=nlohmann::json;
 void need(bool yes,const char *why){if(!yes)throw FormatError(why);}
-int actual_requests(const char *input_path,const char *output_path) {
+int actual_requests(const char *input_path,const char *output_path,const char *maps=nullptr) {
     std::ifstream input(input_path);const auto plan=Json::parse(input);
     need(plan.at("passed").get<bool>() && plan.at("mode")=="actual-original-sound-requests" &&
         !plan.at("cases").empty() && plan.at("cases").size()<=32,"Unqualified actual sound-request plan");
     Json report{{"passed",false},{"cases",Json::array()},
-        {"scope","Actual captured original caller requests through production native PCM/SDL manual output; coincident listener inputs and auxiliary RNG seed are declared component inputs"},
+        {"scope","Captured caller requests through native PCM and manual SDL output with controlled listener positions and auxiliary RNG seed"},
+        {"multiplayer_routing",bool(maps)},
         {"source_timing_replayed",false},{"source_voice_admission_verified",false},
         {"original_permutation_or_waveform_equivalence_verified",false},
         {"physical_device_or_normal_runtime_delivery_verified",false},{"raw_audio_retained",false}};
@@ -25,7 +29,8 @@ int actual_requests(const char *input_path,const char *output_path) {
     for(const auto &entry:plan.at("cases")) {
         Json row{{"case",entry.at("case")},{"passed",false},{"local_listener_cases",Json::array()}};
         try {
-            const std::filesystem::path path=entry.at("map").get<std::string>();
+            std::filesystem::path path=entry.at("map").get<std::string>();
+            if(maps)path=std::filesystem::path(maps)/path.filename();
             auto cache=std::make_shared<const Cache>(path,path.parent_path());
             need(cache->is_mcc(),"Actual sound output requires its MCC scenario owner");
             const auto metadata=MccSoundMetadataPublication::create(cache);
@@ -35,7 +40,9 @@ int actual_requests(const char *input_path,const char *output_path) {
             const auto &requests=entry.at("requests");need(requests.size()<=512,"Actual request plan exceeds its journal bound");
             std::vector<std::uint64_t> baseline_pcm;
             std::vector<std::pair<unsigned,unsigned>> baseline_selection;
-            for(const unsigned views:{1u,2u,4u}) {
+            for(const bool separated:{false,true}) {
+              if(separated && !maps)continue;
+              for(const unsigned views:{1u,2u,4u}) {
                 unsigned packets{},active_packets{};std::optional<MultiplayerAudioSubmission> submitted;
                 const SdlSoundPlatformConfiguration manual{SdlSoundPlatformConfiguration::Delivery::Manual,256,{}};
                 MultiplayerAudio audio(cache,0x5821b36du,manual,[&](const auto &packet){
@@ -45,15 +52,7 @@ int actual_requests(const char *input_path,const char *output_path) {
                 Json outputs=Json::array();unsigned index{},classic{},silent{};
                 for(const auto &request:requests) {
                     const auto sound=request.at("sound").get<std::uint32_t>();
-                    const auto hex=request.at("request_hex").get<std::string>();
-                    need(hex.size()==320,"Actual source request is incomplete");
-                    std::array<std::byte,160> bytes;
-                    const auto nibble=[](char ch)->unsigned {
-                        if(ch>='0'&&ch<='9')return unsigned(ch-'0');
-                        if(ch>='a'&&ch<='f')return unsigned(ch-'a'+10);
-                        throw FormatError("Actual source request has invalid hex bytes");
-                    };
-                    for(unsigned n=0;n<bytes.size();++n)bytes[n]=std::byte(nibble(hex[n*2u])*16u+nibble(hex[n*2u+1u]));
+                    const auto bytes=test::sound_request_bytes(request.at("request_hex").get<std::string>());
                     const Bytes raw(bytes);const auto flags=raw.u32(0),location=std::to_integer<unsigned>(bytes[15])&15u;
                     const auto *tag=sound==0xffffffffu?nullptr:cache->query_tag({.handle=TagHandle{sound}});
                     need(sound==0xffffffffu || (tag && tag->group=="snd!" && tag->name==request.at("name").get<std::string>()),
@@ -64,16 +63,45 @@ int actual_requests(const char *input_path,const char *output_path) {
                     const auto owner=flags&8u?raw.u32(0x50u):0xffffffffu;
                     const std::optional<Vec3> position=location==1u?
                         std::optional(Vec3{raw.f32(0x18u),raw.f32(0x1cu),raw.f32(0x20u)}):std::nullopt;
-                    audio.listeners(std::vector<Vec3>(views,position.value_or(Vec3{})));
+                    std::vector<Vec3> listeners(views,position.value_or(Vec3{}));
+                    if(separated && position) {
+                        // Only the last camera is nearby. Compare with a single
+                        // listener at the same nonzero distance from the source.
+                        for(auto &listener:listeners)listener.x+=1000.f;
+                        listeners.back().x=position->x+1.f;
+                    }
+                    audio.listeners(listeners);
                     active_packets=0;submitted.reset();
                     const auto kind=location==1u?MultiplayerAudioKind::Impulse:MultiplayerAudioKind::FirstPerson;
-                    const auto voice=audio.source_impulse(sound,bytes,kind,0);
+                    const unsigned local=separated?views-1:0;
+                    std::optional<MultiplayerAudio::Voice> voice;
+                    if(maps) {
+                        auto event=MultiplayerSoundRequestTu15::capture(sound,bytes,{});
+                        need(event && event->raw==bytes,"Multiplayer discarded or rewrote a captured source request");
+                        // Compare the host mix to the exact request bytes a joined
+                        // listener receives after the host strips scratch fields.
+                        if(views>1 && admitted) {
+                            const auto payload=multiplayer_sound_payload_tu15(bytes);
+                            need(payload.has_value(),"Classic gameplay request cannot be sent to peers");
+                            event->raw=*payload;
+                        }
+                        std::vector<NativeWeaponAudioViewTu15> locals(views);
+                        locals[local].unit=entry.value("local_unit",0xffffffffu);
+                        need(admitted==!tag->name.starts_with("sound_remastered\\"),
+                             "Captured Classic or Remastered eligibility changed");
+                        MultiplayerSoundPairsTu15 pairs;
+                        voice=pairs.deliver(*event,*cache,audio,locals,[](auto){return std::optional<unsigned>{};},
+                                            [](auto,auto){return false;});
+                        if(voice && event->spatial())pairs.play(MultiplayerSoundPairsTu15::Producer::Presentation,sound,
+                            owner==0xffffffffu?0x80010001:owner,event->position(),
+                            [&]{return audio.play_impulse_at(sound,event->position());});
+                    }else voice=audio.source_impulse(sound,bytes,kind,0);
                     if(!admitted) {
                         need(!voice && !audio.voices() && !active_packets,"Authored silent route fabricated a PCM voice");
                         ++silent;outputs.push_back({{"request",index++},{"packets",0},{"authored_silent_route",true}});continue;
                     }
                     need(voice && active_packets==1 && submitted && submitted->sound==sound &&
-                        submitted->owner==owner && submitted->kind==kind && submitted->view==0 &&
+                        submitted->owner==owner && submitted->kind==kind && submitted->view==(position?0:local) &&
                         submitted->voice==*voice && submitted->frames && submitted->position.has_value()==position.has_value(),
                         "Actual caller lost its PCM packet, sound, owner or location");
                     if(position)need(submitted->position->x==position->x && submitted->position->y==position->y &&
@@ -100,14 +128,17 @@ int actual_requests(const char *input_path,const char *output_path) {
                     const auto selection=std::pair{submitted->pitch_range,submitted->permutation};
                     if(views==1u){baseline_pcm.push_back(hash);baseline_selection.push_back(selection);}
                     else need(hash==baseline_pcm.at(classic) && selection==baseline_selection.at(classic),
-                        "Coincident local listeners changed or duplicated actual caller PCM");
+                        "Extra local listeners changed or duplicated actual caller PCM");
                     ++classic;outputs.push_back({{"request",index++},{"packets",active_packets},{"peak",peak},
                         {"mixed_frames",frames},{"pcm_hash",hash},{"selected_pitch_range",selection.first},
                         {"selected_permutation",selection.second},{"original_bank_payload",original_payload}});
                 }
                 need(packets==classic && classic+silent==requests.size(),"Actual request output accounting differs");
-                row["local_listener_cases"].push_back({{"listeners",views},{"classic_requests",classic},
+                row["local_listener_cases"].push_back({{"listeners",views},{"separated",separated},
+                    {"canonical_classic_payloads",maps && views>1},{"classic_requests",classic},
                     {"authored_silent_requests",silent},{"packets",packets},{"outputs",std::move(outputs)}});
+              }
+              baseline_pcm.clear();baseline_selection.clear();
             }
             row["passed"]=true;
         }catch(const std::exception &error){row["error"]=error.what();++failed;}
@@ -121,6 +152,7 @@ int actual_requests(const char *input_path,const char *output_path) {
 }
 }
 int main(int argc,char **argv)try {
+    if(argc==5 && std::string_view(argv[1])=="--multiplayer-requests")return actual_requests(argv[2],argv[3],argv[4]);
     if(argc==4 && std::string_view(argv[1])=="--actual-requests")return actual_requests(argv[2],argv[3]);
     need(argc==3,"Supply the destruction PCM inventory and bounded report path");
     if(!*argv[1])return 77;

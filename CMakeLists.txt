@@ -805,6 +805,20 @@ else()
 endif()
 add_library(halo2_systems src/physics/collision/collision.cpp src/campaign/ai/navigation.cpp src/core/kernels.cpp src/campaign/scripting/scripts.cpp src/audio/audio.cpp src/audio/sound_classes.cpp src/assets/residency.cpp src/platform/media/movie.cpp src/gameplay/camera/camera_motion.cpp src/runtime/scene.cpp src/gameplay/simulation.cpp src/gameplay/multiplayer/multiplayer.cpp src/network/multiplayer_network.cpp src/ui/frontend_state.cpp src/ui/frontend_painter.cpp)
 target_sources(halo2_systems PRIVATE src/campaign/scripting/script_null_global.cpp)
+add_library(halo2_theater_film STATIC src/gameplay/theater_film.cpp)
+target_include_directories(halo2_theater_film PRIVATE src)
+target_link_libraries(halo2_theater_film PUBLIC halo2_game_variant SDL2::SDL2 PRIVATE OpenSSL::Crypto ZLIB::ZLIB)
+target_sources(halo2_systems PRIVATE src/gameplay/theater.cpp src/ui/theater_overlay.cpp)
+target_link_libraries(halo2_systems PUBLIC halo2_theater_film)
+if(BUILD_TESTING)
+    add_executable(theater_film_tests tests/theater_film_tests.cpp)
+    target_link_libraries(theater_film_tests PRIVATE halo2_theater_film)
+    add_test(NAME theater_film_storage COMMAND theater_film_tests)
+    add_executable(theater_playback_tests tests/theater_playback_tests.cpp src/gameplay/theater.cpp
+        src/physics/collision/collision.cpp src/runtime/native_parallel.cpp)
+    target_link_libraries(theater_playback_tests PRIVATE halo2_theater_film SDL2::SDL2 Threads::Threads)
+    add_test(NAME theater_playback_controls COMMAND theater_playback_tests)
+endif()
 target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/multiplayer_defusal.cpp)
 target_sources(halo2_systems PRIVATE src/core/presentation_effects.cpp)
 target_sources(halo2_systems PRIVATE src/gameplay/units/source_unit_center.cpp)
@@ -2267,6 +2281,17 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/death_startup_runtime_original.json
         ${CMAKE_CURRENT_SOURCE_DIR}/assets/multiplayer-map-pack/demos/update/Updates/default.xbe.03)
     set_tests_properties(original_death_startup_native PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(native_mappack11_crt_text_savefile_tests tests/native_mappack11_crt_text_savefile_tests.cpp)
+        target_link_libraries(native_mappack11_crt_text_savefile_tests PRIVATE halo2_systems)
+        add_test(NAME native_mappack11_crt_text_savefile COMMAND native_mappack11_crt_text_savefile_tests
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets/multiplayer-map-pack/demos/update/Updates/default.xbe.03)
+        set_tests_properties(native_mappack11_crt_text_savefile PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+        add_executable(native_tu15_crt_text_savefile_tests tests/native_tu15_crt_text_savefile_tests.cpp)
+        target_link_libraries(native_tu15_crt_text_savefile_tests PRIVATE halo2_systems)
+        add_test(NAME native_tu15_crt_text_savefile COMMAND native_tu15_crt_text_savefile_tests)
+        set_tests_properties(native_tu15_crt_text_savefile PROPERTIES TIMEOUT 30)
+    endif()
     add_test(NAME original_source_render_cache_startup_native COMMAND death_startup_native_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/source_render_cache_startup_original.json
         ${CMAKE_CURRENT_SOURCE_DIR}/assets/multiplayer-map-pack/demos/update/Updates/default.xbe.03)
@@ -2958,6 +2983,19 @@ add_executable(gameplay_fov_runtime_tests tests/gameplay_fov_runtime_tests.cpp s
 target_link_libraries(gameplay_fov_runtime_tests PRIVATE halo2_renderer SDL2::SDL2 Vulkan::Vulkan halo2_glm)
 target_compile_definitions(gameplay_fov_runtime_tests PRIVATE HALO2_SHADER_DIR="${HALO2_RUNTIME_SHADER_DIR}")
 add_dependencies(gameplay_fov_runtime_tests halo2_shaders)
+add_executable(theater_runtime_tests tests/theater_runtime_tests.cpp src/gameplay/multiplayer/multiplayer_runtime.cpp)
+target_link_libraries(theater_runtime_tests PRIVATE halo2_renderer SDL2::SDL2 Vulkan::Vulkan halo2_glm)
+target_compile_definitions(theater_runtime_tests PRIVATE HALO2_SHADER_DIR="${HALO2_RUNTIME_SHADER_DIR}")
+add_dependencies(theater_runtime_tests halo2_shaders)
+set(HALO2_THEATER_TEST_MAP "" CACHE FILEPATH "Imported MCC Lockout map for local Theater playback")
+find_program(HALO2_THEATER_XVFB_RUN xvfb-run)
+if(HALO2_THEATER_XVFB_RUN)
+    add_test(NAME theater_local_multiplayer COMMAND "${HALO2_THEATER_XVFB_RUN}" -a
+        $<TARGET_FILE:theater_runtime_tests> "${HALO2_THEATER_TEST_MAP}")
+else()
+    add_test(NAME theater_local_multiplayer COMMAND theater_runtime_tests "${HALO2_THEATER_TEST_MAP}")
+endif()
+set_tests_properties(theater_local_multiplayer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE)
 add_executable(two_player_split_runtime_tests tests/two_player_split_runtime_tests.cpp src/gameplay/multiplayer/multiplayer_runtime.cpp)
 target_link_libraries(two_player_split_runtime_tests PRIVATE halo2_renderer SDL2::SDL2 Vulkan::Vulkan halo2_glm)
 target_compile_definitions(two_player_split_runtime_tests PRIVATE HALO2_SHADER_DIR="${HALO2_RUNTIME_SHADER_DIR}")
@@ -9748,18 +9786,27 @@ if(BUILD_TESTING)
   add_test(NAME native_player_body_overlays COMMAND native_player_overlay_tests)
   add_executable(native_locomotion_tests tests/native_locomotion_tests.cpp)
   target_link_libraries(native_locomotion_tests PRIVATE halo2_systems)
+  # tools/oracle_native_footstep_selection.py produced identical selections
+  # from retail, 1.1 and 1.5 on the original Lockout map.
+  set(footstep_selection_fixture "${CMAKE_SOURCE_DIR}/tests/fixtures/footstep_selection_tu15.tsv")
   add_test(NAME native_authored_footsteps COMMAND native_locomotion_tests
     "${CMAKE_SOURCE_DIR}/assets/disc/maps/lockout.map"
     "${CMAKE_SOURCE_DIR}/assets/disc/maps"
     "${CMAKE_SOURCE_DIR}/assets/multiplayer-map-pack/demos/update/Updates/default.xbe.03"
-    "${CMAKE_SOURCE_DIR}/analysis/multiplayer/integration/live-authored-audio-20261010/footstep-original/fixtures.tsv")
+    "${footstep_selection_fixture}")
   set_tests_properties(native_authored_footsteps PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "SDL_AUDIODRIVER=dummy")
   add_test(NAME native_disc_player_animations COMMAND native_locomotion_tests
     "${CMAKE_SOURCE_DIR}/assets/disc/maps/lockout.map"
     "${CMAKE_SOURCE_DIR}/assets/disc/maps"
     "${CMAKE_SOURCE_DIR}/assets/disc/default.xbe"
-    "${CMAKE_SOURCE_DIR}/analysis/multiplayer/integration/live-authored-audio-20261010/footstep-original/fixtures.tsv")
+    "${footstep_selection_fixture}")
   set_tests_properties(native_disc_player_animations PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+  if(HALO2_TU15_GAMEPLAY_XBE)
+    add_test(NAME native_footstep_audio_tu15 COMMAND native_locomotion_tests
+      "${CMAKE_SOURCE_DIR}/assets/disc/maps/lockout.map" "${CMAKE_SOURCE_DIR}/assets/disc/maps"
+      "${HALO2_TU15_GAMEPLAY_XBE}" "${footstep_selection_fixture}" --footsteps-only)
+    set_tests_properties(native_footstep_audio_tu15 PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+  endif()
   add_executable(native_weapon_pose_tests tests/native_weapon_pose_tests.cpp)
   target_link_libraries(native_weapon_pose_tests PRIVATE halo2_systems)
   add_test(NAME native_authored_weapon_poses COMMAND native_weapon_pose_tests

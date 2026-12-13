@@ -1,19 +1,25 @@
 # TU1.5-only environment state and force-delivery composition.
 set(environment_state_source "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/vehicles/physics_vehicle_environment_state_tu15_generated.cpp")
-if(HALO2_SPECIALIZE_NATIVE_OPERANDS)
-    set(environment_state_binder "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_surface_reference_11e850_replacements.py")
-    set(environment_state_bound "${CMAKE_CURRENT_BINARY_DIR}/native-operands/physics/vehicles/physics_vehicle_environment_state_tu15_generated.cpp")
-    add_custom_command(OUTPUT "${environment_state_bound}"
-        COMMAND "${Python3_EXECUTABLE}" -B "${environment_state_binder}"
-            --source "${environment_state_source}" --output "${environment_state_bound}"
-        DEPENDS "${environment_state_source}" "${environment_state_binder}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_impact_presentation_replacements.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_misc_replacements.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_model_marker_lookup_replacements.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_selected_operand_binding.py"
-        COMMENT "Binding authored TU1.5 surface and impact queries" VERBATIM)
-    set(environment_state_source "${environment_state_bound}")
+set(environment_state_binder "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_surface_reference_11e850_replacements.py")
+set(environment_state_bound "${CMAKE_CURRENT_BINARY_DIR}/native-operands/physics/vehicles/physics_vehicle_environment_state_tu15_generated.cpp")
+set(environment_state_receipt "${CMAKE_CURRENT_BINARY_DIR}/native-operands/physics/vehicles/physics_vehicle_environment_state_tu15_generated.operands.json")
+set(environment_state_flags)
+if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+    list(APPEND environment_state_flags --without-selected-queries)
 endif()
+add_custom_command(OUTPUT "${environment_state_bound}" "${environment_state_receipt}"
+    COMMAND "${Python3_EXECUTABLE}" -B "${environment_state_binder}"
+        --source "${environment_state_source}" --output "${environment_state_bound}" ${environment_state_flags}
+    DEPENDS "${environment_state_source}" "${environment_state_binder}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_impact_presentation_replacements.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_misc_replacements.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_model_marker_lookup_replacements.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_bsp_point_leaf_replacements.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_location_from_point_replacements.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_partition_removal_replacements.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_selected_operand_binding.py"
+    COMMENT "Binding TU1.5 vehicle environment state routines" VERBATIM)
+set(environment_state_source "${environment_state_bound}")
 add_library(halo2_physics_vehicle_environment_state STATIC "${environment_state_source}")
 target_include_directories(halo2_physics_vehicle_environment_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(halo2_physics_vehicle_environment_state PUBLIC cxx_std_20)

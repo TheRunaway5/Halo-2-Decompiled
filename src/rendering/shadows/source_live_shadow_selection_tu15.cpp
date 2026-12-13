@@ -2,6 +2,7 @@
 #include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/source_live_model_draws_tu15.hpp"
 #include "halo2/source_geometry_lod.hpp"
+#include "source_live_shadow_queue_columns.hpp"
 #include <bit>
 #include <cstring>
 #include <cmath>
@@ -17,6 +18,7 @@ void main_queues(PhysicsLiveWorldTu15& world,const SourceBspAdmission& bsp,
         std::uint32_t header;
         std::span<const SourceBspAdmissionRecord> rows;
         std::array<std::uint32_t,4> streams;
+        detail::ShadowQueueColumns columns{};
     };
     std::array<Queue,3> queues{{{word(0x556e24u),bsp.clusters,{}},
         {word(0x556e2cu),main.objects,{}},{word(0x556e30u),bsp.instances,{}}}};
@@ -24,15 +26,13 @@ void main_queues(PhysicsLiveWorldTu15& world,const SourceBspAdmission& bsp,
     // publishing any queue. Retain authored order and all four real columns.
     for(auto& queue:queues) {
         if(!queue.header)throw FormatError("TU1.5 main queue has no original storage owner");
-        const auto slots=Bytes(memory.view(queue.header,24)).u16(0);
+        const Bytes header(memory.view(queue.header,24));
+        const auto slots=header.u16(0);
         if(!slots || slots>32767 || queue.rows.size()>slots)
             throw FormatError("TU1.5 completed main queue exceeds its original allocation");
         for(unsigned n=0;n<queue.streams.size();++n)
-            queue.streams[n]=word(queue.header+8u+n*4u);
-        if(!queue.rows.empty())for(unsigned n=0;n<queue.streams.size();++n) {
-            if(!queue.streams[n])throw FormatError("TU1.5 completed main queue lacks its four original streams");
-            (void)memory.view(queue.streams[n],queue.rows.size()*(n==0 || n==3?2u:4u));
-        }
+            queue.streams[n]=header.u32(8u+n*4u);
+        if(!queue.rows.empty())queue.columns.require_main(memory,queue.streams,queue.rows.size());
     }
     for(const auto& row:main.objects)(void)world.object_body(row.id);
     for(const auto& queue:queues) {
@@ -44,10 +44,12 @@ void main_queues(PhysicsLiveWorldTu15& world,const SourceBspAdmission& bsp,
             if(publish) {
                 put(stream[0]+n*2u,row.flags);put(stream[1]+n*4u,row.id);
                 put(stream[2]+n*4u,row.other);put(stream[3]+n*2u,row.association);
-            } else if(Bytes(memory.view(stream[0]+n*2u,2)).u16(0)!=row.flags ||
-                      word(stream[1]+n*4u)!=row.id || word(stream[2]+n*4u)!=row.other ||
-                      Bytes(memory.view(stream[3]+n*2u,2)).u16(0)!=row.association)
-                throw FormatError("TU1.5 shadow selection lost its completed main queue columns");
+            } else {
+                const auto current=queue.columns.row(n);
+                if(current.flags!=row.flags || current.id!=row.id ||
+                   current.other!=row.other || current.association!=row.association)
+                    throw FormatError("TU1.5 shadow selection lost its completed main queue columns");
+            }
         }
         if(publish)put(queue.header+4u,std::int16_t(queue.rows.size()));
     }

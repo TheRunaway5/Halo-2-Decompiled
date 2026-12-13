@@ -36,7 +36,7 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/path_tracing/light
         shaders/path_tracing/lighting_filter.glsl shaders/path_tracing/surface.glsl shaders/source_alpha_test.glsl
         shaders/path_tracing/color_guide.glsl shaders/path_tracing/surface_ray.glsl shaders/path_tracing/emitter_sampling.glsl
         shaders/path_tracing/source_indirect.glsl shaders/path_tracing/source_ambient.glsl
-        shaders/source_stipple.glsl shaders/world_depth_fragment.glsl VERBATIM)
+        shaders/path_tracing/source_detail.glsl shaders/source_stipple.glsl shaders/world_depth_fragment.glsl VERBATIM)
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/path_tracing/glow_layer.frag.spv
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders/path_tracing
     COMMAND ${GLSLANG_VALIDATOR} -V -I${PROJECT_SOURCE_DIR}/shaders
@@ -168,6 +168,16 @@ if(BUILD_TESTING)
     add_test(NAME path_tracing_source_dynamic_detail_npcs COMMAND path_tracing_dynamic_detail_source_tests
         "${path_tracing_dynamic_detail_maps}/03a_oldmombasa.map"
         "${CMAKE_CURRENT_BINARY_DIR}/path-tracing-source-dynamic-detail-npcs.json" --npcs)
+    add_test(NAME path_tracing_character_pbr COMMAND path_tracing_dynamic_detail_source_tests
+        "${path_tracing_dynamic_detail_maps}/04a_gasgiant.map"
+        "${CMAKE_CURRENT_BINARY_DIR}/path-tracing-character-pbr.json" --character-pbr)
+    set_tests_properties(path_tracing_character_pbr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
+        ENVIRONMENT "HALO2_PATH_TRACING_CHARACTER_PBR=1")
+    add_test(NAME path_tracing_character_pbr_off COMMAND path_tracing_dynamic_detail_source_tests
+        "${path_tracing_dynamic_detail_maps}/04a_gasgiant.map"
+        "${CMAKE_CURRENT_BINARY_DIR}/path-tracing-character-pbr-off.json" --character-pbr-off)
+    set_tests_properties(path_tracing_character_pbr_off PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
+        ENVIRONMENT "HALO2_PATH_TRACING_CHARACTER_PBR=0")
     set_tests_properties(path_tracing_source_dynamic_detail path_tracing_source_dynamic_detail_armory
         path_tracing_source_dynamic_detail_weapons path_tracing_source_dynamic_detail_vehicles
         path_tracing_source_dynamic_detail_npcs
@@ -244,7 +254,7 @@ if(BUILD_TESTING)
     target_link_libraries(path_tracing_geometry_tests PRIVATE halo2_path_tracing)
     add_test(NAME path_tracing_posed_geometry COMMAND path_tracing_geometry_tests)
     add_executable(path_tracing_gpu_tests tests/path_tracing/gpu_tests.cpp)
-    target_link_libraries(path_tracing_gpu_tests PRIVATE halo2_path_tracing nlohmann_json::nlohmann_json)
+    target_link_libraries(path_tracing_gpu_tests PRIVATE halo2_path_tracing halo2_glm nlohmann_json::nlohmann_json)
     add_test(NAME path_tracing_gpu COMMAND path_tracing_gpu_tests ${CMAKE_CURRENT_BINARY_DIR}/shaders)
     # Includes cold driver compilation of the visibility, HDR-write and
     # resolve roles before the bounded 64x64 material/transport fixtures.

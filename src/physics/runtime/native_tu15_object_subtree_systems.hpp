@@ -428,6 +428,7 @@ template<class Memory,class Frame> void run(Memory &memory,Frame &frame) {
         if(ready) {
             if(memory.load8(header_flags,at(header,offsetof(ObjectHeader,flags)))&native_object_update::header_flags::pending_delete)return;
             if(memory.load8(skip_flags,at(r.object,offsetof(ObjectData,attachment_flags)))&attachment_flags::skip)return;
+            frame.skip_ready();
             r.blocked=0;
         } else {
             r.blocked=frame.birth(r);
@@ -439,6 +440,7 @@ template<class Memory,class Frame> void run(Memory &memory,Frame &frame) {
             const auto list=widen16(memory.load16(nodes_offset,at(r.object,offsetof(ObjectData,node_attachments_offset))))+r.object;
             if(signed_value(count)>0) {
                 r.entry=list;r.remaining=count;
+                frame.begin_nodes();
                 do {
                     if(!memory.load8(node_attached,at(r.entry,offsetof(NodeLightAttachment,attached))) &&
                         memory.load32(node_light,at(r.entry,offsetof(NodeLightAttachment,light)))!=none && !r.blocked) {
@@ -447,6 +449,7 @@ template<class Memory,class Frame> void run(Memory &memory,Frame &frame) {
                             frame.reconnect_light(r,memory.load32(node_light_again,at(r.entry,offsetof(NodeLightAttachment,light))));
                     }
                     r.entry+=std::uint32_t(sizeof(NodeLightAttachment));
+                    frame.finish_node();
                 } while(--r.remaining);
                 r.handle=frame.handle_again();
             }

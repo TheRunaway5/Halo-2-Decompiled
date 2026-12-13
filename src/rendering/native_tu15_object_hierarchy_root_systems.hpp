@@ -66,14 +66,17 @@ template<class Memory,class Frame> void check(Memory &memory,Frame &frame) {
     frame.begin_walk(data);
     auto handle=frame.entry_handle();
     for(;;) {
+        frame.begin_object();
         const auto row=element(data,handle_index(handle),sizeof(ObjectHeader));
         const auto h_flags=memory.load8(Access::header_flags,at(row,offsetof(ObjectHeader,flags)));
         const auto object=memory.load32(header_object,at(row,offsetof(ObjectHeader,object)));
         frame.step_header(row,h_flags,object);
         if(h_flags&header_flags::parent_flagged_bit)return frame.finish(true);
         const auto o_flags=memory.load8(Access::object_flags,at(object,offsetof(Object,flags)));
+        frame.inspect_object();
         if(o_flags&object_flags::root_flagged_bit)return frame.finish(true);
         handle=memory.load32(parent_handle,at(object,offsetof(Object,parent_object)));
+        frame.advance_parent();
         if(handle==none)return frame.finish(false);
     }
 }

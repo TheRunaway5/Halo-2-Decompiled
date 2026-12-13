@@ -2,7 +2,9 @@
 #include "halo2/cache.hpp"
 #include "halo2/source_runtime_memory.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace halo2 {
@@ -53,17 +55,28 @@ public:
         const auto count=word(index+24u);
         if(!count || count>65536u || std::uint64_t(table)+std::uint64_t(count)*16u>0x100000000ull)
             throw FormatError("Presented resource tag directory exceeds its native bounds");
-        (void)memory.view(table,std::size_t(count)*16u);
+        // The directory and each resident graph are already validated as
+        // single-owner spans. No callback or write occurs during the scan.
+        // Read the current directory every adoption, without doing another
+        // region lookup for each field of every non-animation tag.
+        const auto directory=memory.view(table,std::size_t(count)*16u);
+        const auto field=[](std::span<const std::byte> owner,std::size_t offset) {
+            if constexpr(std::endian::native==std::endian::little) {
+                std::uint32_t value;
+                std::memcpy(&value,owner.data()+offset,sizeof(value));
+                return value;
+            } else return Bytes(owner).u32(offset);
+        };
         for(std::uint32_t n=0;n<count;++n) {
-            const auto row=table+n*16u;
-            if(word(row)!=0x6a6d6164u)continue;
-            const auto datum=word(row+4u),root=word(row+8u),size=word(row+12u);
+            const auto row=n*16u;
+            if(field(directory,row)!=0x6a6d6164u)continue;
+            const auto datum=field(directory,row+4u),root=field(directory,row+8u),size=field(directory,row+12u);
             if(!root)continue; // An unresident graph owns no runtime descriptor.
             if(datum==UINT32_MAX || (datum&65535u)!=n || size<0xb4u ||
                std::uint64_t(root)+size>0x100000000ull)
                 throw FormatError("Presented animation graph lost its full native tag owner");
-            (void)memory.view(root,size);
-            const auto resources=word(root+0xacu),first=word(root+0xb0u);
+            const auto graph=memory.view(root,size);
+            const auto resources=field(graph,0xacu),first=field(graph,0xb0u);
             if(!resources)continue;
             const auto extent=std::uint64_t(resources)*20u;
             if(resources>65536u || first<root || std::uint64_t(first)+extent>std::uint64_t(root)+size)

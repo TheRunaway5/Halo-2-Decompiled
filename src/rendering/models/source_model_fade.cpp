@@ -4,7 +4,6 @@
 #include <cmath>
 #include <limits>
 #include <string>
-#include <vector>
 
 namespace halo2 {
 namespace {
@@ -51,11 +50,10 @@ SourceModelFadeBytes source_model_fade(std::span<const SourceModelFadeOwner> own
     auto selected=model(definitions,current);
     if(selected==none)return {};
     const auto *root=&current;
-    std::vector<std::uint32_t> visited;
-    for(;;) {
-        if(std::find(visited.begin(),visited.end(),root->identity)!=visited.end())
-            throw FormatError("source model fade parent cycle");
-        visited.push_back(root->identity);
+    // find() admits exactly one owner for each full identity. A chain
+    // longer than the supplied bank must revisit a parent.
+    for(std::size_t depth=0;;++depth) {
+        if(depth==owners.size())throw FormatError("source model fade parent cycle");
         const auto parent=field(root->parent,"parent link");
         if(parent==none)break;
         root=&find(owners,parent,"parent owner");

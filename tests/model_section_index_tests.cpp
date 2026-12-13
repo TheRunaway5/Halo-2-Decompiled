@@ -1,6 +1,7 @@
 // The section index selects exactly what the linear scan selects, in order.
 #include "halo2/model_section_index.hpp"
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <random>
 using namespace halo2;
@@ -35,6 +36,18 @@ int main() {
     std::vector<Vertex> wrong;bool threw=false;
     try{model_section_select(model,std::span<const Vertex>(posed).first(10),3,wrong);}catch(const std::exception&){threw=true;}
     need(threw,"incomplete pose is rejected");
+    RenderModel dense;
+    dense.mesh.vertices.resize(7);
+    for(unsigned n=1;n<6;++n)dense.mesh.vertices[n].source_section=9;
+    auto moved=dense.mesh.vertices;
+    for(unsigned n=0;n<moved.size();++n)moved[n].position.x=float(n+10);
+    out={moved.back()};ords={6};
+    for(unsigned n=0;n<2;++n)
+        need(model_section_select(dense,moved,9,out,&ords)==5,"dense posed interval extent");
+    need(ords==std::vector<std::uint32_t>{6,1,2,3,4,5,1,2,3,4,5} && out.size()==ords.size(),
+         "repeated dense sections preserve the prefix and emitted order");
+    for(unsigned n=0;n<out.size() && n<ords.size();++n)
+        need(!std::memcmp(&out[n],&moved[ords[n]],sizeof(Vertex)),"dense interval preserves complete posed bytes");
     if(failures)return 1;
     std::cout<<"model_section_index: all checks passed\n";return 0;
 }

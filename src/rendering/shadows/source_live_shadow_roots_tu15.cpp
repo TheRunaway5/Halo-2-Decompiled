@@ -4,29 +4,18 @@
 #include "halo2/native_tu15_shadow_view_320a0.hpp"
 #include "halo2/native_tu15_command_walk.hpp"
 #include "halo2/native_tu15_cull_walk_44710.hpp"
+#include "source_live_shadow_queue_columns.hpp"
+#include "source_shadow_collection_stats.hpp"
 #include <bit>
 #include <cstring>
 #include <algorithm>
 #include <cmath>
-#include <atomic>
-#include <cstdio>
 #include <cstdlib>
 namespace halo2 {
-namespace {
-struct ShadowViewDiagnostics {
-    bool enabled=[] {const auto* v=std::getenv("HALO2_NATIVE_SHADOW_VIEW_STATS");return v&&*v&&*v!='0';}();
-    std::atomic<std::uint64_t> calls{},admitted{};
-    ~ShadowViewDiagnostics(){if(enabled)std::fprintf(stderr,"Native320A0 stats: calls=%llu admitted=%llu\n",
-        static_cast<unsigned long long>(calls.load()),static_cast<unsigned long long>(admitted.load()));}
-};
-void completed_shadow_view(bool admitted) {
-    static ShadowViewDiagnostics stats;if(stats.enabled){++stats.calls;if(admitted)++stats.admitted;}
-}
-}
 std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
     PhysicsLiveWorldTu15& world,std::span<const SourceShadowCandidate> selected,
     const SourceShadowAdmissionObserverTu15& observe,const SourceShadowRootCompletedTu15& completed_root,
-    const SourceShadowCommandsTu15& commands) {
+    const SourceShadowCommandsTu15& commands,SourceShadowRootRetentionTu15 retention) {
     auto& memory=world.memory();
     const auto word=[&](std::uint32_t p){return Bytes(memory.view(p,4)).u32(0);};
     const auto real=[&](std::uint32_t p){return std::bit_cast<float>(word(p));};
@@ -41,8 +30,13 @@ std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
     if(first_basis.x!=0 || first_basis.y!=1 || first_basis.z!=0 ||
         second_basis.x!=-1 || second_basis.y!=0 || second_basis.z!=0)
         throw FormatError("TU1.5 fixed shadow basis globals differ from the admitted projection tail");
+    const bool retain=retention==SourceShadowRootRetentionTu15::full;
     std::vector<SourceLiveShadowRootTu15> result;
+    if(retain)result.reserve(selected.size());
     for(const auto& candidate:selected) {
+        // The draw has copied all live palettes and command data by the time
+        // its callback returns. Reconstruct a fresh root in the same storage.
+        if(!retain)result.clear();
         auto& root=result.emplace_back();root.owner=std::uint32_t(candidate.owner);root.history_fade=candidate.requested_fade;
         const auto object=body(root.owner);
         auto a=world.prepare_source_call();const auto return_address=word(a.gp[4]);
@@ -108,7 +102,10 @@ std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
         if(reference_view)root.view_volume=source_shadow_view_volume(camera,box);
         else {
             root.view_volume=native_tu15_shadow_view_volume_320a0(memory,camera,box,arithmetic);
-            completed_shadow_view(root.view_volume->admitted);
+            if(auto* stats=detail::shadow_collection_stats()) {
+                ++stats->views;
+                if(root.view_volume->admitted)++stats->admitted;
+            }
         }
         if(root.view_volume->admitted) {
             // Original327E0 rejects the volume before the secondary camera.
@@ -142,11 +139,26 @@ std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
                 const auto count=std::bit_cast<std::int16_t>(Bytes(memory.view(header+4u,2)).u16(0));
                 if(count<0 || count>Bytes(memory.view(header,2)).u16(0))
                     throw FormatError("TU1.5 secondary shadow queue exceeds its original capacity");
+                if(!count)return false;
+                detail::ShadowQueueColumns columns;
+                if(columns.try_secondary(memory,header,count)) {
+                    // All four spans have been checked. The GPU path only
+                    // needs to know whether the cluster queue is nonempty.
+                    if(retain) {
+                        output.reserve(count);
+                        for(int n=0;n<count;++n)output.push_back(columns.row(n));
+                    }
+                    return true;
+                }
+                // Separately mounted rows still need every scalar access.
                 for(int n=0;n<count;++n)output.push_back({word(word(header+12u)+4u*n),
                     Bytes(memory.view(word(header+8u)+2u*n,2)).u16(0),
                     Bytes(memory.view(word(header+20u)+2u*n,2)).u16(0),word(word(header+16u)+4u*n)});
+                return true;
             };
-            rows(12u,queues.clusters);rows(20u,queues.objects);rows(24u,queues.instances);
+            const bool has_clusters=rows(12u,queues.clusters);
+            rows(20u,queues.objects);rows(24u,queues.instances);
+            if(!retain)root.secondary_queues.reset();
             const auto append_objects=std::uint32_t(std::to_integer<unsigned>(memory.view(object+0xaau,1)[0])!=1);
             a=world.prepare_source_call(std::array{append_objects});
             if(observe)observe(true,0x2cba0u,root.owner,a,memory);
@@ -183,7 +195,7 @@ std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
             copy(collected.secondary_arena_address,state.arena.words,512);
             collected.main_arena.used=Bytes(memory.view(0x556e18u+0xa5cu,2)).u16(0);
             state.arena.used=Bytes(memory.view(0x5598f8u+0xa5cu,2)).u16(0);
-            if(!queues.clusters.empty()) {
+            if(has_clusters) {
                 // Original328E2/328F5 finish uniforms before3290A builds this
                 // root's commands. Preserve that ordering and the actual
                 // pre-command feature bit consumed by48ED0; do not infer it
@@ -237,6 +249,7 @@ std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
         root.route=SourceLiveShadowRootRouteTu15::projected;
         if(completed_root)completed_root(world,root);
     }
+    if(!retain)return {};
     return result;
 }
 }

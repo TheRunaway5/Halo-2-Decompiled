@@ -1,4 +1,5 @@
 #include "halo2/effect_light_admission.hpp"
+#include "halo2/effect_light_lifetime.hpp"
 #include <bit>
 #include <algorithm>
 
@@ -118,7 +119,20 @@ void source_effect_light_collect_visible(
     if(context.pass_mode || (context.flags&0x10))return;
     const auto* frustums=context.visibility.frustums;
     if(!frustums)throw FormatError("Effect light collection requires constructed cluster entries");
+    // A light may be referenced by many portal clusters. Index this query's
+    // compact records once, without treating the unsalted slot as identity.
+    std::array<std::uint16_t,SourceEffectLightDatumPool::capacity> indices{};
+    for(std::size_t n=0;n<std::min(sources.size(),indices.size());++n) {
+        const auto slot=sources[n].record.identity&65535u;
+        if(slot<indices.size() && !indices[slot])indices[slot]=std::uint16_t(n+1);
+    }
     const auto find=[&](std::uint32_t identity)->SourceEffectLightVisibilitySource& {
+        const auto slot=identity&65535u;
+        if(slot<indices.size() && indices[slot]) {
+            auto& source=sources[indices[slot]-1];
+            if(source.record.identity==identity)return source;
+        }
+        // Retained captures can supply a partial or unsorted source bank.
         const auto it=std::find_if(sources.begin(),sources.end(),[&](const auto& s){return s.record.identity==identity;});
         if(it==sources.end())throw FormatError("Effect light spatial list has no live datum owner");
         return *it;

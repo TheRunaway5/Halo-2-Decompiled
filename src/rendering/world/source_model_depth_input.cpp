@@ -1,4 +1,6 @@
 #include "halo2/source_model_depth_input.hpp"
+#include "model_depth_apply_index.hpp"
+#include "assets/tag_owner_index.hpp"
 #include "halo2/source_model_depth_position_contract.hpp"
 #include "halo2/source_world_depth_position_contract.hpp"
 #include "halo2/source_world_depth_raster_contract.hpp"
@@ -42,7 +44,8 @@ void native_prefix(const Cache& cache,const Material& m,unsigned classification,
     material_position(m);
     if(m.forward_pass_index>=m.passes.size())throw FormatError("model receiver depth ordinary pass has no actual Cache owner");
     const auto& pass=m.passes[m.forward_pass_index];
-    const auto tag=cache.query_tag({.group=tag_groups::vertex_shader,.name=pass.vertex_shader,.require_address=true});
+    const auto tags=indexed_tag_owners(cache,{.group=tag_groups::vertex_shader,.name=pass.vertex_shader,.require_address=true});
+    const auto* tag=tags.empty()?nullptr:tags.front();
     if(!tag || cache.load_vertex_shader_code(tag->datum,0)!=m.vertex_program)
         throw FormatError("model receiver depth WORLD program differs from its actual Cache pass");
     const auto code=cache.load_vertex_shader_code(tag->datum,classification);
@@ -56,21 +59,19 @@ void native_prefix(const Cache& cache,const Material& m,unsigned classification,
         if(input>=declaration.semantics.size() || input>=apply.semantics.size() || declaration.semantics[input]!=apply.semantics[input])
             throw FormatError("model receiver depth ordinary/Apply live skin inputs differ");
 }
+void layers(const SourceShadowModelPart& part,std::uint32_t shader,unsigned lod,std::uint32_t actual) {
+    if(shader!=part.shader || lod>=part.template_lod_layers.size() || actual!=part.template_lod_layers[lod])
+        throw FormatError("model depth Apply command lost its authored shader/template-LOD layers");
 }
-std::vector<SourceModelDepthSelection> source_model_depth_apply_selections_tu15(
-    std::span<const SourceModelDepthSelection> selections,const SourceShadowRawPlan& plan) {
-    using Part=std::tuple<std::uint32_t,std::uint32_t,unsigned,unsigned>;
-    std::set<Part> receiving;std::set<std::pair<std::uint32_t,std::uint32_t>> objects;
-    const auto authored=[&](std::uint32_t model,unsigned section,unsigned part)->const SourceShadowModelPart& {
-        if(!plan.model_parts)throw FormatError("model depth Apply selection lacks its immutable authored part bank");
-        const auto at=plan.model_parts->find({model,section,part});
-        if(at==plan.model_parts->end())throw FormatError("model depth Apply selection escaped its authored part bank");
-        return at->second;
-    };
-    const auto layers=[&](const auto& part,std::uint32_t shader,unsigned lod,std::uint32_t actual) {
-        if(shader!=part.shader || lod>=part.template_lod_layers.size() || actual!=part.template_lod_layers[lod])
-            throw FormatError("model depth Apply command lost its authored shader/template-LOD layers");
-    };
+}
+const SourceShadowModelPart& detail::ModelDepthApplyIndex::authored(
+    std::uint32_t model,unsigned section,unsigned part) const {
+    if(!plan.model_parts)throw FormatError("model depth Apply selection lacks its immutable authored part bank");
+    const auto at=plan.model_parts->find({model,section,part});
+    if(at==plan.model_parts->end())throw FormatError("model depth Apply selection escaped its authored part bank");
+    return at->second;
+}
+detail::ModelDepthApplyIndex::ModelDepthApplyIndex(const SourceShadowRawPlan &source):plan(source) {
     for(const auto& root:plan.roots)for(const auto& draw:root.receivers) {
         if(draw.command.phase!=SourceShadowPhase::Apply)throw FormatError("model depth selection requires actual Apply draws");
         const auto& binding=draw.source;const auto& owner=binding.owner();
@@ -80,14 +81,24 @@ std::vector<SourceModelDepthSelection> source_model_depth_apply_selections_tu15(
         layers(authored(owner.scope_datum,section,part),draw.command.command[2],
             draw.command.command[5]>>8&255u,draw.command.command[4]);
         if(!(draw.command.command[4]&0x800u))throw FormatError("model depth receiver contradicts its authored Apply layer");
-        receiving.emplace(*owner.generation,owner.scope_datum,section,part);
-        objects.emplace(*owner.generation,owner.scope_datum);
+        receiving.emplace_back(*owner.generation,owner.scope_datum,section,part);
     }
+    std::sort(receiving.begin(),receiving.end());
+}
+std::vector<SourceModelDepthSelection> source_model_depth_apply_selections_tu15(
+    std::span<const SourceModelDepthSelection> selections,const SourceShadowRawPlan& plan) {
+    return detail::ModelDepthApplyIndex(plan).select(selections);
+}
+std::vector<SourceModelDepthSelection> detail::ModelDepthApplyIndex::select(
+    std::span<const SourceModelDepthSelection> selections) const {
     std::vector<SourceModelDepthSelection> result;
     for(const auto& selection:selections) {
         // Preserve the original caller's whole-object prefilter: objects with
         // no Apply draw anywhere are not shadow receivers in this frame.
-        if(!objects.contains({selection.object,selection.render_model}))continue;
+        const auto first=std::lower_bound(receiving.begin(),receiving.end(),
+            Part{selection.object,selection.render_model,0,0});
+        if(first==receiving.end() || std::get<0>(*first)!=selection.object ||
+           std::get<1>(*first)!=selection.render_model)continue;
         if(!selection.model || selection.source_vertices.size()%3 || selection.first%3)
             throw FormatError("model depth Apply selection lost its ordinary triangle span");
         std::optional<std::size_t> begin;
@@ -95,7 +106,10 @@ std::vector<SourceModelDepthSelection> source_model_depth_apply_selections_tu15(
             if(!begin)return;auto run=selection;run.first+=*begin;
             run.source_vertices=selection.source_vertices.subspan(*begin,end-*begin);result.push_back(run);begin.reset();
         };
-        std::map<std::pair<unsigned,unsigned>,bool> decisions;
+        // Sequential triangles typically share an authored part. Validate
+        // every ordinal, but resolve the layer only at a part boundary.
+        unsigned section{},part_index{};
+        bool receive{};
         for(std::size_t n=0;n<selection.source_vertices.size();n+=3) {
             const auto& origins=selection.model->vertex_origins;const auto ordinal=selection.source_vertices[n];
             if(ordinal>=origins.size())throw FormatError("model depth Apply selection escaped its original vertex owner");
@@ -106,12 +120,13 @@ std::vector<SourceModelDepthSelection> source_model_depth_apply_selections_tu15(
                    origins[index].vertex_class!=origin.vertex_class)
                     throw FormatError("model depth Apply selection crosses authored part/class ownership");
             }
-            auto [decision,fresh]=decisions.try_emplace({origin.section,origin.part},false);
-            if(fresh) {
+            if(n==0 || origin.section!=section || origin.part!=part_index) {
+                section=origin.section;part_index=origin.part;
                 const auto& part=authored(selection.render_model,origin.section,origin.part);
                 const bool never=part.type==0 || part.type==5 || part.shader==~0u ||
                     std::none_of(part.template_lod_layers.begin(),part.template_lod_layers.end(),[](auto mask){return mask&0x800u;});
-                const bool receiver=receiving.contains({selection.object,selection.render_model,origin.section,origin.part});
+                const bool receiver=std::binary_search(first,receiving.end(),
+                    Part{selection.object,selection.render_model,origin.section,origin.part});
                 if(receiver && never)throw FormatError("model depth receiver contradicts its authored non-Apply part");
                 if(!receiver && !never) {
                     bool excluded=false;
@@ -128,9 +143,9 @@ std::vector<SourceModelDepthSelection> source_model_depth_apply_selections_tu15(
                         std::to_string(selection.object)+" model="+std::to_string(selection.render_model)+
                         " section="+std::to_string(origin.section)+" part="+std::to_string(origin.part));
                 }
-                decision->second=receiver;
+                receive=receiver;
             }
-            if(decision->second){if(!begin)begin=n;}else finish(n);
+            if(receive){if(!begin)begin=n;}else finish(n);
         }
         finish(selection.source_vertices.size());
     }
@@ -178,7 +193,6 @@ SourceModelDepthInput source_model_depth_input_tu15(const SourceWorldDepthInput&
         output.receivers_.push_back({draw,binding});
     }
     std::set<std::tuple<std::uint32_t,std::uint32_t,unsigned,std::size_t>> selected;
-    std::set<std::pair<unsigned,unsigned>> checked_materials;
     std::map<const RenderModel*,std::vector<std::size_t>> primitive_ordinals;
     for(const auto& selection:selections) {
         if(selection.object==~0u || selection.definition==~0u || selection.render_model==~0u || selection.lod>=6 ||
@@ -193,13 +207,20 @@ SourceModelDepthInput source_model_depth_input_tu15(const SourceWorldDepthInput&
         if(first_model) {
             std::map<std::tuple<unsigned,unsigned,unsigned>,std::size_t> counts;
             primitive->second.reserve(model.vertex_origins.size()/3);
-            for(std::size_t at=0;at<model.vertex_origins.size();at+=3) {
+            for(std::size_t at=0;at<model.vertex_origins.size();) {
                 const auto& origin=model.vertex_origins[at];
-                primitive->second.push_back(counts[{origin.section,origin.part,origin.vertex_class}]++);
+                auto& next=counts[{origin.section,origin.part,origin.vertex_class}];
+                do {
+                    primitive->second.push_back(next++);
+                    at+=3;
+                } while(at<model.vertex_origins.size() && model.vertex_origins[at].section==origin.section &&
+                    model.vertex_origins[at].part==origin.part && model.vertex_origins[at].vertex_class==origin.vertex_class);
             }
         }
         if(depth.cache_owner().load_initial_model_definition(selection.definition).render_model!=selection.render_model)
             throw FormatError("model receiver depth definition differs from its actual Cache render-model owner");
+        std::vector<const Raw*> matching;
+        RenderModel::VertexOrigin previous{};
         for(std::size_t n=0;n<selection.source_vertices.size();n+=3) {
             std::array<RenderModel::VertexOrigin,3> origin;
             for(unsigned lane=0;lane<3;++lane) {
@@ -225,15 +246,25 @@ SourceModelDepthInput source_model_depth_input_tu15(const SourceWorldDepthInput&
                     throw FormatError("model receiver depth triangle mixed original primitive/draw owners");
             const auto native_triangle=primitive->second.at(source_triangle);
             const Raw* match{};
-            for(const auto& candidate:raw) {
-                const auto& b=candidate.draw->source;const auto& d=b.draw();const auto& o=b.owner();
-                if(*o.generation!=selection.object || o.scope_datum!=selection.render_model ||
-                   d.geometry->section()!=origin[0].section || d.part!=origin[0].part ||
-                   b.declaration().class_index!=origin[0].vertex_class)continue;
-                if(origin[1].section!=origin[0].section || origin[2].section!=origin[0].section ||
-                   origin[1].part!=origin[0].part || origin[2].part!=origin[0].part ||
-                   origin[1].vertex_class!=origin[0].vertex_class || origin[2].vertex_class!=origin[0].vertex_class)
-                    throw FormatError("model receiver depth triangle crosses original part/class ownership");
+            if(origin[1].section!=origin[0].section || origin[2].section!=origin[0].section ||
+               origin[1].part!=origin[0].part || origin[2].part!=origin[0].part ||
+               origin[1].vertex_class!=origin[0].vertex_class || origin[2].vertex_class!=origin[0].vertex_class)
+                throw FormatError("model receiver depth triangle crosses original part/class ownership");
+            // Filter once per run, retaining every candidate in original
+            // order. Different native palettes for the same face must agree.
+            if(!n || previous.section!=origin[0].section || previous.part!=origin[0].part ||
+               previous.vertex_class!=origin[0].vertex_class) {
+                previous=origin[0];
+                matching.clear();
+                for(const auto& candidate:raw) {
+                    const auto& b=candidate.draw->source;const auto& d=b.draw();const auto& o=b.owner();
+                    if(*o.generation==selection.object && o.scope_datum==selection.render_model &&
+                       d.geometry->section()==previous.section && d.part==previous.part &&
+                       b.declaration().class_index==previous.vertex_class)matching.push_back(&candidate);
+                }
+            }
+            for(const auto* record:matching) {
+                const auto& candidate=*record;
                 if(native_triangle>=candidate.triangles.size() ||
                    oriented_triangle(candidate.triangles[native_triangle])!=
                        oriented_triangle({origin[0].vertex,origin[1].vertex,origin[2].vertex}))continue;
@@ -263,19 +294,29 @@ SourceModelDepthInput source_model_depth_input_tu15(const SourceWorldDepthInput&
                     " vertices="+std::to_string(origin[0].vertex)+","+std::to_string(origin[1].vertex)+","+
                     std::to_string(origin[2].vertex)+" candidates="+std::to_string(count)+candidates);
             }
-            const std::array<Vertex,3> triangle{vertices[selection.first+n],vertices[selection.first+n+1],vertices[selection.first+n+2]};
+            // The checks above prove one material, part and class for all
+            // three lanes. Snapshot a shader program only on its first use.
+            const auto triangle=vertices.subspan(selection.first+n,3);
+            const auto material=triangle.front().material;
+            const auto& m=materials[material];
+            const auto& binding=match->draw->source;
+            const auto classification=binding.declaration().class_index;
+            auto [retained,fresh]=output.materials_.try_emplace(material);
+            if(!retained->second.classes.contains(classification)) {
+                native_prefix(depth.cache_owner(),m,classification,binding.declaration());
+                retained->second.classes.emplace(classification,binding.declaration());
+            }
+            if(m.source_shader_datum!=binding.draw().geometry->parts().at(origin[0].part).shader)
+                throw FormatError("model receiver depth material differs from its actual source part shader");
+            if(fresh) {
+                auto& owner=retained->second;
+                owner.material=&m;owner.program=m.vertex_program;
+                owner.shader=m.source_shader_datum;owner.lod=m.selected_shader_lod;
+                owner.raster=m.forward_raster;owner.declaration=m.vertex_declaration;
+                owner.transform=m.world_vertex_input_transform;
+            }
             for(unsigned lane=0;lane<3;++lane) {
-                const auto at=selection.first+n+lane;const auto material=vertices[at].material;
-                const auto& m=materials[material];
-                const auto classification=match->draw->source.declaration().class_index;
-                if(checked_materials.emplace(material,classification).second)
-                    native_prefix(depth.cache_owner(),m,classification,match->draw->source.declaration());
-                const auto shader=match->draw->source.draw().geometry->parts().at(origin[lane].part).shader;
-                if(m.source_shader_datum!=shader)
-                    throw FormatError("model receiver depth material differs from its actual source part shader");
-                const auto retained=output.materials_.try_emplace(material,SourceModelDepthInput::MaterialOwner{&m,m.vertex_program,
-                    m.source_shader_datum,m.selected_shader_lod,m.forward_raster,m.vertex_declaration,m.world_vertex_input_transform});
-                retained.first->second.classes.try_emplace(classification,match->draw->source.declaration());
+                const auto at=selection.first+n+lane;
                 const auto native_vertex=match->triangles[native_triangle][lane];
                 unsigned source_lane=0;while(source_lane<3 && origin[source_lane].vertex!=native_vertex)++source_lane;
                 if(source_lane==3)throw FormatError("model receiver depth lost its exact native triangle vertex");
@@ -289,7 +330,13 @@ SourceModelDepthInput source_model_depth_input_tu15(const SourceWorldDepthInput&
     // member of an admitted key must own its actual raw source, including
     // duplicated section selections; a matching torso cannot admit a weapon.
     std::map<SourceBspDrawKey,std::pair<std::size_t,std::size_t>> counts;
-    for(std::size_t n=0;n<vertices.size();++n) {auto& count=counts[key(vertices[n])];++count.first;if(owned[n])++count.second;}
+    for(std::size_t n=0;n<vertices.size();) {
+        const auto identity=key(vertices[n]);
+        auto& count=counts[identity];
+        const auto first=n;
+        do {count.second+=owned[n];++n;}while(n<vertices.size() && key(vertices[n])==identity);
+        count.first+=n-first;
+    }
     for(const auto& [identity,count]:counts)if(count.second) {
         if(count.first!=count.second)throw FormatError("model receiver depth draw mixes owned and unowned source vertices");
         output.draws_.emplace(identity,count.first);

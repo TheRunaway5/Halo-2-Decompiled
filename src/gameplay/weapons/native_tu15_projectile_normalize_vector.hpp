@@ -9,14 +9,17 @@ namespace halo2::native_tu15_projectile_normalize_vector {
 
 // The caller has already published its return word. The exact path retains
 // the original scratch and vector stores when the fast service declines.
-template<class State>
+template<bool LiteralCallbacks = true, class State>
 void normalize(State &state) {
     if (native_tu15_normalize_vector_try(state, NativeTu15NormalizeProfile::Tu15Literal)) return;
 
     auto &gp = state.gp;
     auto &xmm = state.xmm;
     const auto vector = gp[0];
-    const auto at = [&](std::uint32_t pc) { state.instruction_literal(pc); };
+    const auto at = [&](std::uint32_t pc) {
+        if constexpr (LiteralCallbacks) state.instruction_literal(pc);
+        else if (state.services.instruction) state.services.instruction(pc);
+    };
     const auto scalar = [&](std::uint32_t pc, std::uint32_t address) {
         at(pc);
         return _mm_set_ss(physics_step_detail::f(physics_step_detail::r(state.memory, address, 4)));
@@ -30,7 +33,7 @@ void normalize(State &state) {
 
     at(0x30bd0u);
     native_two_bone_solve::push_word(state, 0x30bd0u, gp[1]);
-    native_projectile_length_measure::measure(state, vector, gp[4], 0x30bd1u, 0x30bf4u);
+    native_projectile_length_measure::measure<LiteralCallbacks>(state, vector, gp[4], 0x30bd1u, 0x30bf4u);
     at(0x30c00u);
     if (!state.flags.cf && !state.flags.zf) {
         at(0x30c38u); xmm[0] = _mm_setzero_ps();

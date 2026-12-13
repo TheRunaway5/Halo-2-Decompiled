@@ -6,6 +6,7 @@
 #include "rendering/renderer/framerate_counter.hpp"
 #include "rendering/renderer/renderer_shadow_bitmap_pages.hpp"
 #include "rendering/renderer/renderer_upload_batch.hpp"
+#include "rendering/renderer/host_buffer_memory.hpp"
 #include "halo2/vulkan_portability.hpp"
 #include "halo2/cinematic_letterbox.hpp"
 #include "halo2/source_shadow_native_prefix_tu15.hpp"
@@ -18,6 +19,10 @@
 #include "rendering/renderer/shader_constant_compare.hpp"
 #include "rendering/renderer/renderer_image_residency.hpp"
 #include "rendering/renderer/frame_vertex_reuse.hpp"
+#include "rendering/renderer/frame_bsp_plan.hpp"
+#include "rendering/renderer/frame_geometry_runs.hpp"
+#include "rendering/renderer/frame_material_updates.hpp"
+#include "rendering/renderer/resident_vertex_indices.hpp"
 #include "rendering/renderer/frame_vertex_upload_plan.hpp"
 #include "rendering/renderer/presentation_copy_worker.hpp"
 #include "rendering/models/model_skin_gpu.hpp"
@@ -128,6 +133,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace halo2 {
@@ -237,7 +243,9 @@ glm::mat4 source_water_reflection_clip(const std::array<ShaderVector,7> &constan
 // source, rescaled to the ordinary camera's W; Z keeps the ordinary depth
 // mapping, which the source W-depth path does not use. Empty unless both
 // describe the same eye and view direction (their W rows agree).
-std::optional<glm::mat4> source_view_clip(const std::array<ShaderVector,7> &rows,const glm::mat4 &ordinary) {
+template<std::size_t N>
+std::optional<glm::mat4> source_view_clip(const std::array<ShaderVector,N> &rows,const glm::mat4 &ordinary) {
+    static_assert(N>=4);
     const auto row=[&](unsigned r){return glm::vec4(ordinary[0][r],ordinary[1][r],ordinary[2][r],ordinary[3][r]);};
     const auto source=[&](unsigned r){return glm::vec4(rows[r][0],rows[r][1],rows[r][2],rows[r][3]);};
     const auto ordinary_w=row(3),source_w=source(3);
@@ -343,7 +351,7 @@ struct Renderer::Impl {
     std::unique_ptr<TemporalUpscaler> temporal_upscaler;
     std::unique_ptr<ObjectMotionBlurPass> object_motion_blur;
     struct ObjectMotionView {
-        ObjectMotionBlurHistory history;
+        ObjectMotionBlurHistory world,foreground;
         std::array<std::uint64_t,3> camera_epochs{};
         std::optional<VkRect2D> clip;
     };
@@ -518,6 +526,9 @@ struct Renderer::Impl {
         bool base_world{};
         bool source_world_depth{};
         bool source_model_depth{};
+        // Source depth has exactly two variants of each *completed*
+        // pipeline, indexed by the model-receiver flag.
+        std::array<unsigned,2> depth_variants{~0u,~0u};
     };
     static std::array<std::uint32_t,60> combiner_controls(std::array<std::uint32_t,60> program) {
         std::fill(program.begin()+10,program.begin()+26,0);
@@ -572,12 +583,13 @@ struct Renderer::Impl {
         if(format==16)return VK_FORMAT_BC3_UNORM_BLOCK;
         return VK_FORMAT_R8G8B8A8_UNORM;
     }
-    std::vector<unsigned> specialized_pipeline_indices,active_forward_pipeline_indices;
+    detail::FramePipelineSlots active_forward_pipeline_indices;
+    std::array<detail::FramePipelineSlots,4> view_native_pipeline_indices,source_depth_pipelines;
+    detail::MaterialFamilies material_families;
     std::vector<unsigned> native_world_kernel_indices;
     std::vector<ForwardPipeline> forward_pipelines;
     std::mutex native_forward_pipeline_mutex;
     std::map<std::pair<unsigned,std::array<std::uint32_t,60>>,unsigned> native_forward_variants;
-    std::map<std::pair<unsigned,bool>,unsigned> source_depth_pipeline_variants;
     std::vector<unsigned> pstencil_response_phases;
     std::vector<unsigned> forward_pipeline_indices;
     VkPipelineLayout overlay_layout{};
@@ -586,6 +598,7 @@ struct Renderer::Impl {
     VkSemaphore acquired{};
     VkFence fence{};
     VkBuffer vertex_buffer{};
+    VkDeviceSize resident_index_offset{};
     VkDeviceMemory vertex_memory{};
     VkBuffer debug_buffer{};
     VkDeviceMemory debug_memory{};
@@ -617,8 +630,9 @@ struct Renderer::Impl {
     static constexpr std::size_t dynamic_limit = 30000000;
     std::uint32_t vertex_count{};
     const SourceBspResidentPlan *bsp_resident_plan{};
-    std::array<SourceBspMergedDrawPlan,4> bsp_frame_plans;
+    std::array<detail::FrameBspPlan,4> bsp_frame_plans;
     std::uint64_t resident_bsp_admission_views{},resident_bsp_admitted{},resident_bsp_hidden{};
+    std::uint64_t bsp_plan_views{},bsp_plan_hits{},bsp_depth_hidden{};
     struct Draw {
         std::uint32_t first{}, count{}, material{}, lightmap{};
         VkDescriptorSet descriptor{}; int cluster=-1;
@@ -633,15 +647,16 @@ struct Renderer::Impl {
         std::span<const Vertex> observed_bsp_vertices;
         std::size_t observed_object=std::numeric_limits<std::size_t>::max();
         bool source_depth_owned{};
+        std::uint8_t visibility_view=0xff;
+        bool source_visible{};
         const SourceModelDepthInput* source_model_depth_owned{};
         const SourceHologramDepthInput* source_hologram_depth_owned{};
         std::uint32_t source_depth_first{},source_depth_count{};
         SourceBspDrawKey source_depth_key;
     };
-    using DrawKey=std::tuple<std::uint32_t,std::uint32_t,int,std::uint32_t,std::uint32_t>;
+    using DrawKey=detail::FrameDrawKey;
     static DrawKey draw_key(const Vertex &vertex) {
-        return {vertex.material,vertex.lightmap,vertex.bsp_cluster,
-            vertex.source_section,vertex.source_part};
+        return detail::frame_draw_key(vertex);
     }
     struct SharedImage {
         VkDevice device{}; VkImage image{}; VkDeviceMemory memory{}; VkImageView view{},cube_view{};
@@ -696,6 +711,7 @@ struct Renderer::Impl {
         }
     }
     void observe_descriptor_writes(const VkWriteDescriptorSet* writes,std::size_t count) {
+        if(object_draw_storage)object_draw_storage->descriptors_written({writes,count});
         if(!capture_bsp_draw_bindings)return;
         for(std::size_t n=0;n<count;++n) {
             const auto& write=writes[n];auto& descriptor=observed_descriptors[observed_handle(write.dstSet)];
@@ -719,6 +735,7 @@ struct Renderer::Impl {
         }
     }
     void observe_descriptor_copies(std::span<const VkCopyDescriptorSet> copies) {
+        if(object_draw_storage)object_draw_storage->descriptors_copied(copies);
         if(!capture_bsp_draw_bindings)return;
         for(const auto &copy:copies) {
             const auto source=observed_descriptors.find(observed_handle(copy.srcSet));
@@ -919,9 +936,16 @@ struct Renderer::Impl {
     std::map<unsigned,MaterialPass> planar_passes;
     std::vector<std::array<unsigned,3>> world_planar_materials;
     std::map<unsigned,MaterialPass> fog_material_passes;
-    // fog_material_passes by material slot (null where absent), rebuilt with
-    // the map; per-object uniforms look passes up here instead of in the map.
-    std::vector<const MaterialPass*> fog_material_pass_slots;
+    // Rebuilt after each residency change, including remapped child slots.
+    // Only immutable metadata is indexed. Times, shader inputs and selected
+    // frames still come from the current view and object.
+    struct MaterialBindings {
+        const MaterialPass* pass{};
+        const std::array<std::int32_t,8>* switches{};
+        const ShaderAnimation* animation{};
+        const std::vector<BitmapFrameAnimation>* bitmaps{};
+    };
+    std::vector<MaterialBindings> material_bindings;
     std::map<unsigned,ShaderAnimation> owner_material_animations;
     std::map<unsigned,std::vector<BitmapFrameAnimation>> owner_bitmap_animations;
     std::map<unsigned,std::array<std::int32_t,8>> fog_material_switches;
@@ -936,7 +960,7 @@ struct Renderer::Impl {
         const bool enabled=value && *value;
         errno=saved_errno;return enabled;
     }();
-    std::array<std::vector<bool>,4> view_material_initialized;
+    std::array<detail::ViewMaterialUpdates,4> view_material_updates;
     std::vector<std::array<float,2>> material_lighting_brightness;
     std::vector<int> water_material_definitions;
     std::vector<bool> water_materials;
@@ -979,6 +1003,11 @@ struct Renderer::Impl {
     std::vector<std::size_t> changed_vertex_banks;
     using MaterialUniform=WorldMaterialUniform;
     std::vector<MaterialUniform> material_uniforms;
+    // Reuse storage only. Owner lighting, programs and descriptor contents
+    // are computed anew for every frame. Each upload worker owns one view.
+    std::vector<MaterialUniform> object_uniforms;
+    detail::NativeMaterialBank object_gpu_uniforms;
+    std::array<detail::NativeMaterialBank,4> depth_uniforms;
     std::vector<bool> pstencil_environment_materials;
     std::vector<bool> pstencil_combined_visors;
     std::vector<std::optional<unsigned>> pstencil_neutral_detail_stages;
@@ -1100,6 +1129,9 @@ struct Renderer::Impl {
         if(resident_bsp_admission_views)
             std::cerr<<"Resident BSP admission: views="<<resident_bsp_admission_views
                 <<" admitted="<<resident_bsp_admitted<<" hidden="<<resident_bsp_hidden<<'\n';
+        if(bsp_plan_views)
+            std::cerr<<"Resident BSP plans: views="<<bsp_plan_views<<" reused="<<bsp_plan_hits
+                <<" hidden_depth_draws="<<bsp_depth_hidden<<'\n';
         presentation_copy_worker.reset();
         if (device) {
             vkDeviceWaitIdle(device);
@@ -1209,17 +1241,12 @@ struct Renderer::Impl {
         }
     }
 
-    std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags flags,
-                              VkMemoryPropertyFlags preferred=0) const {
+    std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags flags) const {
         VkPhysicalDeviceMemoryProperties properties;
         vkGetPhysicalDeviceMemoryProperties(physical, &properties);
-        std::uint32_t fallback=properties.memoryTypeCount;
         for (std::uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
-            if (!(bits & (1u << i)) || (properties.memoryTypes[i].propertyFlags & flags) != flags)continue;
-            if((properties.memoryTypes[i].propertyFlags&preferred)==preferred)return i;
-            if(fallback==properties.memoryTypeCount)fallback=i;
+            if ((bits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags) return i;
         }
-        if(fallback!=properties.memoryTypeCount)return fallback;
         throw std::runtime_error("no compatible Vulkan memory type");
     }
 
@@ -1233,21 +1260,22 @@ struct Renderer::Impl {
         vkGetBufferMemoryRequirements(device, buffer, &requirements);
         VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         allocation.allocationSize = requirements.size;
-        // CPU-read capture buffers benefit from cached host memory. Upload
-        // buffers retain their first compatible coherent memory type.
-        allocation.memoryTypeIndex = memory_type(requirements.memoryTypeBits,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-            usage==VK_BUFFER_USAGE_TRANSFER_DST_BIT?VK_MEMORY_PROPERTY_HOST_CACHED_BIT:0);
-        const auto allocation_result=vkAllocateMemory(device, &allocation, nullptr, &memory);
+        VkPhysicalDeviceMemoryProperties properties;
+        vkGetPhysicalDeviceMemoryProperties(physical,&properties);
+        VkDeviceMemory allocated{};
+        const auto allocation_result=detail::allocate_host_buffer(properties, requirements.memoryTypeBits, usage,
+            [&](std::uint32_t index) {
+                allocation.memoryTypeIndex=index;
+                return vkAllocateMemory(device, &allocation, nullptr, &allocated);
+            });
         if(allocation_result!=VK_SUCCESS) {
-            VkPhysicalDeviceMemoryProperties properties;
-            vkGetPhysicalDeviceMemoryProperties(physical,&properties);
             const auto &type=properties.memoryTypes[allocation.memoryTypeIndex];
             throw std::runtime_error("allocate buffer memory: Vulkan result "+std::to_string(allocation_result)+
                 ", requested="+std::to_string(size)+", allocated="+std::to_string(allocation.allocationSize)+
                 ", usage="+std::to_string(usage)+", type="+std::to_string(allocation.memoryTypeIndex)+
                 ", flags="+std::to_string(type.propertyFlags)+", heap="+std::to_string(type.heapIndex));
         }
+        memory=allocated;
         check(vkBindBufferMemory(device, buffer, memory, 0), "bind buffer memory");
     }
 
@@ -1636,10 +1664,19 @@ struct Renderer::Impl {
         else source_depth_constructor_atlas.clear();
         compared_depth_atlas={};
         const VkDeviceSize bytes = std::max<std::size_t>(1,grouped.size()) * sizeof(Vertex);
-        make_buffer(bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertex_buffer, vertex_memory);
+        static_assert(sizeof(Vertex)%sizeof(std::uint32_t)==0);
+        const auto* reference=std::getenv("HALO2_REFERENCE_NONINDEXED_BSP");
+        const auto indices=bsp_resident_plan && !capture_bsp_draw_bindings && !(reference && *reference)?
+            detail::resident_vertex_indices(grouped):std::vector<std::uint32_t>{};
+        resident_index_offset=indices.empty()?0:bytes;
+        const auto total=bytes+indices.size()*sizeof(std::uint32_t);
+        const VkBufferUsageFlags usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+            (indices.empty()?0u:VkBufferUsageFlags(VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
+        make_buffer(total,usage,vertex_buffer,vertex_memory);
         void* mapped;
-        check(vkMapMemory(device, vertex_memory, 0, bytes, 0, &mapped), "map vertices");
+        check(vkMapMemory(device, vertex_memory, 0, total, 0, &mapped), "map vertices");
         if(!grouped.empty())std::memcpy(mapped,grouped.data(),grouped.size()*sizeof(Vertex));
+        if(!indices.empty())std::memcpy(static_cast<std::byte*>(mapped)+bytes,indices.data(),total-bytes);
         vkUnmapMemory(device, vertex_memory);
     }
 
@@ -2497,12 +2534,15 @@ struct Renderer::Impl {
                 }
             }
         }
-        fog_material_pass_slots.assign(materials.size(),nullptr);
+        material_bindings.assign(materials.size(),{});
         for(const auto &[index,pass]:fog_material_passes) {
-            if(index<fog_material_pass_slots.size())fog_material_pass_slots[index]=&pass;
+            material_bindings.at(index).pass=&pass;
             if(!view_direction_remaps[index].empty())
                 view_direction_materials.emplace_back(index,&pass);
         }
+        for(const auto& [index,switches]:fog_material_switches)material_bindings.at(index).switches=&switches;
+        for(const auto& [index,animation]:owner_material_animations)material_bindings.at(index).animation=&animation;
+        for(const auto& [index,frames]:owner_bitmap_animations)material_bindings.at(index).bitmaps=&frames;
         material_roots.assign(materials.size(),0);
         material_lighting_brightness.assign(materials.size(),{});
         for(unsigned i=0;i<material_count;++i) {
@@ -2672,8 +2712,11 @@ struct Renderer::Impl {
         ui_frame_extensions.clear();ui_frame_extensions.reserve(count);
         ui_frame_widths.clear();ui_frame_widths.reserve(count);
         forward_pipeline_indices.clear();forward_pipeline_indices.reserve(count);
-        specialized_pipeline_indices.clear();specialized_pipeline_indices.reserve(count);
+        material_families.reset(material_count,material_roots);
+        for(auto& updates:view_material_updates)updates.clear();
         active_forward_pipeline_indices.clear();
+        for(auto& slots:view_native_pipeline_indices)slots.clear();
+        for(auto& slots:source_depth_pipelines)slots.clear();
         // Bank zero belongs to the main scene/UI. Each local player's bank
         // retains its own original fog constants and planar pass program.
         const bool buffer_reallocated=!material_buffer || count>material_buffer_capacity;
@@ -2968,7 +3011,6 @@ struct Renderer::Impl {
             projected_decal_layers.push_back(material.forward_vertex==11?material.forward_pass_index:~0u);
             if(old_slot!=~0u) {
                 forward_pipeline_indices.push_back(prev.forward_pipeline_indices[old_slot]);
-                specialized_pipeline_indices.push_back(~0u);
             } else {
                 // Projected texture writes use the raw source draw and have no packed vertex program.
                 const bool projected_texture_write=effect_light_materials[i] && source_material_layers[i]==14;
@@ -2989,10 +3031,8 @@ struct Renderer::Impl {
                     if(found==forward_pipelines.end())
                         forward_pipelines.push_back({material.forward_blend,material.forward_raster,{},{},bool(material.vertex_bank),controls,emblem_w_depth,pstencil_mask,alias,native,base_world});
                     forward_pipeline_indices.push_back(index);
-                    unsigned specialized=~0u;
-                    specialized_pipeline_indices.push_back(specialized);
                 } else {
-                    forward_pipeline_indices.push_back(~0u);specialized_pipeline_indices.push_back(~0u);
+                    forward_pipeline_indices.push_back(~0u);
                 }
             }
         }
@@ -3197,7 +3237,6 @@ struct Renderer::Impl {
         for(auto &plan:bsp_frame_plans)plan={};
         dynamic_images.clear();pending_images.clear();
         changed_materials.clear();changed_vertex_banks.clear();
-        for(auto &view:view_material_initialized)view.clear();
         base_camera_initialized=false;base_camera.reset();
         object_motion_views.clear();object_motion_time={};
         object_motion_blur.reset();
@@ -4025,6 +4064,7 @@ struct Renderer::Impl {
         if(const auto found=native_forward_variants.find(key);found!=native_forward_variants.end())return found->second;
         if(forward_pipelines.size()>=65536)throw FormatError("native world pipeline variant count exceeds finite bound");
         auto candidate=forward_pipelines.at(base);candidate.handle=candidate.sky_handle=VK_NULL_HANDLE;candidate.controls=controls;
+        candidate.depth_variants={~0u,~0u};
         make_native_forward_pipeline(candidate);
         const auto index=unsigned(forward_pipelines.size());
         forward_pipelines.push_back(candidate);native_forward_variants.emplace(key,index);return index;
@@ -4033,8 +4073,8 @@ struct Renderer::Impl {
         std::lock_guard guard(native_forward_pipeline_mutex);
         if(base==~0u || forward_pipelines.at(base).native_kernel==~0u)
             throw FormatError("source ordinary depth lacks its complete native pipeline identity");
-        const auto key=std::pair{base,model};
-        if(const auto found=source_depth_pipeline_variants.find(key);found!=source_depth_pipeline_variants.end())return found->second;
+        const auto cached=forward_pipelines[base].depth_variants[model];
+        if(cached!=~0u)return cached;
         auto candidate=forward_pipelines.at(base);
         if(candidate.base_world || (candidate.extended_vertex_bank && !model) || !source_world_depth_cull_admitted(candidate.state.cull))
             throw FormatError("source ordinary depth cannot enter the procedural base-world raster override");
@@ -4043,9 +4083,12 @@ struct Renderer::Impl {
             throw FormatError("source ordinary depth cannot substitute a pStencil target program");
         candidate.handle=candidate.sky_handle=VK_NULL_HANDLE;
         candidate.source_world_depth=true;candidate.source_model_depth=model;candidate.emblem_w_depth=false;
+        candidate.depth_variants={~0u,~0u};
         make_native_forward_pipeline(candidate);
         const auto index=unsigned(forward_pipelines.size());
-        forward_pipelines.push_back(candidate);source_depth_pipeline_variants.emplace(key,index);return index;
+        forward_pipelines.push_back(candidate);
+        forward_pipelines[base].depth_variants[model]=index;
+        return index;
     }
     void make_pipeline() {
         VkAttachmentDescription attachments[2]{};
@@ -5120,6 +5163,7 @@ struct Renderer::Impl {
         retire_weather_aliases();
         void *mapped{};
         check(vkMapMemory(device,debug_memory,0,vertices.size_bytes(),0,&mapped),"map loading triangles");
+        if(presentation_copy_worker)presentation_copy_worker->invalidate();
         std::memcpy(mapped,vertices.data(),vertices.size_bytes());vkUnmapMemory(device,debug_memory);
         std::uint32_t presentation_index{};
         const auto acquired_status=vkAcquireNextImageKHR(device,swapchain,UINT64_MAX,acquired,VK_NULL_HANDLE,&presentation_index);
@@ -5552,7 +5596,10 @@ struct Renderer::Impl {
         auto required = debug.size() + first_person.size() + ui.size() + background.size();
         std::array<std::optional<SourceBspMergedDrawPlan>,4> fresh_bsp_plans;
         std::array<const SourceBspMergedDrawPlan *,4> bsp_plans{};
+        std::array<bool,4> bsp_plan_reused{};
         const auto *fresh_plans=std::getenv("HALO2_REFERENCE_FRESH_BSP_PLANS");
+        const auto *map_grouping=std::getenv("HALO2_REFERENCE_MAP_BSP_GROUPING");
+        const bool rebuild_bsp=(fresh_plans && *fresh_plans) || (map_grouping && *map_grouping);
         const auto *copy_bsp_objects=std::getenv("HALO2_REFERENCE_COPY_BSP_OBJECTS");
         const bool borrow_bsp_objects=skin_plan.expected_vertices() || !(copy_bsp_objects && *copy_bsp_objects);
         // Each view's BSP merge reads only the immutable resident atlas and
@@ -5563,12 +5610,24 @@ struct Renderer::Impl {
             const auto &view=views[i];
             if(!view.source_bsp_resident_plan || view.source_bsp_resident_plan!=bsp_resident_plan)return;
             try {
-                auto &plan=(fresh_plans && *fresh_plans)?fresh_bsp_plans[i].emplace():bsp_frame_plans[i];
-                bsp_resident_plan->merge_into(plan,view.source_bsp_bindings,view.vertices,
-                    unsigned(material_count),unsigned(lightmap_textures.size()),0,0,borrow_bsp_objects);
+                if(rebuild_bsp) {
+                    auto& plan=fresh_bsp_plans[i].emplace();
+                    bsp_resident_plan->merge_into(plan,view.source_bsp_bindings,view.vertices,
+                        unsigned(material_count),unsigned(lightmap_textures.size()),0,0,borrow_bsp_objects);
+                    bsp_plans[i]=&plan;
+                } else {
+                    auto& plan=bsp_frame_plans[i];
+                    bsp_plan_reused[i]=plan.prepare(*bsp_resident_plan,view.source_bsp_bindings,view.vertices,
+                        unsigned(material_count),unsigned(lightmap_textures.size()),borrow_bsp_objects);
+                    bsp_plans[i]=&plan.plan();
+                }
             } catch(...){merge_errors[i]=std::current_exception();}
         });
         std::size_t previous_ui = 0;
+        // Scan the immutable object banks just once. Preserve the original
+        // validation order before the capacity check and grouping diagnostics.
+        std::vector<detail::FrameGeometryRun> depth_owner_runs;
+        std::array<std::vector<std::size_t>,4> depth_owner_offsets;
         for(std::size_t i=0;i<views.size();++i) {
             const auto &view=views[i];
             if(view.before_ui_vertex < previous_ui || view.before_ui_vertex > ui.size() || view.before_ui_vertex % 3 || view.vertices.size()%3)
@@ -5578,7 +5637,6 @@ struct Renderer::Impl {
                 if(view.source_bsp_resident_plan!=bsp_resident_plan)
                     throw FormatError("view BSP resident plan is not the validated renderer atlas");
                 if(merge_errors[i])std::rethrow_exception(merge_errors[i]);
-                bsp_plans[i]=(fresh_plans && *fresh_plans)?&*fresh_bsp_plans[i]:&bsp_frame_plans[i];
                 required+=bsp_plans[i]->dynamic_vertices.size()+bsp_plans[i]->borrowed_object_vertices;
             } else {
                 if(!view.source_bsp_bindings.empty())throw FormatError("view BSP bindings have no resident owner");
@@ -5590,8 +5648,25 @@ struct Renderer::Impl {
                     *bsp_resident_plan,view.source_bsp_bindings,*bsp_plans[i]);
                 view.source_world_depth->validate_resident_visibility(*view.source_world_depth_targets,*view.source_bsp_admission);
             }
-            if(view.source_world_depth)for(const auto& object:view.objects)for(const auto& vertex:object.vertices)
-                if(vertex.bsp_cluster!=-1)throw FormatError("source world depth owner object collides with BSP identity");
+            if(view.source_world_depth && !view.objects.empty()) {
+                auto& offsets=depth_owner_offsets[i];
+                offsets.reserve(view.objects.size()+1);
+                offsets.push_back(depth_owner_runs.size());
+                auto budget=dynamic_limit-std::min(required,dynamic_limit);
+                for(const auto& object:view.objects) {
+                    if(object.vertices.size()<=budget) {
+                        detail::append_geometry_runs(depth_owner_runs,object.vertices,true);
+                        budget-=object.vertices.size();
+                    } else {
+                        // Oversized submissions still validate the source
+                        // identity, but must not allocate more run records.
+                        budget=0;
+                        for(const auto& vertex:object.vertices)if(vertex.bsp_cluster!=-1)
+                            throw FormatError("source world depth owner object collides with BSP identity");
+                    }
+                    offsets.push_back(depth_owner_runs.size());
+                }
+            }
             for(const auto &object:view.objects) {
                 if(object.vertices.size()%3)throw FormatError("incomplete owner draw triangles");
                 required+=object.vertices.size();
@@ -5728,8 +5803,9 @@ struct Renderer::Impl {
             group_input_diagnostic_done=true;
         }
         std::size_t group_input_call{},group_input_first{};
+        std::vector<detail::FrameGeometryRun> group_scratch;
         auto group = [&](std::span<const Vertex> vertices, std::vector<Draw>& list,
-                         bool preserve_order=false) {
+                         bool preserve_order=false,std::span<detail::FrameGeometryRun> runs={}) {
 
             if(group_input_layout.is_open()) {
                 group_input_layout<<group_input_call++<<'\t'<<preserve_order<<'\t'<<group_input_first<<'\t'<<vertices.size()<<'\n';
@@ -5754,23 +5830,17 @@ struct Renderer::Impl {
                 }
                 return;
             }
-            struct Run {std::size_t first{},count{};};
-            struct Pack {unsigned count{};std::vector<Run> runs;};
-            std::map<DrawKey,Pack> packs;
-            for(std::size_t i=0;i<vertices.size();) {
-                const auto &v=vertices[i];
-                if(v.material>=material_count || v.lightmap>=lightmap_textures.size())
-                    throw std::runtime_error("invalid dynamic material/lightmap index");
-                const auto key=draw_key(v);auto end=i+1;
-                while(end<vertices.size() && draw_key(vertices[end])==key)++end;
-                auto &pack=packs[key];pack.runs.push_back({i,end-i});pack.count+=unsigned(end-i);i=end;
+            if(runs.empty()) {
+                group_scratch.clear();
+                detail::append_geometry_runs(group_scratch,vertices);
+                runs=group_scratch;
             }
-            for(const auto &[key,pack]:packs) {
-                const auto parts=std::span{pack.runs} | std::views::transform([&](const Run &run){return vertices.subspan(run.first,run.count);});
+            detail::group_geometry_runs(runs,vertices,material_count,lightmap_textures.size(),
+                                        [&](const DrawKey& key,std::uint32_t count,const auto& parts) {
                 const auto first=append_frame_parts(key,parts);
-                list.push_back({std::uint32_t(first),pack.count,std::get<0>(key),std::get<1>(key),
+                list.push_back({std::uint32_t(first),count,std::get<0>(key),std::get<1>(key),
                     VK_NULL_HANDLE,std::get<2>(key),std::get<3>(key),std::get<4>(key)});
-            }
+            });
         };
         group(background, background_draws,true);
         group(debug, dynamic_draws);
@@ -5786,6 +5856,7 @@ struct Renderer::Impl {
             return value && *value;
         }();
         std::vector<std::vector<Draw>> view_draws;
+        std::array<bool,4> hidden_depth_draws{};
         struct ObjectDrawRange {std::size_t view{},object{},first{},count{};};
         std::vector<ObjectDrawRange> object_ranges;
         std::vector<std::vector<std::optional<SourceHologramDepthInput>>> hologram_depth_inputs(views.size());
@@ -5795,6 +5866,10 @@ struct Renderer::Impl {
             if(!bsp_plans[i])group(view.vertices,view_draws.back());
             else {
             const auto &plan=*bsp_plans[i];
+            if(collect_resident_admission_stats) {
+                ++bsp_plan_views;
+                bsp_plan_hits+=bsp_plan_reused[i];
+            }
             if(group_input_layout.is_open()) {
                 auto input=bsp_resident_plan->expand(view.source_bsp_bindings);
                 input.insert(input.end(),view.vertices.begin(),view.vertices.end());
@@ -5819,7 +5894,12 @@ struct Renderer::Impl {
                    }))
                 prepared_resident_admission=view.source_bsp_admission;
             if(prepared_resident_admission && collect_resident_admission_stats)++resident_bsp_admission_views;
-            auto &list=view_draws.back();list.reserve(plan.draws.size());
+            // The raw object runs bound the number of additional grouped
+            // draws. Leave room before filling the BSP prefix to avoid moving
+            // it on the first object. Cap the hint for fragmented inputs.
+            const auto& offsets=depth_owner_offsets[i];
+            const auto extra=offsets.empty()?0:std::min(plan.draws.size(),offsets.back()-offsets.front());
+            auto &list=view_draws.back();list.reserve(plan.draws.size()+extra);
             for(const auto &token:plan.draws) {
                 const auto &key=token.key;
                 const bool resident=token.storage==SourceBspVertexStorage::resident;
@@ -5865,25 +5945,64 @@ struct Renderer::Impl {
             }
             if(prepared_resident_admission)prepared_resident_prefix=list.size();
             }
+            const bool verify_depth_payloads=view.source_world_depth &&
+                (std::getenv("HALO2_VERIFY_DEPTH_GEOMETRY_RUNS") || std::getenv("HALO2_REFERENCE_FRESH_DEPTH_GEOMETRY"));
+            const bool reuse_visibility=view.source_world_depth && bsp_plans[i] &&
+                display.graphics_mode==pstencil::GraphicsMode::Original && !verify_depth_payloads &&
+                !reference_resident_admission && !capture_bsp_draw_bindings && !group_input_layout.is_open() &&
+                !verify_frame && !verify_geometry && !view.completed_material_upload_observer &&
+                !view.completed_bsp_draw_observer && !view.completed_object_draw_observer &&
+                !view.completed_geometry_draw_observer && !std::getenv("HALO2_VIEW_DIAGNOSTICS");
+            bool checked_resident_raster=false;
             if(view.source_world_depth)for(auto& draw:view_draws.back()) {
                 const SourceBspDrawKey key{draw.material,draw.lightmap,draw.cluster,draw.source_section,draw.source_part};
                 const bool visible=!view.source_bsp_admission || view.source_bsp_admission->geometry_visible(draw.cluster);
-                if(visible && draw.cluster!=-1 && !view.source_world_depth->admits_draw(key) &&
-                   !view.source_world_depth->independent_draw(key))
-                    throw FormatError("source world depth unexpected visible BSP draw");
+                bool world_depth;
+                if(reuse_visibility && draw.cluster!=-1) {
+                    // validate_resident_view matched every BSP key in order.
+                    // validate_resident_visibility then proved the selected
+                    // set is exactly visible BSP minus independent draws.
+                    draw.visibility_view=std::uint8_t(i);
+                    draw.source_visible=visible;
+                    if(!visible)hidden_depth_draws[i]=true;
+                    world_depth=visible && !view.source_world_depth->independent_draw(key);
+                } else {
+                    world_depth=view.source_world_depth->admits_draw(key);
+                    if(visible && draw.cluster!=-1 && !world_depth &&
+                       !view.source_world_depth->independent_draw(key))
+                        throw FormatError("source world depth unexpected visible BSP draw");
+                }
                 if(view.source_model_depth && view.source_model_depth->admits_draw(key)) {
                     view.source_model_depth->validate_draw(*view.source_world_depth_targets,key,draw.count);
                     draw.source_depth_owned=true;draw.source_model_depth_owned=view.source_model_depth;
                     draw.source_depth_first=draw.first;draw.source_depth_count=draw.count;draw.source_depth_key=key;
                     continue;
                 }
-                if(!view.source_world_depth->admits_draw(key))continue;
+                if(!world_depth)continue;
                 if(bsp_plans[i]) {
-                    const auto& plan=*bsp_plans[i];const auto token=std::find_if(plan.draws.begin(),plan.draws.end(),[&](const auto& t){return t.key==key;});
-                    if(token==plan.draws.end())throw FormatError("source world depth appended BSP key lacks merged token");
-                    const auto payload=draw.source_resident?std::span(source_depth_constructor_atlas).subspan(draw.first,draw.count):
-                        std::span(plan.dynamic_vertices).subspan(token->first,token->count);
-                    view.source_world_depth->validate_draw(*view.source_world_depth_targets,key,payload,draw.source_resident);
+                    // Depth views never filter resident tokens above. Each token
+                    // produced exactly one draw, in order, before object draws.
+                    const auto& plan=*bsp_plans[i];
+                    const auto& token=plan.draws.at(std::size_t(&draw-view_draws.back().data()));
+                    if(token.key!=key)throw FormatError("source world depth appended BSP key lacks merged token");
+                    if(draw.source_resident && !verify_depth_payloads) {
+                        // validate_resident_atlas proved equality of both immutable
+                        // buffers. validate_resident_view checked this exact token
+                        // against the depth owner's range, storage and bounds.
+                        // Only the appended draw and camera can still differ.
+                        // No callbacks or camera changes inside this loop.
+                        // Recording rechecks the live owner at each draw.
+                        if(!checked_resident_raster) {
+                            (void)view.source_world_depth->raster(*view.source_world_depth_targets);
+                            checked_resident_raster=reuse_visibility;
+                        }
+                        if(token.storage!=SourceBspVertexStorage::resident || token.first!=draw.first || token.count!=draw.count)
+                            throw FormatError("source world depth appended resident range changed");
+                    } else {
+                        const auto payload=draw.source_resident?std::span(source_depth_constructor_atlas).subspan(draw.first,draw.count):
+                            std::span(plan.dynamic_vertices).subspan(token.first,token.count);
+                        view.source_world_depth->validate_draw(*view.source_world_depth_targets,key,payload,draw.source_resident);
+                    }
                 } else {
                     std::vector<Vertex> payload;for(const auto& v:view.vertices)if(draw_key(v)==DrawKey{key.material,key.lightmap,key.geometry,key.section,key.part})payload.push_back(v);
                     view.source_world_depth->validate_draw(*view.source_world_depth_targets,key,payload,false);
@@ -5908,6 +6027,10 @@ struct Renderer::Impl {
                     hologram_depth->validate_vertices(hologram_depth->vertices());
                     group(hologram_depth->vertices(),list);
                     for(auto& draw:std::span{list}.subspan(first))draw.source_hologram_depth_owned=&*hologram_depth;
+                } else if(view.source_world_depth) {
+                    const auto& offsets=depth_owner_offsets[i];
+                    const auto begin=offsets[object_index];
+                    group(object.vertices,list,false,std::span{depth_owner_runs}.subspan(begin,offsets[object_index+1]-begin));
                 } else group(object.vertices,list);
                 if(object.source_model_depth)for(auto& draw:std::span{list}.subspan(first)) {
                     const SourceBspDrawKey key{draw.material,draw.lightmap,draw.cluster,draw.source_section,draw.source_part};
@@ -6053,10 +6176,16 @@ struct Renderer::Impl {
         // Match the command recorder's global scene admission. Model views
         // prepare their own direction/combiner banks independently below.
         std::vector<bool> global_material_roots(material_count);
+        std::vector<unsigned> global_slots;
+        const auto add_global_root=[&](unsigned root) {
+            if(global_material_roots.at(root))return;
+            global_material_roots[root]=true;
+            material_families.append(root,global_slots);
+        };
         const auto use_global=[&](unsigned material) {
-            global_material_roots[material_roots.at(material)]=true;
+            add_global_root(material_roots.at(material));
             if(pstencil_enabled && pstencil_texture_mask_materials.at(material)!=~0u)
-                global_material_roots[pstencil_texture_mask_materials[material]]=true;
+                add_global_root(pstencil_texture_mask_materials[material]);
         };
         if(!full_surface_scene)for(const auto &draw:draws)use_global(draw.material);
         for(const auto *bank:{&background_draws,&dynamic_draws,&foreground_draws})
@@ -6070,6 +6199,50 @@ struct Renderer::Impl {
         }
         if(gpu_timings)gpu_timings->harvest();
         retire_weather_aliases();
+        if(vertex_count()>required)throw FormatError("dynamic geometry exceeds its reserved vertex range");
+        if (required > debug_capacity) {
+            // The frame fence above retires all reads from the previous buffer.
+            if(debug_buffer_generation==std::numeric_limits<std::uint64_t>::max())
+                throw FormatError("dynamic vertex buffer generation exhausted");
+            ++debug_buffer_generation;
+            vkDestroyBuffer(device, debug_buffer, nullptr);
+            vkFreeMemory(device, debug_memory, nullptr);
+            debug_buffer = VK_NULL_HANDLE;
+            debug_memory = VK_NULL_HANDLE;
+            debug_capacity = std::min(dynamic_limit, std::max(required, debug_capacity * 2));
+            make_buffer(debug_capacity * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, debug_buffer, debug_memory);
+        }
+        // The prior frame fence has retired debug_memory, and the immutable
+        // prefix has no remaining writers. Keep Vulkan on this owner; only
+        // byte copying runs on the worker, alongside the remaining scene,
+        // material and skin preparation. The late UI tail stays editable.
+        struct VertexMapping {
+            VkDevice device;VkDeviceMemory memory;void *address{};
+            PresentationCopyWorker::Ticket copy;
+            ~VertexMapping(){unmap();}
+            void unmap()noexcept {
+                copy.join();
+                if(address){vkUnmapMemory(device,memory);address=nullptr;}
+            }
+        } vertex_mapping{device,debug_memory};
+        const auto steady_ns=[] {
+            return std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                TimingClock::now().time_since_epoch()).count());
+        };
+        std::uint64_t copy_owner_begin{};
+        const auto *serial_copy=std::getenv("HALO2_REFERENCE_SERIAL_PRESENTATION_COPY");
+        if(borrowed_frame && presentation_copy_worker && !(serial_copy && *serial_copy) &&
+           std::size_t(ui_first)*sizeof(Vertex)>=65536) {
+            // Map the validated upper bound. The pStencil receiver ranges
+            // appended later are part of the same mapping as the prefix.
+            check(vkMapMemory(device,debug_memory,0,required*sizeof(Vertex),0,&vertex_mapping.address),"map worker dynamic vertices");
+            std::size_t late_ranges{};
+            if(pstencil_enabled)for(const auto& view:views)late_ranges+=view.raw_effect_lights.size();
+            const auto* full_copy=std::getenv("HALO2_REFERENCE_FULL_VERTEX_UPLOAD");
+            vertex_mapping.copy=presentation_copy_worker->start(upload_plan,vertex_mapping.address,ui_first,late_ranges,
+                full_copy && *full_copy ? 0 : debug_buffer_generation);
+            if(measure_frames)copy_owner_begin=steady_ns();
+        }
         for(unsigned i=0;i<views.size();++i) {
             const auto &view=views[i];
             if(std::none_of(view.camouflage.begin(),view.camouflage.end(),[](const auto& b){return b.primary>0.f;}))continue;
@@ -6732,6 +6905,12 @@ struct Renderer::Impl {
             MenuFogExterns fog_externs{};
             std::vector<const ObjectLightingState *> lighting;
             std::vector<float> camouflage;
+            const ObjectLightingState* light(unsigned root)const {
+                return lighting.empty()?nullptr:lighting[root];
+            }
+            float fade(unsigned root)const {
+                return camouflage.empty()?0.f:camouflage[root];
+            }
         };
         std::vector<PreparedViewMaterialInputs> prepared_views;
         prepared_views.reserve(views.size());
@@ -6746,9 +6925,9 @@ struct Renderer::Impl {
             // Overlay children share their root's first matching owner range.
             // Rebuild from the current view every frame; no lighting/pose state
             // is retained across frames or shared between local players.
-            prepared.lighting.resize(material_count);
-            prepared.camouflage.resize(material_count);
-            std::vector<bool> camouflage_bound(material_count);
+            if(!view.object_lighting.empty())prepared.lighting.resize(material_count);
+            if(!view.camouflage.empty())prepared.camouflage.resize(material_count);
+            std::vector<bool> camouflage_bound(prepared.camouflage.size());
             for(const auto &binding:view.camouflage) {
                 (void)source_camouflage_fade_byte(binding.primary);
                 if(binding.first_material>material_count || binding.material_count>material_count-binding.first_material)
@@ -6770,21 +6949,22 @@ struct Renderer::Impl {
                     if(!prepared.lighting[root]) {prepared.lighting[root]=&binding.state;--unbound;}
             }
         }
-        active_forward_pipeline_indices=forward_pipeline_indices;
-        for(std::size_t m=0;m<material_uniforms.size();++m) {
-            const auto specialized=specialized_pipeline_indices[m];
-            if(specialized!=~0u)active_forward_pipeline_indices[m]=specialized;
-        }
+        active_forward_pipeline_indices.prepare(forward_pipeline_indices);
+        for(std::size_t i=0;i<views.size();++i)view_native_pipeline_indices[i].prepare(forward_pipeline_indices);
         const auto admit_combiner=[&](std::size_t m,const MaterialUniform &uniform) {
             return native_forward_pipeline(unsigned(m),uniform);
         };
-        for(std::size_t m=0;m<material_uniforms.size();++m)
-            if(global_material_roots[material_roots[m]])active_forward_pipeline_indices[m]=admit_combiner(m,material_uniforms[m]);
-        std::array<std::vector<unsigned>,4> view_native_pipeline_indices;
-        for(std::size_t i=0;i<views.size();++i)view_native_pipeline_indices[i]=active_forward_pipeline_indices;
+        // Keep variant creation and diagnostics in ascending slot order.
+        std::sort(global_slots.begin(),global_slots.end());
+        for(const auto m:global_slots) {
+            const auto pipeline=admit_combiner(m,material_uniforms[m]);
+            if(pipeline==forward_pipeline_indices[m])continue;
+            active_forward_pipeline_indices.set(m,pipeline);
+            for(std::size_t i=0;i<views.size();++i)view_native_pipeline_indices[i].set(m,pipeline);
+        }
         const auto *uncached_bindings=std::getenv("HALO2_REFERENCE_UNCACHED_VIEW_BINDINGS");
         const bool cache_view_bindings=!(uncached_bindings && *uncached_bindings);
-        const auto view_material_uniform=[&](const ModelView &view,std::size_t m,
+        const auto apply_view_material=[&](MaterialUniform &uniform,const ModelView &view,std::size_t m,
                                              const ObjectLightingState *owner_light=nullptr,
                                              const ObjectColors *owner_colors=nullptr,const ShaderInput *owner_input=nullptr,
                                              const float *owner_camouflage=nullptr,std::uint32_t *owner_blend=nullptr,
@@ -6792,13 +6972,17 @@ struct Renderer::Impl {
 
             const auto &prepared=prepared_views[std::size_t(&view-views.data())];
             static const bool reference_pass_map=[]{const auto *e=std::getenv("HALO2_REFERENCE_FOG_PASS_MAP");return e && *e;}();
+            const auto& bindings=material_bindings.at(m);
             const MaterialPass *fog_pass=nullptr;
             if(reference_pass_map){const auto at=fog_material_passes.find(unsigned(m));if(at!=fog_material_passes.end())fog_pass=&at->second;}
-            else if(m<fog_material_pass_slots.size())fog_pass=fog_material_pass_slots[m];
-            auto uniform=material_uniforms[m];
+            else fog_pass=bindings.pass;
+            const auto switches=[&]() -> const auto& {
+                if(!reference_pass_map && bindings.switches)return *bindings.switches;
+                return std::as_const(fog_material_switches).at(unsigned(m));
+            };
             if(source_material_layers[m]==18 || source_material_layers[m]==19) {
                 const auto &selected=fog_material_passes.at(unsigned(m));
-                std::array<float,40> scalars{};scalars[37]=prepared.camouflage[material_roots[m]];
+                std::array<float,40> scalars{};scalars[37]=prepared.fade(material_roots[m]);
                 std::array<ShaderVector,42> colors{};
                 if(view.camouflage_fog) {
                     const auto fog=source_shader_fog_externs(*view.camouflage_fog);
@@ -6806,7 +6990,7 @@ struct Renderer::Impl {
                     std::copy(fog.color41.begin(),fog.color41.end(),colors[41].begin());
                 }
                 PixelProgram program{uniform.program,material_fragment_offsets[m]};
-                remap_pixel_externs(program,scalars,colors,selected.pixel_externs,selected.fragments,fog_material_switches.at(unsigned(m)));
+                remap_pixel_externs(program,scalars,colors,selected.pixel_externs,selected.fragments,switches());
                 ShaderConstants constants{uniform.vertex_attributes,uniform.vertex_constants};
                 (void)remap_source_vertex_externs(constants,scalars,colors,selected.vertex_externs);
                 uniform.program=program.words;uniform.vertex_attributes=constants[0];uniform.vertex_constants=constants[1];
@@ -6826,66 +7010,54 @@ struct Renderer::Impl {
                 // Every supplied standard target height is divisible by4.
                 uniform.source_camera_control[2]=31;
             }
-            const auto apply_light=[&](const ObjectLightingState &state) {
-                if(fog_pass) {
-                    PixelProgram program{uniform.program,material_fragment_offsets[m]};
-                    ShaderConstants object_constants{uniform.vertex_attributes,uniform.vertex_constants};
-                    const auto brightness=material_lighting_brightness[m];
-                    apply_object_lighting_bindings(program,object_constants,*fog_pass,state,
-                        fog_material_switches.at(unsigned(m)),brightness[0],brightness[1]);
-                    uniform.program=program.words;
-                    uniform.vertex_attributes=object_constants[0];uniform.vertex_constants=object_constants[1];
-                }
-            };
-            if(owner_light)apply_light(*owner_light);
-            else if(const auto *state=prepared.lighting[material_roots[m]])apply_light(*state);
-            if((owner_colors || owner_render_colors) && fog_pass) {
-                PixelProgram program{uniform.program,material_fragment_offsets[m]};
-                ShaderConstants constants{uniform.vertex_attributes,uniform.vertex_constants};
-                apply_object_render_color_bindings(program,constants,*fog_pass,
-                    owner_colors?source_object_render_colors(*owner_colors):*owner_render_colors,
-                    fog_material_switches.at(unsigned(m)));
-                uniform.program=program.words;
-                uniform.vertex_attributes=constants[0];uniform.vertex_constants=constants[1];
-                if(owner_render_colors) {
-                    uniform.diffuse=constants[0][10];uniform.specular=constants[0][11];
-                }
-            }
             if(owner_blend)*owner_blend=material_blend_colors[m];
-            if(owner_camouflage && fog_pass) {
+            const auto* light=owner_light?owner_light:prepared.light(material_roots[m]);
+            const auto* animation=owner_input?bindings.animation:nullptr;
+            if(fog_pass && (light || owner_colors || owner_render_colors || owner_camouflage || animation)) {
+                // Keep the same binding order, with a single working bank.
+                // Each remap consumes the preceding stage's completed words.
                 PixelProgram program{uniform.program,material_fragment_offsets[m]};
                 ShaderConstants constants{uniform.vertex_attributes,uniform.vertex_constants};
-                auto blend=material_blend_colors[m];
-                bind_object_camouflage_constants(program,constants,blend,*fog_pass,
-                    fog_material_switches.at(unsigned(m)),*owner_camouflage);
-                uniform.program=program.words;uniform.vertex_attributes=constants[0];uniform.vertex_constants=constants[1];
-                if(owner_blend)*owner_blend=blend;
-            }
-            if(owner_input && fog_pass) {
-                if(const auto animation=owner_material_animations.find(unsigned(m));animation!=owner_material_animations.end()) {
-                    PixelProgram program{uniform.program,material_fragment_offsets[m]};
-                    ShaderConstants constants{uniform.vertex_attributes,uniform.vertex_constants};
-                    animate_forward_constants(animation->second,(*fog_pass),fog_material_switches.at(unsigned(m)),
+                const auto& selected=switches();
+                if(light) {
+                    const auto brightness=material_lighting_brightness[m];
+                    apply_object_lighting_bindings(program,constants,*fog_pass,*light,
+                        selected,brightness[0],brightness[1]);
+                }
+                if(owner_colors || owner_render_colors) {
+                    apply_object_render_color_bindings(program,constants,*fog_pass,
+                        owner_colors?source_object_render_colors(*owner_colors):*owner_render_colors,selected);
+                    if(owner_render_colors) {
+                        uniform.diffuse=constants[0][10];uniform.specular=constants[0][11];
+                    }
+                }
+                if(owner_camouflage) {
+                    auto blend=material_blend_colors[m];
+                    bind_object_camouflage_constants(program,constants,blend,*fog_pass,selected,*owner_camouflage);
+                    if(owner_blend)*owner_blend=blend;
+                }
+                if(animation) {
+                    animate_forward_constants(*animation,*fog_pass,selected,
                         view.effect_time,*owner_input,program,constants);
-                    uniform.program=program.words;uniform.vertex_attributes=constants[0];uniform.vertex_constants=constants[1];
                     uniform.diffuse=constants[0][10];uniform.specular=constants[0][11];
                     std::copy_n(constants[1].begin(),8,uniform.forward_transforms.begin());
                 }
+                uniform.program=program.words;uniform.vertex_attributes=constants[0];uniform.vertex_constants=constants[1];
             }
-            if(fog_pass) {
+            if(fog_pass && !view_direction_remaps[m].empty()) {
                 PixelProgram program{uniform.program,material_fragment_offsets[m]};
                 remap_pixel_externs(program,{},prepared.direction,view_direction_remaps[m],
-                    fog_pass->fragments,fog_material_switches.at(unsigned(m)));
+                    fog_pass->fragments,switches());
                 uniform.program=program.words;
             }
             if(view.atmosphere) {
                 uniform.fog_constants=prepared.fog;
-                if(fog_pass) {
+                if(fog_pass && (!cache_view_bindings || !view_fog_remaps[m].empty())) {
                     PixelProgram program{uniform.program,material_fragment_offsets[m]};
                     if(cache_view_bindings)
                         remap_pixel_externs(program,prepared.fog_externs.scalars,prepared.fog_externs.colors,
-                            view_fog_remaps[m],fog_pass->fragments,fog_material_switches.at(unsigned(m)));
-                    else apply_bsp_fog_pixel_externs(program,(*fog_pass),*view.atmosphere,fog_material_switches.at(unsigned(m)));
+                            view_fog_remaps[m],fog_pass->fragments,switches());
+                    else apply_bsp_fog_pixel_externs(program,(*fog_pass),*view.atmosphere,switches());
                     uniform.program=program.words;
                 }
             }
@@ -6916,13 +7088,15 @@ struct Renderer::Impl {
                 pstencil::adapt_combined_environment_strength(response,pstencil_environment_parameters[m],pstencil_polished_armor[m]);
                 uniform.program=response.words;
             }
-            if(native_admission)view_native_pipeline_indices[std::size_t(&view-views.data())][m]=admit_combiner(m,uniform);
+            if(native_admission)view_native_pipeline_indices[std::size_t(&view-views.data())].set(unsigned(m),admit_combiner(m,uniform));
+        };
+        const auto view_material_uniform=[&](const ModelView &view,std::size_t m,auto... overrides) {
+            auto uniform=material_uniforms[m];
+            apply_view_material(uniform,view,m,overrides...);
             return uniform;
         };
         std::array<bool,4> view_fog_enabled{};
         std::array<VkPipeline,4> view_fog_native_pipelines{};
-        std::array<std::vector<bool>,4> source_depth_masks;
-        std::array<std::vector<unsigned>,4> source_depth_pipelines;
         if(!views.empty()) {
             void *mapped{};
             for(std::size_t i=0;i<views.size();++i) if(views[i].atmosphere) {
@@ -6961,18 +7135,14 @@ struct Renderer::Impl {
             }
         }
         measure(frame_timing.view_constants_ms);
-        if (required > debug_capacity) {
-            // The frame fence above retires all reads from the previous buffer.
-            if(debug_buffer_generation==std::numeric_limits<std::uint64_t>::max())
-                throw FormatError("dynamic vertex buffer generation exhausted");
-            ++debug_buffer_generation;
-            vkDestroyBuffer(device, debug_buffer, nullptr);
-            vkFreeMemory(device, debug_memory, nullptr);
-            debug_buffer = VK_NULL_HANDLE;
-            debug_memory = VK_NULL_HANDLE;
-            debug_capacity = std::min(dynamic_limit, std::max(required, debug_capacity * 2));
-            make_buffer(debug_capacity * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, debug_buffer, debug_memory);
-        }
+        // Nested CPU intervals within geometry_bind_ms. Keep the enclosing
+        // clock intact so the original phase totals remain comparable.
+        auto bind_phase=timing_phase;
+        const auto bind_interval=[&] {
+            if(!measure_frames)return 0.;
+            const auto now=TimingClock::now();
+            return std::chrono::duration<double,std::milli>(now-std::exchange(bind_phase,now)).count();
+        };
         skin_plan.validate_complete();
         std::optional<ModelSkinGpuPrepareRefusalReason> skin_cpu_fallback;
         VkResult skin_refusal_result=VK_SUCCESS;
@@ -6993,35 +7163,7 @@ struct Renderer::Impl {
             frame_timing.model_skin_descriptor_writes=input.descriptor_writes;
             frame_timing.model_skin_record_cache_hits=input.record_cache_hits;
         }
-        // The prior frame fence has retired debug_memory, and the immutable
-        // prefix has no remaining writers. Keep Vulkan on this owner; only
-        // byte copying runs on the worker. The late UI tail stays editable.
-        struct VertexMapping {
-            VkDevice device;VkDeviceMemory memory;void *address{};
-            PresentationCopyWorker::Ticket copy;
-            ~VertexMapping(){unmap();}
-            void unmap()noexcept {
-                copy.join();
-                if(address){vkUnmapMemory(device,memory);address=nullptr;}
-            }
-        } vertex_mapping{device,debug_memory};
-        const auto steady_ns=[] {
-            return std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                TimingClock::now().time_since_epoch()).count());
-        };
-        std::uint64_t copy_owner_begin{};
-        const auto *serial_copy=std::getenv("HALO2_REFERENCE_SERIAL_PRESENTATION_COPY");
-        if(borrowed_frame && presentation_copy_worker && !(serial_copy && *serial_copy) &&
-           std::size_t(ui_first)*sizeof(Vertex)>=65536) {
-            check(vkMapMemory(device,debug_memory,0,vertex_count()*sizeof(Vertex),0,&vertex_mapping.address),"map worker dynamic vertices");
-            // pStencil appends one posed receiver range per raw light draw
-            // after this point, while the worker is still reading the plan.
-            std::size_t late_ranges{};
-            for(const auto& view:views)late_ranges+=view.raw_effect_lights.size();
-            upload_plan.reserve_late_chunks(late_ranges);
-            vertex_mapping.copy=presentation_copy_worker->start(upload_plan,vertex_mapping.address,ui_first);
-            if(measure_frames)copy_owner_begin=steady_ns();
-        }
+        const auto skin_prepare_ms=bind_interval();
         const auto bind_geometry=[&](auto &draws) {
             for(auto &draw:draws)draw.descriptor=geometry_descriptor(draw.material,draw.lightmap);
         };
@@ -7066,10 +7208,19 @@ struct Renderer::Impl {
             return slot;
         };
         std::vector<std::map<std::pair<unsigned,unsigned>,std::size_t>> object_aliases;
-        std::vector<MaterialUniform> object_uniforms;
+        object_uniforms.clear();
+        // Only path tracing and hologram depth consume completed *logical*
+        // owner programs. Other draws can assemble directly in the GPU bank.
+        // The bank can grow here, so publish spans only after the last alias.
+        const bool keep_owner_programs=path_tracing_enabled || std::any_of(views.begin(),views.end(),
+            [](const auto& view){return !view.hologram_groups.empty();});
         std::vector<unsigned> object_native_pipeline_indices;
         std::vector<std::uint32_t> object_blend_colors;
-        std::vector<std::optional<VertexBankUniform>> object_vertex_banks;
+        // Most aliases share the resident vertex bank. Only PRT overrides
+        // need a packed bank of their own. Keep their addresses stable for
+        // the upload, ambient passes and completed draw observers.
+        std::deque<VertexBankUniform> owner_banks;
+        std::vector<const VertexBankUniform*> object_vertex_banks;
         std::vector<VkDescriptorSet> object_residents;
         struct OwnerBitmapFrame {std::size_t owner;unsigned material,stage,frame;};
         std::vector<OwnerBitmapFrame> object_bitmap_frames;
@@ -7079,39 +7230,47 @@ struct Renderer::Impl {
                                    const float *camouflage=nullptr) {
             const auto owner=object_aliases.size();object_aliases.emplace_back();
             auto &aliases=object_aliases.back();
-            std::map<unsigned,VertexBankUniform> banks;
+            std::map<unsigned,const VertexBankUniform*> banks;
             for(const auto &binding:prt_banks) {
                 if(binding.material>=material_count || !binding.bank || !binding.bank->prt_inputs ||
                    binding.bank->camera_inputs || binding.bank->first_constant!=68 ||
                    (binding.bank->constants.size()!=42 && binding.bank->constants.size()!=82))
                     throw FormatError("owner PRT bank has invalid source material/range");
                 const auto target=environment_materials[binding.material];
-                if(target==~0u || !extended_vertex_banks[target] ||
-                   vertex_bank_uniforms[target].range!=pack_vertex_program_bank(*binding.bank).range ||
-                   !banks.emplace(target,pack_vertex_program_bank(*binding.bank)).second)
+                if(target==~0u || !extended_vertex_banks[target])
+                    throw FormatError("owner PRT bank differs from resident layer5 declaration");
+                const auto& packed=owner_banks.emplace_back(pack_vertex_program_bank(*binding.bank));
+                if(vertex_bank_uniforms[target].range!=packed.range || !banks.emplace(target,&packed).second)
                     throw FormatError("owner PRT bank differs from resident layer5 declaration");
             }
             const auto add=[&](unsigned material,unsigned lightmap,const ObjectColors *render_colors=nullptr) {
-                if(material==~0u || aliases.contains({material,lightmap}))return;
+                const auto slot=object_native_pipeline_indices.size();
+                if(material==~0u || !aliases.try_emplace({material,lightmap},slot).second)return;
                 if(water_materials[material] || scope_materials[material])
                     throw FormatError("owner draw cannot supply water or first-person external targets");
-                aliases.emplace(std::pair{material,lightmap},object_uniforms.size());
                 std::uint32_t blend{};
-                object_uniforms.push_back(view_material_uniform(view,material,lighting,colors,input,camouflage,&blend,render_colors));
-                object_native_pipeline_indices.push_back(admit_combiner(material,object_uniforms.back()));
-                if(input)if(const auto animation=owner_bitmap_animations.find(material);animation!=owner_bitmap_animations.end()) {
-                    const auto frames=animate_bitmap_frames(animation->second,view.effect_time,*input,bound_frames[material]);
+                const auto view_index=std::size_t(&view-views.data());
+                if(keep_owner_programs) {
+                    object_uniforms.push_back(view_material_uniform(view,material,lighting,colors,input,camouflage,&blend,render_colors));
+                } else {
+                    object_gpu_uniforms.grow(slot).complete(material_uniforms[material],[&](MaterialUniform& uniform) {
+                        apply_view_material(uniform,view,material,lighting,colors,input,camouflage,&blend,render_colors);
+                    });
+                }
+                // The completed uniform just selected this exact pipeline.
+                object_native_pipeline_indices.push_back(view_native_pipeline_indices[view_index].at(material));
+                if(input)if(const auto* animation=material_bindings[material].bitmaps) {
+                    const auto frames=animate_bitmap_frames(*animation,view.effect_time,*input,bound_frames[material]);
                     // Extern18 owns stage0, including recursive/default2D;
                     // a shader-parameter bitmap animation cannot replace it.
                     for(unsigned stage=0;stage<frames.size();++stage)if(!(texture_camera_materials[material] && stage==0) && frames[stage]!=bound_frames[material][stage])
-                        object_bitmap_frames.push_back({object_uniforms.size()-1,material,stage,frames[stage]});
+                        object_bitmap_frames.push_back({slot,material,stage,frames[stage]});
                 }
                 object_blend_colors.push_back(blend);
                 const auto bank=banks.find(material);
                 if(required_owner_prt_banks[material] && bank==banks.end())
                     throw FormatError("Campaign PRT residency declaration has no completed owner upload");
-                object_vertex_banks.push_back(bank==banks.end()?std::nullopt:std::optional{bank->second});
-                const auto view_index=std::size_t(&view-views.data());
+                object_vertex_banks.push_back(bank==banks.end()?nullptr:bank->second);
                 auto resident=camouflage_scene_materials[material]?
                     camouflage_descriptors[view_index][material]:geometry_descriptor(material,lightmap);
                 if(const auto target=texture_camera_target(material,view_index,false))
@@ -7168,21 +7327,22 @@ struct Renderer::Impl {
                     if(const auto at=color_aliases.find(key);at!=color_aliases.end())draw.object_alias=at->second;
                     else {
                         alias_owner(views[i],std::span(&draw,1),
-                            prepared_views[i].lighting[material_roots[draw.material]],nullptr,nullptr);
+                            prepared_views[i].light(material_roots[draw.material]),nullptr,nullptr);
                         color_aliases.emplace(key,draw.object_alias);
                     }
                 }
             };
             bind_packed_colors(view_draws[i]);bind_packed_colors(view_foreground[i]);
         }
-        std::vector<MaterialUniform> object_gpu_uniforms;object_gpu_uniforms.reserve(object_uniforms.size());
-        std::vector<ResidentDrawUpload> object_uploads;object_uploads.reserve(object_uniforms.size());
-        for(std::size_t i=0;i<object_uniforms.size();++i) {
-            object_gpu_uniforms.push_back(native_material_gpu_uniform(object_uniforms[i]));
-            object_uploads.push_back({object_residents[i],{reinterpret_cast<const std::byte*>(&object_gpu_uniforms[i]),sizeof(MaterialUniform)},object_vertex_banks[i]});
+        object_gpu_uniforms.prepare(object_native_pipeline_indices.size());
+        std::vector<ResidentDrawUpload> object_uploads;object_uploads.reserve(object_native_pipeline_indices.size());
+        for(std::size_t i=0;i<object_native_pipeline_indices.size();++i) {
+            const auto& uniform=keep_owner_programs?object_gpu_uniforms.store(i,object_uniforms[i]):object_gpu_uniforms.at(i);
+            object_uploads.push_back({object_residents[i],std::as_bytes(std::span(&uniform,1)),object_vertex_banks[i]});
         }
         if(!object_draw_storage && !object_uploads.empty())
-            object_draw_storage=std::make_unique<ResidentDrawStorage>(device,physical,texture_layout,sizeof(MaterialUniform));
+            object_draw_storage=std::make_unique<ResidentDrawStorage>(device,physical,texture_layout,sizeof(MaterialUniform),
+                ResidentDrawStorage::DescriptorUpdates::tracked);
         const ResidentDescriptorObserver object_descriptor_observer=[&](auto writes,auto copies) {
             observe_descriptor_writes(writes.data(),writes.size());observe_descriptor_copies(copies);
         };
@@ -7210,9 +7370,10 @@ struct Renderer::Impl {
             vkUpdateDescriptorSets(device,unsigned(writes.size()),writes.data(),0,nullptr);
             observe_descriptor_writes(writes.data(),unsigned(writes.size()));
         }
+        const auto owner_bind_ms=bind_interval();
+        std::array<std::size_t,4> view_upload_bytes{},view_upload_count{};
         if(!views.empty()) {
-            void *mapped{};
-            mapped=material_mapping;
+            void *mapped=material_mapping;
             // Each view collects its own material set, builds uniforms from
             // immutable per-frame tables and writes only its own stride of
             // the mapped buffer, so the views run together. The upload
@@ -7252,9 +7413,22 @@ struct Renderer::Impl {
                     collect(step.geometry);
                     collect(step.lights);
                 }
-                auto &initialized=view_material_initialized[i];
-                initialized.resize(material_uniforms.size());
-                std::map<unsigned,MaterialUniform> source_final;
+                auto& updates=view_material_updates[i];
+                updates.prepare(material_uniforms.size());
+                view_upload_count[i]=materials.size();
+                std::size_t uploaded_bytes{};
+                auto& prepared=depth_uniforms[i];
+                // Only admitted depth slots publish spans. Ordinary uploads
+                // and repeated admissions can reuse a single temporary slot.
+                detail::NativeMaterialSlot scratch;
+                const auto complete=[&](detail::NativeMaterialSlot& dst,unsigned m,
+                                        std::array<std::uint32_t,60>* controls=nullptr) -> const MaterialUniform& {
+                    return dst.complete(material_uniforms[m],[&](MaterialUniform& uniform) {
+                        apply_view_material(uniform,view,m);
+                        if(controls)*controls=combiner_controls(uniform.program);
+                    });
+                };
+                std::vector<const MaterialUniform*> source_final;
                 std::shared_ptr<const unsigned> source_frame_epoch;
                 std::map<unsigned,SourceWorldDepthFrameReceipt> source_frame_receipts;
                 if(view.source_world_depth) {
@@ -7262,25 +7436,29 @@ struct Renderer::Impl {
                     // producer. Receipt copies cannot keep it alive or cross
                     // even another draw that happens to select the same page.
                     source_frame_epoch=std::make_shared<const unsigned>(0);
-                    source_depth_masks[i].resize(material_uniforms.size());
-                    source_depth_pipelines[i].resize(material_uniforms.size(),~0u);
+                    // source_depth_pipeline either returns a valid index or
+                    // fails admission. The index itself is the coverage mask.
+                    source_depth_pipelines[i].prepare_depth(material_uniforms.size());
+                    // Establish stable slots before publishing any spans.
+                    prepared.prepare(materials.size());
+                    source_final.resize(materials.size());
                     std::vector<SourceWorldDepthCompletedMaterial> completed;
-                    for(const auto m:materials) {
+                    completed.reserve(view.source_world_depth->identities().size());
+                    for(std::size_t slot=0;slot<materials.size();++slot) {
+                        const auto m=materials[slot];
                         const auto& identity=source_world_depth_identities.at(m);
-                        const auto selected=view.source_world_depth->identities();
-                        if(std::find(selected.begin(),selected.end(),identity)==selected.end())continue;
-                        const auto logical=view_material_uniform(view,m);
-                        const auto [entry,inserted]=source_final.emplace(m,native_material_gpu_uniform(logical));
-                        (void)inserted;
-                        const auto& u=entry->second;const auto& b=vertex_bank_uniforms.at(m);
+                        if(!view.source_world_depth->admits_identity(identity))continue;
+                        std::array<std::uint32_t,60> logical_controls;
+                        const auto& u=complete(prepared.slot(slot),m,&logical_controls);
+                        source_final[slot]=&u;
+                        const auto& b=vertex_bank_uniforms.at(m);
                         const auto kernel=native_world_kernel_indices.at(m);
                         if(kernel==~0u)throw FormatError("source world depth final material lacks its native kernel");
                         completed.push_back({identity,m,std::as_bytes(std::span(&u,1)),std::as_bytes(std::span(&b,1)),
-                            source_depth_constructor_materials.at(m),&generated_native_world_kernels::entries.at(kernel),combiner_controls(logical.program)});
+                            source_depth_constructor_materials.at(m),&generated_native_world_kernels::entries.at(kernel),logical_controls});
                         const auto pipeline=source_depth_pipeline(view_native_pipeline_indices[i].at(m));
-                        source_depth_pipelines[i][m]=pipeline;
                         const auto& controls=forward_pipelines.at(pipeline).controls;
-                        if(!controls || *controls!=combiner_controls(logical.program))
+                        if(!controls || *controls!=logical_controls)
                             throw FormatError("source world depth compiled native controls differ from final program");
                         const auto witness=[](const auto& image) {
                             return SourceWorldDepthImageUpload{&image.source_shape,image.source_pixel_fingerprint,
@@ -7300,39 +7478,47 @@ struct Renderer::Impl {
                                 observed_handle(page.depth?page.view:volume_fallback.view)};
                             page_samplers[stage]=observed_handle(stage_samplers.at(m)[stage]);
                         }
-                        const auto animation=owner_bitmap_animations.find(m);
-                        const auto animations=animation==owner_bitmap_animations.end()?
-                            std::span<const BitmapFrameAnimation>{}:std::span<const BitmapFrameAnimation>(animation->second);
-                        const auto receipt=SourceWorldDepthFrameReceipt(view.source_world_depth,
+                        const auto* animation=material_bindings[m].bitmaps;
+                        const auto animations=animation?std::span<const BitmapFrameAnimation>(*animation):
+                            std::span<const BitmapFrameAnimation>{};
+                        auto receipt=SourceWorldDepthFrameReceipt(view.source_world_depth,
                             *view.source_world_depth_targets,identity,source_depth_constructor_materials.at(m),m,
                             source_frame_epoch,observed_handle(textures.at(m).descriptor),wanted_frames.at(m),
                             bound_frames.at(m),images,stage_sampler_states.at(m),page_views,page_samplers,animations);
-                        const auto [frame_entry,frame_inserted]=source_frame_receipts.emplace(m,receipt);
-                        if(!frame_inserted)throw FormatError("ordinary depth duplicate completed frame receipt");
                         view.source_world_depth->validate_uploaded_material(*view.source_world_depth_targets,identity,
                             source_depth_constructor_materials.at(m),*controls,images,stage_sampler_states.at(m),bound_frames.at(m),
-                            &frame_entry->second,m);
-                        source_depth_masks[i][m]=true;
+                            &receipt,m);
+                        // The validator borrows this receipt synchronously.
+                        // Only an upload observer needs it after this step.
+                        if(view.completed_material_upload_observer && !source_frame_receipts.emplace(m,std::move(receipt)).second)
+                            throw FormatError("ordinary depth duplicate completed frame receipt");
+                        source_depth_pipelines[i].set(m,pipeline);
                     }
                     view.source_world_depth->validate_completed(*view.source_world_depth_targets,completed);
                     std::vector<SourceWorldDepthImageUpload> lightmaps;
                     for(const auto& image:lightmap_textures)lightmaps.push_back({&image.source_shape,
                         image.source_pixel_fingerprint,image.mip_count,image.source_image,image.source_mutated});
                     view.source_world_depth->validate_uploaded_lightmaps(*view.source_world_depth_targets,lightmaps);
-                    for(const auto m:materials) {
+                    std::vector<const SourceModelDepthInput*> model_inputs;
+                    if(view.source_model_depth)model_inputs.push_back(view.source_model_depth);
+                    for(const auto& object:view.objects)if(object.source_model_depth)
+                        model_inputs.push_back(object.source_model_depth);
+                    for(std::size_t slot=0;slot<materials.size();++slot) {
+                        const auto m=materials[slot];
                         const auto admits=[&](const SourceModelDepthInput* input) {
-                            return input && input->admits_material(material_roots.at(m),*source_depth_constructor_materials.at(m));
+                            return input->admits_material(material_roots.at(m),*source_depth_constructor_materials.at(m));
                         };
-                        if(!admits(view.source_model_depth) && !std::any_of(view.objects.begin(),view.objects.end(),
-                            [&](const auto& object){return admits(object.source_model_depth);}))continue;
-                        const auto logical=view_material_uniform(view,m);
+                        if(!std::any_of(model_inputs.begin(),model_inputs.end(),admits))continue;
+                        std::array<std::uint32_t,60> logical_controls;
+                        const auto& u=complete(source_final[slot]?scratch:prepared.slot(slot),m,&logical_controls);
+                        if(!source_final[slot])source_final[slot]=&u;
                         if(native_world_kernel_indices.at(m)==~0u)
                             throw FormatError("model receiver depth final material lacks its exact native kernel");
                         const auto pipeline=source_depth_pipeline(view_native_pipeline_indices[i].at(m),true);
                         const auto& controls=forward_pipelines.at(pipeline).controls;
-                        if(!controls || *controls!=combiner_controls(logical.program))
+                        if(!controls || *controls!=logical_controls)
                             throw FormatError("model receiver depth native controls differ from the completed ordinary program");
-                        source_depth_pipelines[i][m]=pipeline;source_depth_masks[i][m]=true;
+                        source_depth_pipelines[i].set(m,pipeline);
                     }
                     // A pStencil texture-target companion rasterizes its
                     // root's own triangles into the retained world depth.
@@ -7342,18 +7528,16 @@ struct Renderer::Impl {
                     // left them black. The owning draw keeps every check.
                     static const bool ordinary_mask_depth=[]{const auto* value=std::getenv("HALO2_REFERENCE_PSTENCIL_ORDINARY_MASK_DEPTH");return value && *value;}();
                     if(pstencil_enabled && !ordinary_mask_depth)for(const auto root:materials) {
-                        if(root>=material_count || !source_depth_masks[i][root])continue;
+                        if(root>=material_count || !source_depth_pipelines[i].has_depth(root))continue;
                         const auto mask=pstencil_texture_mask_materials[root];
-                        if(mask==~0u || mask==root || source_depth_masks[i][mask] ||
+                        if(mask==~0u || mask==root || source_depth_pipelines[i].has_depth(mask) ||
                            native_world_kernel_indices.at(mask)==~0u || view_native_pipeline_indices[i].at(mask)==~0u)continue;
-                        const auto& base=forward_pipelines.at(view_native_pipeline_indices[i][mask]);
+                        const auto& base=forward_pipelines.at(view_native_pipeline_indices[i].at(mask));
                         if(base.base_world || base.extended_vertex_bank || !source_world_depth_cull_admitted(base.state.cull))continue;
-                        source_depth_pipelines[i][mask]=source_depth_pipeline(view_native_pipeline_indices[i][mask]);
-                        source_depth_masks[i][mask]=true;
+                        source_depth_pipelines[i].set(mask,source_depth_pipeline(view_native_pipeline_indices[i].at(mask)));
                     }
                 }
-                for(const auto m:materials) {
-                    const auto uniform=source_final.contains(m)?source_final.at(m):native_material_gpu_uniform(view_material_uniform(view,m));
+                const auto upload_material=[&](unsigned m,const MaterialUniform& uniform) {
                     if(view.completed_material_upload_observer) {
                         RendererCompletedMaterialUpload upload;
                         upload.root_material_count=material_count;
@@ -7405,20 +7589,14 @@ struct Renderer::Impl {
                     }
                     auto *destination=static_cast<std::byte*>(mapped)+
                         material_stride*(material_uniforms.size()*(i+1)+m);
-                    if(!initialized[m]) {
-                        std::memcpy(destination,&uniform,sizeof(uniform));initialized[m]=true;
-                    } else {
-                        // The decoded vertex instruction stream is immutable
-                        // after initialization. Upload every mutable field with
-                        // unchanged bytes, including animated programs, object
-                        // lighting, fog, water and this player's camera.
-                        constexpr auto first=offsetof(MaterialUniform,vertex_instructions);
-                        constexpr auto tail=offsetof(MaterialUniform,vertex_constants);
-                        std::memcpy(destination,&uniform,first);
-                        std::memcpy(destination+tail,reinterpret_cast<const std::byte*>(&uniform)+tail,
-                            sizeof(uniform)-tail);
-                    }
+                    uploaded_bytes+=updates.upload(m,destination,uniform);
+                };
+                for(std::size_t slot=0;slot<materials.size();++slot) {
+                    const auto m=materials[slot];
+                    if(!source_final.empty() && source_final[slot])upload_material(m,*source_final[slot]);
+                    else upload_material(m,complete(scratch,m));
                 }
+                view_upload_bytes[i]=uploaded_bytes;
             };
             if(observed_upload)for(std::size_t i=0;i<views.size();++i)upload_view(i);
             else {
@@ -7428,6 +7606,18 @@ struct Renderer::Impl {
                 for(const auto &error:upload_errors)if(error)std::rethrow_exception(error);
             }
         }
+        // Descriptor validation and material collection need the complete
+        // ordered list. Once the owner ranges are consumed, all ordinary
+        // passes would reject these same hidden draws via draw_visible.
+        // Keep full lists for replay and for passes borrowing draw identities.
+        if(!rebuild_bsp && !path_tracing_enabled)for(std::size_t i=0;i<views.size();++i)
+            if(hidden_depth_draws[i] && views[i].hologram_groups.empty()) {
+                const auto hidden=std::erase_if(view_draws[i],[i](const Draw& draw) {
+                    return draw.visibility_view==i && !draw.source_visible;
+                });
+                if(collect_resident_admission_stats)bsp_depth_hidden+=hidden;
+            }
+        const auto view_material_ms=bind_interval();
         struct PathSkyAliases {
             std::map<std::pair<unsigned,unsigned>,std::size_t> indices;
             std::vector<MaterialUniform> uniforms;
@@ -7478,7 +7668,7 @@ struct Renderer::Impl {
                 std::vector<ResidentDrawUpload> uploads(aliases.uniforms.size());
                 for(const auto& [key,index]:aliases.indices)
                     uploads[index]={geometry_descriptor(key.first,key.second),
-                        {reinterpret_cast<const std::byte*>(&aliases.uniforms[index]),sizeof(MaterialUniform)},aliases.banks[index]};
+                        {reinterpret_cast<const std::byte*>(&aliases.uniforms[index]),sizeof(MaterialUniform)},&aliases.banks[index]};
                 auto& storage=path_tracing_state->sky_storage[slot];
                 if(uploads.empty()){storage.reset();return;}
                 if(!storage)storage=std::make_unique<ResidentDrawStorage>(device,physical,texture_layout,sizeof(MaterialUniform));
@@ -7514,7 +7704,7 @@ struct Renderer::Impl {
                     aliases.indices.emplace(key,aliases.uniforms.size());
                     aliases.uniforms.push_back(native_material_gpu_uniform(uniform));
                     uploads.push_back({owner?object_descriptors[primary_index]:geometry_descriptor(m,draw.lightmap),{},
-                        owner?object_vertex_banks[primary_index]:std::optional{vertex_bank_uniforms[m]}});
+                        owner?object_vertex_banks[primary_index]:&vertex_bank_uniforms[m]});
                     bump_sources.push_back(owner?object_descriptors[lighting_index]:geometry_descriptor(lighting,draw.lightmap));
                 };
                 for(const auto& draw:view_draws[i])add(draw);
@@ -7729,6 +7919,7 @@ struct Renderer::Impl {
                 phase==0?frame_timing.world_native_shadow_generate_prepared_draws:frame_timing.world_native_shadow_apply_prepared_draws);
         }
 #endif
+        const auto shadow_bind_ms=bind_interval();
         struct HologramPartRecord {
             std::optional<Draw> body;
             unsigned material{};
@@ -8113,7 +8304,7 @@ struct Renderer::Impl {
             if(pstencil_enabled && draw.pstencil_specular && !draw.pstencil_specular->empty()) {
                 auto& vertices=pstencil_specular_vertices.emplace_back(pstencil::posed_triangles(draw.source,draw.pstencil_specular->front().material_slot));
                 response_first=unsigned(vertex_count());response_count=unsigned(vertices.size());append_raw_frame(vertices);
-                if(vertex_count()>dynamic_limit)throw FormatError("pStencil specular geometry exceeds frame capacity");
+                if(vertex_count()>required)throw FormatError("pStencil specular geometry exceeds its reserved vertex range");
             }
             if(pstencil_enabled && draw.pstencil_specular)for(const auto& specular:*draw.pstencil_specular) {
                 auto& specular_uniform=light_uniforms.emplace_back(view_material_uniform(views[i],specular.material_slot));
@@ -8308,7 +8499,7 @@ struct Renderer::Impl {
                 p.x = (menu_canvas.left + p.x * menu_canvas.scale) * 640 / extent.width;
                 p.y = (menu_canvas.top + p.y * menu_canvas.scale) * 480 / extent.height;
             };
-            if(copy_vertices)for(auto i=ui_first;i<dynamic.size();++i)adjust(dynamic[i]);
+            if(copy_vertices)for(auto& vertex:std::span(dynamic).subspan(ui_first,ui.size()))adjust(vertex);
             if(plan_vertices)for(auto &vertex:adjusted_ui)adjust(vertex);
         }
         if(verify_frame) {
@@ -8332,6 +8523,12 @@ struct Renderer::Impl {
                     throw FormatError("presentation copy did not execute its complete prefix on the worker");
                 frame_timing.presentation_copy_jobs=1;
                 frame_timing.presentation_copy_bytes=result.vertices*sizeof(Vertex);
+                frame_timing.presentation_upload_bytes=result.uploaded_vertices*sizeof(Vertex);
+                // Even a skin with unchanged local inputs can change the
+                // destination. Retire those slots before either CPU fallback
+                // or GPU dispatch can replace the worker's bytes in place.
+                for(const auto& range:skin_plan.destinations())
+                    presentation_copy_worker->invalidate_range(range.first,range.end-range.first);
                 frame_timing.presentation_copy_separate_thread=true;
                 if(measure_frames) {
                     frame_timing.presentation_copy_ns=result.end_ns-result.begin_ns;
@@ -8343,6 +8540,7 @@ struct Renderer::Impl {
                     ui_first,upload_plan.size()-ui_first);
             } else {
                 check(vkMapMemory(device,debug_memory,0,vertex_count()*sizeof(Vertex),0,&vertex_mapping.address),"map dynamic vertices");
+                if(presentation_copy_worker)presentation_copy_worker->invalidate();
                 if(borrowed_frame)upload_plan.copy_to(vertex_mapping.address);
                 else std::memcpy(vertex_mapping.address,dynamic.data(),dynamic.size()*sizeof(Vertex));
             }
@@ -8949,9 +9147,13 @@ struct Renderer::Impl {
         if(lens_queries)lens_queries->reset(command);
         const bool motion_blur_enabled=display.object_motion_blur || Renderer::object_motion_blur_requested();
         bool reset_object_motion=false;
-        const bool record_object_motion=motion_blur_enabled && !camera_scene &&
+        // Texture-camera production can precede ordinary views in this same
+        // submission. Its presence must not shift the players' history slots.
+        const std::size_t ordinary_first=camera_scene?1:0;
+        const auto ordinary_views=views.subspan(ordinary_first);
+        const bool record_object_motion=motion_blur_enabled &&
             (can_capture || !scene_targets.empty()) &&
-            std::any_of(views.begin(),views.end(),[](const auto& view){return view.full_surface;});
+            std::ranges::any_of(ordinary_views,[](const auto& view){return view.full_surface;});
         if(motion_blur_enabled)++object_motion_frame;
         else if(!object_motion_views.empty()) {
             object_motion_views.clear();
@@ -8967,10 +9169,10 @@ struct Renderer::Impl {
             }
             const auto now=std::chrono::steady_clock::now();
             reset_object_motion=now-object_motion_time>std::chrono::milliseconds(250) ||
-                object_motion_mode!=display.graphics_mode || object_motion_views.size()!=views.size();
+                object_motion_mode!=display.graphics_mode || object_motion_views.size()!=ordinary_views.size();
             object_motion_time=now;
             object_motion_mode=display.graphics_mode;
-            object_motion_views.resize(views.size());
+            object_motion_views.resize(ordinary_views.size());
             object_motion_blur->begin_frame();
         }
         if(temporal_upscaler) {
@@ -9146,11 +9348,12 @@ struct Renderer::Impl {
         const auto is_source_material=[&](unsigned material,const Draw* draw) {
             return is_hologram_depth(draw) || (draw && draw->source_depth_owned && !sky_raster && !first_person_draw &&
                 active_material_view<views.size() && views[active_material_view].source_world_depth &&
-                material<source_depth_masks[active_material_view].size() && source_depth_masks[active_material_view][material]);
+                source_depth_pipelines[active_material_view].has_depth(material));
         };
         bool path_tracing_material=false;
-        const auto draw_material_geometry=[&](const Draw& draw) {
-            vkCmdDraw(command, draw.count, 1, draw.first, 0);
+        const auto draw_material_geometry=[&](const Draw& draw,bool indexed=false) {
+            if(indexed)vkCmdDrawIndexed(command,draw.count,1,draw.first,0,0);
+            else vkCmdDraw(command,draw.count,1,draw.first,0);
             if(draw.source_model_depth_owned) {
                 ++frame_timing.world_native_model_depth_recorded_draws;
                 frame_timing.world_native_model_depth_recorded_vertices+=draw.count;
@@ -9191,10 +9394,14 @@ struct Renderer::Impl {
             return at!=bindings.end() && at->key==key?at->material:material;
         };
         const PreparedViewMaterialInputs *camouflage_view=nullptr;
-        const auto material_descriptor=[&](unsigned material,unsigned lightmap) {
+        const auto material_descriptor=[&](const Draw& draw,unsigned material) {
             if(const auto target=texture_camera_target(material,active_material_view,true))
                 return texture_camera_descriptors[*target][material];
-            return first_person_draw && scope_descriptors[material]?scope_descriptors[material]:geometry_descriptor(material,lightmap);
+            if(first_person_draw && scope_descriptors[material])return scope_descriptors[material];
+            // The root's baked-lightmap pair was already resolved by the
+            // geometry binding pass. Child passes have their own descriptors.
+            if(material==draw.material && draw.descriptor)return draw.descriptor;
+            return geometry_descriptor(material,draw.lightmap);
         };
         const auto material_binding=[&](const Draw &draw,unsigned material) {
             if(path_sky_capture) {
@@ -9209,22 +9416,62 @@ struct Renderer::Impl {
             const bool owner=draw.object_alias!=std::numeric_limits<std::size_t>::max();
             if(owner)(void)texture_camera_target(material,active_material_view,true);
             const auto descriptor=owner?object_descriptors[object_aliases.at(draw.object_alias).at({material,draw.lightmap})]:
-                material_descriptor(material,draw.lightmap);
+                material_descriptor(draw,material);
             const std::uint32_t bank=owner?0u:material_bank_offset;
             return std::pair{descriptor,bank};
         };
-        const auto bind_material=[&](const Draw &draw,unsigned material) {
+        // Local to one uninterrupted sequence of ordinary geometry draws.
+        // Other passes and external recorders can change all of these bindings.
+        struct DrawBindings {
+            VkPipeline pipeline{};
+            std::uint32_t color{};
+            VkPipelineLayout layout{};
+            VkDescriptorSet descriptor{};
+            std::uint32_t bank{};
+            VkBuffer vertices{};
+            bool resident_indices_bound{};
+            VkPipelineLayout push_layout{};
+            std::array<std::byte,sizeof(CameraUniform)> camera{};
+            ShaderVector raster{};
+        };
+        std::size_t draw_push_requested{},draw_push_bytes{};
+        const auto push_draw_constants=[&](DrawBindings* last,const ShaderVector* raster=nullptr) {
+            const auto layout=raster?source_world_depth_layout:pipeline_layout;
+            const bool changed_layout=!last || last->push_layout!=layout;
+            draw_push_requested+=sizeof(ordinary_push)+(raster?sizeof(*raster):0);
+            // Push constant state belongs to the command buffer. An ordinary
+            // camera and a source-depth camera use incompatible ranges even
+            // when their first 112 bytes happen to agree.
+            if(changed_layout || std::memcmp(last->camera.data(),&ordinary_push,sizeof(ordinary_push))) {
+                vkCmdPushConstants(command,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(ordinary_push),&ordinary_push);
+                draw_push_bytes+=sizeof(ordinary_push);
+                if(last)std::memcpy(last->camera.data(),&ordinary_push,sizeof(ordinary_push));
+            }
+            capture_push(&ordinary_push,sizeof(ordinary_push));
+            if(raster && (changed_layout || std::memcmp(last->raster.data(),raster->data(),sizeof(*raster)))) {
+                vkCmdPushConstants(command,layout,VK_SHADER_STAGE_FRAGMENT_BIT,sizeof(ordinary_push),sizeof(*raster),raster->data());
+                draw_push_bytes+=sizeof(*raster);
+                if(last)std::memcpy(last->raster.data(),raster->data(),sizeof(*raster));
+            }
+            if(last)last->push_layout=layout;
+        };
+        const auto bind_material=[&](const Draw &draw,unsigned material,DrawBindings* last=nullptr) {
             const auto [descriptor,bank]=material_binding(draw,material);
             if(path_tracing_material) {
                 const auto slot=active_material_view<views.size()?active_material_view+1:0;
                 auto& rt=*path_tracing_state->renderers.at(slot);
                 rt.set_draw_cull_mode(path_cull(material));
                 rt.bind(command,descriptor,bank,path_tracing_camera,path_material_index(draw,material));
-            } else vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,
-                is_source_material(material,&draw)?source_world_depth_layout:pipeline_layout,0,1,&descriptor,1,&bank);
+            } else {
+                const auto layout=is_source_material(material,&draw)?source_world_depth_layout:pipeline_layout;
+                if(!last || last->layout!=layout || last->descriptor!=descriptor || last->bank!=bank) {
+                    vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&descriptor,1,&bank);
+                    if(last){last->layout=layout;last->descriptor=descriptor;last->bank=bank;}
+                }
+            }
             return std::pair{descriptor,bank};
         };
-        auto material_pipeline=[&](unsigned m,const Draw *draw=nullptr) {
+        auto material_pipeline=[&](unsigned m,const Draw *draw=nullptr,DrawBindings* last=nullptr) {
             path_tracing_material=trace_material(m);
             if(path_tracing_material) {
                 const auto slot=active_material_view<views.size()?active_material_view+1:0;
@@ -9248,7 +9495,7 @@ struct Renderer::Impl {
                 source_depth_pipeline(object_native_pipeline_indices.at(owner),true):source?source_depth_pipelines[active_material_view].at(m):
                 path_sky_capture?path_sky_aliases[*path_sky_capture].pipelines[sky_alias]:
                 owner!=std::numeric_limits<std::size_t>::max()?object_native_pipeline_indices.at(owner):
-                active_material_view<views.size()?view_native_pipeline_indices[active_material_view].at(m):active_forward_pipeline_indices[m];
+                active_material_view<views.size()?view_native_pipeline_indices[active_material_view].at(m):active_forward_pipeline_indices.at(m);
             if(native_world_kernel_indices[m]!=~0u && (index==~0u ||
                forward_pipelines.at(index).native_kernel!=native_world_kernel_indices[m]))
                 throw FormatError("Native world draw selected an incompatible pipeline");
@@ -9276,11 +9523,9 @@ struct Renderer::Impl {
                 depth.validate_draw(group,*hologram_depth_part,key,draw->count,*source_depth_constructor_materials.at(m),
                     uniform,bank,vector(ordinary_push.eye),vector(ordinary_push.position),vector(ordinary_push.viewport),
                     forward_pipelines.at(index).state,forward_pipelines.at(index).blend,forward_pipelines.at(index).pstencil_mask);
-                vkCmdPushConstants(command,source_world_depth_layout,VK_SHADER_STAGE_VERTEX_BIT,0,112,&ordinary_push);
-                capture_push(&ordinary_push,112);
                 const auto jitter=temporal_upscaler?temporal_upscaler->jitter():glm::vec2{};
                 const ShaderVector raster{group.clip_range[2],group.clip_range[3],jitter.x,jitter.y};
-                vkCmdPushConstants(command,source_world_depth_layout,VK_SHADER_STAGE_FRAGMENT_BIT,112,16,raster.data());
+                push_draw_constants(last,&raster);
             } else if(source) {
                 const auto& view=views[active_material_view];
                 const auto& depth=*view.source_world_depth;
@@ -9295,28 +9540,28 @@ struct Renderer::Impl {
                 }
                 const auto vector=[](glm::vec4 value){return ShaderVector{value.x,value.y,value.z,value.w};};
                 depth.validate_camera_push(use,vector(ordinary_push.eye),vector(ordinary_push.position),vector(ordinary_push.viewport));
-                vkCmdPushConstants(command,source_world_depth_layout,VK_SHADER_STAGE_VERTEX_BIT,0,112,&ordinary_push);
-                capture_push(&ordinary_push,112);
                 const auto jitter=temporal_upscaler?temporal_upscaler->jitter():glm::vec2{};
                 const ShaderVector depth_raster{state.clip_range[2],state.clip_range[3],jitter.x,jitter.y};
-                vkCmdPushConstants(command,source_world_depth_layout,VK_SHADER_STAGE_FRAGMENT_BIT,112,16,depth_raster.data());
+                push_draw_constants(last,&depth_raster);
             } else if(active_material_view<views.size() && (views[active_material_view].source_world_depth ||
                       !views[active_material_view].hologram_groups.empty())) {
                 // Raw source draws use a128-byte layout. Restore the actual
                 // ordinary112-byte camera before a body/sky/FP continuation.
                 if(!ordinary_push_valid)throw FormatError("ordinary continuation lost its camera owner");
-                vkCmdPushConstants(command,pipeline_layout,VK_SHADER_STAGE_VERTEX_BIT,0,112,&ordinary_push);
-                capture_push(&ordinary_push,112);
+                push_draw_constants(last);
             }
             const auto handle=index!=~0u?(sky_raster?forward_pipelines.at(index).sky_handle:forward_pipelines.at(index).handle):
                 (sky_raster?sky_pipeline:pipeline);
-            vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,handle);
+            const bool bind_pipeline=!last || last->pipeline!=handle;
+            if(bind_pipeline)vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,handle);
             const auto color=path_sky_capture?path_sky_aliases[*path_sky_capture].blend_colors[sky_alias]:
-                draw && draw->object_alias!=std::numeric_limits<std::size_t>::max()?
-                object_blend_colors.at(object_aliases.at(draw->object_alias).at({m,draw->lightmap})):material_blend_colors[m];
+                owner!=std::numeric_limits<std::size_t>::max()?object_blend_colors.at(owner):material_blend_colors[m];
             const float constants[]{float((color>>16)&255)/255.f,float((color>>8)&255)/255.f,
                 float(color&255)/255.f,float(color>>24)/255.f};
-            vkCmdSetBlendConstants(command,constants);return std::tuple{handle,index,std::array<float,4>{constants[0],constants[1],constants[2],constants[3]}};};
+            if(bind_pipeline || last->color!=color)vkCmdSetBlendConstants(command,constants);
+            if(last){last->pipeline=handle;last->color=color;}
+            return std::tuple{handle,index,std::array<float,4>{constants[0],constants[1],constants[2],constants[3]}};
+        };
         const BspAtmosphere *visibility_bank=nullptr;
         const SourceBspAdmission *bsp_admission=nullptr;
         const SourceGeometryLodPolicy *source_policy=nullptr;
@@ -9324,7 +9569,7 @@ struct Renderer::Impl {
         const auto layer_enabled=[&](unsigned material) {
             const auto layer=source_material_layers.at(material);
             if(camouflage_group_materials[material])return false; // Owned by the copied-scene group below.
-            if(camouflage_view && camouflage_view->camouflage[material_roots[material]]>0.f &&
+            if(camouflage_view && camouflage_view->fade(material_roots[material])>0.f &&
                 camouflage_variants[material_roots[material]][0]!=~0u)return false;
             // TU1.5 3EDD0 -> 4C680 owns the dedicated sky independently of
             // the ordinary layer15 transparent drain, including reflections.
@@ -9341,14 +9586,17 @@ struct Renderer::Impl {
                         if(std::ranges::find(group.owners,*owner)!=group.owners.end())return false;
             }
             if(bsp_admission) {
+                if(draw.cluster==-1)return true;
+                if(draw.visibility_view==active_material_view)return draw.source_visible;
                 if(draw.source_resident && bsp_admission==prepared_resident_admission)return true;
                 return bsp_admission->geometry_visible(draw.cluster);
             }
             return !visibility_bank || visibility_bank->geometry_visible(draw.cluster,visible_clusters);
         };
-        const auto bind_draw_vertices=[&](const Draw &draw,VkBuffer ordinary) {
+        const auto bind_draw_vertices=[&](const Draw &draw,VkBuffer ordinary,DrawBindings* last=nullptr) {
             const auto buffer=draw.source_resident?vertex_buffer:ordinary;
-            vkCmdBindVertexBuffers(command,0,1,&buffer,&offset);
+            if(!last || last->vertices!=buffer)vkCmdBindVertexBuffers(command,0,1,&buffer,&offset);
+            if(last)last->vertices=buffer;
             return buffer;
         };
         const auto record_path_visibility=[&](std::size_t slot,
@@ -9396,10 +9644,11 @@ struct Renderer::Impl {
         };
         std::uint64_t generic_geometry_serial{};
         const auto emit_bsp_draw=[&](const Draw& draw,unsigned material,VkBuffer ordinary,RendererBspDrawPhase phase,
-            SourceHologramGroupSubmission *hologram_event=nullptr) {
-            const auto [handle,index,blend_constants]=material_pipeline(material,&draw);
-            const auto [descriptor,dynamic_offset]=bind_material(draw,material);
-            const auto buffer=bind_draw_vertices(draw,ordinary);
+            DrawBindings* last=nullptr,SourceHologramGroupSubmission *hologram_event=nullptr) {
+            if(path_tracing_enabled || capture_bsp_draw_bindings)last=nullptr;
+            const auto [handle,index,blend_constants]=material_pipeline(material,&draw,last);
+            const auto [descriptor,dynamic_offset]=bind_material(draw,material,last);
+            const auto buffer=bind_draw_vertices(draw,ordinary,last);
             if(path_tracing_material && bsp_capture.view &&
                (bsp_capture.view->completed_bsp_draw_observer || bsp_capture.view->completed_object_draw_observer))
                 throw FormatError("Original material draw capture is unavailable for the optional Path Tracing pipeline");
@@ -9448,7 +9697,14 @@ struct Renderer::Impl {
                 observed.source_vertices=draw.observed_bsp_vertices;
                 bsp_capture.view->completed_bsp_draw_observer(observed);
             }
-            draw_material_geometry(draw);
+            // Only an uninterrupted native batch owns the index binding.
+            // Observer, path tracing and dynamic draws keep their source path.
+            const bool indexed=last && draw.source_resident && resident_index_offset;
+            if(indexed && !last->resident_indices_bound) {
+                vkCmdBindIndexBuffer(command,vertex_buffer,resident_index_offset,VK_INDEX_TYPE_UINT32);
+                last->resident_indices_bound=true;
+            }
+            draw_material_geometry(draw,indexed);
             if(bsp_capture.view && bsp_capture.view->completed_geometry_draw_observer &&
                (!bsp_capture.view->completed_geometry_draw_filter ||
                 bsp_capture.view->completed_geometry_draw_filter(draw.observed_object,source_material_layers.at(material)))) {
@@ -9518,31 +9774,33 @@ struct Renderer::Impl {
         };
         auto draw_dynamic = [&](const std::vector<Draw>& list,int phase=-1) {
             vkCmdBindVertexBuffers(command, 0, 1, &debug_buffer, &offset);
+            DrawBindings last;
             for (const auto &draw:list) if(draw.count && draw_visible(draw) && layer_enabled(draw.material) && !water_materials[draw.material] &&
                 projected_decal_layers[draw.material]==~0u &&
                 !texture_mapping_overlay(draw.material) &&
                 !deferred_water_edge(draw.material) &&
                 !deferred_emissive(draw.material) &&
                 (phase<0 || after_fog[draw.material]==bool(phase))) {
-                emit_bsp_draw(draw,draw.material,debug_buffer,RendererBspDrawPhase::scene_base);
+                emit_bsp_draw(draw,draw.material,debug_buffer,RendererBspDrawPhase::scene_base,&last);
             }
         };
         const auto draw_decals=[&](const std::vector<Draw>& list) {
+            DrawBindings last;
             // TU1.5 2C04A..2C068: layers2,3,4,5 follow dynamic lights and
             // texture mapping, before25D30 fog. Do not sort them by texture.
             for(unsigned layer=2;layer<=5;++layer)for(const auto &draw:list)
-                if(draw.count && draw_visible(draw) &&
-                   projected_decal_layers[draw.material]==layer) {
-                    emit_bsp_draw(draw,draw.material,debug_buffer,RendererBspDrawPhase::decal);
+                if(draw.count && projected_decal_layers[draw.material]==layer && draw_visible(draw)) {
+                    emit_bsp_draw(draw,draw.material,debug_buffer,RendererBspDrawPhase::decal,&last);
                 }
         };
         auto draw_texture_mapping_overlays = [&](const std::vector<Draw>& list,VkBuffer buffer,bool children=false) {
+            DrawBindings last;
             // TU1.5 2C032 submits shader layer2 between cached decal layers1/2.
             // Its target is the current final target, not accumulation layer1.
             for(const auto &draw:list)if(draw.count && draw_visible(draw)) {
                 const auto emit=[&](unsigned material) {
                     if(texture_mapping_overlay(material) && layer_enabled(material))
-                        emit_bsp_draw(draw,material,buffer,RendererBspDrawPhase::texture_mapping);
+                        emit_bsp_draw(draw,material,buffer,RendererBspDrawPhase::texture_mapping,&last);
                 };
                 emit(draw.material);
                 if(children) {
@@ -9553,6 +9811,7 @@ struct Renderer::Impl {
         };
         auto draw_overlays = [&](const std::vector<Draw>& list,bool before,VkBuffer buffer,bool late=false,bool defer_texture_mapping=false) {
             vkCmdBindVertexBuffers(command,0,1,&buffer,&offset);
+            DrawBindings last;
             for(const auto &draw:list)if(draw_visible(draw))for(const auto material:(before?world_before:world_after)[draw.material]) {
                 if((!before && after_fog[material]!=late) || !layer_enabled(material))continue;
                 const auto vertex=material_uniforms[material].flags[2];
@@ -9576,20 +9835,21 @@ struct Renderer::Impl {
                     }
                 }
                 if(defer_texture_mapping && texture_mapping_overlay(material))continue;
-                emit_bsp_draw(draw,material,buffer,before?RendererBspDrawPhase::overlay_before:RendererBspDrawPhase::overlay_after);
+                emit_bsp_draw(draw,material,buffer,before?RendererBspDrawPhase::overlay_before:RendererBspDrawPhase::overlay_after,&last);
             }
         };
         auto draw_environment = [&](const std::vector<Draw>& list,bool defer_texture_mapping=false) {
             vkCmdBindVertexBuffers(command,0,1,&debug_buffer,&offset);
+            DrawBindings last;
             for(const auto &draw:list)if(draw.count && draw_visible(draw) && !trace_material(draw.material) && environment_materials[draw.material]!=~0u) {
                 const auto material=environment_materials[draw.material];
                 if(!layer_enabled(material))continue;
-                emit_bsp_draw(draw,material,debug_buffer,RendererBspDrawPhase::environment);
+                emit_bsp_draw(draw,material,debug_buffer,RendererBspDrawPhase::environment,&last);
             }
             if(pstencil_enabled)for(const auto& draw:list)if(draw.count && draw_visible(draw)) {
                 const auto material=pstencil_environment_companions[draw.material];
                 if(material!=~0u && layer_enabled(material)) {
-                    emit_bsp_draw(draw,material,debug_buffer,RendererBspDrawPhase::environment);
+                    emit_bsp_draw(draw,material,debug_buffer,RendererBspDrawPhase::environment,&last);
                     pstencil::trace_visor_environment(source_frames_submitted,
                         source_material_identities[material][1],draw.count);
                 }
@@ -9604,13 +9864,14 @@ struct Renderer::Impl {
         };
         auto base_dynamic=[&](const std::vector<Draw>& list) {
             vkCmdBindVertexBuffers(command,0,1,&debug_buffer,&offset);
+            DrawBindings last;
             for(const auto &draw:list)if(draw.count && draw_visible(draw)) {
                 if(trace_material(draw.material))continue;
                 const auto material=pstencil_enabled && pstencil_texture_mask_materials[draw.material]!=~0u?
                     pstencil_texture_mask_materials[draw.material]:environment_materials[draw.material]!=~0u?draw.material:
                     pstencil_enabled?pstencil_texture_mask_materials[draw.material]:~0u;
                 if(material==~0u || !layer_enabled(draw.material))continue;
-                emit_bsp_draw(draw,material,debug_buffer,RendererBspDrawPhase::accumulation_base);
+                emit_bsp_draw(draw,material,debug_buffer,RendererBspDrawPhase::accumulation_base,&last);
             }
         };
         auto composite_view_fog=[&](VkDescriptorSet descriptor,VkPipeline selected_pipeline) {
@@ -10312,7 +10573,7 @@ struct Renderer::Impl {
                                 if(part.layer!=21) {
                                     hologram_depth_part=&part;
                                     emit_bsp_draw(*bound.body,bound.material,debug_buffer,
-                                        part.layer==1?RendererBspDrawPhase::accumulation_base:RendererBspDrawPhase::overlay_after,&event);
+                                        part.layer==1?RendererBspDrawPhase::accumulation_base:RendererBspDrawPhase::overlay_after,nullptr,&event);
                                     hologram_depth_part=nullptr;
                                     observe(event);continue;
                                 }
@@ -10385,7 +10646,7 @@ struct Renderer::Impl {
                         {set_temporal_viewport(model_view);}{vkCmdSetScissor(command,0,1,&clip);capture_scissor(clip);}
                         {push_ordinary(push);}
                         for(const auto &draw:step.geometry)if(draw.count &&
-                            !(camouflage_view->camouflage[draw.material]>0.f && camouflage_variants[draw.material][0]!=~0u))
+                            !(camouflage_view->fade(draw.material)>0.f && camouflage_variants[draw.material][0]!=~0u))
                             for(auto material:source_layer15_passes[draw.material]) {
                                 material_pipeline(material,&draw);bind_material(draw,material);
                                 bind_draw_vertices(draw,debug_buffer);
@@ -10886,30 +11147,51 @@ struct Renderer::Impl {
                 draw_camouflage(view_draws[i],false);
                 if(v.atmosphere)draw_dynamic(view_draws[i],1);
                 draw_overlays(view_draws[i],false,debug_buffer,true);
-                if(record_object_motion && v.full_surface) {
-                    auto& history=object_motion_views[i];
-                    const bool changed_clip=!history.clip || history.clip->offset.x!=clip.offset.x ||
-                        history.clip->offset.y!=clip.offset.y || history.clip->extent.width!=clip.extent.width ||
-                        history.clip->extent.height!=clip.extent.height;
-                    const auto vertices=history.history.update(object_motion_frame,reset_object_motion || changed_clip ||
-                        history.camera_epochs!=v.object_motion_camera_epochs,v.objects,v.object_motion_owners);
-                    history.clip=clip;
-                    history.camera_epochs=v.object_motion_camera_epochs;
-                    if(!vertices.empty()) {
-                        const bool w_depth=v.atmosphere && source_depth_mode==2;
-                        const auto projection=(w_depth || path_tracing_enabled) && v.source_view_shader_constants?
-                            source_view_clip(v.source_view_shader_constants->world,model_matrix).value_or(model_matrix):model_matrix;
-                        const auto jitter=temporal_upscaler?temporal_upscaler->jitter():glm::vec2{};
-                        copy_scene_for_post(index,clip);
-                        object_motion_blur->record(command,fog_framebuffers[index],model_view,clip,projection,
-                            jitter,w_depth,.5f,vertices);
-                        auto resumed=render;resumed.renderPass=continuation_pass;
-                        resumed.clearValueCount=0;resumed.pClearValues=nullptr;
-                        vkCmdBeginRenderPass(command,&resumed,VK_SUBPASS_CONTENTS_INLINE);capture_target(resumed);
-                        set_temporal_viewport(model_view);
-                        vkCmdSetScissor(command,0,1,&clip);capture_scissor(clip);
-                        push_ordinary(model_uniform);
+                auto* motion=record_object_motion && v.full_surface && i>=ordinary_first?
+                    &object_motion_views[i-ordinary_first]:nullptr;
+                const auto motion_kernels=path_tracing_enabled?std::span<const unsigned>{}:
+                    std::span<const unsigned>{native_world_kernel_indices};
+                bool reset_motion=false;
+                const auto blur_objects=[&](std::span<const ObjectMotionBlurVertex> vertices,
+                                            const CameraUniform& uniform,bool foreground) {
+                    if(vertices.empty())return;
+                    auto projection=uniform.matrix;
+                    const bool w_depth=uniform.eye.w!=0.f;
+                    float w_distance=w_depth?1024.f:0.f;
+                    if(const auto& source=v.source_view_shader_constants) {
+                        // c3 uses the submitting clip distance. Foreground c3
+                        // and its ordinary matrix both already carry the .15
+                        // scale. Match the same camera substitution as capture_push.
+                        if(w_depth && v.projection_clip_planes)w_distance=v.projection_clip_planes->y;
+                        if(path_tracing_enabled) {
+                            if(path_tracing_projection &&
+                               std::memcmp(&projection,&path_tracing_projection->first,sizeof(projection))==0)
+                                projection=path_tracing_projection->second;
+                        } else if(w_depth) {
+                            const auto source_clip=foreground?source_view_clip(source->foreground,projection):
+                                source_view_clip(source->world,projection);
+                            if(source_clip)projection=*source_clip;
+                        }
                     }
+                    const auto jitter=temporal_upscaler?temporal_upscaler->jitter():glm::vec2{};
+                    copy_scene_for_post(index,clip);
+                    object_motion_blur->record(command,fog_framebuffers[index],model_view,clip,projection,
+                        jitter,w_distance,.5f,vertices);
+                    auto resumed=render;resumed.renderPass=continuation_pass;
+                    resumed.clearValueCount=0;resumed.pClearValues=nullptr;
+                    vkCmdBeginRenderPass(command,&resumed,VK_SUBPASS_CONTENTS_INLINE);capture_target(resumed);
+                    set_temporal_viewport(model_view);
+                    vkCmdSetScissor(command,0,1,&clip);capture_scissor(clip);
+                    push_ordinary(uniform);
+                };
+                if(motion) {
+                    reset_motion=reset_object_motion || !motion->clip || motion->clip->offset.x!=clip.offset.x ||
+                        motion->clip->offset.y!=clip.offset.y || motion->clip->extent.width!=clip.extent.width ||
+                        motion->clip->extent.height!=clip.extent.height || motion->camera_epochs!=v.object_motion_camera_epochs;
+                    motion->clip=clip;
+                    motion->camera_epochs=v.object_motion_camera_epochs;
+                    blur_objects(motion->world.update(object_motion_frame,reset_motion,v.objects,v.object_motion_owners,motion_kernels),
+                        model_uniform,false);
                 }
                 if(v.world_transparent || sorted_world_effects[i])draw_transparent(0);
                 validate_source_hologram_group_submissions(v.hologram_groups,hologram_ledgers[i]);
@@ -11000,6 +11282,9 @@ struct Renderer::Impl {
                     draw_camouflage(view_foreground[i],true);
                     draw_dynamic(view_foreground[i]);draw_environment(view_foreground[i]);
                     draw_overlays(view_foreground[i],false,debug_buffer,true);
+                    if(motion)
+                        blur_objects(motion->foreground.update_foreground(object_motion_frame,reset_motion,v,motion_kernels),
+                            foreground_uniform,true);
                     first_person_draw=false;
                 }
                 if(path_tracing_enabled && v.full_surface)
@@ -11681,6 +11966,17 @@ struct Renderer::Impl {
             timing_report<<'\t'<<host.texture_camera_prepare_ms;
             timing_report<<'\t';
             if(host.common_thread_cpu_ms)timing_report<<*host.common_thread_cpu_ms;
+            timing_report<<'\t'<<global_slots.size()
+                <<'\t'<<std::accumulate(view_upload_count.begin(),view_upload_count.end(),std::size_t{})
+                <<'\t'<<std::accumulate(view_upload_bytes.begin(),view_upload_bytes.end(),std::size_t{})
+                <<'\t'<<draw_push_requested<<'\t'<<draw_push_bytes
+                <<'\t'<<(object_draw_storage?object_draw_storage->requested_bytes():0)
+                <<'\t'<<(object_draw_storage?object_draw_storage->uploaded_bytes():0)
+                <<'\t'<<frame_timing.presentation_upload_bytes
+                <<'\t'<<(presentation_copy_worker?presentation_copy_worker->retained_bytes():0)
+                <<'\t'<<skin_prepare_ms<<'\t'<<owner_bind_ms<<'\t'<<view_material_ms<<'\t'<<shadow_bind_ms
+                <<'\t'<<host.unit_skin_builds<<'\t'<<host.unit_skin_reuses;
+            for(const auto& view:host.native_view)returned(view.main_draws);
             // Profiling readers correlate each completed row with CPU time.
             // Publish it here so buffering cannot move that boundary into teardown.
             timing_report<<'\n'<<std::flush;
@@ -11723,7 +12019,16 @@ Renderer::Renderer(SDL_Window* window, const Mesh& mesh, bool validation,
         for(unsigned view=0;view<4;++view)
             for(const auto *phase:{"model_collection","main_cull","main_commands","shadow_selection","shadow_roots"})
                 impl_->timing_report<<"\thost_view"<<view<<'_'<<phase<<"_ms\thost_view"<<view<<'_'<<phase<<"_calls";
-        impl_->timing_report<<"\thost_texture_camera_prepare_ms\thost_common_thread_cpu_ms\n";
+        impl_->timing_report<<"\thost_texture_camera_prepare_ms\thost_common_thread_cpu_ms"
+            "\tglobal_material_slots\tview_material_slots\tview_material_upload_bytes"
+            "\tdraw_push_requested_bytes\tdraw_push_bytes"
+            "\towner_constant_requested_bytes\towner_constant_upload_bytes"
+            "\tpresentation_upload_bytes\tpresentation_retained_bytes"
+            "\tskin_prepare_ms\towner_bind_ms\tview_material_ms\tpath_shadow_bind_ms"
+            "\tunit_skin_builds\tunit_skin_reuses";
+        for(unsigned view=0;view<4;++view)
+            impl_->timing_report<<"\thost_view"<<view<<"_main_draws_ms\thost_view"<<view<<"_main_draws_calls";
+        impl_->timing_report<<'\n';
         impl_->timing_previous_shadow_prefix=source_shadow_native_prefix_tu15_stats();
         impl_->measure_frames=true;
     }
@@ -12216,6 +12521,8 @@ RendererTextureCoordinates Renderer::texture_coordinate_control() {
 }
 RendererTargets Renderer::target_resources() {
     const std::weak_ptr<Impl> owner=impl_;
+    if(!impl_)throw FormatError("Native renderer target owner has retired");
+    const std::shared_ptr<const std::uint64_t> generation(impl_,&impl_->target_generation);
     return RendererTargets::issue(device_lease(),[owner] {
         auto impl=owner.lock();
         if(!impl || !impl->swapchain || impl->images.empty() || impl->images.size()!=impl->views.size() ||
@@ -12243,11 +12550,7 @@ RendererTargets Renderer::target_resources() {
             address(&impl->depth),address(&impl->depth_attachment_view),std::uint32_t(impl->depth_format),
             impl->extent.width,impl->extent.height,source_depth_usage,VK_SAMPLE_COUNT_1_BIT,1,1};
         return bank;
-    },[owner] {
-        const auto impl=owner.lock();
-        if(!impl)throw FormatError("Native renderer target owner has retired");
-        return impl->target_generation;
-    },[owner](std::uint32_t count) {
+    },generation,[owner](std::uint32_t count) {
         const auto impl=owner.lock();
         if(!impl || count!=2)throw FormatError("Native source color-buffer configuration is unavailable");
         if(impl->source_double_buffer)return;

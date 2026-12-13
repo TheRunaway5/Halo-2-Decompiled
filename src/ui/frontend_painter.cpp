@@ -1581,6 +1581,8 @@ struct FrontendPainter::Impl {
     const auto setup_view = frame.screen == 23 ? state.lobby_view() : std::nullopt;
     std::optional<FrontendLobbySetupDetail> setup;
     const auto focused_map = state.focused_lobby_map(frame);
+    const auto *film = state.focused_film(frame);
+    const bool film_preview = film && focused_map && images.contains(focused_map->bitmap);
     const auto workshop = state.workshop_details(frame);
     if (setup_view)
       setup = frontend_lobby_setup_detail({
@@ -1654,6 +1656,9 @@ struct FrontendPainter::Impl {
           [](const UiBitmap *x, const UiBitmap *y) { return x->layer < y->layer; });
     for (const auto *b : ordered_bitmaps) {
       const auto index = std::size_t(b - pane.bitmaps.data());
+      // Keep the map dialog and its selected preview. Never present the
+      // template's default map or its PC map-category controls as a film.
+      if (frame.theater() && index && (index != 1 || !film_preview)) continue;
       // PC13's off-canvas player placeholder has no native directory owner.
       if (network_browser && index == 20) continue;
       // PC63E9A0 hides child4 for the active local-controller mask.
@@ -1849,6 +1854,16 @@ struct FrontendPainter::Impl {
                               appearance});
     }
     for (unsigned i = 0; i < pane.texts.size(); ++i) {
+      if (frame.theater()) {
+        if (i) continue;
+        auto caption = pane.texts.front();
+        if (!film_preview && pane.bitmaps.size() > 1)
+          caption.bounds.top = pane.bitmaps[1].position.y;
+        const auto detail = film ? film->detail + "\nFilm " + std::to_string(frame.selected + 1) +
+            " of " + std::to_string(frame.entries.size()) : frame.description;
+        text(caption, detail, parent);
+        continue;
+      }
       if(workshop)continue; // The retained gametype pane has unrelated help.
       // The native Xbox lobby has no PC browser/download producer. Its MCC
       // definition additionally authors this percent template; the recovered
@@ -2222,7 +2237,7 @@ struct FrontendPainter::Impl {
       const bool profile_skin = is_profile_skin(skin);
       const auto profile_bounds = profile_skin ? skin_bounds(skin) : UiRect{};
       const bool settings_boxes = settings_overview || (interactive && !profile_skin &&
-          (frame.multiplayer_options() || screen.name.find("\\settings_screen\\") != std::string::npos ||
+          (frame.multiplayer_options() || frame.theater() || screen.name.find("\\settings_screen\\") != std::string::npos ||
            skin.name.starts_with("ui\\list_skins\\setting_lists\\") ||
            std::ranges::any_of(state.stack(), [](const MenuFrame &f) {
              return f.screen == 19 || is_vista_settings(f.screen, 19) || is_vista_settings(f.screen, 259);
@@ -2247,6 +2262,9 @@ struct FrontendPainter::Impl {
       }
       Vec2 list_position = list.position;
       const float scale = layout_scale();
+      // Six rows share the space between FOREVER and the bottom track.
+      // Keep the 19-unit selection image intact and adjust only the pitch.
+      if (frame.screen == 6) row = std::min(row, 24.f / scale);
       const float settings_width_extra = compact_settings ? 64.f / scale : 0.f;
       if (settings_overview) {
         const auto bounds = skin_bounds(skin);
@@ -2828,6 +2846,10 @@ struct FrontendPainter::Impl {
       const auto settings_footer = [&] {
         std::string controls;
         const bool keyboard = prompt_device == PromptDevice::KeyboardMouse;
+        if (frame.theater())
+          return std::string(state.focused_film(frame)
+              ? "\xee\x84\x80 PLAY  \xee\x84\x82 REFRESH  \xee\x84\x81 BACK"
+              : "\xee\x84\x80 REFRESH  \xee\x84\x81 BACK");
         if (video_settings)
           controls = video_settings_tab_prompt();
         else if (sound_settings && frame.selected == 0)

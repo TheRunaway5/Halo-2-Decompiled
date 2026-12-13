@@ -1,4 +1,5 @@
-add_library(halo2_network_session_startup_tu15 STATIC src/network/source_network_session_startup_tu15_generated.cpp)
+halo2_native_operand_source(network_session_startup_source src/network/source_network_session_startup_tu15_generated.cpp)
+add_library(halo2_network_session_startup_tu15 STATIC "${network_session_startup_source}")
 target_include_directories(halo2_network_session_startup_tu15 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(halo2_network_session_startup_tu15 PUBLIC cxx_std_20)
 if(MSVC)
@@ -36,4 +37,19 @@ if(BUILD_TESTING)
     target_link_libraries(native_tu15_network_session_presence_tests PRIVATE halo2_snapshot_storage Threads::Threads)
     add_test(NAME native_tu15_network_session_presence_storage COMMAND native_tu15_network_session_presence_tests)
     set_tests_properties(native_tu15_network_session_presence_storage PROPERTIES TIMEOUT 20)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(native_crt_descriptor_read_files_tests
+            tests/native_crt_descriptor_read_files_tests.cpp src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_crt_descriptor_read_files_tests PRIVATE src include)
+        target_link_libraries(native_crt_descriptor_read_files_tests PRIVATE
+            halo2_network_session_startup_tu15 halo2_snapshot_storage)
+        add_test(NAME native_crt_descriptor_read_files COMMAND native_crt_descriptor_read_files_tests)
+        add_executable(native_tu15_crt_file_extent_tests
+            tests/native_tu15_crt_file_extent_tests.cpp src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_crt_file_extent_tests PRIVATE src include)
+        target_link_libraries(native_tu15_crt_file_extent_tests PRIVATE halo2_snapshot_storage)
+        add_test(NAME native_tu15_crt_file_extent COMMAND native_tu15_crt_file_extent_tests)
+        set_tests_properties(native_crt_descriptor_read_files native_tu15_crt_file_extent
+            PROPERTIES TIMEOUT 30)
+    endif()
 endif()

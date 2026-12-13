@@ -44,6 +44,7 @@ public:
     asm volatile("frstor %0"::"m"(host_):"memory","st","st(1)","st(2)","st(3)","st(4)","st(5)","st(6)","st(7)");_mm_setcsr(host_mxcsr_);}
 };
 __m128 add(__m128 left,__m128 right){asm volatile("addps %1,%0":"+x"(left):"x"(right));return left;}
+__m128 subtract(__m128 left,__m128 right){asm volatile("subps %1,%0":"+x"(left):"x"(right));return left;}
 __m128 multiply(__m128 left,__m128 right){asm volatile("mulps %1,%0":"+x"(left):"x"(right));return left;}
 __m128 minimum(__m128 left,__m128 right){asm volatile("minps %1,%0":"+x"(left):"x"(right));return left;}
 __m128 maximum(__m128 left,__m128 right){asm volatile("maxps %1,%0":"+x"(left):"x"(right));return left;}
@@ -99,6 +100,61 @@ void native_tu15_compound_shape_bounds(SourcePhysicsContactMemory&memory,NativeT
  }while(std::bit_cast<std::int32_t>(index)<std::bit_cast<std::int32_t>(count));
 #else
  (void)memory;(void)shape;(void)transform;(void)margin;(void)output;(void)scratch;(void)fp;(void)services;(void)observe;(void)stats;throw std::runtime_error("Exact native TU1.5 compound bounds backend unavailable");
+#endif
+}
+
+void native_tu15_inline_sphere_shape_bounds(SourcePhysicsContactMemory &memory, NativeTu15BoundsShape shape,
+    NativeTu15BoundsTransform transform, std::uint32_t margin, NativeTu15BoundsOutput output,
+    NativeTu15PhysicsFrameFp &fp, const SourcePhysicsContactRecordObserver &observe) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    constexpr unsigned sphere_capacity = 8;
+    Memory access{memory, observe};
+    Environment environment{fp};
+    const auto count = std::bit_cast<std::int32_t>(access.word(shape.identity + 0xcu));
+    if (count > static_cast<std::int32_t>(sphere_capacity))
+        throw std::runtime_error("Native TU1.5 inline sphere bounds exceeds the inline shape capacity");
+    std::array<__m128, sphere_capacity> transformed;
+    const auto first_row = shape.identity + 0x10u;
+    if (count > 0) {
+        const auto translation = access.vector(transform.identity + 0x30u);
+        const auto z_axis = access.vector(transform.identity + 0x20u);
+        const auto y_axis = access.vector(transform.identity + 0x10u);
+        const auto x_axis = access.vector(transform.identity);
+        for (int row = 0; row < count; ++row) {
+            const auto sphere = access.vector(first_row + std::uint32_t(row) * 16u);
+            const auto z = multiply(z_axis, _mm_shuffle_ps(sphere, sphere, 0xaau));
+            const auto y = multiply(y_axis, _mm_shuffle_ps(sphere, sphere, 0x55u));
+            const auto x = multiply(x_axis, _mm_shuffle_ps(sphere, sphere, 0u));
+            const auto shifted_z = add(z, translation);
+            const auto xy = add(x, y);
+            transformed[row] = add(xy, shifted_z);
+        }
+    }
+    auto lower = broadcast(0x7f7fffffu);
+    auto upper = broadcast(0xff7fffffu);
+    for (int row = 0; row < count; ++row) {
+        const auto center = transformed[row];
+        const auto sphere = access.vector(first_row + std::uint32_t(row) * 16u);
+        const auto radius = _mm_shuffle_ps(sphere, sphere, 0xffu);
+        const auto sphere_lower = subtract(center, radius);
+        const auto sphere_upper = add(center, radius);
+        lower = minimum(lower, sphere_lower);
+        upper = maximum(upper, sphere_upper);
+    }
+    const auto extra = broadcast(margin);
+    lower = subtract(lower, extra);
+    upper = add(upper, extra);
+    access.vector(0x306ebeu, output.identity, lower);
+    access.vector(0x306ec1u, output.identity + 0x10u, upper);
+#else
+    (void)memory;
+    (void)shape;
+    (void)transform;
+    (void)margin;
+    (void)output;
+    (void)fp;
+    (void)observe;
+    throw std::runtime_error("Exact native TU1.5 inline sphere bounds backend unavailable");
 #endif
 }
 } // namespace halo2

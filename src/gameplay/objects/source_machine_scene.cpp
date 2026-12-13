@@ -31,8 +31,8 @@
 
 namespace halo2 {
 struct SourceMachineScene::Impl {
-    struct SourceSection {unsigned lod{};std::vector<Vertex> vertices;std::vector<std::uint32_t> ordinals;
-        ObjectColors colors;bool ordinary{};std::vector<SourcePrtMaterialBank> prt;};
+    struct SourceSection {unsigned lod{};std::shared_ptr<const SelectedObjectSection> draw;
+        ObjectColors colors;std::vector<SourcePrtMaterialBank> prt;};
     struct SourceView {std::vector<SourceSection> sections;bool submitted{};};
     struct Machine {
         std::size_t source_object{};
@@ -64,6 +64,10 @@ struct SourceMachineScene::Impl {
         // checkpoint state. Each hit also retains the fresh kernel's FP/errno
         // effects through ModelWorldPoseCache's strict admission gate.
         std::array<ModelWorldPoseCache,6> pose_cache;
+        // The legacy banks above may still own pending publication spans.
+        // Retained multiplayer views independently cache just their last LOD.
+        ModelWorldPoseCache view_pose;
+        SelectedObjectSections selections;
         std::uint32_t campaign_pose_owner=0xffffffffu;
         void clear_campaign_poses() noexcept {
             // No bank may keep a postponed copy of the released poses.
@@ -879,7 +883,11 @@ std::vector<std::uint32_t> SourceMachineScene::source_render_models()const {
 }
 void SourceMachineScene::begin_source_frame() {
     impl_->require_presentation();
-    Impl::Mutation mutation(*impl_);for(auto& m:impl_->state.machines)for(auto& view:m.source_views)view.reset();
+    Impl::Mutation mutation(*impl_);
+    for(auto& m:impl_->state.machines) {
+        for(auto& view:m.source_views)view.reset();
+        m.selections.begin_frame();
+    }
 }
 bool SourceMachineScene::retain_source_view(unsigned view,std::span<const SourceLiveModelBaseDrawTu15> draws,
     std::span<const Transform> nodes,const SourceModelShaderView& shader,PhysicsLiveWorldTu15& world) {
@@ -897,17 +905,16 @@ bool SourceMachineScene::retain_source_view(unsigned view,std::span<const Source
             throw FormatError("Native MACH draw lost its actual object/definition/model/LOD");
         if(draw.override_slot!=255 || (draw.lighting_class!=2 && draw.lighting_class!=3))return false;
         const auto section=(draw.unit.words[3]>>9)&511u;
-        auto selected=machine.geometry.selected_section_world(draw.lod,section,{0,draw.coverage},shader,nodes);
-        const auto stipple=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
-        for(auto& vertex:selected.vertices)vertex.source_stipple_level=stipple;
+        auto selected=machine.geometry.retain_section_world(draw.lod,section,{0,draw.coverage},shader,nodes,
+            machine.view_pose,machine.selections,std::uint8_t(draw.unit.words[6]>>16));
         std::vector<SourcePrtMaterialBank> banks;
-        if(selected.prt_lighting) {
+        if(selected->prt_lighting) {
             const auto definition=machine.geometry.prt_definition();
             if(!definition)throw FormatError("Native MACH PRT selection lost its prepared definition");
             banks=machine.geometry.selected_prt_banks(draw.lod,section,source_live_model_prt_bank_tu15(world,draw.unit,*definition));
         }
-        retained.sections.push_back({draw.lod,std::move(selected.vertices),std::move(selected.ordinals),
-            source_live_model_base_colors_tu15(draw,machine.initial_colors),selected.ordinary_lighting,std::move(banks)});
+        retained.sections.push_back({draw.lod,std::move(selected),
+            source_live_model_base_colors_tu15(draw,machine.initial_colors),std::move(banks)});
     }
     machine.source_views[view]=std::move(retained);return true;
 }
@@ -920,10 +927,11 @@ void SourceMachineScene::append_source_models(std::vector<ModelObjectDraw>& outp
         const auto sphere=view.source_bound?view.source_bound(machine.handle):machine.sphere;
         const auto input=view.input(machine.source_object,machine.handle,sphere.center,sphere.radius);
         impl_->query_lighting(machine,impl_->state.render_frame,input.draw_metric);
-        for(const auto& section:source->sections)if(!section.vertices.empty()) {
-            output.push_back({section.vertices,section.ordinary?std::optional{machine.light.lighting}:std::nullopt,section.colors,{},section.prt});
+        for(const auto& section:source->sections)if(!section.draw->vertices.empty()) {
+            output.push_back({section.draw->vertices,section.draw->ordinary_lighting?std::optional{machine.light.lighting}:std::nullopt,section.colors,{},section.prt});
+            output.back().material_runs=&section.draw->material_runs;
             output.back().source_model_selection=SourceModelDepthSelection{machine.handle,machine.definition_datum,
-                machine.definition.render_model,section.lod,&machine.geometry.lod_model(section.lod),0,section.ordinals};
+                machine.definition.render_model,section.lod,&machine.geometry.lod_model(section.lod),0,section.draw->ordinals};
         }
         source->submitted=true;
     }

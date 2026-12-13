@@ -208,6 +208,8 @@ const std::map<std::string_view,Builtin>& table() {
       return std::optional<std::uint32_t>(native_object_factory_tu15::device_animation::device_set_overlay_track(
           world,c.a[0],c.a[1],c.bank.floating_point()));}}},
     {"device_set_position_track",{{54,11,6},5,true,[](const Context& c){
+      if(c.services.set_device_position_track)
+        return std::optional<std::uint32_t>(c.services.set_device_position_track(c.a[0],c.a[1],c.a[2]));
       BankWorld world(c.bank);
       return std::optional<std::uint32_t>(native_object_factory_tu15::device_animation::device_set_position_track(
           world,c.a[0],c.a[1],c.a[2],c.bank.floating_point()));}}},

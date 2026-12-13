@@ -97,8 +97,10 @@ struct ModelSkinGpu::Impl {
     bool full_validation{},validation_valid{};
     std::array<std::uint64_t,64> used_rows{};
     std::size_t validation_destination_vertices{};
+    // The host shadow covers the resident record bank, including any unused
+    // tail before the palette. Only the last active prefix was validated.
     std::vector<ModelSkinGpuRecord> records;
-    std::size_t palette_rows{};
+    std::size_t active_records{},palette_rows{};
     VkBuffer descriptor_input{},descriptor_destination{};
     std::size_t descriptor_input_bytes{},descriptor_destination_bytes{};
     std::uint64_t descriptor_destination_generation{};
@@ -247,7 +249,7 @@ void ModelSkinGpu::prepare(std::span<const ModelSkinGpuRecord> records,
     }
     // Only the owned full48-byte shadow can prove the immutable record part.
     // Palette coefficients above are always reclassified before cache use.
-    const bool same_records=p.records_valid && p.records.size()==records.size() &&
+    const bool same_records=p.records_valid && p.active_records==records.size() &&
         p.palette_rows==palette.size() &&
         !std::memcmp(p.records.data(),records.data(),records.size_bytes());
     const bool same_validation=!p.streamed && !p.full_validation &&
@@ -304,8 +306,15 @@ void ModelSkinGpu::prepare(std::span<const ModelSkinGpuRecord> records,
        records.size()>std::size_t(p.limits.maxComputeWorkGroupCount[0])*64 || injection==PrepareInjection::quota)
         throw ModelSkinGpuPrepareRefused(ModelSkinGpuPrepareRefusalReason::device_quota);
     if(injection==PrepareInjection::device_lost)checked(VK_ERROR_DEVICE_LOST);
+    // Packed records contain absolute palette word offsets. Keep that base
+    // stable when fewer vertices are selected, but only inside the already
+    // admitted allocation and shadow. Compact if the new palette needs room.
     const auto record_bytes=records.size()*44;
-    const auto input_bytes=record_bytes+palette.size_bytes();
+    const auto resident_bytes=p.records.size()*44;
+    const bool retain=p.records_valid && record_bytes<=resident_bytes &&
+        resident_bytes<=p.capacity && palette.size_bytes()<=p.capacity-resident_bytes;
+    const auto palette_offset=retain?resident_bytes:record_bytes;
+    const auto input_bytes=palette_offset+palette.size_bytes();
     if(p.streamed) {
         // Constructor-selected counterfactual: preserve the original complete
         // CPU pack, map/copy/unmap and descriptor update on every nonempty job.
@@ -338,7 +347,7 @@ void ModelSkinGpu::prepare(std::span<const ModelSkinGpuRecord> records,
         try {
             // Fault controls remain effective even on a fully resident hit.
             if(injection==PrepareInjection::packing)throw std::bad_alloc{};
-            if(!same_records)p.records.resize(records.size());
+            if(!retain)p.records.resize(records.size());
         }
         catch(const std::bad_alloc&) {throw ModelSkinGpuPrepareRefused(ModelSkinGpuPrepareRefusalReason::input_allocation);}
         const bool replaced=p.allocate(input_bytes,injection,true);
@@ -350,18 +359,27 @@ void ModelSkinGpu::prepare(std::span<const ModelSkinGpuRecord> records,
         auto *mapped=static_cast<std::byte*>(p.mapped);
         if(!same_records || replaced) {
             p.records_valid=false;
-            for(std::size_t i=0;i<records.size();++i) {
-                // GPU records contain eleven words; the twelfth host word is
-                // the already checked owner extent, not a shader input.
-                auto *output=mapped+i*44;
-                std::memcpy(output,&records[i],44);
-                const auto palette_word=std::uint32_t(records.size()*11+std::size_t(records[i].palette)*12);
-                std::memcpy(output+4,&palette_word,sizeof(palette_word));
+            // Compare one workgroup at a time only after full validation.
+            // The host's twelfth word is the checked owner extent. The GPU
+            // consumes the first eleven words with a relocated palette base.
+            constexpr std::size_t group=64;
+            for(std::size_t first=0;first<records.size();first+=group) {
+                const auto count=std::min(group,records.size()-first);
+                const auto bytes=count*sizeof(ModelSkinGpuRecord);
+                auto *shadow=p.records.data()+first;
+                if(retain && !replaced && !std::memcmp(shadow,records.data()+first,bytes))continue;
+                for(std::size_t i=first;i<first+count;++i) {
+                    auto *output=mapped+i*44;
+                    std::memcpy(output,&records[i],44);
+                    const auto palette_word=std::uint32_t(palette_offset/4+std::size_t(records[i].palette)*12);
+                    std::memcpy(output+4,&palette_word,sizeof(palette_word));
+                }
+                std::memcpy(shadow,records.data()+first,bytes);
+                p.stats.record_pack_bytes+=count*44;
+                p.stats.record_upload_bytes+=count*44;
             }
-            p.stats.record_pack_bytes=record_bytes;p.stats.record_upload_bytes=record_bytes;
-            std::memcpy(p.records.data(),records.data(),records.size_bytes());
         } else ++p.stats.record_cache_hits;
-        if(!palette.empty())std::memcpy(mapped+record_bytes,palette.data(),palette.size_bytes());
+        if(!palette.empty())std::memcpy(mapped+palette_offset,palette.data(),palette.size_bytes());
         p.stats.palette_upload_bytes=palette.size_bytes();
     }
     const auto destination_bytes=destination_vertices*sizeof(Vertex);
@@ -385,7 +403,7 @@ void ModelSkinGpu::prepare(std::span<const ModelSkinGpuRecord> records,
                   offsetof(Vertex,tangent)%4==0 && offsetof(Vertex,binormal)%4==0);
     p.push={std::uint32_t(records.size()),sizeof(Vertex)/4,offsetof(Vertex,position)/4,offsetof(Vertex,normal)/4,
             offsetof(Vertex,tangent)/4,offsetof(Vertex,binormal)/4};
-    p.palette_rows=palette.size();p.records_valid=!p.streamed;
+    p.active_records=records.size();p.palette_rows=palette.size();p.records_valid=!p.streamed;
     if(!same_validation)p.used_rows=used_rows;
     p.validation_destination_vertices=destination_vertices;
     p.validation_valid=!p.streamed && palette.size()<=used_rows.size()*64;

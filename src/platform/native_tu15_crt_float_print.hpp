@@ -4,9 +4,9 @@
 
 namespace halo2::native_tu15_crt_float {
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void unpack_binary64(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &high_word = state.gp[3];
     auto &exponent = state.gp[7];
     auto &flags = state.flags;
@@ -142,9 +142,9 @@ void unpack_binary64(State &state) {
     (void)frame.pop(0x333481u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image, class State>
 struct DecimalDigitOutput {
-    FormatterCall<State> frame;
+    FormatterCall<State, Image> frame;
     std::uint32_t &output = frame.state.gp[3];
     std::uint32_t &precision = frame.state.gp[7];
 
@@ -261,7 +261,7 @@ struct DecimalDigitOutput {
             frame.at(0x333bcau);
             if (flags().zf) {
                 frame.at(0x333bccu);
-                frame.text = 0x4206c4u;
+                frame.text = native_crt_image::Addresses<Image>::data(0x4206c4u, 0x41cc54u);
                 frame.at(0x333bd1u);
                 finish_nonfinite(false);
                 return;
@@ -280,13 +280,13 @@ struct DecimalDigitOutput {
                 frame.at(0x333be4u);
                 if (flags().zf) {
                     frame.at(0x333be6u);
-                    frame.text = 0x4206bcu;
+                    frame.text = native_crt_image::Addresses<Image>::data(0x4206bcu, 0x41cc4cu);
                     frame.at(0x333bebu);
                     finish_nonfinite(true);
                     return;
                 }
                 frame.at(0x333c0fu);
-                frame.text = 0x4206acu;
+                frame.text = native_crt_image::Addresses<Image>::data(0x4206acu, 0x41cc3cu);
                 finish_nonfinite(false);
                 return;
             }
@@ -300,13 +300,13 @@ struct DecimalDigitOutput {
             frame.at(0x333bf5u);
             if (flags().zf) {
                 frame.at(0x333bf7u);
-                frame.text = 0x4206b4u;
+                frame.text = native_crt_image::Addresses<Image>::data(0x4206b4u, 0x41cc44u);
                 finish_nonfinite(true);
                 return;
             }
         }
         frame.at(0x333c0fu);
-        frame.text = 0x4206acu;
+        frame.text = native_crt_image::Addresses<Image>::data(0x4206acu, 0x41cc3cu);
         finish_nonfinite(false);
     }
 
@@ -347,7 +347,7 @@ struct DecimalDigitOutput {
         frame.push(0x333c5au, frame.result);
         frame.store(0x333c5bu, address(Local::exponent), 2, std::uint16_t(frame.cursor));
         frame.store(0x333c5fu, address(Local::significand) + 6, 4, precision);
-        frame.call(0x333c62u, 0x333c67u, scale_power_of_ten<State>);
+        frame.call(0x333c62u, 0x333c67u, scale_power_of_ten<Image, State>);
         frame.discard_arguments(0x333c67u, 12);
         flags().minus(frame.read(0x333c6au, address(Local::exponent), 2), 0x3fffu, 2);
         frame.at(0x333c70u);
@@ -360,7 +360,7 @@ struct DecimalDigitOutput {
             frame.push(0x333c79u, frame.result);
             frame.at(0x333c7au);
             frame.text = flags().increment(frame.text, 4, false);
-            frame.call(0x333c7bu, 0x333c80u, multiply_extended<State>);
+            frame.call(0x333c7bu, 0x333c80u, multiply_extended<Image, State>);
             frame.scratch = frame.pop(0x333c80u);
             frame.scratch = frame.pop(0x333c81u);
         }
@@ -401,7 +401,7 @@ struct DecimalDigitOutput {
             frame.at(0x333cbeu);
             frame.result = address(Local::significand);
             frame.push(0x333cc1u, frame.result);
-            frame.call(0x333cc2u, 0x333cc7u, shift_significand_left<State>);
+            frame.call(0x333cc2u, 0x333cc7u, shift_significand_left<Image, State>);
             frame.modify(0x333cc7u, address(Local::exponent_then_cursor), 4,
                 [&](auto value) { return flags().increment(value, 4, true); });
             frame.scratch = frame.pop(0x333ccau);
@@ -422,7 +422,7 @@ struct DecimalDigitOutput {
             frame.at(0x333cdbu);
             frame.result = address(Local::significand);
             frame.push(0x333cdeu, frame.result);
-            frame.call(0x333cdfu, 0x333ce4u, shift_significand_right<State>);
+            frame.call(0x333cdfu, 0x333ce4u, shift_significand_right<Image, State>);
             frame.at(0x333ce4u);
             frame.text = flags().increment(frame.text, 4, true);
             frame.scratch = frame.pop(0x333ce5u);
@@ -454,22 +454,22 @@ struct DecimalDigitOutput {
             frame.result = address(Local::significand);
             frame.push(0x333d03u, frame.result);
             copy_word_and_advance(frame, 0x333d04u, frame.text, precision);
-            frame.call(0x333d05u, 0x333d0au, shift_significand_left<State>);
+            frame.call(0x333d05u, 0x333d0au, shift_significand_left<Image, State>);
             frame.at(0x333d0au);
             frame.result = address(Local::significand);
             frame.push(0x333d0du, frame.result);
-            frame.call(0x333d0eu, 0x333d13u, shift_significand_left<State>);
+            frame.call(0x333d0eu, 0x333d13u, shift_significand_left<Image, State>);
             frame.at(0x333d13u);
             frame.result = address(Local::previous);
             frame.push(0x333d16u, frame.result);
             frame.at(0x333d17u);
             frame.result = address(Local::significand);
             frame.push(0x333d1au, frame.result);
-            frame.call(0x333d1bu, 0x333d20u, add_significands<State>);
+            frame.call(0x333d1bu, 0x333d20u, add_significands<Image, State>);
             frame.at(0x333d20u);
             frame.result = address(Local::significand);
             frame.push(0x333d23u, frame.result);
-            frame.call(0x333d24u, 0x333d29u, shift_significand_left<State>);
+            frame.call(0x333d24u, 0x333d29u, shift_significand_left<Image, State>);
             frame.state.set(0, frame.read(0x333d29u, address(Local::exponent) + 1, 1), 1, 0);
             frame.scratch = frame.read(0x333d2cu, address(Local::exponent_then_cursor));
             frame.at(0x333d2fu);
@@ -611,15 +611,15 @@ struct DecimalDigitOutput {
     }
 };
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void print_extended_digits(State &state) {
-    DecimalDigitOutput<State> output{{state}};
+    DecimalDigitOutput<Image, State> output{{state}};
     output.print();
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void print_binary64_digits(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &destination = state.gp[7];
     auto &flags = state.flags;
     constexpr std::uint32_t extended_size = 12;
@@ -637,7 +637,7 @@ void print_binary64_digits(State &state) {
     frame.at(0x33348eu);
     frame.result = extended();
     frame.push(0x333491u, frame.result);
-    frame.call(0x333492u, 0x333497u, unpack_binary64<State>);
+    frame.call(0x333492u, 0x333497u, unpack_binary64<Image, State>);
     frame.scratch = frame.pop(0x333497u);
     frame.scratch = frame.pop(0x333498u);
     frame.at(0x333499u);
@@ -654,7 +654,7 @@ void print_binary64_digits(State &state) {
     copy_word_and_advance(frame, 0x3334a9u, frame.text, destination);
     copy_word_and_advance(frame, 0x3334aau, frame.text, destination);
     copy_word_and_advance<2>(frame, 0x3334abu, frame.text, destination);
-    frame.call(0x3334adu, 0x3334b2u, print_extended_digits<State>);
+    frame.call(0x3334adu, 0x3334b2u, print_extended_digits<Image, State>);
 
     frame.scratch = frame.read(0x3334b2u, frame.base + 16);
     destination = frame.read(0x3334b5u, frame.base + 20);

@@ -1,6 +1,7 @@
 #pragma once
 #include "halo2/renderer_device_lease.hpp"
 #include <functional>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -50,12 +51,14 @@ public:
     private:
         friend class RendererTargets;
         Use(RendererDeviceLease,RendererDeviceLease::Use,RendererTargetBank,
-            std::function<std::uint64_t()>,std::function<std::vector<std::byte>(std::uint32_t)>,
+            std::shared_ptr<const std::uint64_t>,std::function<std::vector<std::byte>(std::uint32_t)>,
             std::function<SourceWeatherDepthAlias&()>,std::function<std::uint32_t()>,std::thread::id);
         RendererDeviceLease device_;
         RendererDeviceLease::Use owner_;
         RendererTargetBank bank_;
-        std::function<std::uint64_t()> generation_;
+        // Alias the live counter in the already retained implementation.
+        // Reading the counter still detects attachment replacement on every use.
+        std::shared_ptr<const std::uint64_t> generation_;
         std::function<std::vector<std::byte>(std::uint32_t)> readback_;
         std::function<SourceWeatherDepthAlias&()> depth_aliases_;
         std::function<std::uint32_t()> current_color_;
@@ -70,12 +73,12 @@ public:
 private:
     friend class Renderer;
     static RendererTargets issue(RendererDeviceLease,std::function<RendererTargetBank()>,
-                                  std::function<std::uint64_t()>,std::function<void(std::uint32_t)>,
+                                  std::weak_ptr<const std::uint64_t>,std::function<void(std::uint32_t)>,
                                   std::function<std::vector<std::byte>(std::uint32_t)>,
                                   std::function<SourceWeatherDepthAlias&()>);
     RendererDeviceLease device_;
     std::function<RendererTargetBank()> query_;
-    std::function<std::uint64_t()> generation_;
+    std::weak_ptr<const std::uint64_t> generation_;
     std::function<void(std::uint32_t)> source_buffers_;
     std::function<std::vector<std::byte>(std::uint32_t)> readback_;
     std::function<SourceWeatherDepthAlias&()> depth_aliases_;

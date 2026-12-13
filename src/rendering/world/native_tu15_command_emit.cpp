@@ -1,7 +1,9 @@
 #include "halo2/native_tu15_command_emit.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include "native_tu15_command_arithmetic.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <stdexcept>
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include <emmintrin.h>
@@ -27,7 +29,9 @@ class EmitMemory final:public SourcePhysicsContactMemory {
 public:
     EmitMemory(const SourcePhysicsContactMemory& base,NativeTu15CommandEmitStores& staged):base_(base),staged_(staged){}
     void read(std::uint32_t at,std::span<std::byte> out)const override {
-        base_.read(at,out);
+        if(const auto* page=base_.direct_page(at,out.size()))
+            std::memcpy(out.data(),page->bytes+(at&4095u),out.size());
+        else base_.read(at,out);
         const auto end=std::uint64_t(at)+out.size();
         if(at>=highest_||end<=lowest_)return;
         for(const auto& s:staged_.rows()) {
@@ -39,14 +43,16 @@ public:
         throw std::logic_error("Native41030 stores require a source instruction address");
     }
     std::uint32_t word(std::uint32_t at,unsigned width=4)const {
-        std::array<std::byte,4> raw{};read(at,std::span(raw).first(width));std::uint32_t value{};
-        for(unsigned i=0;i<width;++i)value|=std::to_integer<unsigned>(raw[i])<<(8*i);
-        return value;
+        if(at>=highest_ || std::uint64_t(at)+width<=lowest_)return physics_step_detail::r(base_,at,width);
+        return physics_step_detail::r(*this,at,width);
     }
     void put(std::uint32_t pc,std::uint32_t at,std::uint32_t value,unsigned width=4) {
         std::array<std::byte,4> raw{};
         if(std::uint64_t(at)+width>0x100000000ull)throw std::out_of_range("Native41030 store wraps address space");
-        base_.read(at,std::span(raw).first(width));staged_.append({pc,at,value,width});
+        // A complete direct page already proves this destination is readable.
+        // Write admission still covers every staged store before publication.
+        if(!base_.direct_page(at,width))base_.read(at,std::span(raw).first(width));
+        staged_.append({pc,at,value,width});
         lowest_=std::min<std::uint64_t>(lowest_,at);highest_=std::max(highest_,std::uint64_t(at)+width);
     }
 };
@@ -97,14 +103,18 @@ std::uint32_t metric_bits(const EmitMemory& m,std::uint32_t coverage,std::uint32
 
 void emit_bank(EmitMemory& m,int category,std::uint32_t shader,std::uint32_t definition,
                std::uint32_t metric,std::uint32_t token,const NativeTu15CommandEmitArgs& a,NativeTu15PhysicsFrameFp& fp,
-               detail::CommandArithmeticPolicy policy) {
+               detail::CommandArithmeticPolicy policy,const NativeTu15ShaderLod1bf30* selected,
+               std::uint32_t selected_layers) {
     if(category<0)return; // 40E24 rejects -1 before calling 1BF30.
-    const auto lod=detail::command_shader_lod(m,m.word(definition+0x3cu,2),shader,metric,fp,policy);
+    std::uint32_t block{};
+    const auto lod=selected?*selected:
+        detail::command_shader_lod(m,m.word(definition+0x3cu,2),shader,metric,fp,policy,&block);
     if(!lod.accepted)return;
     const auto header=0x4ce268u+24u*std::uint32_t(category);
     const auto count=m.word(header+4u);
     if(signed_word(count)>=signed_word(m.word(header)))return;
-    const auto layers=(layer(m,lod_block(m,shader),std::uint32_t(lod.index))&a.mask)|a.add;
+    if(!selected && policy==detail::CommandArithmeticPolicy::Full)block=lod_block(m,shader);
+    const auto layers=((selected?selected_layers:layer(m,block,std::uint32_t(lod.index)))&a.mask)|a.add;
     m.put(0x3ba38,header+4u,count+1u);
     const auto record=m.word(header+0x14u)+24u*count;
     m.put(0x3ba47,record,0x4cbe0u);
@@ -118,7 +128,7 @@ void emit_bank(EmitMemory& m,int category,std::uint32_t shader,std::uint32_t def
 }
 
 void emit_transparent(EmitMemory& m,std::uint32_t shader,std::uint32_t definition,std::uint32_t token,
-                      std::uint32_t packet,NativeTu15PhysicsFrameFp& fp) {
+                      std::uint32_t packet,NativeTu15PhysicsFrameFp& fp,detail::CommandArithmeticPolicy policy) {
     const auto count=m.word(0x4c2aa0u);
     if(signed_word(count)>=0x400) {
         if(m.word(0x4c2ab1u,1))m.put(0x1e2e2,0x4c2ab1u,0,1);
@@ -130,7 +140,7 @@ void emit_transparent(EmitMemory& m,std::uint32_t shader,std::uint32_t definitio
     m.put(0x1e2d6,record+0xcu,0,1);
     if(!record)return;
     {
-        detail::NativeTu15ArithmeticEnvironment environment(fp);
+        detail::CommandArithmeticScope environment(fp,policy);
         const auto dx=sub(scalar(m.word(packet+4u)),scalar(m.word(0x491e38u)));
         const auto dy=sub(scalar(m.word(packet+8u)),scalar(m.word(0x491e3cu)));
         const auto dz=sub(scalar(m.word(packet+0xcu)),scalar(m.word(0x491e40u)));
@@ -180,22 +190,32 @@ NativeTu15CommandEmitStores detail::command_emit(const SourcePhysicsContactMemor
         if(base==none)return;
         const auto shader=a.shader==none?base:a.shader;
         const auto definition=tag_definition(m,tags,shader);
-        const auto lod=command_shader_lod(m,m.word(definition+0x3cu,2),shader,metric,arithmetic,policy);
-        const auto block=lod_block(m,shader);
+        // No store has been staged yet. Use the underlying bank for the
+        // shader lookup and retain its block only for callback-free inputs.
+        const bool retained=policy==CommandArithmeticPolicy::RetainedSse;
+        std::uint32_t block{};
+        const auto lod=command_shader_lod(memory,m.word(definition+0x3cu,2),shader,metric,arithmetic,policy,&block);
+        if(!retained)block=lod_block(m,shader);
         const auto layers=layer(m,block,std::uint32_t(lod.index));
         if(a.shader!=none) {
-            const auto base_layers=layer(m,lod_block(m,base),std::uint32_t(lod.index));
+            const auto base_layers=retained && base==shader?layers:layer(m,lod_block(m,base),std::uint32_t(lod.index));
             if((base_layers&0x8080u)&&!(base_layers&0xau)&&(layer(m,block,0)&0x200000u))return;
         }
         const bool grouped=(a.grouped&255u)!=0;
         if((layers&0xffff7fffu)||grouped) {
             const auto flags=m.word(unit);
             const bool cat1=flags&2u,cat2=(flags&4u)&&a.mode!=3u;
-            if(cat1&&cat2&&a.mode!=0)emit_bank(m,2,shader,definition,metric,token,a,arithmetic,policy);
+            const auto append=[&](int category) {
+                // The first bank can alias a shader input. Any staged store
+                // forces the next selection through the ordered overlay.
+                const auto* selected=retained && staged.rows().empty()?&lod:nullptr;
+                emit_bank(m,category,shader,definition,metric,token,a,arithmetic,policy,selected,layers);
+            };
+            if(cat1&&cat2&&a.mode!=0)append(2);
             const auto category=a.mode==0?0:cat1?1:cat2?2:-1;
-            emit_bank(m,category,shader,definition,metric,token,a,arithmetic,policy);
+            append(category);
         }
-        if((layers&0x8000u)&&!grouped&&a.mode==0)emit_transparent(m,shader,definition,token,a.packet,arithmetic);
+        if((layers&0x8000u)&&!grouped&&a.mode==0)emit_transparent(m,shader,definition,token,a.packet,arithmetic,policy);
     };
     run();arithmetic.control_word=fp.control_word;fp=arithmetic;return staged;
 #else

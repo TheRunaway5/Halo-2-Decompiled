@@ -211,6 +211,36 @@ void authored_views(const char *map,std::uint32_t datum,bool require_lower,bool 
         }
     }
     std::cout<<retained_checks<<" retained source view/pose/lifetime comparisons passed\n";
+    // A cached machine pose supplies unremapped WORLD vertices. Shadered
+    // views must select the same bytes as eager publication, and a later
+    // reader must still be able to request the complete resident bank.
+    geometry.reset_history();
+    reference_geometry=geometry;
+    for(unsigned generation=1;generation<=2;++generation) {
+        auto moved=transform;
+        moved.position.x+=float(generation);
+        auto pose=pose_model_world(geometry.lod_model(5),moved);
+        for(auto &v:pose)v.material=0xffffffffu;
+        const ModelSkinWorldPoseView world{pose,{},false};
+        geometry.pose_world_lod_cached_view(5,[&](const auto&){
+            return SourceObjectGeometry::CachedWorldPose{world,&geometry,generation};
+        });
+        reference_geometry.pose_world_lod_view(5,[&](const auto&){return world;});
+        for(unsigned index:{0u,1u,0u}) {
+            const auto view=source_view(index,2,720);
+            const auto center=index?far:near;
+            const auto actual=geometry.select(37,0x12340025,center,1,view);
+            const auto expected=reference_geometry.select(37,0x12340025,center,1,view);
+            const auto &a=geometry.view(index),&b=reference_geometry.view(index);
+            require(actual.lod==5 && expected.lod==5 && a.ordinals==b.ordinals &&
+                a.ordinary_lighting==b.ordinary_lighting && a.vertices.size()==b.vertices.size() &&
+                (a.vertices.empty() || !std::memcmp(a.vertices.data(),b.vertices.data(),a.vertices.size()*sizeof(Vertex))),
+                "Direct cached pose selection changed the complete view");
+        }
+        const auto &a=geometry.at(5).vertices,&b=reference_geometry.at(5).vertices;
+        require(!a.empty() && a.size()==b.size() && !std::memcmp(a.data(),b.data(),a.size()*sizeof(Vertex)),
+            "Deferred resident bank changed after direct selection");
+    }
     geometry.reset_history();for(unsigned i=0;i<4;++i)require(geometry.view(i).vertices.empty() &&
         !geometry.view(i).ordinary_lighting,"source birth reset retained the previous generation's shader draw");
     std::cout<<map<<" definition "<<std::hex<<datum<<std::dec<<": "<<vertices<<" submitted source-part checks, "

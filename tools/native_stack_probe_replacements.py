@@ -65,3 +65,68 @@ def install_native_stack_probe(source):
             if source.count(anchor)!=1:raise ValueError('Missing stack-probe include seam')
             source=source.replace(anchor,anchor+INCLUDE,1)
     return source
+
+
+FULL_BODY_PINS = ('350af352623411e5046cca08a2b1101df0c355b6914a5ba5de1037e83ee69d3f',
+                  'e8c4b2bb1dec6783b6b2dd2353c7868928c7973d68f905b73370ecfa17f40379')
+FULL_PROVIDERS = ('ai_frame', 'player_departure', 'shadow_frame')
+FULL_INCLUDE = '#include "physics/runtime/native_tu15_stack_probe_observed.hpp"\n'
+VEHICLE_FULL_BODY_PINS = ('c299861da5d86e387d3c44c21290f530ecadb191e21de818d3ee9522f174141b',
+                          'da7f5c69236d0562fe75bec858af1b249d97170953fc407d2445a6cec84ee428')
+
+
+def install_vehicle_stack_probe(canonical, output, *, literal):
+    from native_model_marker_lookup_replacements import digest, function
+
+    entry = '326af0'
+    original = function(canonical, 'run_' + entry)
+    current = function(output, 'run_' + entry)
+    authenticate(canonical, canonical_body(original, vehicle=True), vehicle=True)
+    public_case = 'case 0x326af0u:run_326af0(s);break;'
+    for text in (canonical, output):
+        public = function(text, 'source_run_physics_vehicle_runtime')
+        dispatch = function(text, 'dispatch')
+        caller = function(text, 'run_f1420')
+        if (public.count(public_case) != 1 or dispatch.count('run_326af0(s);return;') != 1 or
+                caller.count('run_326af0(s);') != 1):
+            raise ValueError('Mapped vehicle stack probe route changed')
+    if (digest(original) != VEHICLE_FULL_BODY_PINS[0] or digest(current) != VEHICLE_FULL_BODY_PINS[literal] or
+            output.count(current) != 1 or FULL_INCLUDE in output):
+        raise ValueError('Mapped vehicle stack probe body changed')
+
+    tag = 'true' if literal else 'false'
+    replacement = (f'static void run_{entry}(VehicleState &s) {{\n'
+                   f'    halo2::native_stack_probe_detail::run_vehicle_probe<{tag}>(s);\n'
+                   '}')
+    output = FULL_INCLUDE + output.replace(current, replacement, 1)
+    return output, {entry: dict(image='MapPack11/TitleUpdate15', observation_sites=27,
+                               original_body_sha256=VEHICLE_FULL_BODY_PINS[0], literal_callbacks=literal,
+                               owner='physics_vehicle_runtime', canonical_observation_entry=entry)}
+
+
+def install_full_stack_probe(canonical, output, *, literal):
+    from native_model_marker_lookup_replacements import digest, function
+
+    if 'void source_run_physics_vehicle_runtime(' in canonical:
+        return install_vehicle_stack_probe(canonical, output, literal=literal)
+    owners = [name for name in FULL_PROVIDERS if f'void source_run_{name}_tu15(' in canonical]
+    if len(owners) != 1:
+        raise ValueError('Expected one fixed TU1.5 stack probe provider')
+    owner = owners[0]
+    public = function(canonical, f'source_run_{owner}_tu15')
+    original = function(canonical, 'run_32a660')
+    current = function(output, 'run_32a660')
+    authenticate(canonical, canonical_body(original), vehicle=False)
+    case = 'case 0x32a660u:run_32a660(s);break;'
+    if ('constexpr auto image=SourcePhysicsContactImage::TitleUpdate15;' not in public or
+            public.count(case) != 1 or output.count(case) != 1 or
+            digest(original) != FULL_BODY_PINS[0] or digest(current) != FULL_BODY_PINS[literal] or
+            output.count(current) != 1 or FULL_INCLUDE in output):
+        raise ValueError(f'Full stack probe body or image drifted in {owner}')
+    tag = 'true' if literal else 'false'
+    replacement = (f'static void run_32a660(WorldState &s) {{\n'
+                   f'    halo2::native_stack_probe_detail::run_complete<{tag}, SourcePhysicsContactImage::TitleUpdate15>(s);\n'
+                   '}')
+    output = FULL_INCLUDE + output.replace(current, replacement, 1)
+    return output, {'32a660': dict(image='TitleUpdate15', observation_sites=27,
+                                  original_body_sha256=FULL_BODY_PINS[0], literal_callbacks=literal, owner=owner)}

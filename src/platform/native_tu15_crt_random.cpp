@@ -1,4 +1,5 @@
 #include "halo2/native_tu15_crt_random.hpp"
+#include "halo2/detail/native_crt_random_seed.hpp"
 
 namespace halo2 {
 NativeTu15CrtRandomRequiredOwner::NativeTu15CrtRandomRequiredOwner(
@@ -36,8 +37,8 @@ std::uint32_t native_tu15_crt_thread_context(const SourcePhysicsContactMemory &m
 }
 std::uint32_t native_tu15_crt_random(SourcePhysicsContactMemory &memory,std::uint32_t fs){
     const auto context=native_tu15_crt_thread_context(memory,fs);
-    const auto next=read(memory,context+0x14u)*std::uint32_t{0x343fdu}+std::uint32_t{0x269ec3u};
+    const auto next=native_crt_random_seed::advance(read(memory,context+0x14u));
     write(memory,context+0x14u,next);
-    return (next>>16u)&0x7fffu;
+    return native_crt_random_seed::draw(next);
 }
 }

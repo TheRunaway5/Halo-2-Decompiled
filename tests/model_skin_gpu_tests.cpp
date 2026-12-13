@@ -402,6 +402,7 @@ struct PersistentPrepareEvidence {
     std::size_t gpu_jobs{},complete_vertex_comparisons{},fp_cases{},refusals{},hard_errors{},empty_resets{};
     std::size_t warm_checks{},traffic_violations{},growths{};
     std::uint64_t record_pack_bytes{},record_upload_bytes{},palette_upload_bytes{},descriptor_writes{};
+    std::uint64_t changed_block_bytes{},shrink_bytes{},restore_bytes{},compact_bytes{},rebase_bytes{};
 };
 PersistentPrepareEvidence persistent_prepare_cases(Gpu &gpu) {
     PersistentPrepareEvidence evidence;
@@ -553,6 +554,37 @@ PersistentPrepareEvidence persistent_prepare_cases(Gpu &gpu) {
         }
         records=make_records(count);run(records,palette,first,extent);
         run(records,palette,first,extent,true);
+        if(count==largest) {
+            const auto checked_upload=[&](std::size_t active,std::size_t packed,bool relocated) {
+                const auto stats=skin.prepare_stats();
+                traffic(stats.record_validation_visits==active && !stats.record_validation_cache_hits &&
+                    !stats.input_allocations && !stats.input_maps && !stats.input_unmaps &&
+                    stats.record_upload_bytes==packed*44 && stats.record_pack_bytes==packed*44 &&
+                    stats.palette_upload_bytes==palette.size()*48 && stats.descriptor_writes==(relocated?2u:0u));
+                return stats.record_upload_bytes;
+            };
+            // Change one complete workgroup and the single-record tail.
+            records[64].palette=2;
+            records.back().post_identity_placement=1;
+            run(records,palette,first,extent);
+            evidence.changed_block_bytes=checked_upload(largest,65,false);
+            // Leave the palette at the resident boundary. Inactive records
+            // must never dispatch, and reactivation requires a fresh proof.
+            const auto prefix=std::span{records}.first(65);
+            palette[2][3]=8;
+            run(prefix,palette,first,extent);
+            evidence.shrink_bytes=checked_upload(prefix.size(),0,false);
+            run(records,palette,first,extent);
+            evidence.restore_bytes=checked_upload(largest,0,false);
+            // An extra row no longer fits after the old bank. The shorter
+            // job still fits in this allocation by relocating every offset.
+            palette.push_back({});
+            run(prefix,palette,first,extent);
+            evidence.compact_bytes=checked_upload(prefix.size(),prefix.size(),true);
+            palette.pop_back();
+            run(records,palette,first,extent);
+            evidence.rebase_bytes=checked_upload(largest,largest,true);
+        }
     }
     // A cached GPU payload still has to validate the host-only palette extent.
     auto bad=records;bad[0].palette_count=0;bool hard=false;
@@ -937,6 +969,9 @@ int main()try {
         <<",\"persistent_warm_checks\":"<<persistent.warm_checks<<",\"persistent_traffic_violations\":"<<persistent.traffic_violations
         <<",\"persistent_allocating_prepares\":"<<persistent.growths
         <<",\"persistent_record_pack_bytes\":"<<persistent.record_pack_bytes<<",\"persistent_record_upload_bytes\":"<<persistent.record_upload_bytes
+        <<",\"persistent_changed_block_bytes\":"<<persistent.changed_block_bytes<<",\"persistent_shrink_bytes\":"<<persistent.shrink_bytes
+        <<",\"persistent_restore_bytes\":"<<persistent.restore_bytes<<",\"persistent_compact_bytes\":"<<persistent.compact_bytes
+        <<",\"persistent_rebase_bytes\":"<<persistent.rebase_bytes
         <<",\"persistent_palette_upload_bytes\":"<<persistent.palette_upload_bytes<<",\"persistent_descriptor_writes\":"<<persistent.descriptor_writes
         <<",\"persistent_traffic_gate_skipped\":"<<(traffic_gate_skipped?"true":"false")
         <<",\"validation_reuse_prepare_calls\":"<<validation_reuse.calls

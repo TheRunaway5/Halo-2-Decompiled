@@ -671,9 +671,12 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
   // PCR16's native open clock, and only an actual map rebuild resets it.
   state.ui_clock(session->ui_clock());
   state.set_workshop_scanner(options.workshop_scan);
+  state.set_theater_scanner(options.theater_scan);
   state.initialize_mainmenu_map();
   if(!initial_entry && options.entry!=FrontendOptions::Entry::session_return)
     session->enter(options.entry,options.postgame_report);
+  if (options.entry == FrontendOptions::Entry::theater_return && !options.theater_error.empty())
+    state.theater_playback_error(options.theater_error);
   if(options.entry==FrontendOptions::Entry::session_return) {
     if(!options.session_mainmenu_ready)
       throw FormatError("Native mainmenu return requires the real session factory owner");
@@ -1257,7 +1260,7 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
     }
     capture_pointer_events.clear();
     SDL_Event event;
-    while (SDL_PollEvent(&event)) {
+    while ((!state.launch || state.launch->theater_film.empty()) && SDL_PollEvent(&event)) {
       if(native_action_prompt_keyboard_activity(event,SDL_GetWindowID(window)))menu_prompt_devices[0]=PromptDevice::KeyboardMouse;
       if(event.type==SDL_CONTROLLERDEVICEREMOVED) {
         if(const auto slot=state.controller_slot(event.cdevice.which,false))menu_prompt_devices[*slot]=PromptDevice::KeyboardMouse;
@@ -1538,6 +1541,7 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
           accept();
       }
     }
+    if (state.launch && !state.launch->theater_film.empty()) break;
     if (state.launch && state.launch->workshop) {
       if (!options.workshop_prepare) {
         state.launch.reset();
@@ -1750,7 +1754,7 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
             << effect_diagnostics.systems << " systems\n";
   for(const auto &boundary:effect_diagnostics.unavailable)
     std::cerr << "Title effect boundary: " << boundary << '\n';
-  if (state.launch) {
+  if (state.launch && state.launch->theater_film.empty()) {
     state.launch->map = options.maps / state.launch->map;
     state.launch->online_services=std::move(online_services);
   }

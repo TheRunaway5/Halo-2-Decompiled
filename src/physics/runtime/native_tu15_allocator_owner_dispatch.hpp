@@ -10,6 +10,7 @@
 #include "physics/runtime/native_tu15_bsp_surface_2d.hpp"
 #include "physics/runtime/native_tu15_bsp_surface_polygon.hpp"
 #include "physics/runtime/native_tu15_datum_delete_abi.hpp"
+#include "physics/runtime/native_observed_datum_delete.hpp"
 #include "physics/runtime/native_tu15_stack_probe_abi.hpp"
 #include "physics/runtime/native_tu15_resource_busy_abi.hpp"
 #include "physics/runtime/native_tu15_object_prediction_copy.hpp"
@@ -34,7 +35,8 @@ inline constexpr std::array<std::uint32_t,2> resource_busy_entries{0x12fcb0u,0x4
 inline constexpr std::array<std::uint32_t,1> prediction_copy_entries{0xadcd0u};
 struct Activity {std::map<std::uint32_t,std::uint64_t> entries,tick_entries,heap_statistics_entries,epoch_entries,bsp_entries,bsp_polygon_entries,delete_entries,probe_entries,resource_entries,prediction_entries;std::uint64_t crt_import_tails{};};
 inline Activity &activity(){thread_local Activity value;return value;}
-template<class State,class Call> bool dispatch(State &s,std::uint32_t target,Call call) {
+template<class State,class Call> bool dispatch(State &s,std::uint32_t target,Call call,
+    std::uint32_t site=0, bool tail=false) {
     if (std::find(heap_statistics_entries.begin(), heap_statistics_entries.end(), target) !=
         heap_statistics_entries.end()) {
         const auto accepted = native_main_heap_statistics_detail::run(s, target);
@@ -69,6 +71,11 @@ template<class State,class Call> bool dispatch(State &s,std::uint32_t target,Cal
     }
     if(std::find(datum_delete_entries.begin(),datum_delete_entries.end(),target)!=datum_delete_entries.end()) {
         try {
+            if (!tail && (site==0x1d3121u || site==0x1d3160u)) {
+                native_observed_datum_delete::erase<true,SourcePhysicsContactImage::TitleUpdate15>(s);
+                ++activity().delete_entries[target];
+                return true;
+            }
             const bool accepted=native_datum_delete_detail::run(s);
             if(accepted)++activity().delete_entries[target];return accepted;
         }catch(...){++activity().delete_entries[target];throw;}

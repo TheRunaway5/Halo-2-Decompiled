@@ -13,19 +13,1570 @@ CLI/API conditions and unproved dynamic edges in
 [the legacy reachability ledger](native_replacement/LEGACY_IMAGE_REACHABILITY.md).
 
 The goal is active. Source acceptance and launcher runtime qualification are
-tracked separately. The current selection is
-`bin/engine-builds/3b1488c3c6bf486e867d1f3c72125019/halo2_native`
-(322,317,816 bytes; SHA-256
+tracked separately. On December 12 the selected Linux engine is
+`bin/engine-builds/916beb43cbee4e2cbfe74731268060f2/halo2_native`
+(397,378,240 bytes, SHA-256
+`bfc0d358da16ed24b08feea6133a94b86d91bb5e9283ca8f1d205f82728ad29d`).
+The R30 freeze used the earlier `3b1488c3c6bf486e867d1f3c72125019`
+selection (322,317,816 bytes, SHA-256
 `494a8c5e2199003fade4bb7a2598d9f715cebf0454f496f485553235625caf4b`).
-The selection changed outside this migration work. R30 froze this selection;
-the preceding `71948e712c1047daa9557a952b49a5cc` and R29's
-`d420390f3284421e99fb7753fced79d0` runtime are preserved, along with
-the earlier `d5c08bdaf2f24d7088d0c36611120498` and R28's
-`75e0476bbd234ff285a9a70d1f6738c1` runtimes are preserved. No selection closes this goal's native-only or
-Original-frame gates.
+The native-only and Original-frame gates remain open.
 
 Current work since R24:
 
+- [x] Replace nine translated CRT bodies in the December 12 Linux Release
+  source census. The UTF-16 compare and fixed-width copy, unsigned
+  quotient-only division, and thread-local random kernels pass physical
+  comparisons in TU1.5 and MapPack11. All five changed configured providers
+  pass generation and compiler checks. This pass brings the incremental
+  count to 8,272.
+  [Census and compiler checks](../build/test-results/native-crt-production-20261212/qualification.json),
+  [CRT checklist](native_replacement/TODO.md)
+- [x] Remove eight more translated bodies through the binary64 classifier,
+  UTF-16 length and search, and CRT free tail. The verified incremental
+  Linux Release source count is 8,264. The configured CRT free tail has
+  two TU1.5 replacements. MapPack11's fixed World dispatcher reaches the
+  existing native DeathStartup free owner in the linked original comparison.
+  [Binary64 source census](../build/test-results/native-crt-double-category-20261212/configured-census-accounting.json),
+  [UTF-16 provider checks](../build/test-results/native-crt-utf16-length-20261212/combined-production-bindings.json),
+  [Free provider checks](../build/test-results/native-crt-free-tail-20261212/production-bindings.json)
+- [x] Replace four CRT clock and time-import bodies in LiveSupport and
+  DeathStartup. Both original-image comparisons and all three compiler
+  inputs pass. The incremental source count is 8,260.
+  [Clock census](../build/test-results/native-crt-time-20261212/census-delta.json),
+  [Original comparison](../build/test-results/native-crt-time-20261212/physical-asan.json)
+- [x] Replace four more bodies through the observer-aware stack probe in
+  AIFrame, PlayerDeparture and ShadowFrame and the ASCII comparison in
+  AIFrame. Both CRT routines match the two original images. AIFrame's
+  public locale-gate comparison passes and all six configured stack-probe
+  aliases account for zero translated literal sites. The incremental
+  Linux Release source count is 8,256.
+  [Source census](../build/test-results/native-crt-ascii-compare-20261212/census-delta.json),
+  [AIFrame locale gate](../build/test-results/native-crt-ascii-compare-20261212/linked-caller.json),
+  [Stack-probe accounting](../build/test-results/native-crt-stack-probe-20261212/alias-accounting.json)
+- [x] Replace 12 copies of the bounded byte-copy body. Frozen raw and
+  selected compiler inputs pass for all providers, including the three
+  legacy ownership modes. The incremental source count is 8,244.
+  [Byte-copy census](../build/test-results/native-crt-bounded-string-20261212/census-delta.json),
+  [Legacy public ABI proof](../build/test-results/native-crt-bounded-string-20261212/legacy-public.json)
+- [x] Replace the locale wrapper in AIFrame and six TU1.5 x87 integer
+  conversion bodies. Both build modes compile, and the incremental source
+  count at this checkpoint was 8,237.
+  [Locale and x87 source census](../build/test-results/native-crt-ftol2-20261212/census-delta.json),
+  [x87 production input checks](../build/test-results/native-crt-ftol2-20261212/production-bindings.json)
+- [x] Preserve x87 sticky precision on a failed integer store. GCC and
+  Clang ASan/UBSan pass 1,104 comparisons per image, including four genuine
+  page faults and a throwing observer after a successful store. Both
+  compilers also accept the final wrappers in all 12 production inputs.
+  [Original and provider fault checks](../build/test-results/native-crt-ftol2-20261212/physical-faults-asan-r3.json),
+  [Final wrapper checks](../build/test-results/native-crt-ftol2-20261212/provider-wrapper-recheck.json)
+- [x] Replace the reverse byte search in CampaignCompletion. The original
+  comparisons pass in both images, including repeated scan prefixes and
+  real memory faults. Both frozen compiler modes report zero translated
+  sites in the replacement. The incremental source count is 8,236.
+  [Original comparison](../build/test-results/native-crt-reverse-byte-search-20261212/physical.json),
+  [Reverse-search source census](../build/test-results/native-crt-reverse-byte-search-20261212/census-delta.json)
+- [x] Replace the single-byte widening routine in CombatAction. Five
+  original page faults exercise the read and write boundaries in each
+  reference image. Both frozen compiler modes report zero translated
+  sites. The incremental source count is 8,235.
+  [Original widening comparison](../build/test-results/native-crt-single-byte-widen-20261212/physical-readonly.json),
+  [Widening source census](../build/test-results/native-crt-single-byte-widen-20261212/census-delta.json)
+- [x] Replace MapPack11 x87 integer conversion `32909C`. The original
+  64-bit spill and ordered split read pass through DeathStartup and all
+  four configured caller sites. Configured Release compiles and
+  execution accounting pass. The incremental source count is 8,234.
+  [Public-provider checks](../build/test-results/native-crt-ftol2-20261212/mappack-provider-r3.json),
+  [MapPack11 conversion census](../build/test-results/native-crt-ftol2-20261212/mappack-census-delta.json)
+- [x] Replace 92 formatter emission and cleanup sites in LiveSupport.
+  Both frozen compiler modes compile the receiving partition and match
+  14 original formatter returns through both native entry points. The
+  parser has 515 translated sites at this checkpoint, with zero body removals.
+  [Frozen production formatter checks](../build/test-results/native-crt-formatter-parser-20261213/production-emission-frozen.json)
+- [x] Replace the TU1.5 boot-mode reader in Sound SDK and the CRT short
+  sort in CombatAction. The configured providers compile and report zero
+  translated sites for both entries. The registered sound-manager test
+  and the short-sort original comparisons pass. The incremental source
+  count is 8,232.
+  [Sound SDK census](../build/test-results/native-sound-boot-mode-reader-20261212/census-delta.json),
+  [Short-sort census](../build/test-results/native-crt-short-sort-20261212/census-delta.json)
+- [x] Replace the CombatAction and fixed MapPack11 DeathStartup millisecond
+  clocks. Each configured route matches 33 original cases in each observer
+  mode and reports zero translated sites. The incremental source count is
+  8,230 at this checkpoint.
+  [Public clock comparisons](../build/test-results/native-millisecond-clock-20261212/production-r2.json),
+  [Clock source census](../build/test-results/native-millisecond-clock-20261212/combat-fixed-census-delta.json)
+- [x] Replace the LiveSupport millisecond clock. Both generated owning
+  partitions compile and both public-entry slices match 33 original
+  cases with each observer policy. The exact clock bodies have zero
+  translated accounting sites. The incremental source count is 8,229.
+  [LiveSupport clock source census](../build/test-results/native-millisecond-clock-20261212/livesupport-census-delta.json)
+- [x] Verify both installed formatter stages together. The raw and
+  selected LiveSupport partitions compile and the focused parser passes
+  14 original cases. The two native stages replace 140 sites, with 467
+  translated sites remaining in the parser body.
+  [Combined formatter production check](../build/test-results/native-crt-formatter-parser-20261213/production-frame-emission-frozen-r2.json)
+- [x] Install the formatter grammar and literal output stages. Both
+  LiveSupport partitions compile and match 17 original formatter cases,
+  including malformed size, `%I64` and `%I32`, and two-byte locale output.
+  Native stages now cover 269 sites. The parser body retains 338 sites.
+  [Three-stage formatter production check](../build/test-results/native-crt-formatter-parser-20261213/production-grammar-frame-emission-frozen.json)
+- [x] Install and verify both widths of the formatter `%n` count store.
+  Both actual LiveSupport partitions compile and match 17 original
+  returns across all four native stages. The parser now uses native
+  kernels for 281 sites, with 326 converted-input sites remaining.
+  [Four-stage formatter production check](../build/test-results/native-crt-formatter-parser-20261213/production-count-grammar-frame-emission-frozen.json)
+- [x] Install integer normalization and digit construction in the
+  formatter. Both LiveSupport compiler modes match 18 original returns,
+  including both integer entries, both continuation addresses and the
+  native quotient/remainder call. Native stages cover 366 sites. The
+  parser still has 241 translated sites.
+  [Five-stage formatter production check](../build/test-results/native-crt-formatter-parser-20261213/production-integer-count-grammar-frame-emission-frozen.json)
+- [x] Install floating-point staging in the TU1.5 formatter. Both actual
+  receiving partitions compile and match 23 original returns, including
+  five using the registered float methods and the real allocation fallback.
+  Native stages cover 441 sites and the parser retains 166 translated sites.
+  [Floating-point formatter production check](../build/test-results/native-crt-formatter-parser-20261213/production-float-and-parser-stages-frozen-r2.json)
+- [x] Install counted text, character finalization and result-length
+  handling. Both actual compiler inputs match 25 original returns,
+  including narrow and wide descriptors and the null-text fallback.
+  The native parser stages cover 477 sites, with 130 translated sites
+  remaining.
+  [Counted-text formatter production check](../build/test-results/native-crt-formatter-parser-20261213/production-counted-text-and-parser-stages-frozen.json)
+- [x] Install the formatter integer radix and argument setup. Both
+  actual LiveSupport inputs match 26 complete original cases, including
+  hex, octal, pointers and unsigned decimal. The parser now uses native
+  kernels for 504 sites, with 103 translated sites remaining.
+  [Radix formatter production check](../build/test-results/native-crt-formatter-parser-20261213/production-radix-and-parser-stages-frozen.json)
+- [x] Replace all 607 sites of TU1.5 LiveSupport formatter `32D258`.
+  Both configured partitions compile and have zero translated parser
+  sites. The focused linked comparison matches 27 original returns,
+  54 results and 49,564 physical i386 steps. The incremental source count
+  is 8,228. Public runtime linkage and MapPack11 registered float routes
+  remain open.
+  [Complete formatter source check](../build/test-results/native-crt-formatter-parser-20261213/production-full-parser-frozen.json),
+  [Formatter source census](../build/test-results/native-crt-formatter-parser-20261213/census-delta.json)
+- [x] Run native execution accounting on both complete LiveSupport aliases
+  and compile their instrumented parser partitions. Both report zero
+  translated parser sites and dynamic instruction forwarders.
+  [LiveSupport execution accounting](../build/test-results/native-crt-formatter-parser-20261213/full-parser-accounting-census.json)
+- [x] Verify the actual public LiveSupport parser and bounded-output
+  entries with a focused link. Both compiler modes match 27 original
+  parser returns and 27 bounded-output returns. The bounded-output check
+  also covers all 36 wrapper prefixes and two cold float dispatch
+  boundaries. Whole World routing and the live UI caller remain open.
+  [Public LiveSupport ABI checks](../build/test-results/native-crt-formatter-parser-20261213/production-full-parser-public-frozen-r3.json)
+- [x] Replace the 45-site bounded wide formatter wrapper in CombatAction.
+  GCC Release and Clang ASan/UBSan each match 172 comparisons per
+  original image, including all 45 prefixes and four genuine memory
+  faults. Raw and selected CombatAction compile with zero translated
+  wrapper sites. The incremental source count is 8,227. The wide parser
+  and public ProfileBinding caller remain open.
+  [Original comparisons](../build/test-results/native-crt-bounded-wide-formatter-20261212/clang-asan.json),
+  [Bounded wide formatter census](../build/test-results/native-crt-bounded-wide-formatter-20261212/census-delta.json)
+- [x] Replace four more CombatAction bodies through the wide character
+  writer and its character, repeat and span emitters. The two configured
+  compiler modes report zero translated sites across these 139 sites.
+  The shared native `%n` handler removes 12 more sites from the wide
+  parser, leaving 591 sites in that body. The incremental count is 8,223.
+  [Original emitter comparisons](../build/test-results/native-crt-wide-output-20261212/sanitized.json),
+  [Wide output source census](../build/test-results/native-crt-wide-output-20261212/census-delta.json)
+- [x] Verify the bounded wide formatter through the real ProfileBinding
+  caller and both direct CombatAction callers. Each compiler mode
+  matches 95 original cases, including two real caller faults and six
+  `%n` and `%hn` returns. The linked test exercises the native wrapper,
+  writer, emitters and count-store stage with the existing flush owners.
+  [Public and direct caller checks](../build/test-results/native-crt-wide-profile-binding-20261212/public-and-direct-r4.json)
+- [x] Bind the native wide parser frame, counted-text finalization and
+  stream flush. Both configured inputs account for zero translated
+  sites in the 112-site flush and 507 remaining sites in the parser.
+  The incremental source count is 8,222. Actual linked descriptor
+  routes remain open.
+  [Wide flush and parser census](../build/test-results/native-crt-wide-flush-20261213/census-delta.json)
+- [x] Bind wide parser radix, argument collection and digit conversion.
+  The two configured compiler inputs preserve both continuation routes.
+  The wide parser now has 211 native sites and 392 translated sites.
+  [Wide integer original checks](../build/test-results/native-crt-wide-parser-integer-20261213/sanitized.json),
+  [Configured wide integer checks](../build/test-results/native-crt-wide-parser-integer-20261213/configured-selected/production.json)
+- [x] Bind the wide parser floating-point, grammar and emission stages.
+  Both configured modes pass. The wide parser runs 492 sites natively
+  and retains 111 sites in conversion and byte-length calculation.
+  [Configured wide parser check](../build/test-results/native-crt-wide-parser-grammar-20261213/configured-selected/production.json)
+- [x] Replace all 603 translated sites in the TU1.5 wide parser. The
+  remaining conversion and byte-length stages pass both original images.
+  Both configured aliases compile and report zero translated sites or
+  instruction forwarders in `32DB25`. The incremental count is 8,221.
+  [Original conversion checks](../build/test-results/native-crt-wide-parser-conversion-20261213/asan-frozen.json),
+  [Complete wide parser census](../build/test-results/native-crt-wide-parser-conversion-20261213/census-delta.json)
+- [x] Verify the full native wide parser through all three original callers
+  and the registered floating-point methods. Both compiler modes match
+  191 original cases and 205 cross-owner calls, including 12 live float
+  returns and 27 method prefixes.
+  [Fully native wide parser caller checks](../build/test-results/native-crt-wide-profile-binding-20261212/public-and-direct-r6-final.json)
+- [x] Compile the full accounting-enabled CombatAction object in raw
+  and selected mode. Both instrumented inputs have zero literal sites
+  or dynamic forwarders at `32DB25`. The raw object also runs the public
+  wide formatter in a scoped link and reports one native parser return
+  with zero translated executions. The selected-mode retry links the
+  identical parser body from the later provider source at `-O0` with the
+  current physical-allocation callback owner and confirms the same counters.
+  [Configured object checks](../build/test-results/native-crt-wide-parser-accounting-20261213/configured-object-receipt.json),
+  [Raw runtime accounting](../build/test-results/native-crt-wide-parser-accounting-20261213/production-r6/raw/combat-action.json),
+  [Selected runtime accounting](../build/test-results/native-crt-wide-parser-accounting-20261213/selected-runtime/selected/runtime-counters.json)
+- [x] Link the 21,936-file Release snapshot with the complete narrow
+  formatter and bounded wide wrapper. All 50 selected multiplayer
+  smokes and both campaign startup tests pass. This snapshot precedes
+  the complete wide parser.
+  [Release and smoke results](../build/test-results/native-replacement-full-formatter-release-20261212/integration.json)
+- [x] Run all 50 scripted 4K frame comparisons for the 21,936-file
+  snapshot against the launcher-selected engine. All 46 completed
+  captures are byte-identical. Both builds stop on Needle (last logged
+  tick 11) and Street Sweeper (last logged tick 20) at one and four
+  players when the active-camouflage pickup material requires unresolved
+  original shader inputs. The first staging attempt omitted the adjacent
+  EOS worker. The completed run uses the verified worker and a shader
+  path relocation confined to the read-only string.
+  [4K frame comparisons](../build/test-results/native-replacement-full-formatter-release-20261212/all-map-frame-parity-adjacent-worker.json)
+- [x] Qualify the shared active-camouflage pickup material on Needle and
+  Street Sweeper. Both maps select the existing native plasma-shield
+  program. The source audit identifies the cooked material instance as the
+  missing admission. The adjacent glass material needs its own typed
+  color-input proof. The dynamic object scene fails while assembling the
+  real model material prior to frame capture. The existing projector
+  verifies the same full active-camouflage profile against both owned
+  source caches, including its 17 authored curves and bitmap roles. The
+  glass profile and both remaining powerup passes qualify as well.
+  [Dynamic object material admission](../src/gameplay/objects/source_object_geometry.cpp#L111),
+  [Original material owner audit](../build/test-results/native-mcc-camouflage-pickup-20261213/owner-audit.json)
+- [ ] Close scripted 4K parity on the four affected map and player
+  combinations after material admission.
+- [x] Measure bounded frame timing for both builds on Lockout and
+  Coagulation at one and four players. All eight runs sampled 60 visible
+  frames after warmup, with 4K internal rendering and 1080p presentation.
+  Candidate mean frame intervals were 5.43/18.73 ms on Lockout and
+  7.24/93.67 ms on Coagulation for one/four players. Reference intervals
+  were 5.67/22.13 ms and 13.27/32.04 ms. Other validation overlapped this
+  run, so the four-player Coagulation result needs an isolated repeat.
+  The test owner removed its scratch.
+  [Frame timing samples](../build/test-results/native-replacement-full-formatter-release-20261212/bounded-frame-timing-intervals.json)
+- [x] Repeat four-player Coagulation timing after the frame and accounting
+  suites finish. Use two runs per build on the same display with alternating
+  build order. The two reference runs average 62.10 ms per frame and the
+  candidate runs average 53.58 ms. The earlier slowdown did not recur in
+  this bounded repeat. The owner removed the extra staged executable and
+  all timing scratch.
+  [Isolated timing report](../build/test-results/native-replacement-full-formatter-release-20261212/isolated-coagulation-4p-timing.json)
+- [x] Build the 21,961-file Release snapshot with execution accounting
+  and measure translated calls across all 50 selected multiplayer
+  workloads and Armory. This snapshot includes both complete CRT parsers,
+  the wide-stream cold records and the divider stack-store correction.
+  All 51 workloads produced valid accounting reports, with 242,402,917
+  literal statements in 1,770 observed function rows. LiveSupport
+  `1E6570` contributes 148,761,293 statements across the matrix.
+  The supporting source-qualified queue
+  covers 50 workloads. The runtime receipt includes the final four-player
+  Zanzibar run, which completed as that collector's source tree was
+  removed. The zero-translated-execution gate remains open.
+  [Accounting build and runtime measurements](../build/test-results/native-replacement-full-crt-accounting-20261212/accounting-runtime.json),
+  [Source-qualified remaining work queue](../build/test-results/native-replacement-full-crt-accounting-20261212/qualified-fallback-queue.json)
+- [x] Port the observed Arena CRC table writer at actual TU1.5
+  `166AE0` and the fixed MapPack11 DeathStartup writer at `165700`.
+  The Arena catalog uses the legacy symbol `165700` for its remapped
+  TU1.5 entry. Optimized GCC and Clang and Clang ASan/UBSan match all 23
+  original sites and the complete 256-entry table. Both configured modes
+  compile with zero translated sites or dynamic forwarders in both
+  providers. The incremental count is 8,212.
+  [CRC table physical comparison](../build/test-results/native-arena-crc32-table-20261213/physical-final-asan.json),
+  [CRC table source census](../build/test-results/native-arena-crc32-table-20261213/census-delta.json)
+- [x] Verify the CRC table's linked cold and warm public caller
+  `1656A0` with the real compiled Arena and fixed DeathStartup inputs.
+  The 48 comparisons match the full checksum and ordered memory
+  writes. Cold calls build 256 table entries. Warm calls reuse the
+  caller's existing table.
+  [Linked CRC caller](../build/test-results/native-arena-crc32-table-20261213/linked-public-final.json)
+- [x] Replace the complete Arena and fixed DeathStartup CRC update bodies
+  at canonical entry `1656A0`. Both configured modes account for zero
+  translated sites or dynamic forwarders in either owner. Linked raw,
+  selected and fixed internal startup routes match 294 original-image
+  comparisons, including cold initialization, warm reuse and real faults.
+  The incremental count is 8,210.
+  [CRC update census](../build/test-results/native-arena-crc32-update-20261213/census-delta.json),
+  [Linked CRC update comparisons](../build/test-results/native-arena-crc32-update-20261213/linked.json)
+- [x] Replace MultiplayerEngines variadic formatter `32A895`. Both
+  configured modes compile with zero translated sites and forwarders.
+  The unchanged TU1.5 and MapPack11 images match all 36 sites in the
+  wrapper, including seven real fault cases per image. The incremental
+  count at this step was 8,209.
+  [Variadic formatter census](../build/test-results/native-crt-variadic-formatter-20261213/census-delta.json),
+  [Original sanitizer comparison](../build/test-results/native-crt-variadic-formatter-20261213/sanitized.json)
+- [x] Qualify the variadic formatter through `1562D0` and the actual
+  LiveSupport parser and flush bodies in both linked compiler modes.
+  The 42 comparisons cover the cold float boundary, parser entry and
+  a forced terminator flush. A whole World launch remains separate.
+  [Linked variadic caller comparisons](../build/test-results/native-crt-variadic-formatter-20261213/linked-public-r4.json)
+- [x] Replace the MapPack11 CRT initialization-lock acquire and release
+  wrappers `32A866` and `32A86F` using the existing native lock services.
+  Four configured checks account for zero translated sites and forwarders.
+  GCC and Clang ASan/UBSan each match 288 original frame comparisons,
+  including the real child entry and 16 physical stack-write faults
+  across the two images. The incremental count is 8,207.
+  [Initialization-lock source census](../build/test-results/native-crt-initialization-lock-20261212/census-delta.json),
+  [Original lock-call and fault comparison](../build/test-results/native-crt-initialization-lock-20261212/physical-r2.json)
+- [x] Replace the eight actual-address TU1.5 CRC table providers at
+  `166AE0`. Each raw and selected compiler input has zero translated
+  sites and forwarders. Each mode covers 360 linked comparisons or
+  observer checks. The selected fast path was reached in 16 cases. The
+  original translated body is available in an explicit test build. The
+  incremental count is 8,199.
+  [Eight-provider census](../build/test-results/native-tu15-crc32-existing-owners-20261213/census-delta.json),
+  [Raw linked checks](../build/test-results/native-tu15-crc32-existing-owners-20261213/raw-native-final/evidence.json),
+  [Selected linked checks](../build/test-results/native-tu15-crc32-existing-owners-20261213/selected-native-final/evidence.json)
+- [x] Refresh the full configured Release source inventory at 8,199.
+  The frozen 21,993-file source produces the same 178 generated providers
+  and 222 compiler input aliases. The registered execution-accounting test
+  passes. The only changes from the prior ledger snapshot are the eight
+  CRC table owners above.
+  [Full compiler-input inventory](../build/test-results/native-replacement-configured-refresh-r3-20261212/inventory.json)
+- [x] Qualify eight additional TU1.5 CRC update bodies at `166A80`, each
+  calling its own native initializer. Both configured modes account
+  for zero translated sites and forwarders. Each mode matches 392
+  linked original update cases including cold, warm, alias and fault
+  cases. After the array destruction wrappers below, the incremental
+  count is 8,189.
+  [CRC update source census](../build/test-results/native-tu15-crc32-existing-owners-20261213/crc-update-census-delta.json),
+  [Raw linked update checks](../build/test-results/native-tu15-crc32-existing-owners-20261213/raw-update-frozen/evidence.json),
+  [Selected linked update checks](../build/test-results/native-tu15-crc32-existing-owners-20261213/selected-update-frozen/evidence.json)
+- [ ] Qualify the LiveSupport and EffectParticleFrame CRC update
+  providers at `166A80` through their World route to the folded Arena
+  initializer. The two configured modes retain 29 sites per provider.
+  Exact original cold, warm and child-entry comparisons cover eight
+  calls from `1888A0` and `22C440`. The native World route still needs
+  a matching linked cohort.
+  [CRC update route inventory](../build/test-results/native-tu15-crc32-existing-owners-20261213/crc-update-provider-coverage.json),
+  [Original outer caller boundaries](../build/test-results/native-tu15-crc32-external-20261213/boundary.json)
+- [x] Replace SceneDeviceConstructor's generic CRT array destruction
+  wrappers `32CE01` and `32CE49`. Both configured modes remove all
+  28 sites and account for zero literal statements or forwarders in
+  these bodies. The 828 original-image comparisons cover the real
+  destructor on its no-GPU route, exception frame setup and retirement,
+  and stack faults. The positive-capacity graphics free and actual
+  exception unwinding through `32CDA3` remain open.
+  [Array destruction source census](../build/test-results/native-crt-array-destruction-20261213/census-delta.json),
+  [Original sanitizer comparison](../build/test-results/native-crt-array-destruction-20261213/sanitized.json)
+- [x] Replace the World CRT remaining-array destruction entry `329233`
+  (`32CDA3` in TU1.5). Both configured modes account for zero literal
+  statements and forwarders at all 14 sites. The 990 original-image
+  comparisons cover the real frame children, ordered destructor calls,
+  both TU1.5 observer address modes and ten physical faults per image.
+  The incremental count is 8,188. Whole World and thrown-exception
+  qualification are separate.
+  [World array destruction source census](../build/test-results/native-crt-remaining-array-destruction-20261213/census-delta.json),
+  [World array destruction sanitizer comparison](../build/test-results/native-crt-remaining-array-destruction-20261213/sanitized.json)
+- [x] Qualify the scoped public World cleanup route in both compiler
+  modes. The 336 linked comparisons use the native frame helpers and
+  the actual SceneDeviceConstructor destructor. The required-owner
+  origin `329251`, return `32CDC4` and ECX payload match in both TU1.5
+  observer address modes. OS exception unwind and GPU-backed teardown
+  remain open.
+  [Linked World cleanup comparison](../build/test-results/native-crt-remaining-array-destruction-20261213/linked-public.json)
+- [x] Recount the 8,188 translated bodies at this checkpoint from the configured Linux
+  Release engine link inputs. The frozen 21,994-file source yields 178
+  generated providers and 222 compiler aliases. Every remaining entry
+  matches the incremental ledger. The registered accounting component
+  passes, the frozen manifest is unchanged, and the disposable owner is
+  removed. Current whole-engine execution qualification stays open.
+  [Final configured source inventory](../build/test-results/native-replacement-configured-closure-20261212/inventory.json)
+- [x] Replace the mapped vehicle runtime stack probe at canonical
+  `326AF0` (TU1.5 `32A660`). Both configured modes remove all 27
+  translated sites and preserve the vehicle provider's canonical observer
+  addresses. GCC and Clang ASan/UBSan each match 332 comparisons across
+  both images, including all 27 prefixes and three physical faults per
+  image. The incremental count is 8,187.
+  [Configured source census](../build/test-results/native-crt-vehicle-stack-probe-20261212/census-delta.json),
+  [Original sanitizer comparison](../build/test-results/native-crt-vehicle-stack-probe-20261212/physical-clang-asan.json)
+- [x] Verify the linked vehicle probe through the full public provider.
+  Both compiler modes match 152 original comparisons across both images.
+  The real vehicle caller reaches the original continuation with the correct
+  selected return address, callback order, ABI, and stack bytes.
+  [Linked vehicle caller comparison](../build/test-results/native-crt-vehicle-stack-probe-20261212/linked-public.json)
+- [x] Replace World CRT forward array construction and cleanup at
+  canonical `3292F1` and `32933B` (TU1.5 `32CE61` and `32CEAB`).
+  Both configured World inputs compile with 30 translated sites removed.
+  The 1,530 original-image comparisons cover all prefixes, actual memory
+  faults and observer mutation. A further 520 linked comparisons exercise
+  the public TU1.5 entries with the existing World constructor and Scene
+  destructor. The incremental count is 8,185. OS exception unwind,
+  graphics resource release and full-game qualification remain open.
+  [Configured source census](../build/test-results/native-crt-array-construction-20261213/census-delta.json),
+  [Linked World comparison](../build/test-results/native-crt-array-construction-20261213/linked-public.json)
+- [x] Replace the MapPack11 DeathStartup initialization-lock finalizer at
+  `32753E`. Both configured modes compile the native wrapper with the
+  existing critical-section child. The linked MapPack11 route passes 15
+  original comparisons of recursive release, full release and wake behavior.
+  The incremental count is 8,184.
+  [Configured source and link checks](../build/test-results/native-crt-lock-finalizer-20261213/configured-link.json),
+  [Original lock comparisons](../build/test-results/native-crt-lock-finalizer-20261213/installed-physical.json)
+- [x] Replace the World CRT allocation retry loop at canonical `32684B`
+  (TU1.5 `32A3BB`). Both configured modes remove all 16 translated
+  sites. Optimized and sanitizer comparisons cover the original success,
+  registered retry, memory fault and external failure boundaries in both
+  images. The incremental count is 8,183. The external exception owner
+  and OS unwind remain open.
+  [Configured allocator census](../build/test-results/native-crt-throwing-allocation-20261213/census-delta.json),
+  [Sanitizer comparison](../build/test-results/native-crt-throwing-allocation-20261213/sanitized.json),
+  [Linked allocator comparison](../build/test-results/native-crt-throwing-allocation-20261213/linked-public.json)
+- [x] Replace the MapPack11 CRT exit-registration status wrapper at
+  `327544`. Both configured modes compile with eight translated sites
+  removed. Twelve linked public calls match the original registration
+  table, actual lock operations and returned ABI. The incremental count
+  is 8,182.
+  [Configured source proof](../build/test-results/native-crt-exit-registration-20261213/configured-alias-continuity.json),
+  [Original linked comparison](../build/test-results/native-crt-exit-registration-20261213/installed-physical.json)
+- [x] Replace all eight fixed TU1.5 `33B3AC` virtual allocation wrapper
+  bodies. Both Linux Release configurations compile with 152 translated
+  sites and the detached references removed. GCC and Clang ASan/UBSan
+  each pass 116 original i386 comparisons, including the import and status
+  frames, callback mutations and memory faults. The linked transparent
+  constructor matches each original fill in both modes with 22,551 ordered
+  writes and 196,608 allocation bytes per case. The incremental count
+  is 8,174 at this checkpoint.
+  [Configured source census](../build/test-results/native-virtual-alloc-wrapper-20261212/census-delta.json),
+  [Linked constructor comparison](../build/test-results/native-virtual-alloc-wrapper-20261212/transparent-public.json)
+- [x] Replace the CacheStartup language query `33A4A6` and its local
+  settings import thunk `2E101C`. Both Linux Release configurations remove
+  25 translated sites. The original-image comparisons cover platform
+  statuses, both roots, faults and live observer changes. The linked aliases
+  also exercise the actual native language service. The incremental count
+  is 8,172. Other provider copies of the import thunk remain open.
+  [Configured source census](../build/test-results/native-cache-language-20261213/census-delta.json),
+  [Linked language service proof](../build/test-results/native-cache-language-20261213/linked-public-r3.json)
+- [x] Replace nine constant-return World virtual methods, including
+  `9DDC0` and `A0120`, which appear in both campaign and multiplayer
+  accounting. Both full World inputs compile with 18 translated sites
+  removed. The 432 scoped linked original comparisons preserve the two
+  public observation modes and both images. The incremental count is 8,163.
+  [Configured World and original comparison](../build/test-results/native-world-constant-queries-20261212/qualification.json)
+- [x] Replace the remaining `33785C` virtual allocation wrapper bodies
+  in fixed MapPack11 DeathStartup and mixed-image PhysicsPoolStartup.
+  Both configured modes remove 38 translated sites. The linked public
+  providers match 284 original comparisons, including live observer
+  changes and the fixed DeathStartup status and TLS update on failure.
+  The incremental count is 8,161.
+  [Configured source and link checks](../build/test-results/native-legacy-virtual-alloc-20261213/configured-link.json),
+  [Linked original comparison](../build/test-results/native-legacy-virtual-alloc-20261213/installed-physical.json)
+- [x] Qualify the two external CRC update callers in the linked World.
+  LiveSupport `1F4700` and EffectParticleFrame `22C440` reach the native
+  MapWorldSupport initializer through the existing World owner order.
+  Cold, warm and observer-interrupted comparisons match the original ABI
+  and all ordered stores. Both native `166A80` update bodies record zero
+  translated statements in this fixture.
+  [Linked World CRC comparison](../build/test-results/native-tu15-crc32-external-20261213/actual-world-r4.json)
+- [x] Replace both external `166A80` CRC update copies in the configured
+  LiveSupport and EffectParticleFrame owners. Both Linux Release modes
+  compile with all 58 translated sites removed. The incremental count
+  is 8,159.
+  [Configured CRC source census](../build/test-results/native-tu15-crc32-external-20261213/production-census-delta.json)
+- [x] Recount 8,159 translated bodies from the current frozen Linux Release
+  configuration. The 22,010-file snapshot reproduces all 178 providers and
+  222 compiler inputs. Every remaining entry matches the incremental
+  ledger, and the registered accounting test passes.
+  [Current configured source inventory](../build/test-results/native-replacement-configured-final-20261212/inventory.json)
+- [x] Run the frozen Linux Release engine across 15 campaign startup
+  windows and 50 four-frame multiplayer smokes. The registered MapPack11
+  startup and accounting tests both pass. All 50 multiplayer cases pass
+  at one and four players across 25 maps. Ten campaign windows reach
+  120 ticks. Accounting is valid for all 65 cases and records
+  1,043,428,386 literal statements including startup and teardown.
+  This 21,994-file snapshot predates the latest component ports.
+  [Frozen runtime matrix](../build/test-results/native-replacement-integrated-20261212/qualification.json),
+  [Source-qualified execution queue](../build/test-results/native-replacement-integrated-20261212/qualified-fallback-summary.json)
+- [ ] Qualify campaign startup and the native-only gate in the frozen
+  engine. The Oracle, Regret, Quarantine Zone and High Charity reach the
+  unowned cinematic clone call `BAF4C → BA7E0`. Quarantine Zone also
+  reaches vehicle shape creation at `1DD9A0`. The Great Journey reaches
+  the unbound `1A3B70` animation reader and missing backing at `48C33C`.
+- [x] Replace the production BSP surface visit at TU1.5 LiveSupport
+  `1E6570` and fixed MapPack11 DeathStartup `1E1CB0`.
+  This routine accounts for 822,099,099 literal statements in the frozen
+  matrix. The existing semantic placement kernel has scoped collision
+  fixtures. Both original images have a single direct caller. The native
+  binding needs to track the caller frame, ordered writes, live projection
+  table reads and the selected-image point-to-segment child.
+  The unchanged executable comparison covers all 242 visit sites per
+  image, 68 normal returns and 120 observer interruptions.
+  The native adapter matches all 188 cases in each of three observation
+  modes. Both selected public links also match the original callers
+  and their actual child boundaries, as do the raw public links.
+  Both configurations remove 484 translated sites across two bodies.
+  Registered selected accounting passes, and the incremental count is
+  8,143.
+  [Placement kernel and fixture scope](native_object_factory_tracks/placement.md),
+  [Physical original reference](../build/test-results/native-bsp-surface-visit-original-20261212/report.json),
+  [Raw public caller comparison](../build/test-results/native-bsp-surface-visit-original-20261212/public-raw.json),
+  [Selected public caller comparison](../build/test-results/native-bsp-surface-visit-original-20261212/public-selected.json),
+  [Both-image activation accounting](../build/test-results/native-bsp-surface-visit-original-20261212/public-accounting.json),
+  [Configured BSP census](../build/test-results/native-bsp-surface-visit-original-20261212/binding-delta.json),
+  [Frozen full-provider compilation](../build/test-results/native-bsp-surface-visit-original-20261212/configured.json),
+  [Source-qualified accounting](../build/test-results/native-replacement-integrated-20261212/qualified-fallback-summary.json)
+- [x] Verify TU1.5 `1E6570` in full-engine campaign and multiplayer
+  accounting. All 85,703 activations record zero translated statements.
+  [Full-engine execution accounting](../build/test-results/native-replacement-runtime-next-20261212/execution-summary.json)
+- [x] Repeat four 4K Original-mode frame checks on the frozen engine.
+  Four-player Coagulation and one-player Lockout match the selected
+  engine byte for byte. Both engines stop at the same authored
+  active-camouflage shader on Needle and Street Sweeper.
+  [Frozen frame comparison](../build/test-results/native-replacement-runtime-next-20261212/render-qualified.json)
+- [x] Measure two 60-frame Coagulation runs per engine in interleaved
+  order at 4K. The mean frame intervals range from 206.7 to 376.0 ms
+  for the selected engine and 198.1 to 249.9 ms for the frozen build.
+  This was a loaded Xvfb test of the combined changes. Isolated BSP
+  timing and the full frame and performance gates remain open.
+  [Bounded Coagulation timing](../build/test-results/native-replacement-runtime-next-20261212/render-qualified.json)
+- [x] Qualify configured `1E64D0` and `1E1C10`, the native two-dimensional
+  BSP sweep callers of the surface visit. Both images match all 52 sites
+  and 96 original cases apiece in each of three observer modes under
+  GCC and Clang with sanitizers. Both configured modes remove 104
+  translated sites across the two bodies.
+  [Both-image GCC comparison](../build/test-results/native-bsp-projected-tree-20261212/branch.json),
+  [Both-image Clang comparison](../build/test-results/native-bsp-projected-tree-20261212/branch-clang.json),
+  [Configured observer and compiler check](../build/test-results/native-bsp-projected-tree-20261212/configured.json)
+- [x] Seal the shared `1346C0` RGB unpack and `1349E0` RGB pack owners.
+  The frozen configured source has two bodies each in LiveSupport and
+  ModelRender and one unpack body in LensDraw. Validate public and
+  internal caller routes, x87 status, scratch aliases and observer stops.
+  The registered component matches all 216 original RGB returns under
+  GCC and under Clang with address and undefined-behavior sanitizers.
+  The configured public links match 226 comparisons across both modes,
+  including genuine callers, x87 expression prefixes and interruptions
+  after stores. All five entries record zero translated statements.
+  The incremental count is 8,137.
+  [GCC comparison](../build/test-results/native-model-color-20261212/registered/evidence/native-tu15-model-lighting-leaves.json),
+  [Clang sanitizer comparison](../build/test-results/native-model-color-20261212/asan/evidence/native-tu15-model-lighting-leaves.json),
+  [LensDraw and ModelRender public links](../build/test-results/native-model-color-20261212/public-render-providers.json),
+  [LiveSupport public link and compiler checks](../build/test-results/native-model-color-20261212/qualification-live.json),
+  [Configured RGB census](../build/test-results/native-model-color-20261212/census-delta.json)
+- [ ] Qualify RGB write-fault delivery at the host exception boundary.
+  Three unmapped-destination probes reached the original fault. Their
+  delivered MXCSR or EFLAGS differed from the provider's boundary state.
+- [x] Qualify the mapped object heap-pressure query and statistics child
+  in World, DeathWorldScheduler and UnitObjectRuntime. The frozen World
+  query `148740` at TU1.5 `149AD0` records 2,740,350 literal statements.
+  Both configured Release modes remove six bodies and 228 sites. The
+  scoped public links pass 2,580 comparisons across both original images,
+  including all four classifications and 50 rejected writes. The
+  incremental count is 8,153.
+  [Configured heap-pressure parity](../build/test-results/native-object-heap-pressure-20261212/qualification.json),
+  [Checkpoint composition regression](../build/test-results/native-object-heap-pressure-20261212/checkpoint-composition.json)
+- [x] Qualify the CRT power-of-two, binary64 load and floating-point
+  control-word helpers in LiveSupport, AIFrame and CampaignDOFRecipe.
+  The configured raw public links match 2,592 comparisons across both
+  original images. The selected public links match the same cases under
+  Clang with sanitizers. The CampaignDOF caller also matches 336 ordered graphics
+  commands for each mode at the CPU boundary. Both configured Release
+  modes remove eight bodies and 107 translated sites. The incremental count
+  is 8,145.
+  [Raw public links](../build/test-results/native-crt-pow-20261213/raw-both-images.json),
+  [Selected sanitizer links](../build/test-results/native-crt-pow-20261213/selected-focused-hardware.json),
+  [Configured CRT census](../build/test-results/native-crt-pow-20261213/census-delta.json),
+  [Frozen compiler and original-image qualification](../build/test-results/native-crt-pow-20261213/qualification-current-guard.json),
+  [CampaignDOF caller](../build/test-results/native-crt-pow-20261213/campaign-doF-recipe.json)
+- [x] Replace LiveSupport `332030` and the `37CFD1` classifiers in
+  LiveSupport and CampaignDOFRecipe. Raw and selected compiler inputs
+  remove three translated bodies and 70 sites. The two original images
+  pass 4,964 linked comparisons under GCC and Clang with sanitizers.
+  These include actual reporter child calls, x87 rounding status and
+  observer interruptions. The incremental count is 8,134.
+  [Configured CRT census](../build/test-results/native-crt-pow-exception-20261213/census-delta.json)
+- [ ] Port and qualify the remaining CRT math exception paths for
+  `33216D`, `37CDE8` and `37CE0C`. Establish
+  the exception reporters, indirect children and control-word restore
+  paths in each configured provider.
+- [x] Replay the 65 workloads on the frozen Release engine. All 50
+  multiplayer cases and ten campaign windows pass. The same five known
+  campaign stops reproduce. All reports have valid accounting. The engine
+  executes 823,812,658 fewer translated statements, a 78.95% reduction.
+  The replay supplies the launcher package's EOS support files in scratch.
+  The selection files and selected executable retain their hashes.
+  [Frozen Release build and registered checks](../build/test-results/native-replacement-runtime-next-20261212/cmake/report.json),
+  [65-workload replay](../build/test-results/native-replacement-runtime-next-20261212/replay.json)
+- [x] Replace the BSP three-dimensional traversal at LiveSupport
+  `1E6150` and fixed DeathStartup `1E1890`. The largest remaining entry
+  in the replay's 64-workload per-provider ranking accounts for
+  17.67 million translated statements. Reuse the native projected-tree
+  children and preserve its straddle stack and ordered projection stores.
+  The new shared parent matches 1,748 unchanged original comparisons
+  across both images and all 260 sites per image. Both configured modes
+  compile and report zero translated sites and forwarders in the parent.
+  [Source-qualified ranking](../build/test-results/native-replacement-runtime-next-20261212/execution-summary.json),
+  [3D traversal physical and configured comparison](../build/test-results/native-bsp-sphere-tree-20261212/combined-qualified.json)
+- [x] Replace the two TU1.5 `120FA0` segment/sphere copies in LiveSupport
+  and AIFrame. Both modes compile with zero translated sites and forwarders
+  and match 1,944 physical original comparisons. These two and both 3D
+  bodies remove 672 translated sites. The incremental count is 8,106.
+  [Original segment comparison](../build/test-results/native-tu15-segment-sphere-production-20261212/native-aliases.json),
+  [Combined compiler and accounting census](../build/test-results/native-bsp-sphere-tree-20261212/combined-qualified.json)
+- [ ] Qualify full-engine runtime activation for the two 3D traversal
+  parents and the TU1.5 segment child, including transitive native-only
+  execution.
+- [x] Replace the outer BSP query initialization callers `1E60C0` and
+  fixed `1E1800`. Their 840 matched physical comparisons cover all 70
+  parent sites and the actual native descendants. Both configured aliases
+  pass compiler and zero-site accounting checks. The count is 8,094.
+  [Outer BSP caller physical comparison](../build/test-results/native-bsp-sphere-tree-20261212/query-parent-prepared.json),
+  [Configured outer BSP callers](../build/test-results/native-bsp-sphere-tree-20261212/query-parent-configured-current.json)
+- [x] Replace SceneDeviceConstructor's `B9A70` scenario-placement identity
+  query. It represented 7.52 million translated statements in the replay
+  ranking. Both configured compiler inputs remove 95 sites and the
+  original-image tests pass 804 comparisons across both modes, including
+  the four real caller statements. The
+  incremental count is 8,116.
+  [Configured scenario-placement census](../build/test-results/native-scenario-placement-identity-20261212/census-delta.json),
+  [Original caller comparisons](../build/test-results/native-scenario-placement-identity-20261212/physical-callers.json)
+- [x] Replace `180C10` in LiveSupport and MapWorldSupport. The LiveSupport
+  copy accounted for 9.40 million translated statements in the replay
+  ranking. Both configured parent copies remove 862 sites, with zero
+  translated sites or forwarders. The final kernel matches 340 physical
+  comparisons, 582 original child boundaries across all seven call sites,
+  and rejected writes. The earlier configured object proof and final
+  strict compilation use identical generated aliases. The count is 8,098.
+  [Final physical comparison](../build/test-results/native-bsp-surface-scan-20261212/physical-final.json),
+  [Configured census](../build/test-results/native-bsp-surface-scan-20261212/configured.json),
+  [Final four-input compiler validation](../build/test-results/native-bsp-surface-scan-20261212/post-binding-final.json)
+- [x] Replace both `2439E0` polygon-clipping children of `180C10`. The
+  LiveSupport child accounted for 5.03 million translated statements.
+  The native implementation matches 404 original comparisons, including
+  exact partial repeated word copies and stack probe entry/return frames.
+  Both raw and selected configured inputs compile and account for zero
+  translated sites and forwarders. The incremental count is 8,089.
+  [Polygon clipping physical comparison](../build/test-results/native-bsp-polygon-clip-20261212/physical-final.json),
+  [Configured clip and parent accounting](../build/test-results/native-bsp-polygon-clip-20261212/configured.json)
+- [x] Qualify `123150`, the projected XYZ publication child of `180C10`,
+  in LiveSupport and MapWorldSupport. Four compiler modes pass 448 physical
+  comparisons across all 36 source sites. Configured raw and selected
+  objects retain zero translated sites and forwarders in both providers.
+  This removes two more bodies and brings the incremental count to 8,086.
+  [Original projection comparison](../build/test-results/native-bsp-surface-unproject-20261212/physical.json),
+  [Configured projection accounting](../build/test-results/native-bsp-surface-unproject-20261212/configured.json)
+- [x] Finish original CRT composition for the two `11F910` angle entries.
+  Both providers compile with native bodies and zero translated sites in
+  both modes. The native CRT arccosine now captures the original FPATAN C1
+  flag before the compiler can spill its result. The linked policy-one
+  corpus passes 936 comparisons across all 50 angle sites and the genuine
+  CRT entry, including both forced second clamp routes. The exact configured
+  compiler inputs pass, including the partitioned LiveSupport input.
+  This retires two more entries and brings the incremental count to 8,081.
+  [Configured angle accounting](../build/test-results/native-normalized-direction-angle-20261212/retry/configured.json),
+  [Complete linked angle comparison](../build/test-results/native-normalized-direction-angle-20261212/fpatan-authorized.json)
+- [x] Qualify World `303E30` (`307E30` on TU1.5) and its native convex
+  extents child. The measured Release replay attributed 504,660 translated
+  statements to the 15-site centered parent. The native graph matches
+  568 cases per compiler across both original images, including aliased
+  bounds, four rounding modes and interrupted accesses. The configured
+  inputs report zero translated sites. The subsequent World property
+  preparation also compiles the final centered bounds store observer in
+  both modes. The incremental count is 8,084.
+  [GCC comparison](../build/test-results/native-centered-convex-bounds-20261212/physical.json),
+  [Clang sanitizer comparison](../build/test-results/native-centered-convex-bounds-20261212/physical-clang.json),
+  [Configured accounting](../build/test-results/native-centered-convex-bounds-20261212/configured.json)
+- [x] Replace World body property append `318A90` (`31C5E0` on TU1.5).
+  The measured Release replay attributed 1,232,092 translated statements
+  to the 35-site parent. The native implementation keeps duplicate-key
+  early return, the exact reserve-call frame, and ordered key and value
+  publication after reloading the count and backing. The raw and selected
+  inputs compile and record zero translated sites and forwarders. The
+  physical proof compares 510 cases per compiler across both images, including 16
+  original reserve handoffs and 16 original continuations with specified
+  returned registers and relocated backing. End-to-end composition with
+  genuine allocation in this observed World route remains open. The
+  incremental count is 8,083.
+  [Original body and reserve handoffs](../build/test-results/native-observed-body-property-20261212/physical.json),
+  [Original reserve continuations](../build/test-results/native-observed-body-property-20261212/with-continuation.json),
+  [Clang sanitizer comparison](../build/test-results/native-observed-body-property-20261212/with-continuation-clang.json),
+  [Configured property accounting](../build/test-results/native-observed-body-property-20261212/configured.json)
+- [x] Port the LiveSupport weapon-slot selector `D0390`. The
+  measured LiveSupport entries account for 3,474,566 and 4,182,066
+  translated statements respectively. The TU1.5 image confirms all 92
+  selection sites and its `CFB80` child.
+  The LiveSupport selector has a native kernel with 816 Clang sanitizer
+  comparisons across all 92 sites, including signed-index interruption.
+  The configured check covers the public entry, dispatch and four direct
+  callers in raw and selected Release mode. The eligibility child is
+  tracked below.
+  [Configured selector and weapon graph](../build/test-results/native-weapon-slot-graph-20261212/configured-current/configured.json),
+  [Selector differential](../build/test-results/native-weapon-slot-selection-20261212/physical-clang.json),
+  [Original sites and measured owners](../build/test-results/native-replacement-weapon-slot-frontier-20261212.json)
+- [x] Qualify the native `CFB80` eligibility kernel. GCC and Clang with
+  sanitizers each match 402 original-code comparisons across all 81 sites, including the conditional
+  `1123B0` child handoff. Its public entry, dispatch and five direct
+  callers use the native kernel. Both configured modes contain zero
+  translated sites or forwarders. Together with `BA870`, this brings
+  the incremental count to 8,075.
+  [Weapon eligibility differential](../build/test-results/native-weapon-eligibility-20261212/physical-clang.json),
+  [Configured eligibility and physics disconnect](../build/test-results/native-weapon-eligibility-20261212/configured/configured.json)
+- [x] Qualify both `D1220` copies. The shared native parent matches
+  610 original-code comparisons per compiler across all 103 sites. The cases execute
+  the `B7E50`, `D0EF0` and `D0390` children. LiveSupport and CombatAction
+  preserve their separate local and dispatch routes. Raw and selected
+  compiler inputs pass with zero translated sites and forwarders.
+  The incremental count is 8,073.
+  [Weapon removal differential](../build/test-results/native-weapon-removal-20261212/physical-clang.json),
+  [Configured compiler inputs](../build/test-results/native-weapon-removal-20261212/current/configured.json)
+- [x] Qualify the native `1123B0` equip-label wrapper around `1D46A0`.
+  The replacement retains the original query symbol scope and resolver
+  stack frame. Clang with sanitizers matches 108 original comparisons
+  across all 27 sites, including 36 child handoffs and 18 continuations
+  with declared child results. Raw and selected compiler checks report
+  zero translated sites. The incremental count is 8,071.
+  [Equip-label handoffs and continuations](../build/test-results/native-equip-label-match-20261212/physical-continuation-clang.json),
+  [Configured compiler inputs](../build/test-results/native-equip-label-match-20261212/configured/configured.json)
+- [x] Port World `2EBFE0` (`2EFA90` on TU1.5). It was the highest
+  remaining body in the frozen 64-workload ranking after filtering out
+  subsequently qualified ports, with 4,290,020 translated statements.
+  Both original images have 165 sites, including the recursive call,
+  four shape-name lookups and the collision-agent diagnostic formatter.
+  The shared registration kernel matches 200 original comparisons under
+  Clang sanitizers across both images. All 165 sites are covered, including
+  recursion, the shape-name lookups and controlled diagnostic returns.
+  Both configured inputs compile with zero translated sites or forwarders.
+  The TU1.5 diagnostic adapter matches 84 additional original comparisons
+  at the native bounded formatter handoff and return. The MapPack11
+  formatter remains a separate required owner.
+  The incremental count is 8,072.
+  [Grid registration differential](../build/test-results/native-world-manager-grid-20261212/physical-continuation-clang.json),
+  [TU1.5 diagnostic adapter](../build/test-results/native-world-manager-grid-20261212/format/physical.json),
+  [Configured compiler inputs](../build/test-results/native-world-manager-grid-20261212/final/configured.json)
+  [Original World bodies and measured ranking](../build/test-results/native-replacement-world-manager-frontier-20261212/original.json)
+- [ ] Port both `182BB0` copies and LiveSupport `FADC0`. The original
+  TU1.5 audit pins both routines. The frozen replay measured 3,250,306
+  and 2,492,408 translated statements respectively. The two routines have
+  eight and 24 call sites. Both `182BB0` owners call the 230-site `180830`
+  child, whose `123210` route differs by provider.
+  [Original bodies and call sites](../build/test-results/native-replacement-world-manager-frontier-20261212/post-grid.json)
+- [x] Qualify the LiveSupport `FC9E0` projectile spin child of `FADC0`.
+  The native port preserves the original thresholds, normalized axis,
+  per-tick x87 sine and cosine, and all three caller routes. Clang with
+  sanitizers matches 166 original-code comparisons across all 69 sites,
+  including 29 interrupted cases per callback mode. Both configured modes
+  compile with zero translated sites and forwarders. The incremental count
+  is 8,053.
+  [Projectile spin original-code comparisons](../build/test-results/native-projectile-spin-20261212/physical-clang.json),
+  [Projectile spin compiler inputs](../build/test-results/native-projectile-spin-20261212/configured/configured.json)
+- [x] Qualify LiveSupport `184C50`, which converts the two resolved conveyor
+  coordinates to a surface vector. The native body keeps both `355D0`
+  calls, their argument order and the original scalar operation order.
+  Clang with sanitizers matches 484 original-code comparisons across all
+  62 sites, including lookup failures, both child handoffs, aliased output
+  and 48 interrupted accesses per callback mode. Both configured modes
+  compile with zero translated sites and forwarders. The incremental count
+  is 8,040.
+  [Surface vector original-code comparisons](../build/test-results/native-projectile-surface-vector-20261212/physical-interrupted-clang.json),
+  [Surface vector compiler inputs](../build/test-results/native-projectile-surface-vector-20261212/configured/configured.json)
+- [x] Qualify LiveSupport `FBE40`, the projectile contact effect publisher
+  called by `FADC0`. The native body retains the authored intensity clamp,
+  hit-object selection, and original four child frames. Clang with sanitizers
+  matches 672 original-code comparisons across all 112 sites, including the
+  four handoffs and continuations with declared child results. Both configured
+  modes compile the native entry with zero translated sites and forwarders.
+  The incremental count is 8,042.
+  [Projectile contact effect original-code comparisons](../build/test-results/native-projectile-contact-effects-20261212/physical-clang.json),
+  [Projectile contact effect compiler inputs](../build/test-results/native-projectile-contact-effects-20261212/configured/configured.json)
+- [x] Qualify LiveSupport `BAC00`, the object-relative node lookup called
+  by `FADC0` and seven other call sites. The native kernel keeps both
+  signed fields and the original 52-byte stride. Clang with sanitizers
+  matches 106 original-code comparisons across all 11 sites, including
+  signed limits and 18 interrupted reads per mode. Both configured modes
+  compile with zero translated sites and forwarders. The incremental count
+  is 8,039.
+  [Object node original-code comparisons](../build/test-results/native-bac00-object-node-20261212/physical-clang.json),
+  [Object node compiler inputs](../build/test-results/native-bac00-object-node-20261212/configured/configured.json)
+- [x] Qualify LiveSupport `145200`, the local-space point transform called
+  by `FADC0` and the other physics routes. The native body keeps the
+  original zero and unit-scale tests, ordered scalar arithmetic and
+  publication under overlapping inputs and outputs. Clang with sanitizers
+  matches 610 original-code comparisons across all 61 sites, including
+  71 interrupted accesses per mode and masked floating-point edge values.
+  Both configured modes compile with zero translated sites and forwarders.
+  The incremental count is 8,037.
+  [Local point original-code comparisons](../build/test-results/native-projectile-local-point-20261212/physical-clang.json),
+  [Local point compiler inputs](../build/test-results/native-projectile-local-point-20261212/configured/configured.json)
+- [x] Port the LiveSupport `1A8850` spatial marker filter. The frozen
+  replay measured 2,070,096 translated statements. The
+  native filter matches 430 original comparisons across 98 sites, with
+  SSE distance, x87 vertical tolerance and 48 access interruptions. The
+  last three sites require a positive retained distance. A separate Clang
+  sanitizer comparison supplies the same observed distance to both implementations
+  and covers all 101 sites across 432 comparisons. Both configured
+  compiler inputs account for zero translated sites and forwarders.
+  The incremental count is 8,070.
+  [Spatial filter comparison](../build/test-results/native-spatial-marker-filter-20261212/physical.json),
+  [Controlled retained-distance comparison](../build/test-results/native-spatial-marker-filter-20261212/physical-observed-clang.json),
+  [Configured compiler inputs](../build/test-results/native-spatial-marker-filter-20261212/configured/configured.json)
+- [x] Qualify TU1.5 `123210` in LiveSupport, AIFrame and ShadowFrame.
+  All three bind the same native implementation with the original observed
+  addresses. Raw and selected configured compiler inputs pass with zero
+  translated sites and forwarders. The incremental count is 8,067.
+  Clang with sanitizers matches 1,376 original-code comparisons across both
+  images, including all 31 sites per image, stack aliases and interrupted
+  reads and writes.
+  [Dominant-axis original-code comparisons](../build/test-results/native-dominant-axis-20261212/physical-clang.json),
+  [TU1.5 configured compiler inputs](../build/test-results/native-dominant-axis-20261212/configured/configured.json)
+- [x] Qualify the MapPack11 `121F70` dominant-axis production provider.
+  Its original body is byte-identical to TU1.5. The shared native kernel
+  reports MapPack11 addresses for this entry. Both configured builds pass
+  the provider check with zero translated sites and forwarders. The
+  incremental count is 8,066.
+  [Configured checks across all four providers](../build/test-results/native-dominant-axis-20261212/four-providers/configured.json)
+- [x] Qualify the two `180830` projected sweep transform copies. The native
+  code preserves the ordered transform copy, axis selection, projected
+  coordinates, and final determinant. LiveSupport keeps the direct child
+  call at `1808A6` and MapWorldSupport keeps its dispatch. Clang with
+  sanitizers matches 588 original-code comparisons across all 230 parent
+  sites and 31 child sites, including aliases and 114 interrupted cases per
+  callback mode. Both providers compile with zero translated sites and
+  forwarders in both configured modes. The incremental count is 8,064.
+  [Projected transform original-code comparisons](../build/test-results/native-bsp-projected-transform-20261212/physical-clang.json),
+  [Projected transform configured checks](../build/test-results/native-bsp-projected-transform-20261212/configured/configured.json)
+- [x] Qualify the two `183AF0` packed-normal entries used by `183C10`.
+  The shared native kernel carries the original component clamp,
+  truncation correction and signed 11/11/10-bit layout. The two
+  providers retain the `183FD8` caller and return word `183FDD`.
+  Clang with sanitizers matches 852 original-code comparisons across all
+  73 sites, including 138 interrupted cases in each callback mode. Both
+  configured providers have zero translated sites and forwarders in both
+  modes. The incremental count is 8,062.
+  [Packed-normal original-code comparisons](../build/test-results/native-bsp-packed-normal-20261212/physical-clang.json),
+  [Packed-normal configured checks](../build/test-results/native-bsp-packed-normal-20261212/configured/configured.json)
+- [x] Qualify the two `1839F0` surface contact-chain entries used by
+  `183C10`. The shared native body keeps the x87 radius, traversal call,
+  authored contact pool, and link allocation in original order. Both
+  providers retain their own route to `14D0E0` and `17FF90`. Clang with
+  sanitizers matches 40 original-code comparisons across all 71 sites,
+  including both child handoffs and declared child outcomes. Both configured
+  providers compile with zero translated sites and forwarders in both modes.
+  The incremental count is 8,056.
+  [Surface contact-chain original-code comparisons](../build/test-results/native-bsp-contact-chain-20261212/physical-clang.json),
+  [Surface contact-chain compiler inputs](../build/test-results/native-bsp-contact-chain-20261212/configured/configured.json)
+- [x] Qualify both `17FF90` contact duplication entries called by
+  `1839F0`. The native kernel copies the source row, restores the allocated
+  datum's salt and preserves both driver counters and allocator/insert
+  child frames. Clang with sanitizers matches 452 original-code comparisons
+  across all 43 sites, including forward and reverse copies, aliasing,
+  allocation failure, both original child handoffs and 152 interrupted
+  cases per callback mode. Both providers compile with zero translated
+  sites and forwarders in both configured modes. The incremental count is
+  8,050.
+  [Contact duplication original-code comparisons](../build/test-results/native-bsp-contact-clone-20261212/physical-clang.json),
+  [Contact duplication compiler inputs](../build/test-results/native-bsp-contact-clone-20261212/configured/configured.json)
+- [x] Qualify both `17FC90` contact insertion entries. The native kernel
+  initializes the contact links, updates the old head's backlink when
+  present, and publishes the new head. The `17FE30` and `17FF90` callers
+  retain their original frames. Clang with sanitizers matches 206
+  original-code comparisons across all 29 sites, including 49 interrupted
+  cases per callback mode. Both providers compile with zero translated
+  sites and forwarders in both configured modes. The incremental count is
+  8,048.
+  [Contact insertion original-code comparisons](../build/test-results/native-bsp-contact-insert-20261212/physical-clang.json),
+  [Contact insertion compiler inputs](../build/test-results/native-bsp-contact-insert-20261212/configured/configured.json)
+- [x] Qualify both `17FE30` contact creation entries called by `183C10`.
+  The native implementation preserves the contact owner record, retention
+  counters, random state advancement and the allocation, reclamation and
+  insertion frames. Clang with sanitizers matches 634 original-code
+  comparisons and all four child frames, including 61 interrupted accesses
+  per mode. The masked owner index leaves `17FF64` and `17FF66`
+  unreachable. Both providers compile with zero translated sites and
+  forwarders in both configured modes. The incremental count is 8,046.
+  [Contact creation original-code comparisons](../build/test-results/native-bsp-contact-create-20261212/physical-interrupted-clang.json),
+  [Contact creation compiler inputs](../build/test-results/native-bsp-contact-create-20261212/configured/configured.json)
+- [x] Qualify both `17FCF0` contact-retention entries used by `17FE30`.
+  The native loop scans the original occupancy bitmap, advances the random
+  state on eligible rows, and clears retained flags along the linked rows.
+  Clang with sanitizers matches 342 original-code comparisons across all 103
+  sites, including 159 interrupted cases per mode. Both providers compile
+  with zero translated sites and forwarders in both configured modes. The
+  incremental count is 8,043.
+  [Contact trimming original-code comparisons](../build/test-results/native-bsp-contact-trim-20261212/physical-clang.json),
+  [Contact trimming compiler inputs](../build/test-results/native-bsp-contact-trim-20261212/configured/configured.json)
+- [x] Qualify the LiveSupport `184A70` instance contact material group lookup.
+  Its native body preserves the missing-tag exits, ordered table fill, signed
+  material indices and default group writes. Clang with sanitizers matches
+  662 original-code comparisons across all 87 sites, including 307
+  interrupted cases per callback mode. Both configured modes compile the
+  native entry with zero translated sites and forwarders. The incremental
+  count is 8,045.
+  [Contact material original-code comparisons](../build/test-results/native-contact-material-groups-20261212/physical-clang.json),
+  [Contact material compiler inputs](../build/test-results/native-contact-material-groups-20261212/configured/configured.json)
+- [x] Qualify both `D6D10` scenario contact vector entries called by `183C10`.
+  The native body keeps the three default vector stores and the original
+  query and apply frames. Clang with sanitizers matches 56 original-code
+  comparisons across all 31 sites, including the missing scenario,
+  failed query, output aliasing and both child handoffs. Both providers
+  compile with zero translated sites and forwarders in both configured
+  modes. The incremental count is 8,032.
+  [Scenario vector original-code comparisons](../build/test-results/native-bsp-contact-scenario-vector-20261212/physical-clang.json),
+  [Scenario vector compiler inputs](../build/test-results/native-bsp-contact-scenario-vector-20261212/configured/configured.json)
+- [x] Qualify the LiveSupport `184B90` material group search called by
+  `184920`. The native body keeps both missing-value stores, the signed
+  per-object mapping and the selected layer check. Clang with sanitizers
+  matches 260 original-code comparisons, including 120 interrupted cases
+  per mode. The scan index stays nonnegative when it reaches the match,
+  leaving `184C1E` and `184C20` unreachable. Both configured modes compile
+  with zero translated sites and forwarders. The incremental count is 8,038.
+  [Material group search original-code comparisons](../build/test-results/native-contact-material-search-20261212/physical-clang.json),
+  [Material group search compiler inputs](../build/test-results/native-contact-material-search-20261212/configured/configured.json)
+- [x] Qualify LiveSupport `134730`, the orientation blend called by
+  `183C10`. The native direct and cyclic paths keep the original three
+  conversion frames, x87 comparison and ordered scalar products. Clang with
+  sanitizers matches 720 original-code comparisons across all 84 sites,
+  including both paths, aliasing and all three child handoffs. Both
+  configured modes compile with zero translated sites and forwarders.
+  The incremental count is 8,036.
+  [Orientation blend original-code comparisons](../build/test-results/native-bsp-contact-orientation-blend-20261212/physical-clang.json),
+  [Orientation blend compiler inputs](../build/test-results/native-bsp-contact-orientation-blend-20261212/configured/configured.json)
+- [x] Qualify the World small array allocator at MapPack11 `313C90` and
+  TU1.5 `3177E0`. The native body preserves the thread registration,
+  aligned cursor reservation and backing-allocator call. Clang with
+  sanitizers matches 44 original-code comparisons across all 49 sites
+  in each image. Both configured modes compile with zero translated
+  sites and forwarders. The incremental count is 8,041.
+  [MapPack11 original](../build/test-results/native-world-small-array-20261212/physical-mappack11-clang.json),
+  [TU1.5 original](../build/test-results/native-world-small-array-20261212/physical-tu15-clang.json),
+  [World allocator compiler inputs](../build/test-results/native-world-small-array-20261212/configured/configured.json)
+- [x] Qualify World shape-pair registration at MapPack11 `2EC2A0` and
+  TU1.5 `2EFD50`. The native body keeps ordered rule compaction, optional
+  allocation growth and the call into the native grid updater. Clang with
+  sanitizers matches 92 original-code comparisons across all 97 sites in
+  each image. Both configured modes compile the native entry with zero
+  translated sites and forwarders.
+  [MapPack11 original](../build/test-results/native-world-shape-pairs-20261212/physical-mappack11-clang.json),
+  [TU1.5 original](../build/test-results/native-world-shape-pairs-20261212/physical-tu15-clang.json)
+- [x] Qualify World grid range replacement at MapPack11 `2EC3C0` and TU1.5
+  `2EFE70`. The native body replays saved rules, compacts matching ranges,
+  and rebuilds the affected cells using the original child frames. Clang
+  with sanitizers matches 238 original-code comparisons across all 97
+  sites in each image. Both entries compile with zero translated sites and
+  forwarders in both configured modes. The incremental count is 8,034.
+  [MapPack11 original](../build/test-results/native-world-grid-range-20261212/physical-mappack11-clang.json),
+  [TU1.5 original](../build/test-results/native-world-grid-range-20261212/physical-tu15-clang.json),
+  [Range and shape-pair compiler inputs](../build/test-results/native-world-grid-range-20261212/configured/configured.json)
+- [x] Qualify World grid reset at `2EBEE0` / `2EF990` and recursive range
+  merge at `2EC230` / `2EFCE0`. The native reset initializes all 1,024
+  cells in source order. The native range merge preserves the bitmap
+  write and child recursion frame. Clang with sanitizers matches three
+  complete grid resets across all 31 sites and 33 merges across all
+  36 sites in each original image. The configured raw and selected
+  compiler inputs report zero translated sites and forwarders for both
+  entries. The incremental count is 8,030.
+  [MapPack11 reset](../build/test-results/native-world-grid-helpers-20261212/physical-reset-mappack11-clang.json),
+  [TU1.5 reset](../build/test-results/native-world-grid-helpers-20261212/physical-reset-tu15-clang.json),
+  [MapPack11 merge](../build/test-results/native-world-grid-helpers-20261212/physical-merge-mappack11-clang.json),
+  [TU1.5 merge](../build/test-results/native-world-grid-helpers-20261212/physical-merge-tu15-clang.json),
+  [Grid helper compiler inputs](../build/test-results/native-world-grid-helpers-20261212/configured/configured.json)
+- [x] Qualify World array growth at `2DF780` / `2E3250`, shared by the
+  range and shape-pair registrations. The native body keeps the capacity
+  calculation, exact copy length, and all three allocation and copy
+  frames. Clang with sanitizers matches 336 comparisons across all 46 sites
+  in each original image. The three original child frames use declared
+  outcomes for the parent comparisons. Both compiler inputs report zero
+  translated sites and forwarders.
+  [MapPack11 growth](../build/test-results/native-world-array-growth-20261212/physical-mappack11-clang.json),
+  [TU1.5 growth](../build/test-results/native-world-array-growth-20261212/physical-tu15-clang.json),
+  [Growth and transfer compiler inputs](../build/test-results/native-world-byte-ops-20261212/configured/configured.json)
+- [x] Qualify World byte copy and fill at `2DF360` / `2E2E30` and
+  `2DF390` / `2E2E60`. The native entries preserve the direction flag,
+  DWORD and byte-tail order, and partial progress at interrupted stores.
+  Clang with sanitizers matches 502 original-code comparisons over all
+  14 copy sites and 19 fill sites in each image. Both configured compiler
+  inputs report zero translated sites and forwarders. The incremental
+  count is 8,027.
+  [MapPack11 copy](../build/test-results/native-world-byte-ops-20261212/physical-copy-mappack11-clang.json),
+  [TU1.5 copy](../build/test-results/native-world-byte-ops-20261212/physical-copy-tu15-clang.json),
+  [MapPack11 fill](../build/test-results/native-world-byte-ops-20261212/physical-fill-mappack11-clang.json),
+  [TU1.5 fill](../build/test-results/native-world-byte-ops-20261212/physical-fill-tu15-clang.json),
+  [Growth and transfer compiler inputs](../build/test-results/native-world-byte-ops-20261212/configured/configured.json)
+- [x] Qualify explicit World array reserve at `2DF710` / `2E31E0`.
+  The native path preserves the requested capacity, live copy length, both
+  allocator calls, and the borrowed-storage path. Clang with sanitizers
+  matches 336 original comparisons across all 42 sites in each image,
+  including the three child frames with declared outcomes. Both compiler
+  inputs report zero translated sites and forwarders. The incremental
+  count is 8,026.
+  [MapPack11 reserve](../build/test-results/native-world-array-reserve-20261212/physical-mappack11-clang.json),
+  [TU1.5 reserve](../build/test-results/native-world-array-reserve-20261212/physical-tu15-clang.json),
+  [Reserve compiler inputs](../build/test-results/native-world-array-reserve-20261212/configured/configured.json)
+- [x] Run the configured World reserve, growth, and copy routines through
+  the composed array ABI suite. All 9,216 comparisons across the three
+  providers and two modes pass. For World, 320 additional cases execute
+  the original TU1.5 routines with a declared backing allocator. The World
+  production routes use the native kernels in both test modes.
+  [Configured array ABI suite](../build/test-results/native-world-array-reserve-20261212/array-abi.json)
+- [ ] Qualify LiveSupport `306690`, projected box bounds. Preserve the
+  ordered SSE operands, both translation rereads, output aliasing, and the
+  observable stack and register state at the `306760` caller.
+  All 320 original-code comparisons passed. The configured compiler checks
+  were canceled when the goal paused.
+  [Projected box bounds physical comparisons](../build/test-results/native-projected-box-bounds-20261212/physical.json)
+- [ ] Qualify LiveSupport `306760`, the convex bounds caller. Compare the
+  original x87 radius addition, spill, child frame, and final publication
+  through the native `306690` projection.
+  All 356 original-code comparisons passed across the caller and child.
+  The configured compiler checks were canceled when the goal paused.
+  [Convex bounds graph physical comparisons](../build/test-results/native-convex-box-bounds-frame-20261212/physical.json)
+- [ ] Qualify LiveSupport `1D3270`, the Havok record reset. Reuse the native
+  factory's ordered stores and preserve the observed scale load, all 56
+  writes, and the two direct calls and tail entry.
+  The physical comparison was stopped before native verification finished.
+- [x] Qualify `D04D0` weapon slot ordinal retrieval at the LiveSupport
+  public, dispatch and `EA69F` direct call sites. The native kernel covers
+  the absent slot and the signed ordinal in an authored unit record.
+  GCC and Clang each match 246 comparisons across all 12 original sites.
+  Both configured compiler inputs report zero translated sites and forwarders.
+  [Weapon slot ordinal comparison](../build/test-results/native-observed-weapon-slot-20261212/physical-clang.json)
+- [x] Qualify the LiveSupport `D7FB0` weapon action selector. The native
+  body preserves the signed route bytes, the stock variant bitmask, and
+  the `D76C3` caller inside `D75A0`. Clang with sanitizers matches 698
+  original-code comparisons across all 26 sites. Both configured modes
+  compile with zero translated sites and forwarders. The incremental
+  count is 8,061.
+  [Weapon action selector original-code comparisons](../build/test-results/native-weapon-action-route-20261212/physical-clang.json),
+  [Weapon action selector compiler inputs](../build/test-results/native-weapon-action-route-20261212/configured/configured.json)
+- [x] Qualify LiveSupport `120920` and `1447E0`. The native caller
+  extracts the two Euler basis rows used by `D75A0`, and the child keeps
+  the source's x87 trigonometry, scalar arithmetic and spill order.
+  Clang with sanitizers matches 240 original-code comparisons across all
+  99 sites, with precision modes, aliases and interruptions represented.
+  Both configured modes compile the native entries with zero translated
+  sites and forwarders. The incremental count is 8,054.
+  [Euler basis original-code comparisons](../build/test-results/native-euler-basis-20261212/physical-checked-store-clang.json),
+  [Euler basis compiler inputs](../build/test-results/native-euler-basis-20261212/configured/configured.json)
+- [x] Qualify the LiveSupport `D75A0` effect action. The measured replay
+  attributes 1,321,876 translated statements to this body. The native
+  entry keeps all four original child routes, the special game-mode table,
+  and the definition, color and attachment writes. Clang with sanitizers
+  matches 238 original-code comparisons across all 157 sites, including
+  genuine child handoffs and declared child outcomes. Both configured modes
+  compile with zero translated sites and forwarders. The incremental count
+  is 8,052.
+  [Effect action original-code comparisons](../build/test-results/native-effect-action-20261212/physical-clang.json),
+  [Effect action compiler inputs](../build/test-results/native-effect-action-20261212/configured/configured.json)
+- [x] Qualify the LiveSupport `D0EF0` weapon slot sequence and `B7E50`
+  entity dirty update together. The parent proof matches protected game
+  mode, rollover, ordered stores and the original attached-entity call
+  frame. The production binder routes the child to the existing native
+  entity kernel. A separate physical comparison matches 384 raw and
+  selected cases through the full graph, including the active entity
+  write. Clang with sanitizers matches the same 384 comparisons across 50
+  executable sites. The 4-bit mask makes the `D0F29` sentinel branch
+  unreachable with ordinary register state. Both configured compiler inputs
+  pass with zero translated sites or forwarders. The four weapon-related
+  entries bring the incremental count to 8,077.
+  [Parent and child handoff](../build/test-results/native-weapon-slot-sequence-20261212/physical.json),
+  [Composed weapon slot update](../build/test-results/native-weapon-slot-graph-20261212/physical-clang.json)
+- [x] Qualify the native `180790` edge-to-plane distance child. Its
+  native kernel passes 840 original comparisons. Both prepared modes
+  compile with zero translated sites or forwarders in LiveSupport and
+  MapWorldSupport. The incremental count is 8,113.
+  [GCC leaf comparison](../build/test-results/native-bsp-surface-distance-20261212/physical.json),
+  [Clang sanitizer leaf comparison](../build/test-results/native-bsp-surface-distance-20261212/physical-clang.json),
+  [Configured compiler and census](../build/test-results/native-bsp-surface-distance-20261212/configured.json)
+- [x] Replace `14CE30` oriented-plane copies in LiveSupport and AIFrame.
+  The shared implementation passes 388 physical comparisons across both
+  signs, overlapping reads and writes, and all 37 sites. Both modes
+  compile and account for zero translated sites and forwarders in each
+  copy. The count is 8,096.
+  [Oriented-plane physical comparison](../build/test-results/native-bsp-oriented-plane-20261212/physical-final.json),
+  [Configured oriented-plane census](../build/test-results/native-bsp-oriented-plane-20261212/configured.json)
+- [x] Replace `14CDB0` packed BSP leaf queries in LiveSupport, AIFrame and
+  VehicleEnvironmentState. The full configured public proof matches 1,842
+  original comparisons with zero translated statements across 117 replaced
+  sites. The original GCC and Clang sanitizer comparison covers all 39
+  sites. The incremental count is 8,091.
+  [Configured BSP leaf public links](../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-configured-final.json),
+  [BSP leaf physical comparison](../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-final-sanitized.json)
+- [x] Match the complete `11E600` parent and native `14CDB0` child graph
+  in 303 physical comparisons, including 50 interrupted cases. The
+  registered BSP-leaf suite passes 18,132 cases across `14CDB0` and
+  `14CE30`.
+  [Composed native graph](../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-native-closure-direct.json),
+  [Registered leaf regression](../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-registered/report.json)
+- [x] Replace the `10F960` scenery lightmap lookup in LiveSupport. The
+  authored 12-byte row search matches 488 physical comparisons at all
+  70 original sites. Both configured compiler modes pass and record zero
+  translated sites and forwarders. The incremental count is 8,088.
+  [Original scenery lookup comparison](../build/test-results/native-scenery-lightmap-20261212/physical.json),
+  [Configured scenery lookup census](../build/test-results/native-scenery-lightmap-20261212/configured.json)
+- [x] Replace the three configured convex extent bodies `1D1C00` in World,
+  Contact and VehicleMotion. The shared native kernel matches 2,232 physical
+  comparisons against MapPack11 `1D1C00` and TU1.5 `1D64C0`, including
+  overlapping output and geometry, masked exceptional SSE inputs and
+  interrupted reads and stores. Each raw and selected input compiles and
+  reports zero translated sites and forwarders. The incremental count is
+  8,110. Full-engine convex activation accounting remains open.
+  [GCC and original comparisons](../build/test-results/native-convex-extents-20261212/physical.json),
+  [Clang sanitizer comparison](../build/test-results/native-convex-extents-20261212/physical-clang.json),
+  [Configured convex extent census](../build/test-results/native-convex-extents-20261212/configured.json)
+- [x] Replace `145070` point transforms and `BC330` root-location queries
+  in LiveSupport and SandboxSpecial. The four bodies remove 148 translated
+  sites. Both public modes in both providers pass 972 transform and 572
+  location comparisons with zero translated statements. The incremental
+  count is 8,102.
+  [LiveSupport public comparison](../build/test-results/native-observed-attachment-refresh-20261212/point-and-root-public-final.json),
+  [SandboxSpecial public comparison](../build/test-results/native-observed-attachment-refresh-20261212/point-and-root-public-sandbox.json)
+- [x] Replace `11E600` point location in LiveSupport and
+  VehicleEnvironmentState. Both modes pass 992 configured public and
+  physical comparisons, including genuine `14CDB0` child frames, and
+  remove 54 translated parent sites. The incremental count at that
+  checkpoint was 8,100. The separate `14CDB0` port is recorded above.
+  [LiveSupport proof](../build/test-results/native-observed-attachment-refresh-20261212/location-from-point-live-final.json),
+  [VehicleEnvironmentState proof](../build/test-results/native-observed-attachment-refresh-20261212/location-from-point-vehicle.json)
+- [x] Recount the 178 configured providers in the new frozen engine.
+  They contain 8,138 translated bodies. The incremental ledger adds
+  fifty subsequently qualified replacements.
+  [Frozen configured census](../build/test-results/native-replacement-runtime-next-20261212/configured-census.json)
+- [x] Keep the frame benchmark usable when the renderer omits optional
+  thread CPU samples. The parser reports that phase as unavailable and
+  still validates frame intervals and dimensions. The regression and a
+  short playback run on the launcher-selected engine pass.
+  [Selected engine benchmark smoke](../build/test-results/native-replacement-runtime-next-20261212/selected-timing-parser-smoke.json)
+- [x] Qualify the MapPack11 SegmentCollision `11FD00` child through the
+  existing observed segment/sphere kernel. The original child bytes
+  match TU1.5 `120FA0`. Both configurations remove one body and 76 sites.
+  The linked public MapPack11 entry and shared TU1.5 kernel pass 1,944
+  comparisons, including denied reads and writes and after-store unwinds.
+  The incremental count is 8,142.
+  [Configured SegmentCollision qualification](../build/test-results/native-mappack-segment-sphere-20261212/qualification.json)
+- [x] Verify the native MapPack11 BSP surface visit through the linked
+  required `11FD00` SegmentCollision child with both entries accounted.
+  All 282 comparisons pass. Each of three observer modes records 83
+  native `1E1CB0` visits and 208 native `11FD00` calls with zero
+  translated statements, including the observer unwinds.
+  [Linked MapPack11 parent and child](../build/test-results/native-bsp-surface-visit-original-20261212/public-mappack-native-child.json)
+- [x] Match the native `BA7E0` frame at all 37 parent instruction sites.
+  GCC Release and sanitizer runs pass 4,520 comparisons including
+  before-instruction and after-store interruptions, full retained banks
+  and child entry ABI. Eleven mutations are rejected. The test substitutes
+  deterministic ABI stubs for the two children.
+  [Disconnect frame proof](../build/test-results/native-disconnect-observed-20261212/observed-and-mutations.json)
+- [x] Match the native `BA7E0` graph through `C0F60`, `BBD10`, `C5250`,
+  `1D30F0` and `16E8A0` in the unchanged executable comparison. Raw GCC
+  and selected Clang sanitizer modes pass 868 comparisons, with 72 full
+  returns from the detachment paths, 282 instruction prefixes, and eight
+  entries into placement at `C3750`. The retained World now routes the
+  authenticated `BAF4C` call to the native disconnect.
+  [Compound disconnect comparison](../build/test-results/native-observed-object-disconnect-20261212/qualification.json)
+- [x] Match all 73 sites of native `C3750` placement at the original
+  callback boundary. The combined attachment corpus passes 636
+  comparisons, with 81 normal returns and 144 interrupted prefixes
+  across the real spatial unlink and light reconnect call frames.
+  [Placement boundary comparison](../build/test-results/native-observed-attachment-refresh-20261212/physical-placement.json)
+- [x] Exercise completed placement through the `BA7E0` disconnect. The
+  unchanged executable and both native compiler modes match 1,042
+  comparisons, including 80 full returns, 353 instruction prefixes and
+  71 of the 73 placement sites. The caller's actual zero cleanup argument
+  suppresses the other two sites.
+  [Compound disconnect and placement](../build/test-results/native-observed-object-disconnect-20261212/placement.json)
+- [x] Remove five LiveSupport attachment and disconnect bodies. The
+  configured `BA7E0`, `C0F60`, `BBD10`, `C5250` and `C3750` bindings
+  remove 246 translated sites. Both Release compiler modes account
+  for zero translated sites and forwarders in those bodies.
+  [Disconnect compiler inputs](../build/test-results/native-disconnect-observed-20261212/configured.json),
+  [Attachment and placement compiler inputs](../build/test-results/native-observed-attachment-refresh-20261212/configured.json)
+- [x] Replace TU1.5 `1D30F0`, MapPack11 `1CE830` and UnitObjectRuntime's
+  fixed `16D4C0` child. Both compiler modes match 896 original comparisons.
+  Their exact aliases match configured compiler and accounting receipts,
+  with 162 translated sites removed. The incremental count is 8,118.
+  [Complete partition qualification](../build/test-results/native-observed-partition-removal-20261212/qualified.json)
+- [x] Seal the two `BBD10` siblings in AIFrame and ShadowFrame. Both
+  public aliases match 64 original paths and ten prefixes per provider
+  and mode. Accounting records 884 native activations with zero
+  translated statements. The incremental count is 8,132.
+  [Sibling public links and accounting](../build/test-results/native-observed-attachment-refresh-20261212/siblings.json)
+- [x] Replace the original datum-delete bodies in AIFrame,
+  EffectParticleFrame and PhysicsPoolStartup. Both configured modes
+  contain zero translated sites or forwarders. All 624 linked original
+  comparisons pass, including both PhysicsPoolStartup images and the
+  canonical store sites. The incremental count is 8,129.
+  [Configured datum copies and physical comparisons](../build/test-results/native-observed-datum-copies-20261212/current.json)
+- [x] Replace VehicleEnvironmentState datum delete `16E8A0`. Both
+  configured compiler modes contain zero translated sites or forwarders.
+  The public entries pass 156 original comparisons across all 62 sites.
+  The incremental count is 8,128.
+  [Configured VehicleEnvironmentState proof](../build/test-results/native-observed-vehicle-datum-20261212/current.json)
+- [ ] Replay the five cinematic clone campaign startup failures with
+  the native World binding and verify the downstream placement and
+  light owners in live campaign execution. The first frozen Release links
+  and passes three of four registered tests. World-memory ownership caught
+  a duplicate `48C488` decoder allocation already supplied by the renderer.
+  The mapping now uses its existing writable owner. The next clean build
+  found two missing direct includes in the new 3D BSP header. The header
+  has those includes. The third freeze failed at the AIFrame segment
+  partitioner, and the corrected segment wrapper passed the same accounted
+  partition rule. The fourth build passed the four registered checks and
+  replayed all 15 campaign maps. Five reached the native clone guard with
+  the wrong retained caller offset. The guard now uses `ESP+0x150`, from
+  the original frame reservation and six pushes. Eight physical original
+  calls confirm the corrected location. The fifth build linked and three
+  registered checks passed. Accounting failed because the old `14CDB0`
+  test expected a runtime fallback which the native binding removed.
+  The test now uses the current binding and a standalone reference fixture,
+  and all 18 focused accounting cases pass. The next frozen run includes
+  this test repair and the new inline-sphere bounds bindings.
+  [First frozen build and test failure](../build/test-results/native-replacement-campaign-closure-20261212/cmake/tests.log),
+  [Second frozen build failure](../build/test-results/native-replacement-campaign-repaired-20261212/qualification.json),
+  [Third frozen build failure](../build/test-results/native-replacement-campaign-final-20261212/qualification.json),
+  [Fourth frozen campaign replay](../build/test-results/native-replacement-campaign-current-20261212/qualification.json),
+  [Original disconnect caller frames](../build/test-results/native-clone-disconnect-caller-20261212/physical.json),
+  [Fifth frozen build and test result](../build/test-results/native-replacement-campaign-followup-20261212/cmake/tests.log),
+  [Current campaign qualification](../build/test-results/native-replacement-campaign-bounds-20261212/qualification.json)
+- [ ] Finish the registered operand-specializer suite against current
+  sources. Five focused tests pass for projectile, device, MapWorld, hull
+  and lookup bindings. Their source-local checks exercise the reusable
+  operand pass. Full canonical CLI checks remain separate, along with
+  malformed-source controls and full-suite revalidation.
+  [Five focused specializer checks](../build/test-results/native-replacement-specializer-current-20261212/query-scope/checks.log),
+  [Earlier full-suite failures](../build/test-results/native-replacement-specializer-20261212/registered.log)
+- [x] Replace LiveSupport `C4D30` light reconnect. Its native parent
+  matches 948 original comparisons across all 262 sites, including 231
+  interrupted prefixes. The comparison measures the 11 child entry
+  frames before returning deterministic fixture values. Both modes
+  compile with zero translated sites and forwarders in the parent.
+  The incremental count is 8,115. Live child composition remains open.
+  [Light reconnect physical comparison](../build/test-results/native-observed-attachment-refresh-20261212/light-reconnect-prefixes.json),
+  [Configured light reconnect census](../build/test-results/native-observed-attachment-refresh-20261212/configured-light-reconnect.json)
+- [x] Replace the `1DD9A0` vehicle shape parent. The configured raw and
+  selected LiveSupport objects compile with the native parent and the
+  selected accounting removes 162 translated sites. The comparison passes
+  328 parent cases and 576 child boundaries through all 162 sites,
+  including both constructors and explicit original cleanup inputs.
+  The incremental count is 8,117.
+  [Configured vehicle shape census](../build/test-results/native-vehicle-shape-refresh-20261212/census-delta.json),
+  [Configured selected compiler input](../build/test-results/native-vehicle-shape-refresh-20261212/selected-configured-compile.json),
+  [All original parent sites](../build/test-results/native-vehicle-shape-refresh-20261212/physical-all-parent-sites.json)
+- [ ] Qualify the live vehicle shape graph in Quarantine Zone and any
+  downstream World and Havok children reached by the mission. The fourth
+  replay reached `318020`, where the factory lacked the compound-shape
+  bounds owner `306170`. The new route uses an aligned factory scratch
+  frame and the existing native kernel with recursive native child lookup.
+  The campaign matrix recorded 140 native `1DD9A0` activations with zero
+  translated statements. Original inline compound construction at
+  `20D810` identifies bounds owner `306DE0`. Its native factory kernel
+  passes 530 physical comparisons across two compilers. Live factory
+  closure remains open.
+  [Original compound bounds comparisons](../build/test-results/native-factory-compound-source-20261212/report.json),
+  [Inline-sphere bounds physical comparison](../build/test-results/native-factory-inline-sphere-20261212/physical.json)
+- [x] Replace LiveSupport `306DE0` at its public and dispatch entries.
+  The observed native body matches 344 physical comparisons across 76
+  original sites, including nine distinct rejected-write prefixes per
+  compiler and observer mode. The kernel preserves the original two
+  ordered eight-byte events for each 16-byte output store. Both configured
+  inputs compile with zero translated sites and forwarders. The count is
+  8,085.
+  [Observed inline-sphere bounds comparison](../build/test-results/native-factory-inline-sphere-20261212/observed-physical.json),
+  [Configured inline-sphere bounds accounting](../build/test-results/native-factory-inline-sphere-20261212/observed-configured.json)
+- [ ] Replay The Great Journey with the World animation provider bound
+  to `device_set_position_track` and the missing read-only decoder words
+  mounted. The script host regression passes. The two root-decoder
+  triples in each format row are authenticated against the original
+  TU1.5 image. Full campaign startup and actual decoder child coverage
+  remain open.
+- [x] Verify cold animation table ownership and legacy checkpoint admission
+  in the compiled data owners. Formats zero and two have their immutable
+  words, while the alternate format-eight triple retains its renderer
+  owner and write policy. Both the registered cold data test and focused
+  older-checkpoint check pass.
+  [Registered cold data validation](../build/test-results/native-decoder-cold-20261212/cmake/report.json),
+  [Decoder checkpoint comparison](../build/test-results/native-decoder-cold-20261212/focused.json)
+  [Native campaign script host test](../build/test-results/native-device-position-track-20261212/host-test/report.json)
+- [x] Compare bounded 4K Original-mode frames of the frozen diagnostic
+  build and the selected engine at tick 60. Coagulation at four players
+  and Lockout at one player match byte for byte. Both engines stop before
+  capture on the authored active-camouflage shader in Needle and Street
+  Sweeper. The candidate used its own frozen shader bank with the compiled
+  directory literal relocated in an owned scratch copy.
+  [4K engine regression comparison](../build/test-results/native-replacement-integrated-20261212/frozen-rendered-frame-comparison-r2.json)
+- [x] Restore the three active-camouflage powerup materials used by Needle
+  and Street Sweeper. Each MCC material now projects its complete authored
+  parameter banks into the authenticated TU1.5 template. The glass bank
+  preserves the original order of its middle two color roles. The export
+  check authenticates all 100 profiles with 97 existing profiles identical.
+  A component link with the updated projector prepares all six map/material
+  pairs through the normal dynamic material entry. The rendered gate is
+  separate.
+  [Source profile qualification](../build/test-results/native-camouflage-material-admission-20261212/profile-source.json),
+  [Material admission on both maps](../build/test-results/native-camouflage-material-admission-20261212/current-profile.json)
+- [x] Render Needle and Street Sweeper in Original mode at one and four
+  players. The profile relink captures Street Sweeper at tick 60 at both
+  player counts. Needle now advances past camouflage and exposed
+  `needler_ammo_glow`. The source-authenticated Dune plasma-alpha program
+  and original authored material are in the 101-profile registry. The
+  follow-up material relink captures Needle at tick 60 at both player
+  counts. The selected engine stops before capture on all four cases,
+  leaving the pixel comparison open.
+  [Street Sweeper 4K captures](../build/test-results/native-camouflage-material-admission-20261212/older-frame/frame-regression.json),
+  [Needler ammo source qualification](../build/test-results/native-camouflage-material-admission-20261212/ammo/profile-source.json),
+  [Needle 4K captures](../build/test-results/native-camouflage-material-admission-20261212/ammo/frame/frame-regression.json)
+- [x] Clear the campaign clone physics disconnect at `BB51D → BA870` and
+  its conditional `1D9510` component-removal child. The campaign replay
+  validates accounting for all 15 cases. The five previously affected
+  windows now advance through the disconnect call. Quarantine Zone also
+  advances through transformed factory bounds at `2E8870`.
+  The `318020` factory route now calls the existing native bounds kernel and
+  borrows 64 aligned scratch bytes across child calls. The Release compile
+  passes. The `BA870` native parent matches 126 original comparisons,
+  including 27 component-removal handoffs. Four original cinematic callers
+  confirm the retained stack frame. Both configured LiveSupport inputs
+  contain zero translated sites in the parent. The frozen Release build
+  includes the World route to the typed Havok removal kernel, passes all
+  four registered tests and reaches tick 120 without faults in 13 missions.
+  The generic LiveSupport `1D9510` route has its own qualification below.
+  [Campaign diagnostics](../build/test-results/native-replacement-campaign-bounds-20261212/authorized/replay.json),
+  [Factory compiler result](../build/test-results/native-factory-transformed-bounds-20261212/compile.log),
+  [Disconnect differential](../build/test-results/native-clone-physics-disconnect-20261212/physical.json),
+  [Original cinematic stack](../build/test-results/native-clone-physics-disconnect-20261212/caller.json),
+  [New campaign build and replay](../build/test-results/native-replacement-campaign-disconnect-20261212/qualification.json)
+- [x] Replay the cinematic clone attachment refresh at `BB802 → C0F60`.
+  The source route checks
+  the original caller and five arguments before invoking the native
+  LiveSupport attachment refresh and checks its callee stack cleanup.
+  The Oracle and The Great Journey both reach tick 120 without script
+  faults. The latest frozen Release replay supplies valid accounting for
+  all 15 windows, and all 15 reach tick 120 without script faults. It
+  records 87,813,872 translated statements and passes all four registered
+  tests. The launcher selection and engine hashes match their pre-run values.
+  [Campaign attachment refresh replay](../build/test-results/native-replacement-campaign-refresh-20261212/qualification.json),
+  [Registered tests](../build/test-results/native-replacement-campaign-refresh-20261212/cmake/tests.log)
+- [ ] Replay all 65 measured workload windows with the contact and effect
+  kernels in one frozen Release build. Record the remaining translated
+  statement totals by source and function, together with native contact
+  activations and the campaign results. Use this matrix to update the
+  execution priority for `182BB0`, `FADC0`, `1D5320` and `183C10`.
+  All four registered tests, 15 campaign startup windows, and 30 multiplayer
+  smoke cases passed with valid accounting before the goal paused. The
+  completed windows recorded 114,338,072 translated statements, including
+  85,279,786 in campaign. Twenty multiplayer cases remain for this replay.
+  [Frozen Release build and replay](../build/test-results/native-replacement-contact-matrix-20261212/qualification.json)
+- [x] Qualify the generic LiveSupport `1D9510` physics component removal body.
+  The authenticated TU1.5 body has 218 sites and 11 child call sites.
+  The shared native kernel preserves the constraint list, entity and
+  listener removal, attached-object wake, allocation release and phantom
+  removal. The production entry retains the existing child owners. Clang
+  with sanitizers matches 116 original-code comparisons across all 218
+  sites, including all 11 genuine child handoffs and continuations with
+  declared child outcomes. Both configured modes compile with zero
+  translated parent sites and forwarders. The incremental count is 8,060.
+  [Component removal original-code comparisons](../build/test-results/native-component-removal-20261212/physical-clang.json),
+  [Component removal compiler inputs](../build/test-results/native-component-removal-20261212/configured/configured.json)
+- [x] Qualify the `315D60` and `315DA0` listener removals called by
+  `1D9510`. The shared native implementation preserves the two array
+  offsets, the search and the original sentinel write when the listener
+  is absent. Clang with sanitizers matches 304 original-code comparisons
+  across all 25 sites of each entry, including interrupted accesses.
+  Both configured modes compile the native entries with zero translated
+  sites and forwarders. The incremental count is 8,058.
+  [Listener-removal original-code comparisons](../build/test-results/native-component-listener-removal-20261212/physical-clang.json),
+  [Listener-removal compiler inputs](../build/test-results/native-component-listener-removal-20261212/configured/configured.json)
+- [x] Measure bounded 4K Original-mode timing on Coagulation at four
+  players. Two runs per engine each provide 60 measured frames after
+  30 warmup frames. Mean frame intervals are 144.3 ms for the selected
+  engine and 136.5 ms for the frozen diagnostic build on the same Xvfb
+  display. The benchmark parser rejected an empty optional host CPU
+  metric, so the report validates the complete frame timing columns
+  directly. The full performance gate stays open.
+  [4K diagnostic timing](../build/test-results/native-replacement-integrated-20261212/frozen-render-timing-summary.json)
+- [x] Qualify the native low 64-bit CRT multiply at the configured
+  multiplayer entry `32ACD0`. The component matches 134 original returns
+  and 130 interruption cases per image in each callback mode, covering
+  all 19 sites. Both configured inputs compile and account for zero
+  translated sites and dynamic forwarders. The incremental count is 8,220.
+  [Physical multiply comparison](../build/test-results/native-crt-multiply-low-20261212/physical-asan.json),
+  [Multiply census](../build/test-results/native-crt-multiply-low-20261212/census-delta.json)
+- [x] Qualify all three configured owners of the shared CRT quicksort
+  `32B560`. GCC and Clang Release and Clang ASan/UBSan pass all 231 sites
+  against both original images, with real comparators and seven genuine
+  page faults per image. CombatAction, LevelHandles and AIFrame build in
+  both compiler modes. Each input accounts for zero translated sites in
+  the quicksort body. The incremental count is 8,217.
+  [Private quicksort comparison](../build/test-results/native-crt-quick-sort-20261213/physical.json),
+  [Quicksort sanitizers](../build/test-results/native-crt-quick-sort-20261213/sanitized.json),
+  [Quicksort production census](../build/test-results/native-crt-quick-sort-20261213/census-delta.json)
+- [x] Qualify the live short and long quicksort routes with the original
+  AIFrame and LevelHandles comparators. The signed row comparator
+  `26CF00` passes 948 physical comparisons across the two images, including
+  real read and caller stack-write faults. The LevelHandles `1A61E0`
+  comparator and `1A5E30` row lookup match 1,644 original comparisons
+  across both images. In a scoped link, the real Coagulation World
+  starts, runs all three directly and sorts both 12-row sets. It retains
+  every row identity and executes 100 nested original lookup frames.
+  [Signed row comparator proof](../build/test-results/native-crt-signed-row-comparator-20261213/sanitized.json),
+  [LevelHandles comparator and lookup proof](../build/test-results/native-level-handle-comparator-20261213/sanitized.json),
+  [Public World quicksort routes](../build/test-results/native-crt-quick-sort-20261213/world-public-r7-report.json)
+- [x] Port LevelHandles' separate fixed-DWORD binary search
+  `140850` and the three-site comparator `1A6010`. The original
+  MapPack11 counterparts are `13F4E0` and `19FD60`. GCC, Clang and
+  Clang ASan/UBSan match both images, including all 44 sites, six live
+  mutations and 11 physical faults per image.
+  [Fixed-DWORD search and comparator proof](../build/test-results/native-dword-binary-search-20261213/sanitized.json)
+- [x] Qualify the fixed-DWORD binary search and comparator through the
+  registered TU1.5 World routes. The live World matches five public
+  returns and ten ordered comparator frames from unchanged i386,
+  including empty, first, duplicate, last and missing keys.
+  [Public World binary search](../build/test-results/native-crt-quick-sort-20261213/world-public-binary-search-report.json)
+- [x] Qualify the complete LevelHandles `1A6020` caller with populated
+  source-layout rows. The prepared Coagulation World builds the real
+  campaign pool and calls the original entry through `1A59D0`. The
+  fixture matches four ordered inserts, four searches, six comparator
+  return stores and two co-op marks. Campaign mission loading remains
+  a separate gate.
+  [Public LevelHandles caller](../build/test-results/native-crt-quick-sort-20261213/world-public-campaign-level-handles-report.json)
+- [x] Qualify the configured native signed quotient at
+  MultiplayerEngines `32AE70`. The two-image sanitizer comparison passes
+  all 70 sites, the signed overflow result and three real divide-fault
+  cases per image. Both configured inputs compile and have zero translated
+  sites and dynamic forwarders. The incremental count is 8,216.
+  [Original signed-quotient comparison](../build/test-results/native-crt-signed-divide-20261212/physical-asan.json),
+  [Signed quotient source census](../build/test-results/native-crt-signed-divide-20261212/census-delta.json)
+- [x] Verify stack-write fault behavior for the CRT multiply, signed
+  quotient, unsigned quotient and quotient/remainder entries. Both images
+  match on unmapped and cross-page writes and on an observer-redirected
+  successful store. The unsigned quotient now uses the same fault-safe
+  push as the other arithmetic leaves.
+  [Multiply fault checks](../build/test-results/native-crt-divide-stack-20261213/faults-multiply-low.json),
+  [Signed quotient fault checks](../build/test-results/native-crt-divide-stack-20261213/faults-signed-quotient.json),
+  [Unsigned quotient fault checks](../build/test-results/native-crt-divide-stack-20261213/faults-quotient-only.json),
+  [Quotient/remainder fault checks](../build/test-results/native-crt-divide-stack-20261213/faults-quotient-remainder.json)
+- [x] Replace the 16-site lock cleanup at MapPack11 DeathStartup
+  `32D045`. The original matches in both images, including entry into
+  the free child and continuation with a declared child result. Both
+  configured inputs account for zero translated sites. The incremental
+  count is 8,215. The actual heap-owner startup-failure test stays open.
+  [Original cleanup comparison](../build/test-results/native-crt-lock-cleanup-20261212/physical-asan-r2.json),
+  [Lock cleanup source census](../build/test-results/native-crt-lock-cleanup-20261212/census-delta.json)
+- [x] Replace MultiplayerEngines substring search `32B8C0` and its
+  internal single-byte tail. Both configured inputs compile and have
+  zero translated sites. The original comparisons cover all 153 sites
+  in both images, with 6,288 optimized and sanitizer comparisons. The
+  incremental count is 8,214.
+  [Substring original comparison](../build/test-results/native-crt-substring-search-20261213/sanitized.json),
+  [Substring source census](../build/test-results/native-crt-substring-search-20261213/census-delta.json)
+- [x] Identify the original MapPack11 floating-point registration,
+  constructor, cold cells and registered method targets. The audited
+  multiplayer startup skips the constructor and originally sent both
+  narrow callers through the four-format compatibility handler.
+  [MapPack11 registration and routing audit](../build/test-results/native-crt-mappack11-float-registration-20261213/audit.json)
+- [x] Qualify the standalone native MapPack11 CRT registrations
+  `329050` and constructor `329088`. GCC Release and Clang ASan/UBSan
+  each match 61 original cases. They cover all 14 sites, five real faults
+  and the continuation after the genuine nonzero FP initializer.
+  [Registration and constructor proof](../build/test-results/native-crt-mappack11-float-registration-20261213/clang-asan-ubsan.json)
+- [x] Qualify MapPack11 decimal insertion `32DEF5`, fractional trimming
+  `32DF4D` and the sign test `32DF98` in the existing shared native
+  formatter kernels. Each compiler passes 180 comparisons per image
+  including the genuine character routines.
+  [MapPack11 native method tests](../build/test-results/native-crt-mappack11-float-registration-20261213/methods-clang-asan-ubsan.json)
+- [x] Qualify the standalone MapPack11 default formatter `32E2A0` and
+  its alias. Both compiler runs match 124 completed calls and 45
+  prefixes per image through the original numeric child chain and
+  native memmove. The corpus visits 968 of the 1,055 formatter sites.
+  Nested edge coverage and installed startup admission remain open.
+  [Default formatter comparison](../build/test-results/native-crt-mappack11-float-registration-20261213/default-clang-asan-ubsan.json)
+- [x] Qualify the standalone MapPack11 parse/encode method `32DFB2`.
+  GCC and Clang ASan/UBSan each match 148 completed calls and 48
+  entry prefixes per image, including the original binary32 and binary64
+  outputs. The fixtures reach 1,137 of the 1,226 parse/encode sites.
+  Additional nested edges and installed startup admission remain open.
+  [MapPack11 parse/encode comparison](../build/test-results/native-crt-mappack11-float-registration-20261213/parse-clang-asan-ubsan.json)
+- [x] Qualify the complete optional MapPack11 constructor initializer
+  `32B1F3` through its original x87 control sequence. GCC and Clang
+  ASan/UBSan each match 260 cases, including all 154 initializer and
+  registration sites, 36 full nonzero constructor returns and five
+  physical stack faults. Same-image formatter callers and installed
+  startup routing remain open.
+  [Optional constructor initializer](../build/test-results/native-crt-mappack11-float-registration-20261213/initializer-clang-asan-ubsan.json)
+- [ ] Qualify every production route for the MapPack11 narrow parser `3296E8` and public
+  wrapper `327F10`. The original control-flow audit pairs all 607 sites.
+  GCC Release and Clang ASan/UBSan each match 25 original returns per
+  image and reach 561 sites with live registered methods. The private
+  heap and scoped public proofs below cover further routes.
+  [Original parser operand audit](../build/test-results/native-crt-mappack11-float-registration-20261213/narrow-parser-static-audit.json),
+  [Private narrow parser comparison](../build/test-results/native-crt-mappack11-float-registration-20261213/narrow-parser-clang-asan-ubsan.json)
+- [x] Exercise the MapPack11 parser's heap-backed precision path through
+  actual release and the bounded wrapper in a private composition. The
+  GCC and Clang ASan/UBSan each match 77 cases per image, including 69 complete
+  returns, 38 genuine flush calls and two completed native heap frees.
+  The configured compatibility handler is still tracked separately.
+  [Heap branch comparison](../build/test-results/native-crt-mappack11-float-registration-20261213/narrow-parser-heap-clang-asan-ubsan.json),
+  [Original wrapper and flush audit](../build/test-results/native-crt-mappack11-float-registration-20261213/narrow-wrapper-heap-static-audit.json),
+  [Bounded wrapper, flush and release proof](../build/test-results/native-crt-mappack11-float-registration-20261213/narrow-wrapper-clang-asan-ubsan.json)
+- [x] Exercise the isolated MapPack11 bounded formatter adapter in raw
+  and literal modes. GCC matches 77 comparisons in each mode. The guarded
+  constructor accepts the original pointer at `469448` and six cold cells.
+  GCC and Clang each match 262 original-image cases, covering both
+  constructor branches and their ordered registration stores.
+  [Adapter comparison](../build/test-results/native-crt-mappack11-float-registration-20261213/narrow-wrapper-compose-gcc.json),
+  [Guarded constructor comparison](../build/test-results/native-crt-mappack11-float-registration-20261213/guarded-registration-clang.json)
+- [x] Replay the two original MapPack11 startup caller frames at `11E0FF`
+  and `1C7EAD`. GCC and Clang each match 22 cases through the wrapper,
+  including the cold integer/string cases and two floating-point cases
+  with the registered table. This compares the caller templates in isolation.
+  [Original caller-frame comparison](../build/test-results/native-crt-mappack11-float-registration-20261213/narrow-wrapper-fixed-callers-clang.json)
+- [x] Qualify native routing for the two authenticated MapPack11 startup
+  calls at `11E0FF` and `1C7EAD`. The linked DeathStartup adapter matches
+  28 complete original calls, including 18 cold calls and eight cases
+  at or near the buffer limit. This replaces a host-format shim for the
+  two qualified routes and changes no translated-body count.
+  [Linked startup owner and truncation proof](../build/test-results/native-crt-mappack11-float-registration-20261213/startup-owner-linked-final-r2.json)
+- [x] Run the original MapPack11 startup-file fixture with fresh configured
+  DeathStartup, dispatcher, runtime-memory and image-loader objects.
+  The scoped link matches 1,052,864 ordered stores, 52,655,544 final-bank
+  bytes, two actual 4,239,360-byte save files and native worker stop/join.
+  The earlier mixed-object link failed during shutdown. The fresh
+  DeathStartup objects resolve that failure in the same fixture.
+  [Qualified startup-file fixture](../build/test-results/native-crt-mappack11-float-registration-20261213/startup-official-fixture-fresh-generated-link.json),
+  [Earlier mixed-link diagnostic](../build/test-results/native-crt-mappack11-float-registration-20261213/startup-official-fixture-scoped-link-diagnosis.json)
+- [ ] Qualify the clean whole MapPack11 runtime and installed registration.
+  The broader wrapper's heap join `329AE3 → 3293A6`, return `329AE8`,
+  and release through `32B221` remain open. General narrow and wide
+  parser admission stays open. The separate clean CMake build was stopped
+  after the scoped startup-file fixture passed. Its CTest did not run.
+  [Shared-bank precision ownership audit](../build/test-results/native-crt-mappack11-float-registration-20261213/startup-owner-allocation-gap-audit.json),
+  [Clean build status](../build/test-results/native-crt-mappack11-float-registration-20261213/configured-startup/report.json)
+- [x] Link the December 12 frozen Linux Release engine and pass all four
+  bounded Lockout and Coagulation smoke cases at one and four local
+  players. The source manifest survived the build unchanged. The owner
+  removed the engine and test tree after qualification. This snapshot
+  precedes the later ports and was kept private.
+  [Frozen engine and smoke report](../build/test-results/native-replacement-crt-release-retry-20261212/integration.json)
+- [x] Build the next Linux Release snapshot and pass all 50 smokes on
+  the 25 selected maps at one and four players. Armory startup and
+  rendered Introduction pass. Scripted 4K Lockout and Coagulation frames
+  match the selected engine byte-for-byte in all four cases. The build
+  includes 281 native formatter sites, and both launcher selections
+  retain their original hashes.
+  [Frozen engine and all map smoke results](../build/test-results/native-replacement-current-release-20261212/integration.json),
+  [Scripted frame hash comparison](../build/test-results/native-replacement-current-release-20261212/bounded-frame-parity.json)
+- [x] Run the 120-tick campaign startup survey across all 15 prepared
+  campaign maps on the launcher-selected runtime. Ten complete without
+  a script fault. The Oracle, Regret and High Charity complete the window
+  with the common weapon-clone script fault. Quarantine Zone stops at
+  tick 67 and The Great Journey stops at tick 0.
+  [Campaign startup matrix](../build/test-results/native-replacement-campaign-stock-20261212/startup-matrix.json)
+- [ ] Close the five campaign startup failures, then verify mission
+  progression, scripted transitions, co-op and rendered frames in a
+  qualified current build. The exact faults are `BAF4C → BA7E0` weapon
+  clone in `04b_floodlab`, `05b_deltatowers`, `06b_floodzone` and
+  `07b_forerunnership`, shape construction `1DD9A0` in `06b_floodzone`,
+  and resource read `1A3B70` and missing `48C33C` backing in `08b_deltacontrol`.
+- [x] Trace the common `BAF4C → BA7E0` failure through the current
+  cinematic clone caller and World provider. The existing World ABI
+  reaches native detach and partition removal for its admitted mode.
+  The clone caller can supply a live store observer, which triggers
+  the World provider's retained translation. Directly wiring that provider
+  would leave a translated production route. The checklist keeps the
+  observer-aware native call and campaign rerun open.
+  The clone child returns to `BAF51` with the outer `13F059` return
+  at stack offset `0x158`. The required `C0F60` call at `BA80B`
+  always reaches `BBD10` in this mode. Its other detach calls depend
+  on authored data. The partition child `1D30F0` runs at `BA829`.
+  [Campaign disconnect route audit](../build/test-results/native-crt-mappack11-float-registration-20261213/campaign-disconnect-route-audit.json)
 - [x] Install hull initialization `313560` after exact original/retained/private source checks, registered 4/4 and independent Clang; private all 14 feedback modes and eight controls pass. Final installed 8/9 and independent Clang passed within scope; full catalog timed out at 1,500 seconds without an assertion failure. Supplemental full catalog passes in 1,853.98 seconds on its later exact source with unchanged Init context; both owners removed.
 - [x] Install translation interpolation `2962F0` in the two exact source owners after both-compiler proof, including a known include placement that preserves hull initialization. Combined installed closure is recorded below.
 - [x] Install the actual Primary hull line `3136A0` and sampler `313300` defaults and shared public value facades. Both independently qualified raw, retained and value domains, with exact whole source and unchanged sibling owners. All eight installed owner tests, the real selector, operand integration and the independent GCC routes have passed; the frozen full catalog check remains in progress. Receipts: `native-solver-hull-line-sample-bound-official-20261110/`.

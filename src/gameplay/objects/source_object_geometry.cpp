@@ -1,4 +1,5 @@
 #include "gameplay/objects/source_object_geometry.hpp"
+#include "rendering/models/model_world_pose_cache.hpp"
 #include "halo2/native_parallel.hpp"
 #include "halo2/world_material.hpp"
 #include "halo2/object_lighting.hpp"
@@ -350,8 +351,20 @@ SourceObjectGeometry::ViewDraw SourceObjectGeometry::selected_section(unsigned l
 }
 SourceObjectGeometry::ViewDraw SourceObjectGeometry::selected_section_world(unsigned lod,unsigned section,
     const SourceModelShaderCollector& collector,const SourceModelShaderView& view,
-    std::span<const Transform> nodes)const {
-    const auto vertices=skin_model_world_nodes(lods.at(lod).model,nodes);
+    std::span<const Transform> nodes,ModelWorldPoseCache *view_pose)const {
+    const auto& model=lods.at(lod).model;
+    // A retained main-view section owns its output. Only the immutable WORLD
+    // skin may be shared across draws; shader selection still runs per draw.
+    if(view_pose) {
+        static const bool reference=[] {
+            const auto *e=std::getenv("HALO2_REFERENCE_OBJECT_VIEW_SKINS");return e && *e;
+        }();
+        if(!reference) {
+            const auto pose=view_pose->update_preserving_effects(model,nodes);
+            return selected_section_vertices(lod,section,collector,view,pose.vertices);
+        }
+    }
+    const auto vertices=skin_model_world_nodes(model,nodes);
     return selected_section_vertices(lod,section,collector,view,vertices);
 }
 SourceObjectGeometry::ViewDraw SourceObjectGeometry::selected_section_pose(unsigned lod,unsigned section,
@@ -364,8 +377,29 @@ SourceObjectGeometry::ViewDraw SourceObjectGeometry::selected_section_pose(unsig
 SourceObjectGeometry::ViewDraw SourceObjectGeometry::selected_section_vertices(unsigned lod,unsigned section,
     const SourceModelShaderCollector& collector,const SourceModelShaderView& view,
     std::span<const Vertex> vertices)const {
-    const auto& geometry=lods.at(lod);ViewDraw result;
-    if(vertices.size()!=geometry.model.mesh.vertices.size())
+    return section_plan(lod,section,collector,view,vertices.size()).gather(vertices);
+}
+std::shared_ptr<const SourceObjectGeometry::ViewDraw> SourceObjectGeometry::retain_section_world(
+    unsigned lod,unsigned section,const SourceModelShaderCollector& collector,const SourceModelShaderView& view,
+    std::span<const Transform> nodes,ModelWorldPoseCache& pose,SelectedObjectSections& selections,std::uint8_t alpha)const {
+    static const bool reference=[] {
+        const auto* e=std::getenv("HALO2_REFERENCE_OBJECT_VIEW_SKINS");return e && *e;
+    }();
+    if(reference) {
+        auto result=std::make_shared<ViewDraw>(selected_section_world(lod,section,collector,view,nodes));
+        const auto stipple=source_shader_instance_stipple_level(alpha);
+        for(auto& vertex:result->vertices)vertex.source_stipple_level=stipple;
+        return result;
+    }
+    const auto vertices=pose.update_preserving_effects(lods.at(lod).model,nodes).vertices;
+    auto plan=section_plan(lod,section,collector,view,vertices.size());
+    plan.stipple=source_shader_instance_stipple_level(alpha);
+    return selections.select(&pose,lod,section,vertices,std::move(plan));
+}
+ObjectSectionPlan SourceObjectGeometry::section_plan(unsigned lod,unsigned section,
+    const SourceModelShaderCollector& collector,const SourceModelShaderView& view,std::size_t size)const {
+    const auto& geometry=lods.at(lod);ObjectSectionPlan result;
+    if(size!=geometry.model.mesh.vertices.size())
         throw FormatError("source-selected model WORLD pose changed its complete vertex order");
     if(std::find(geometry.sections.begin(),geometry.sections.end(),section)==geometry.sections.end())
         throw FormatError("completed source model selected an unprepared section/LOD");
@@ -373,13 +407,10 @@ SourceObjectGeometry::ViewDraw SourceObjectGeometry::selected_section_vertices(u
         const auto& part=parts.at(lod).at(run.part);if(part.section!=section)continue;
         const auto choice=source_model_shader_part(collector,part.lod_scale,shader_definitions.at(part.source_material),view).choice;
         if(!choice.accepted || choice.index<0)continue;
-        const auto selected=unsigned(choice.index);const auto first=result.vertices.size();
-        const auto source=vertices.subspan(run.first,run.count);
-        result.vertices.insert(result.vertices.end(),source.begin(),source.end());
-        for(std::size_t n=run.first;n<run.first+run.count;++n)result.ordinals.push_back(std::uint32_t(n));
-        for(auto n=first;n<result.vertices.size();++n)result.vertices[n].material=part.materials.at(selected);
-        result.ordinary_lighting|=part.ordinary.at(selected);
-        result.prt_lighting|=std::any_of(slots.begin(),slots.end(),[&](const auto& slot){return slot.material==part.materials.at(selected) && slot.prt;});
+        const auto selected=unsigned(choice.index),material=part.materials.at(selected);
+        result.runs.push_back({run.first,run.count,material});
+        result.ordinary|=part.ordinary.at(selected);
+        result.prt|=std::any_of(slots.begin(),slots.end(),[&](const auto& slot){return slot.material==material && slot.prt;});
     }
     return result;
 }
@@ -419,9 +450,20 @@ SourceObjectViewSelection SourceObjectGeometry::select(std::size_t object,std::u
     const auto [input,choice,lod]=lod_choice(object,handle,center,radius,view,owner_previous_lod);
     auto &draw=views[view.view_index];
     auto &retained=view_selection[view.view_index];
-    const auto &geometry=lods[lod];publish_pending(lod);
+    const auto &geometry=lods[lod];
+    const auto &pending=pending_poses[lod];
+    const auto *reference=std::getenv("HALO2_REFERENCE_VERTEX_OBJECT_SELECTION");
+    const auto *verify=std::getenv("HALO2_VERIFY_OBJECT_VIEW_REUSE");
+    // The shader path replaces every selected material. Read the cached
+    // WORLD pose directly and leave the full remapped copy pending for
+    // readers that actually need it (including checkpoints). No span
+    // escapes this selection. Keep the checked publication for bad maps.
+    if(pending.active && (!view.shader || (reference && *reference) || (verify && *verify) ||
+       pending.pose.gpu || (!geometry.vertex_materials.empty() &&
+       geometry.vertex_materials.size()<pending.pose.vertices.size())))publish_pending(lod);
+    const auto vertices=pending.active?pending.pose.vertices:std::span<const Vertex>(geometry.vertices);
     std::vector<unsigned> selected;
-    if(view.shader && !geometry.vertices.empty()) {
+    if(view.shader && !vertices.empty()) {
         const auto collector=source_model_shader_collector(center,radius,*view.shader);
         selected.reserve(parts[lod].size());
         for(const auto &part:parts[lod]) {
@@ -434,35 +476,34 @@ SourceObjectViewSelection SourceObjectGeometry::select(std::size_t object,std::u
             }
         }
     }
-    const auto *reference=std::getenv("HALO2_REFERENCE_VERTEX_OBJECT_SELECTION");
     const auto *rebuild=std::getenv("HALO2_REFERENCE_REBUILD_OBJECT_VIEWS");
     // Selection, history and lighting still run for every current owner/view.
     // A draw depends only on this immutable posed LOD and its exact part
     // bindings. load/prepare/pose_world/reset_history invalidate every view.
     const bool reuse=!(reference && *reference) && !(rebuild && *rebuild) &&
         retained.valid && retained.lod==lod && retained.shader==bool(view.shader) && retained.parts==selected;
-    const auto *verify=std::getenv("HALO2_VERIFY_OBJECT_VIEW_REUSE");
     if(!reuse || (verify && *verify)) {
         ViewDraw previous;
         if(reuse)previous=draw;
         retained.valid=false;
         draw.vertices.clear();draw.ordinals.clear();draw.ordinary_lighting=false;
         if(!view.shader) {draw=active_draw(lod);}
-        else if(!geometry.vertices.empty()) {
-            draw.vertices.reserve(geometry.vertices.size());
+        else if(!vertices.empty()) {
+            draw.vertices.reserve(vertices.size());
+            draw.ordinals.reserve(vertices.size());
             if(reference && *reference) {
                 for(const auto &run:active_runs(lod))for(std::size_t i=run.first;i<run.first+run.count;++i) {
                     const auto part_index=vertex_parts[lod].at(i),shader_lod=selected.at(part_index);
                     if(shader_lod==0xffffffffu)continue;
                     const auto &part=parts[lod].at(part_index);
-                    auto vertex=geometry.vertices[i];vertex.material=part.materials.at(shader_lod);
+                    auto vertex=vertices[i];vertex.material=part.materials.at(shader_lod);
                     draw.vertices.push_back(vertex);draw.ordinary_lighting=draw.ordinary_lighting || part.ordinary.at(shader_lod);
                     draw.ordinals.push_back(std::uint32_t(i));
                 }
             } else for(const auto &run:active_runs(lod)) {
                 const auto shader_lod=selected.at(run.part);if(shader_lod==0xffffffffu)continue;
                 const auto &part=parts[lod].at(run.part);const auto material=part.materials.at(shader_lod);
-                const auto first=draw.vertices.size();const auto source=std::span{geometry.vertices}.subspan(run.first,run.count);
+                const auto first=draw.vertices.size();const auto source=vertices.subspan(run.first,run.count);
                 draw.vertices.insert(draw.vertices.end(),source.begin(),source.end());
                 for(std::size_t i=first;i<draw.vertices.size();++i)draw.vertices[i].material=material;
                 for(std::size_t i=run.first;i<run.first+run.count;++i)draw.ordinals.push_back(std::uint32_t(i));
@@ -475,7 +516,7 @@ SourceObjectViewSelection SourceObjectGeometry::select(std::size_t object,std::u
         retained={true,bool(view.shader),lod,std::move(selected)};
     }
     if(!draw.vertices.empty())owner_previous_lod[view.view_index]=std::int8_t(lod);
-    return {object,lod,choice.transition,draw.vertices.size(),input.draw_metric};
+    return {object,lod,choice.transition,draw.vertices.size(),input.draw_metric,handle};
 }
 void SourceObjectGeometry::reset_history() noexcept {invalidate_views();previous_lod.fill(-1);for(auto&v:views){v.vertices.clear();v.ordinary_lighting=v.prt_lighting=false;}}
 bool SourceObjectGeometry::ordinary_lighting()const{

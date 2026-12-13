@@ -2,6 +2,10 @@
 #include "physics/runtime/native_tu15_animation_channel.hpp"
 #include "physics/runtime/native_tu15_animation_descriptor.hpp"
 #include "physics/runtime/native_tu15_animation_vector_sample.hpp"
+#include "physics/runtime/native_tu15_crt_signed_row_comparator.hpp"
+#include "campaign/native_tu15_crt_qsort.hpp"
+#include "campaign/native_tu15_dword_binary_search.hpp"
+#include "campaign/native_tu15_level_handle_comparator.hpp"
 #include "physics/runtime/native_tu15_effect_transform_copy_1eeaa0.hpp"
 #include "physics/runtime/native_tu15_effect_transform_e7f30.hpp"
 #include "runtime/native_tu15_diagnostic_logger_owner.hpp"
@@ -38,6 +42,8 @@
 #include "halo2/native_tu15_light_receiver_flags.hpp"
 #include "halo2/effect_light_receiver.hpp"
 #include "rendering/native_tu15_receiver_transfers.hpp"
+#include "rendering/models/native_tu15_live_prt.hpp"
+#include "rendering/world/native_tu15_empty_attachments.hpp"
 #include "halo2/raw_datum_pool.hpp"
 #include "halo2/native_campaign_ai_queries_tu15_binding.hpp"
 #include "halo2/native_campaign_ai_save_safety_tu15.hpp"
@@ -56,7 +62,6 @@
 #include "halo2/native_campaign_checkpoint_prepare_physics_tu15.hpp"
 #include "halo2/native_campaign_cinematic_clone_active_cluster_tu15.hpp"
 #include "halo2/native_campaign_cinematic_clone_bind_tu15.hpp"
-#include "halo2/native_campaign_cinematic_clone_connected_refresh_tu15.hpp"
 #include "halo2/native_campaign_cinematic_clone_interpolation_tu15.hpp"
 #include "halo2/native_campaign_cinematic_clone_marker_tu15.hpp"
 #include "halo2/native_campaign_cinematic_clone_physics_tu15.hpp"
@@ -151,6 +156,7 @@
 #include "halo2/native_campaign_ai_behavior_129_perform_tu15.hpp"
 #include "campaign/ai/native_campaign_ai_behavior_129_active_direction.hpp"
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
+#include "physics/runtime/native_tu15_object_disconnect.hpp"
 #include "physics/runtime/native_tu15_liquid_widget.hpp"
 #include "campaign/ai/native_campaign_ai_workspace_clear.hpp"
 #include "campaign/ai/native_campaign_ai_path_edge_ring.hpp"
@@ -243,6 +249,7 @@
 #include "halo2/native_campaign_bsp_player_reset_tu15.hpp"
 #include "halo2/native_campaign_bsp_request_tu15.hpp"
 #include "halo2/native_campaign_script_builtins_tu15.hpp"
+#include "halo2/native_object_factory_deviceanim_tu15.hpp"
 #include "halo2/source_physics_deactivation_tu15.hpp"
 #include "halo2/source_vehicle_auxiliary_tu15.hpp"
 #include "halo2/source_cloth_tu15.hpp"
@@ -1109,6 +1116,7 @@ struct PhysicsLiveWorldTu15::Impl {
     SourceFirstPersonPhaseObserverTu15 first_person_phase_observer;
     SourceSoundSubmitObserverTu15 sound_submit_observer;
     SourceSoundRequestObserverTu15 sound_request_observer;
+    SourceSoundRequestObserverTu15 multiplayer_sound_observer;
     SourceSoundRequestContextObserverTu15 sound_request_context_observer;
     SourceWeaponZoomResetObserverTu15 weapon_zoom_reset_observer;
     SourceWeaponZoomSoundObserverTu15 weapon_zoom_sound_observer;
@@ -1444,6 +1452,22 @@ struct PhysicsLiveWorldTu15::Impl {
             services(),virtual_memory,locks,lock_services());
         if(!a.gp[0])throw std::runtime_error("TU1.5 native process heap construction failed");
         put(bank,0x56ee28,a.gp[0]);
+
+        // The original CRT creates its static locks before starting other
+        // owners. The lock call adapter uses this world's shared lock state.
+        a=frame({});
+        const auto crt_lock_stack=a.gp[4];
+        source_run_physics_live_support_tu15(bank,0x330b6cu,a,fp,services());
+        if(a.gp[0]!=1u || a.gp[4]!=crt_lock_stack+4u)
+            throw FormatError("TU1.5 native CRT critical-section startup failed");
+
+        // Original initializer row 46D6E8 follows the lock/thread row.
+        // It owns the descriptor block through the process heap.
+        a=frame({});
+        const auto crt_descriptor_stack=a.gp[4];
+        source_run_physics_live_support_tu15(bank,0x33042cu,a,fp,services());
+        if(a.gp[0]!=0u || a.gp[4]!=crt_descriptor_stack+4u)
+            throw FormatError("TU1.5 native CRT descriptor startup failed");
 
         arena=std::make_unique<SourcePhysicsGameArenaNative>(bank,
             SourcePhysicsGameArenaConfiguration{files,0x60110000u,fp,{}},services());
@@ -2476,8 +2500,20 @@ struct PhysicsLiveWorldTu15::Impl {
                 if(native_campaign_clone_active_cluster_owner_tu15(m,c,a,fp,owners,o))return;
                 throw FormatError("Native cinematic clone cluster activation requires its inactive biped without a physics component");
             }
+            if(c.instruction==0xbb802u && c.target==0xc0f60u) {
+                const auto sp=a.gp[4];
+                if(sp<0x18u || a.gp[6]==0xffffffffu || a.active_mmx ||
+                   word(m,sp)!=0xbb807u || word(m,sp+4u)!=a.gp[6] ||
+                   word(m,sp+8u)!=0u || word(m,sp+12u)!=1u ||
+                   word(m,sp+16u)!=0u || word(m,sp+20u)!=0u)
+                    throw FormatError("Native cinematic clone refresh lost its original caller");
+                last_instruction=c.target;
+                source_run_physics_live_support_tu15(m,c.target,a,a.floating_point.value_or(fp),services(),o);
+                if(a.gp[4]!=sp+24u)
+                    throw FormatError("Native cinematic clone refresh returned an unbalanced frame");
+                return;
+            }
             if(native_campaign_clone_attachment_marker_owner_tu15(m,c,a,owners,o) ||
-               native_campaign_clone_connected_refresh_owner_tu15(m,c,a,fp,owners,o) ||
                native_campaign_clone_scale_zero_time_interpolation_tu15(m,c,a,fp,owners,o) ||
                native_campaign_clone_weapon_physics_owner_tu15(m,c,a,fp,owners,o) ||
                native_tu15_clone_object_physics_maintenance(m,c,a,fp,owners,o))return;
@@ -3043,7 +3079,7 @@ struct PhysicsLiveWorldTu15::Impl {
             a.eflags=(a.eflags&~0x8d5u)|flags;a.x87_status=native_fp.status;
             control.mxcsr=native_fp.mxcsr;a.floating_point=control;a.gp[4]+=4u;return;
         }
-        if((sound_request_context_observer || weapon_zoom_sound_observer) &&
+        if((sound_request_context_observer || multiplayer_sound_observer || weapon_zoom_sound_observer) &&
             (c.target==0xcabc0u || (c.target==0x18c000u && c.instruction==0xc8106u && !c.tail))) {
             struct ZoomScope {
                 std::optional<std::uint32_t> &unit;
@@ -3295,7 +3331,8 @@ struct PhysicsLiveWorldTu15::Impl {
     // checks, payload, retained job, then the completion byte.
     native_object_factory_tu15::AnimationResourceReader node_resource_reader() {
         return [this](SourcePhysicsContactMemory& memory,const native_object_factory_tu15::AnimationResourceRead& read) {
-            if(&memory!=&bank)throw FormatError("TU1.5 native animation resource read requires the live bank");
+            if(&native_object_factory_tu15::device_animation::position_track_backing(memory)!=&bank)
+                throw FormatError("TU1.5 native animation resource read requires the live bank");
             const auto resource=resources.animation(read.row);
             if(!std::ranges::equal(bank.view(read.row,12),std::span(resource.descriptor).first(12)) ||
                read.file_offset!=word(bank,read.row+8u) || read.bytes!=((resource.bytes.size()+511u)&~511u))
@@ -3710,7 +3747,37 @@ struct PhysicsLiveWorldTu15::Impl {
                 const auto services=native_tu15_bind_model_constraint_removal(memory,0u,scratch,0x200u,o);
                 native_tu15_remove_model_constraint(memory,constraint,state,0u,services,o);
             };
-            const native_object_factory_tu15::HavokComponentRemovalScope live_havok(&cleanup,&remove_constraint);
+            const native_object_factory_tu15::HavokVehicleShapeRefresh refresh_vehicle=[&](
+                auto component,auto body,auto rows,bool active,auto& state) {
+                constexpr std::uint32_t call_site=0x1d7458u,return_site=0x1d745du;
+                // The native callers keep their locals on the host. Reserve
+                // source stack space below their frame for the aligned vehicle
+                // descriptor and 1DDBF0's 0x4E84-byte group workspace.
+                const auto frame=(sp-0x400u)&~15u;
+                if(sp<0x60006000u || sp>=0x60100000u)
+                    throw FormatError("TU1.5 vehicle refresh requires an owned World stack");
+                auto child=a;
+                child.gp[0]=child.gp[6]=component;
+                child.gp[1]=child.gp[2]=1u;
+                child.gp[3]=body;
+                child.gp[4]=frame-4u;
+                child.gp[7]=rows;
+                // 1D7416 tests the active header bit before the vehicle jump.
+                child.eflags=(child.eflags&~0x8d5u)|(active?0u:0x44u);
+                child.x87_status=state.status;
+                auto controls=control;
+                controls.x87_control_word=state.control_word;
+                controls.mxcsr=state.mxcsr;
+                child.floating_point=controls;
+                physics_step_detail::w(m,o,call_site,child.gp[4],4u,return_site);
+                source_run_physics_live_support_tu15(m,0x1dd9a0u,child,controls,services(),o);
+                if(child.gp[4]!=frame)
+                    throw FormatError("TU1.5 vehicle refresh returned an unbalanced frame");
+                state.status=child.x87_status;
+                if(child.floating_point)state.mxcsr=child.floating_point->mxcsr;
+            };
+            const native_object_factory_tu15::HavokComponentRemovalScope live_havok(
+                &cleanup,&remove_constraint,&refresh_vehicle);
             if(c.target==0xbf050u)native_object_factory_tu15::object_rebuild_nodes(m,object,arithmetic);
             else {
                 const bool changed=native_object_factory_tu15::object_update_bounds(m,object,arithmetic);
@@ -3988,6 +4055,37 @@ struct PhysicsLiveWorldTu15::Impl {
         }
         if(image==SourcePhysicsContactImage::TitleUpdate15 && !c.tail && light_caller_site(c) && light_caller(m,c,a,o))return;
         if(image==SourcePhysicsContactImage::TitleUpdate15) {
+            constexpr auto &sort_calls=native_crt_qsort_detail::cmp_sites;
+            const bool sort_compare=(c.target==0x26cf00u || c.target==0x1a61e0u) &&
+                (c.instruction==c.target || c.instruction==0x32b512u ||
+                 std::ranges::find(sort_calls,c.instruction,&native_crt_qsort_detail::CmpCallSite::call_pc)
+                    !=std::ranges::end(sort_calls));
+            const bool level_lookup=c.target==0x1a5e30u &&
+                (c.instruction==c.target || c.instruction==0x1a61e8u || c.instruction==0x1a61f6u);
+            const bool binary_search=c.target==0x140850u &&
+                (c.instruction==c.target || c.instruction==0x1a6199u);
+            const bool search_compare=c.target==0x1a6010u &&
+                (c.instruction==c.target || c.instruction==0x140873u);
+            if(!c.tail && (sort_compare || level_lookup || binary_search || search_compare)) {
+                last_instruction=c.target;
+                physics_step_detail::FpScope controls(a.floating_point.value_or(fp));
+                physics_world_runtime_detail::WorldState state(m,o,services(),image);
+                state.load(a);
+                const auto required=[](auto &frame,auto target,auto site){frame.required(site,target,false);};
+                try {
+                    if(binary_search)native_tu15_dword_binary_search::search<false>(state,required);
+                    else if(search_compare)native_tu15_dword_binary_search::subtract_values<false>(state);
+                    else if(level_lookup)native_tu15_level_handle_comparator::find_scenario_row<false>(state);
+                    else if(c.target==0x1a61e0u)
+                        native_tu15_level_handle_comparator::compare_scenario_rows<false>(state,required);
+                    else native_tu15_crt_signed_row_comparator::run<false>(state);
+                } catch (...) {
+                    a=state.save();
+                    throw;
+                }
+                a=state.save();
+                return;
+            }
             if(!c.tail && !o && !(a.eflags&0x400u) &&
                c.instruction==0x1ec855u && c.target==0x26c600u) {
                 const auto &active=services();
@@ -4927,12 +5025,15 @@ struct PhysicsLiveWorldTu15::Impl {
             native_tu15_attached_speech_callback(m,a,*a.floating_point,services(),o);return;
         }
         if(c.instruction==0x18cefcu && c.target==0x223b20u && !c.tail &&
-            (sound_submit_observer || sound_request_observer || sound_request_context_observer || weapon_zoom_sound_observer)) {
+            (sound_submit_observer || sound_request_observer || sound_request_context_observer ||
+             multiplayer_sound_observer || weapon_zoom_sound_observer)) {
             const auto sp=a.gp[4],request=a.gp[0],sound=word(m,sp+4u);
             if(word(m,sp)!=0x18cf01u)throw FormatError("Original sound submit caller differs");
             const auto raw=bank.view(request,160);
             std::array<std::byte,160> caller;
-            if(sound_request_observer || sound_request_context_observer || weapon_zoom_sound_observer)std::copy(raw.begin(),raw.end(),caller.begin());
+            const bool observe_request=sound_request_observer || sound_request_context_observer ||
+                multiplayer_sound_observer || weapon_zoom_sound_observer;
+            if(observe_request)std::copy(raw.begin(),raw.end(),caller.begin());
             const bool was_active=first_person_phase_active;
             if(!was_active){first_person_phase_trace.clear();first_person_phase_cpu.clear();}
             const auto trace_begin=first_person_phase_trace.size(),cpu_begin=first_person_phase_cpu.size();
@@ -4945,8 +5046,9 @@ struct PhysicsLiveWorldTu15::Impl {
             if(sound_submit_observer)sound_submit_observer(false,sound,request,a,bank,
                 std::span(first_person_phase_trace).subspan(trace_begin),
                 std::span(first_person_phase_cpu).subspan(cpu_begin));
-            if(sound_request_observer || sound_request_context_observer || weapon_zoom_sound_observer) {
+            if(observe_request) {
                 SourceExecutionObserverScope read_only(bank);
+                if(multiplayer_sound_observer && !zoom_sound_unit)multiplayer_sound_observer(sound,caller);
                 if(sound_request_observer)sound_request_observer(sound,caller);
                 if(sound_request_context_observer)sound_request_context_observer(sound,caller,zoom_sound_unit);
                 if(weapon_zoom_sound_observer && zoom_sound_unit && !zoom_sound_forced_reset) {
@@ -5105,6 +5207,7 @@ struct PhysicsLiveWorldTu15::Impl {
             projectile_detonations.push_back(std::move(event));return;
         }
         if(source_try_kernel_yield_tu15(m,c,a))return;
+        if(arena && c.target>=0x80000000u && arena->try_crt_file_call(m,c,a,o))return;
         if(source_try_native_process_heap_memory_call(bank,c,a,image,virtual_memory))return;
         if(image==SourcePhysicsContactImage::TitleUpdate15 && &m==&bank &&
             source_try_native_tu15_heap_free_call(bank,c,a,virtual_memory))return;
@@ -6391,17 +6494,22 @@ struct PhysicsLiveWorldTu15::Impl {
             std::optional<native_receiver_transfers::Scope> receiver_transfers;
             const bool receiver_view=entry==0x134c00u && a.gp[0]==1u && (a.gp[1]==1u || a.gp[1]==6u);
             const bool receiver_camera=entry==native_receiver_transfers::camera_entry;
-            if(image==SourcePhysicsContactImage::TitleUpdate15 && (receiver_view || receiver_camera) &&
-               a.gp[4]==stack-0x3000u &&
+            const bool shadow_view=entry==0x134c00u && a.gp[0]==2u && a.gp[1]==1u && a.gp[4]==stack-0x320u;
+            if(image==SourcePhysicsContactImage::TitleUpdate15 &&
+               (shadow_view || ((receiver_view || receiver_camera) && a.gp[4]==stack-0x3000u)) &&
                !nested_caller_frame && !actual_store_observer && !execution_inputs &&
                !first_person_phase_active && !weapon_effect_phase_active && !instruction_census_path() &&
                !native_receiver_transfers::reference()) {
                 const auto &owner=services();
                 using Root=native_receiver_transfers::Scope::Root;
-                if(owner.immutable_instruction_cursor.identifies(owner) &&
-                   (receiver_view || native_receiver_transfers::Scope::owns_camera_root(bank,a.gp[4])))
-                    receiver_transfers.emplace(bank,mutations.serial,owner,a.gp[4],
-                        receiver_camera?Root::Camera:Root::View);
+                if(owner.immutable_instruction_cursor.identifies(owner)) {
+                    if(shadow_view) {
+                        if(native_receiver_transfers::Scope::owns_shadow_root(bank,a.gp[4]))
+                            receiver_transfers.emplace(bank,mutations.serial,owner,a.gp[4],main_receipts);
+                    } else if(receiver_view || native_receiver_transfers::Scope::owns_camera_root(bank,a.gp[4]))
+                        receiver_transfers.emplace(bank,mutations.serial,owner,a.gp[4],
+                            receiver_camera?Root::Camera:Root::View);
+                }
             }
             required(bank,{entry,entry,false},a,actual_store_observer);
         }catch(const std::exception&e) {
@@ -7922,6 +8030,30 @@ struct PhysicsLiveWorldTu15::Impl {
     // 3DAF0 (4BA11) and 13A2E0 (4B96E) through the required boundary only, so
     // neither the campaign lighting correction nor the rendered-WORLD
     // publication (ordinary-view host services) belongs to them.
+    // Timings for the ordinary model caller only. Its PRT and lighting
+    // services are nested in the total. Keep secondary shadow calls separate.
+    struct ModelBuildTimings {
+        const bool enabled=std::getenv("HALO2_LIVE_PRT_STATS")!=nullptr;
+        struct Counter {std::uint64_t calls{},ns{};} model,prt,lighting;
+        struct Measure {
+            using Clock=std::chrono::steady_clock;
+            Counter *sample;
+            Clock::time_point start;
+            Measure(bool enabled,Counter &counter):sample(enabled?&counter:nullptr) {
+                if(sample)start=Clock::now();
+            }
+            ~Measure() {
+                if(!sample)return;
+                sample->ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
+                ++sample->calls;
+            }
+        };
+        ~ModelBuildTimings() {
+            if(model.calls)std::cerr<<"Live model timings models="<<model.calls<<" total_ns="<<model.ns
+                <<" prt="<<prt.calls<<" prt_ns="<<prt.ns<<" lighting="<<lighting.calls
+                <<" lighting_ns="<<lighting.ns<<'\n';
+        }
+    } model_timings;
     SourceModelBuildWorld model_build_world(unsigned view,unsigned players,bool modifier,bool light_view=false) {
         if(!session_configured || view>=4)
             throw FormatError("TU1.5 model builder requires a current session and valid view");
@@ -7966,10 +8098,26 @@ struct PhysicsLiveWorldTu15::Impl {
                 std::size_t(count)*sizeof(Transform));};
         w.view_owner=word(bank,0x4c66f8u);w.view_players=word(bank,0x4f9b54u);
         w.cached_models=0x4ce3f8u;w.arena_cursor=0x494338u;w.arena=0x49433cu;w.scratch=model_scratch;
-        w.prt=[this](const std::array<std::uint32_t,7>& args){
-            return (call_actual(0x23670u,args)&255u)!=0;
+        w.prt=[this,light_view](const std::array<std::uint32_t,7>& args){
+            ModelBuildTimings::Measure timer(model_timings.enabled && !light_view,model_timings.prt);
+            auto abi=frame(args);
+            const auto local=native_live_prt::scratch(abi.gp[4]);
+            const auto output=native_live_prt::arena;
+            if(image==SourcePhysicsContactImage::TitleUpdate15 && !nested_caller_frame &&
+               !execution_inputs && !physics_store_observer && !instruction_census_path() &&
+               !first_person_phase_active && !weapon_effect_phase_active &&
+               !main_receipts.anchors(local.address,local.bytes) &&
+               !main_receipts.anchors(output.address,output.bytes) && native_live_prt::enabled()) {
+                source_execution_untracked(bank,native_live_prt::entry);
+                Execution execution(*this);
+                SourcePhysicsEntryObservation diagnostic(bank,native_live_prt::entry,[&]{return abi;});
+                last_instruction=native_live_prt::entry;
+                native_live_prt::build(bank,abi,fp,services(),mutations.serial,&main_receipts);
+            } else run_actual(native_live_prt::entry,abi);
+            return (abi.gp[0]&255u)!=0;
         };
         w.lighting=[this,light_view](auto object,float distance){
+            ModelBuildTimings::Measure timer(model_timings.enabled && !light_view,model_timings.lighting);
             const auto lighting=object_lighting(object,std::bit_cast<std::uint32_t>(distance));
             std::array<std::uint32_t,21> result;
             if(model_lighting_correction && !light_view)model_lighting_correction(object,distance,lighting,bank);
@@ -8152,6 +8300,7 @@ struct PhysicsLiveWorldTu15::Impl {
     }
     void build_render_model(SourceObjectDrawCollector& collector,const SourceObjectBuildRequest& request,
         unsigned view,unsigned players,bool modifier) {
+        ModelBuildTimings::Measure timer(model_timings.enabled,model_timings.model);
         (void)object_body(request.owner);
         if(Bytes(collector.bytes).u32(0)!=request.owner)
             throw FormatError("TU1.5 model caller lost its full object owner");
@@ -9379,6 +9528,59 @@ void PhysicsLiveWorldTu15::clone_campaign_players_weapon_tu15(std::uint32_t pare
     services.required_owner=[&owner](auto &memory,const auto &call,auto &child,const auto &records) {
         if(&memory!=&owner.bank || call.tail)
             throw FormatError("Native cinematic clone lost its retained World frame");
+        if(call.instruction==0xbaf4cu && call.target==0xba7e0u) {
+            const auto sp=child.gp[4];
+            // BAF10 reserves 0x138, saves four words and pushes this
+            // call's one argument and return word below the clone frame.
+            if(word(memory,sp)!=0xbaf51u || word(memory,sp+4u)!=child.gp[5] ||
+               word(memory,sp+0x150u)!=0x13f059u)
+                throw FormatError("Native cinematic clone disconnect lost its original caller");
+            owner.last_instruction=call.target;
+            source_run_physics_live_support_tu15(memory,call.target,child,child.floating_point.value_or(fp),
+                owner.services(),records);
+            return;
+        }
+        if(call.instruction==0xbb51du && call.target==0xba870u) {
+            const auto sp=child.gp[4];
+            // BB3E0 retains its BB1E0 return above 0x64 bytes of
+            // locals, four saved registers, and the BA870 return word.
+            if(word(memory,sp)!=0xbb522u || word(memory,sp+0x78u)!=0xbb1e5u ||
+               word(memory,sp+0x80u)!=child.gp[0])
+                throw FormatError("Native cinematic clone physics disconnect lost its original caller");
+            const auto controls=child.floating_point.value_or(fp);
+            physics_step_detail::FpScope arithmetic_scope(controls);
+            auto callbacks=owner.services();
+            physics_world_runtime_detail::WorldState state(memory,records,callbacks,
+                SourcePhysicsContactImage::TitleUpdate15);
+            state.load(child);
+            try {
+                native_object_disconnect_detail::disconnect_physics<false>(state,[&](auto &live) {
+                    const auto stack=live.gp[4];
+                    NativeTu15PhysicsFrameFp arithmetic{controls.x87_control_word,
+                        live.fp.word(),_mm_getcsr()};
+                    const native_object_factory_tu15::HavokPairContactCleanup cleanup=[&records](
+                        auto &memory,auto receiver,auto entry,auto scratch_end,auto &context) {
+                        native_tu15_cleanup_object_factory_contact(memory,receiver,entry,scratch_end,context,
+                            native_object_factory_tu15::havok_allocator(memory),records);
+                    };
+                    const native_object_factory_tu15::HavokModelConstraintRemoval remove_constraint=[&records](
+                        auto &memory,auto constraint,auto scratch,auto &context) {
+                        const auto services=native_tu15_bind_model_constraint_removal(memory,0u,scratch,0x200u,records);
+                        native_tu15_remove_model_constraint(memory,constraint,context,0u,services,records);
+                    };
+                    const native_object_factory_tu15::HavokComponentRemovalScope scope(&cleanup,&remove_constraint);
+                    native_object_factory_tu15::havok_component_remove(memory,live.gp[1],arithmetic,stack);
+                    live.fp.status=arithmetic.status;
+                    _mm_setcsr(arithmetic.mxcsr);
+                    live.gp[4]=stack+4u;
+                });
+            } catch (...) {
+                child=state.save();
+                throw;
+            }
+            child=state.save();
+            return;
+        }
         if(call.instruction==0x13f037u && call.target==0xb9b70u) {
             const auto controls=child.floating_point.value_or(fp);
             const native_object_factory_tu15::ObjectFunctionNamespace function_names(
@@ -9406,6 +9608,31 @@ void PhysicsLiveWorldTu15::clone_campaign_players_weapon_tu15(std::uint32_t pare
     };
     native_campaign_clone_weapon_unnamed_tu15(owner.bank,abi,fp,source,services,observe);
     if(abi.gp[4]!=returned)throw FormatError("Native cinematic clone did not return to the campaign script");
+}
+bool PhysicsLiveWorldTu15::set_campaign_device_position_track_tu15(std::uint32_t device,
+    std::uint32_t track,std::uint32_t seconds_bits) {
+    require_execution_boundary();
+    auto &owner=*impl_;
+    Impl::PublicCall active(owner);
+    const auto game=word(owner.bank,0x4f3218u);
+    if(!owner.session_configured || !game || word(owner.bank,game+8u)!=1u)
+        throw FormatError("Native device position track requires an active campaign session");
+    source_execution_untracked(owner.bank,0x10cf80u);
+    Impl::Execution execution(owner);
+    owner.last_instruction=0x10cf80u;
+    const auto abi=owner.caller_abi();
+    const auto controls=abi.floating_point.value_or(fp);
+    NativeTu15PhysicsFrameFp arithmetic{controls.x87_control_word,abi.x87_status,controls.mxcsr};
+    const auto reader=owner.node_resource_reader();
+    const native_object_factory_tu15::AnimationResourceReaderScope reading(reader);
+    const auto requester=owner.node_resource_requester(abi,arithmetic);
+    const native_object_factory_tu15::AnimationResourceRequesterScope requesting(owner.bank,requester,
+        (abi.eflags&0x400u)!=0);
+    const native_object_factory_tu15::ObjectFunctionNamespace function_names(
+        source_object_function_compiled_symbol_tu15(owner.bank,0xbcbd9u,0x30005a6u)!=0x30005a6u);
+    const native_object_factory_tu15::weapon_animation::QueryNamespace animation_names(owner.cache_owner.is_mcc());
+    return native_object_factory_tu15::device_animation::device_set_position_track(owner.bank,device,track,
+        seconds_bits,{arithmetic.control_word,arithmetic.mxcsr});
 }
 MccSoundVariationProvider PhysicsLiveWorldTu15::sound_variation_provider(const Cache& expected_owner) const {
     Impl::PublicCall active(*impl_,false);impl_->require_executor();
@@ -9553,18 +9780,39 @@ void PhysicsLiveWorldTu15::run_actual(std::uint32_t p,SourcePhysicsWorldRuntimeA
 }
 
 NativeTu15PhysicsFrameFp PhysicsLiveWorldTu15::run_native_command_frame_tu15(std::uint32_t selector,
-    bool projected_light_stores) {
+    bool share_secondary_stores) {
     Impl::PublicCall active(*impl_);
     const auto scoped_observer=impl_->scoped_main_camera_observer.lock();
     const auto& observer=scoped_observer?scoped_observer->observer:impl_->main_camera_observer;
     const bool main=bool(observer) && selector==0 && word(impl_->bank,0x4cd3a0u)==0x556e18u &&
         !word(impl_->bank,0x556e18u+0x2a78u) && !word(impl_->bank,0x556e18u+0x2a7cu);
-    // These ordered stores can share the enclosing mutation call. An exception
-    // during publication escapes the entire frame, so this call still tests the
-    // write serial on unwinding. Recording and replay require individual calls.
-    const bool secondary=projected_light_stores && selector==0 && word(impl_->bank,0x4cd3a0u)==0x5598f8u;
-    auto* const light_store_memory=secondary && !source_execution_inputs(impl_->bank)?&impl_->bank:nullptr;
-    const auto fp=source_native_command_frame_tu15(*this,selector,light_store_memory);
+    // The main camera and projected light or shadow passes can share this
+    // mutation call. Packet/command stores still use bank.write. The camera
+    // receipt only observes touched anchors and admits contiguous ranges.
+    // Store exceptions escape the walk before active.writes is reset, so the
+    // outer serial check still faults a partial frame. The completed-camera
+    // callback stays outside that mutation interval. Tapes need individual calls.
+    static const bool reference_main_writes=[] {
+        const auto* p=std::getenv("HALO2_REFERENCE_MAIN_COMMAND_WRITES");return p&&*p&&*p!='0';
+    }();
+    const bool secondary=share_secondary_stores && selector==0 && word(impl_->bank,0x4cd3a0u)==0x5598f8u;
+    const bool share_stores=secondary || (main && !share_secondary_stores && !reference_main_writes);
+    auto* const store_memory=share_stores && !source_execution_inputs(impl_->bank)?&impl_->bank:nullptr;
+    static const bool reference_attachments=[] {
+        for(const auto* key:{"HALO2_REFERENCE_EMPTY_RENDER_ATTACHMENTS","HALO2_REFERENCE_ATTACHMENT_UPDATE",
+                "HALO2_VERIFY_ATTACHMENT_UPDATE","HALO2_REFERENCE_ATTACHMENT_SCHEDULE","HALO2_VERIFY_ATTACHMENT_SCHEDULE",
+                "HALO2_REFERENCE_INSTRUCTION_CALLBACKS","HALO2_REFERENCE_LITERAL_INSTRUCTIONS"})
+            if(const auto* p=std::getenv(key);p && *p)return true;
+        return false;
+    }();
+    const detail::EmptyRenderAttachments empty{impl_->bank,&impl_->main_receipts,stack,impl_->last_instruction};
+    const bool allow_empty=store_memory && !reference_attachments &&
+        !impl_->nested_caller_frame &&
+        !impl_->physics_store_observer && !impl_->execution_inputs && !Impl::instruction_census_path() &&
+        !impl_->first_person_phase_active && !impl_->weapon_effect_phase_active &&
+        impl_->vehicle_input_resets.empty();
+    const auto fp=source_native_command_frame_tu15(*this,selector,store_memory,&impl_->main_receipts,
+        allow_empty?&empty:nullptr);
     active.writes=impl_->mutations.serial.load();
     if(main && observer)publish_completed_main_camera_tu15();
     return fp;
@@ -10211,6 +10459,9 @@ void PhysicsLiveWorldTu15::observe_sound_requests(SourceSoundRequestObserverTu15
 void PhysicsLiveWorldTu15::observe_sound_requests_with_context(SourceSoundRequestContextObserverTu15 observer) {
     Impl::PublicCall active(*impl_);impl_->sound_request_context_observer=std::move(observer);
 }
+void PhysicsLiveWorldTu15::observe_multiplayer_sound_requests(SourceSoundRequestObserverTu15 observer) {
+    Impl::PublicCall active(*impl_);impl_->multiplayer_sound_observer=std::move(observer);
+}
 void PhysicsLiveWorldTu15::observe_weapon_zoom_resets(SourceWeaponZoomResetObserverTu15 observer) {
     Impl::PublicCall active(*impl_);impl_->weapon_zoom_reset_observer=std::move(observer);
 }
@@ -10706,7 +10957,8 @@ struct PhysicsLiveWorldTu15::PreparedAuthority::Impl {
                 throw FormatError("MCC authority changed its admitted native cache allocation");
         }
         native_tu15_validate_type_runtime_restore(owner.bank,saved.bank);
-        const auto admitted_bank=admit_replication_semaphore_source(saved.bank,saved.replication_semaphores.has_value());
+        auto admitted_bank=admit_replication_semaphore_source(saved.bank,saved.replication_semaphores.has_value());
+        if(native_environment_owner)native_tu15_admit_animation_decoders(owner.bank,admitted_bank);
         replacement.restore(admitted_bank);
         if(native_environment_owner)native_tu15_bind_campaign_save_diagnostic(replacement);
         owner.bind_campaign_bsp_queue_storage(replacement);

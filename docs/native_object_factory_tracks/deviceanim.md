@@ -29,11 +29,17 @@ Build with
   - `rebuild_nodes`: BF050, track nodebuild `object_rebuild_nodes`.
   - `set_position`: B95D0, track placement `object_set_position` with
     location 0 and force 0.
-  - `codec`: 283A90, the animation codec. It is not native yet, so an absent
-    service is the named refusal `283A90`.
+  - `codec`: the native 283A90 animation decoder. The production caller
+    requests one node at full weight with a null mask and forced
+    interpolation, matching the original call at 1D41E8.
 
   The services receive the frame overlay memory, because their address
   arguments name 10CF80's stack locals.
+
+The campaign World binds its existing reader and requester for position-track
+calls. Cache reads resolve through the device stack overlay to the same World
+bank. The script host test checks argument conversion and the World return
+value. Full startup validation on The Great Journey remains in progress.
 
 ## Ported owners
 

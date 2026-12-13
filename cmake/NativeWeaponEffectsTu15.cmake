@@ -555,7 +555,8 @@ if(BUILD_TESTING)
     add_test(NAME native_weapon_zoom_continuation_tu15 COMMAND native_weapon_zoom_continuation_tu15_tests
         "${HALO2_MCC_WEAPON_EFFECTS_MAP}" "${HALO2_MCC_WEAPON_EFFECTS_MAPS}"
         "${CMAKE_CURRENT_BINARY_DIR}/native-weapon-zoom-continuation.json")
-    set_tests_properties(native_weapon_zoom_continuation_tu15 PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
+    set_tests_properties(native_weapon_zoom_continuation_tu15 PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77
+        ENVIRONMENT "XDG_CACHE_HOME=@HALO2_TEST_SCRATCH@/cache")
     add_executable(mcc_weapon_effect_scalar_tests tests/mcc_weapon_effect_scalar_tests.cpp)
     target_link_libraries(mcc_weapon_effect_scalar_tests PRIVATE halo2_cache nlohmann_json::nlohmann_json)
     add_test(NAME mcc_weapon_effect_scalar_profiles COMMAND mcc_weapon_effect_scalar_tests

@@ -93,6 +93,37 @@ std::unique_ptr<FrontendSession> launch_from_owned_assets(
   state.commit_text(); state.back();
   require(state.frame().screen==6 && state.signed_in_profile()=="Retained Pilot",
           "disposable profile did not use the ordinary sign-in route");
+  {
+    std::vector<TheaterEntry> library{{"one.film", "12:15", "Local Multiplayer", "lockout.map"},
+                                     {"two.film", "11:30", "Campaign", "01b_spacestation.map"}};
+    state.set_theater_scanner([&] { return library; });
+    choose(state, 4, 206);
+    const auto browser = state.frame().instance;
+    state.select(1);
+    state.accept();
+    require(state.launch && state.launch->theater_film == "two.film" && state.launch->map.empty() &&
+            !state.launch->multiplayer && !state.launch->campaign && !state.launch->online_match,
+            "Theater selection started a game or lost its selected film");
+    std::reverse(library.begin(), library.end());
+    session->enter(FrontendOptions::Entry::theater_return);
+    require(state.frame().theater() && state.frame().instance != browser && !state.launch &&
+            state.frame().selected == 0 && state.focused_film(state.frame()) &&
+            state.focused_film(state.frame())->path == "two.film",
+            "Theater return failed to rescan and find the same film by path");
+    state.theater_playback_error("Film cannot be played");
+    require(state.frame().screen == 8 && !state.launch, "Theater playback error was lost");
+    state.accept();
+    require(state.frame().theater(), "Dismissing a playback error left the browser");
+    state.back();
+    require(state.frame().screen == 6 && state.frame().selected == 4 &&
+            state.signed_in_profile() == "Retained Pilot", "Theater return lost home selection or profile");
+    state.set_theater_scanner({});
+    state.launch.emplace();
+    state.launch->campaign = true;
+    session->enter(FrontendOptions::Entry::campaign_return);
+    require(!state.launch && state.frame().screen == 6 && state.frame().entries[4].label == "THEATER MODE" &&
+            state.signed_in_profile() == "Retained Pilot", "Quitting campaign did not restore the signed-in home screen");
+  }
   choose(state,1,218); choose(state,0,30); choose(state,0,14);
   choose(state,1,23); choose(state,0,206);
   unsigned map_index=unsigned(state.frame().entries.size());

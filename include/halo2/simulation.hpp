@@ -276,6 +276,21 @@ public:
   void request_checkpoint();
   void request_revert();
   std::uint64_t checkpoint_restores() const { return checkpoint_restores_; }
+  // A local film bookmark retains the campaign's own save independently.
+  // Use only between completed frames on the same Simulation and executor.
+  class TheaterCheckpoint {
+  public:
+    // Estimated retained bytes including the source memory banks.
+    std::size_t bytes() const noexcept;
+  private:
+    friend class Simulation;
+    struct Data;
+    std::shared_ptr<const Data> data_;
+  };
+  std::optional<TheaterCheckpoint> theater_checkpoint() const;
+  // A rejected bookmark leaves the world untouched. If publication throws,
+  // retire this world and replay from the start of the film.
+  bool restore_theater_checkpoint(const TheaterCheckpoint &);
   std::uint64_t cinematic_camera_discontinuity() const { return cinematic_camera_discontinuity_; }
   void advance_audio(float seconds) {NativeAuthorityBoundary::Call active(authority_calls_);++authority_calls_.mutations;sound_classes_.advance(seconds);}
   const SoundClassFades &sound_classes() const { return sound_classes_; }
@@ -482,7 +497,7 @@ private:
   friend class MultiplayerMatch;
   friend class CampaignSourceRuntime;
   PreparedReplica prepare_replica(const ReplicaCheckpoint &,NativeAuthorityBoundary *parent);
-  const std::shared_ptr<const int> replica_identity_=std::make_shared<const int>(0);
+  const std::shared_ptr<const int> checkpoint_identity_=std::make_shared<const int>(0);
   mutable std::optional<std::thread::id> replica_executor_;
   mutable NativeAuthorityBoundary authority_calls_;
   std::uint32_t authority_service_roles()const;
@@ -598,6 +613,9 @@ private:
   // Host presentation invalidation only; source camera banks and saved game
   // state keep their original ownership. Reverts also reset via restore count.
   std::uint64_t cinematic_camera_discontinuity_{};
+  bool theater_checkpoint_ready() const;
+  std::shared_ptr<const SavedState> save_campaign_state() const;
+  void restore_campaign_state(const SavedState &, const TheaterCheckpoint::Data *);
   void capture_checkpoint();
   void restore_checkpoint();
   CampaignCinematicState &mutable_cinematic_state();

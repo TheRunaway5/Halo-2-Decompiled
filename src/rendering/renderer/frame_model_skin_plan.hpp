@@ -163,9 +163,9 @@ public:
             // its arithmetic and expanded-ordinal scan for another bank.
             if(!palettes.contains(&geometry))geometry_valid(geometry);
             const auto source=vertices.subspan(submission.first,count);
-            // Pure per-vertex comparison; bands scan together and any
-            // mismatch raises the same exception the serial scan did.
-            {
+            // An immutable submission may own the draw's storage itself.
+            // Distinct copies still need the full local-attribute check.
+            if(source.data()!=geometry.vertices.data()) {
                 constexpr std::size_t band=4096;
                 const auto bands=(count+band-1)/band;
                 std::atomic<bool> mismatch{false};
@@ -239,9 +239,10 @@ public:
             if(count && (destination>std::numeric_limits<std::uint32_t>::max() ||
                 count-1>std::numeric_limits<std::uint32_t>::max()-destination))
                 throw FormatError("frame model skin destination exceeds its index width");
-            for(std::size_t i=0;i<count;++i)
-                if(!same_local(source.vertices[input+i],source.geometry->vertices[input+i]))
-                    throw FormatError("frame model skin source changed after registration");
+            if(source.vertices.data()!=source.geometry->vertices.data())
+                for(std::size_t i=0;i<count;++i)
+                    if(!same_local(source.vertices[input+i],source.geometry->vertices[input+i]))
+                        throw FormatError("frame model skin source changed after registration");
             if(count>records_.max_size()-additional || records_.size()>records_.max_size()-additional-count)
                 throw FormatError("frame model skin record count exceeds its storage width");
             additional+=count;
@@ -308,6 +309,9 @@ public:
         }
     }
     std::span<const ModelSkinGpuRecord> records()const{return records_;}
+    // Physical ranges modified in-place by either compute or CPU fallback.
+    // Disjoint adjacent runs have already been merged during append.
+    std::span<const DestinationRange> destinations()const noexcept{return destinations_;}
     std::span<const std::array<float,12>> palette()const{return palette_;}
     std::size_t expected_vertices()const{return expected_;}
     std::size_t mapped_vertices()const{return mapped_;}

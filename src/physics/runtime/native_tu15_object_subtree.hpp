@@ -37,6 +37,7 @@
 // as in native_tu15_object_tick.hpp. A summary is printed at exit.
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_object_subtree_systems.hpp"
+#include "physics/runtime/native_crt_stack_store.hpp"
 #include <emmintrin.h>
 
 namespace halo2::native_object_subtree_detail {
@@ -445,14 +446,37 @@ inline constexpr Edge attachment_refresh_edges[]{
     {0xc1039u,0xc1059u,l_no_child},{0xc1039u,0xc1041u,l_child},
     {0xc1059u,0xc1072u,l_no_siblings},{0xc1061u,0xc1072u,l_sibling_end},{0xc1061u,0xc1069u,l_sibling},
 };
-template<class State,class Birth,class First,class Second,class Placement,class Self>
-struct AttachmentRefreshBoundary : Port<State> {
+template<class State,class Birth,class First,class Second,class Placement,class Self,
+         bool Observed=false,bool Literal=true>
+struct AttachmentRefreshBoundary : Port<State,Observed,Literal> {
+    using Base=Port<State,Observed,Literal>;
     using Access=logic::attachment_refresh::Access;
     using Kept=logic::attachment_refresh::Refresh;
     Birth &birth_child;First &first;Second &second;Placement &placement;Self &self;
     bool first_node{};std::uint32_t light{};
     AttachmentRefreshBoundary(State &s,std::uint32_t *c,Trace<State> *t,Birth &b,First &x,Second &y,Placement &p,Self &z)
-        :Port<State>(s,c,t,attachment_refresh_edges),birth_child(b),first(x),second(y),placement(p),self(z){}
+        :Base(s,c,t,attachment_refresh_edges),birth_child(b),first(x),second(y),placement(p),self(z){}
+    void push(std::uint32_t pc,std::uint32_t value) {
+        if constexpr(Observed) {
+            this->at(pc);
+            native_crt_stack::push(this->s,pc,value);
+        } else Base::push(pc,value);
+    }
+    template<class Child>
+    void call(std::uint32_t pc,std::uint32_t next,std::uint32_t target,Child &child) {
+        push(pc,next);
+        this->enter(target,child);
+    }
+    void observe(std::uint32_t pc) {
+        if constexpr(Observed)this->at(pc);
+    }
+    void skip_ready() {
+        if constexpr(Observed) {
+            this->at(0xc0faau);
+            set_low_byte(this->gp[ebx],this->flags.logic(0u,1u));
+            this->at(0xc0facu);
+        }
+    }
     // A visited attachment without a light, or one the birth blocked.
     void node_skipped(){if(this->previous==0xc0fecu)this->reached(light==logic::none?l_node_none:l_node_blocked);}
     // The node walk's ESI (the entry's light) and EBP (the count): set at the
@@ -474,7 +498,7 @@ struct AttachmentRefreshBoundary : Port<State> {
         case node_flags:return 0xc0fbfu;
         case nodes_size:return 0xc0fc9u;
         case nodes_offset:return 0xc0fd0u;
-        case node_attached:step_node();return 0xc0fe5u;
+        case node_attached:if constexpr(!Observed)step_node();return 0xc0fe5u;
         case node_light:return 0xc0fecu;
         case node_light_again:return 0xc100cu;
         case placement_flags:return 0xc101eu;
@@ -489,17 +513,71 @@ struct AttachmentRefreshBoundary : Port<State> {
         switch(a) {
         case table:case node_light_again:gp[ecx]=v;break;
         case headers:gp[edx]=v;break;
-        case object:gp[edi]=v;gp[eax]=gp[edx]+gp[eax]*4u;break;
-        case header_flags:this->test8(v&logic::header_flags::pending_delete);break;
-        case skip_flags:this->test8(v&logic::attachment_flags::skip);break;
-        case node_flags:gp[eax]=v>>4;this->test8(gp[eax]&1u);break;
+        case object:
+            gp[edi]=v;
+            observe(0xc0f91u);gp[eax]=gp[edx]+gp[eax]*4u;
+            observe(0xc0f94u);
+            break;
+        case header_flags:
+            this->test8(v&logic::header_flags::pending_delete);
+            observe(0xc0f9au);
+            break;
+        case skip_flags:
+            this->test8(v&logic::attachment_flags::skip);
+            observe(0xc0fa4u);
+            break;
+        case node_flags:
+            if constexpr(Observed) {
+                gp[eax]=v;this->at(0xc0fc2u);gp[eax]=this->flags.right(gp[eax],4u,4u,false);
+                this->at(0xc0fc5u);
+            } else gp[eax]=v>>4;
+            this->test8(gp[eax]&1u);
+            observe(0xc0fc7u);
+            break;
         case nodes_size:gp[eax]=sx16(v);break;
         // MOVSX ECX; SHR EAX,3; ADD ECX,EDI; TEST EAX,EAX.
-        case nodes_offset:gp[ecx]=sx16(v);gp[eax]>>=3;gp[ecx]+=gp[edi];this->test32(gp[eax]);first_node=true;break;
-        case node_attached:set_low_byte(gp[eax],v);break;
-        case node_light:gp[eax]=v;light=v;break;
-        case placement_flags:gp[edx]=v>>6;this->test8(gp[edx]&1u);break;
-        case first_child:case next_sibling:gp[eax]=v;this->compare32(v,logic::none);break;
+        case nodes_offset:
+            gp[ecx]=sx16(v);
+            if constexpr(Observed) {
+                this->at(0xc0fd7u);gp[eax]=this->flags.right(gp[eax],3u,4u,false);
+                this->at(0xc0fdau);gp[ecx]=this->flags.plus(gp[ecx],gp[edi],4u);
+                this->at(0xc0fdcu);
+            } else {gp[eax]>>=3;gp[ecx]+=gp[edi];}
+            this->test32(gp[eax]);first_node=true;
+            observe(0xc0fdeu);
+            break;
+        case node_attached:
+            set_low_byte(gp[eax],v);
+            if constexpr(Observed) {
+                this->at(0xc0fe8u);this->test8(gp[eax]);
+                this->at(0xc0feau);
+            }
+            break;
+        case node_light:
+            gp[eax]=v;light=v;
+            if constexpr(Observed) {
+                this->at(0xc0feeu);this->compare32(gp[eax],logic::none);
+                this->at(0xc0ff1u);
+                if(!this->flags.zf) {
+                    this->at(0xc0ff3u);this->test8(gp[ebx]);
+                    this->at(0xc0ff5u);
+                }
+            }
+            break;
+        case placement_flags:
+            if constexpr(Observed) {
+                gp[edx]=v;this->at(0xc1021u);gp[edx]=this->flags.right(gp[edx],6u,4u,false);
+                this->at(0xc1024u);
+            } else gp[edx]=v>>6;
+            this->test8(gp[edx]&1u);
+            observe(0xc1027u);
+            break;
+        case first_child:
+            gp[eax]=v;observe(0xc103cu);this->compare32(v,logic::none);observe(0xc103fu);
+            break;
+        case next_sibling:
+            gp[eax]=v;observe(0xc1064u);this->compare32(v,logic::none);observe(0xc1067u);
+            break;
         }
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
@@ -507,27 +585,55 @@ struct AttachmentRefreshBoundary : Port<State> {
     std::uint32_t handle(){auto &gp=this->gp;gp[esi]=this->read(0xc0f70u,gp[esp]+0x14u,4);return gp[esi];}
     // The node walk ends (its last DEC EBP); the handle again into ESI.
     std::uint32_t handle_again() {
-        auto &gp=this->gp;node_skipped();gp[ebp]=this->flags.increment(gp[ebp],4,true);
+        auto &gp=this->gp;
+        if constexpr(!Observed){node_skipped();gp[ebp]=this->flags.increment(gp[ebp],4,true);}
         gp[esi]=this->read(0xc101au,gp[esp]+0x14u,4);return gp[esi];
     }
     // MOV CL,[ESP+24] (ready); EAX = index * 3.
     bool ready() {
-        auto &gp=this->gp;set_low_byte(gp[ecx],this->read(0xc0f7du,gp[esp]+0x24u,1));gp[eax]=(gp[esi]&0xffffu)*3u;
+        auto &gp=this->gp;set_low_byte(gp[ecx],this->read(0xc0f7du,gp[esp]+0x24u,1));
+        if constexpr(Observed) {
+            this->at(0xc0f81u);gp[eax]=gp[esi];
+            this->at(0xc0f83u);gp[eax]=this->flags.logic(gp[eax]&0xffffu,4u);
+            this->at(0xc0f88u);this->test8(gp[ecx]);
+            this->at(0xc0f8au);gp[eax]*=3u;
+        } else gp[eax]=(gp[esi]&0xffffu)*3u;
         return (gp[ecx]&0xffu)!=0;
     }
     bool detach_requested() {
-        auto &gp=this->gp;set_low_byte(gp[ecx],this->read(0xc0ff7u,gp[esp]+0x18u,1));this->test8(gp[ecx]);
+        auto &gp=this->gp;set_low_byte(gp[ecx],this->read(0xc0ff7u,gp[esp]+0x18u,1));
+        observe(0xc0ffbu);this->test8(gp[ecx]);observe(0xc0ffdu);
         return (gp[ecx]&0xffu)!=0;
     }
     bool reconnect_requested() {
-        auto &gp=this->gp;set_low_byte(gp[eax],this->read(0xc1004u,gp[esp]+0x1cu,1));this->test8(gp[eax]);
+        auto &gp=this->gp;set_low_byte(gp[eax],this->read(0xc1004u,gp[esp]+0x1cu,1));
+        observe(0xc1008u);this->test8(gp[eax]);observe(0xc100au);
         return (gp[eax]&0xffu)!=0;
     }
     bool siblings_requested() {
-        auto &gp=this->gp;set_low_byte(gp[eax],this->read(0xc1059u,gp[esp]+0x20u,1));this->test8(gp[eax]);
+        auto &gp=this->gp;set_low_byte(gp[eax],this->read(0xc1059u,gp[esp]+0x20u,1));
+        observe(0xc105du);this->test8(gp[eax]);observe(0xc105fu);
         return (gp[eax]&0xffu)!=0;
     }
-    void continue_with(std::uint32_t sibling){this->store(0xc1069u,this->gp[esp]+0x14u,4,sibling);}
+    void continue_with(std::uint32_t sibling){
+        this->store(0xc1069u,this->gp[esp]+0x14u,4,sibling);
+        observe(0xc106du);
+    }
+    void begin_nodes() {
+        if constexpr(Observed) {
+            auto &gp=this->gp;
+            this->at(0xc0fe0u);gp[esi]=gp[ecx]+4u;
+            this->at(0xc0fe3u);gp[ebp]=gp[eax];
+        }
+    }
+    void finish_node() {
+        if constexpr(Observed) {
+            auto &gp=this->gp;
+            this->at(0xc1014u);gp[esi]=this->flags.plus(gp[esi],8u,4u);
+            this->at(0xc1017u);gp[ebp]=this->flags.increment(gp[ebp],4u,true);
+            this->at(0xc1018u);
+        }
+    }
     // The node walk lives in ESI (the entry's light field), EBP (the count),
     // EDI (object) and BL (blocked).
     void keep_node(const Kept &r){auto &gp=this->gp;gp[esi]=r.entry+4u;gp[ebp]=r.remaining;gp[edi]=r.object;set_low_byte(gp[ebx],r.blocked);}
@@ -535,9 +641,15 @@ struct AttachmentRefreshBoundary : Port<State> {
     // TEST CL,CL (ready, clear); MOV ECX,ESI; BBD10; MOV BL,AL; TEST BL,BL.
     std::uint8_t birth(Kept &r) {
         auto &gp=this->gp;
-        this->test8(gp[ecx]);gp[esi]=r.handle;gp[edi]=r.object;gp[ecx]=gp[esi];
+        if constexpr(Observed) {
+            this->at(0xc0faeu);gp[ecx]=gp[esi];
+        } else {
+            this->test8(gp[ecx]);gp[esi]=r.handle;gp[edi]=r.object;gp[ecx]=gp[esi];
+        }
         this->call(0xc0fb0u,0xc0fb5u,0xbbd10u,birth_child);
-        r.handle=gp[esi];r.object=gp[edi];set_low_byte(gp[ebx],gp[eax]);this->test8(gp[ebx]);
+        r.handle=gp[esi];r.object=gp[edi];
+        observe(0xc0fb5u);set_low_byte(gp[ebx],gp[eax]);
+        observe(0xc0fb7u);this->test8(gp[ebx]);observe(0xc0fb9u);
         return std::uint8_t(gp[eax]);
     }
     // C5250 (the flags of TEST CL,CL).
@@ -560,7 +672,13 @@ struct AttachmentRefreshBoundary : Port<State> {
         auto &gp=this->gp;
         gp[ecx]=this->read(0xc1041u,gp[esp]+0x1cu,4);
         gp[esi]=r.handle;gp[edi]=r.object;set_low_byte(gp[ebx],r.blocked);gp[eax]=child;
-        this->test8(gp[ebx]);set_low_byte(gp[edx],(gp[ebx]&0xffu)==0?1u:0u);this->push(0xc104au,gp[edx]);
+        if constexpr(Observed) {
+            this->at(0xc1045u);this->test8(gp[ebx]);this->at(0xc1047u);
+            set_low_byte(gp[edx],this->flags.zf);
+            this->push(0xc104au,gp[edx]);
+        } else {
+            this->test8(gp[ebx]);set_low_byte(gp[edx],(gp[ebx]&0xffu)==0?1u:0u);this->push(0xc104au,gp[edx]);
+        }
         gp[edx]=this->read(0xc104bu,gp[esp]+0x1cu,4);
         this->push(0xc104fu,1);this->push(0xc1051u,gp[ecx]);this->push(0xc1052u,gp[edx]);this->push(0xc1053u,gp[eax]);
         this->call(0xc1054u,0xc1059u,0xc0f60u,self);
@@ -569,12 +687,20 @@ struct AttachmentRefreshBoundary : Port<State> {
     void run() {
         auto &gp=this->gp;
         this->push(0xc0f60u,gp[ebx]);this->push(0xc0f61u,gp[ebp]);this->push(0xc0f62u,gp[esi]);this->push(0xc0f63u,gp[edi]);
+        observe(0xc0f64u);
         Memory<AttachmentRefreshBoundary> memory{*this};
         logic::attachment_refresh::run(memory,*this);
         gp[edi]=this->pop(0xc1072u);gp[esi]=this->pop(0xc1073u);gp[ebp]=this->pop(0xc1074u);gp[ebx]=this->pop(0xc1075u);
-        this->ret(0xc1076u,0x14u);this->publish(0xc1076u);
+        this->ret(0xc1076u,0x14u);if constexpr(!Observed)this->publish(0xc1076u);
     }
 };
+
+template<bool Literal,class State,class Birth,class First,class Second,class Placement,class Self>
+void run_observed_attachment_refresh(State &state,Birth birth,First first,Second second,Placement placement,Self self) {
+    AttachmentRefreshBoundary<State,Birth,First,Second,Placement,Self,true,Literal>
+        frame(state,nullptr,nullptr,birth,first,second,placement,self);
+    frame.run();
+}
 
 // ---- 10DD80 type moves ---------------------------------------------------------
 // EDI = the handle. ESI saved when the chain is not empty. TEST ECX,ECX (the

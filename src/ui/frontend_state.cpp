@@ -75,6 +75,20 @@ constexpr std::array<const char *, 15> campaign_files{
     "04b_floodlab",      "05a_deltaapproach",  "05b_deltatowers",
     "06a_sentinelwalls", "06b_floodzone",      "07a_highcharity",
     "08a_deltacliffs",   "07b_forerunnership", "08b_deltacontrol"};
+constexpr int browse_films = -125, play_film = -126;
+std::string_view scenario_leaf(std::string_view path) {
+  path.remove_prefix(path.find_last_of("/\\") + 1);
+  if (path.ends_with(".map")) path.remove_suffix(4);
+  return path;
+}
+const UiLobbyMap *film_map(const FrontendContent &content, const TheaterEntry &film) {
+  const auto leaf = scenario_leaf(film.map);
+  if (!leaf.empty())
+    for (const auto *catalog : {&content.multiplayer_maps, &content.campaign_maps})
+      for (const auto &map : *catalog)
+        if (scenario_leaf(map.scenario_path) == leaf) return &map;
+  return nullptr;
+}
 std::string by_index(const FrontendContent &content, const UiScreen &screen, unsigned low) {
   if (detail::mcc_frontend_content(content)) {
     const auto id = detail::frontend_compiled_string_id(content, low);
@@ -520,6 +534,7 @@ MenuFrame MenuState::build(unsigned id, unsigned context) const {
     f.entries.push_back({"MULTIPLAYER", 218, multiplayer_options_context});
     add(0x286, 19);
     f.entries.push_back({"MODS", -120, 0});
+    f.entries.push_back({"THEATER MODE", browse_films, 0});
     f.entries.push_back({"EXIT GAME", -19, 0});
     break;
   case 218:
@@ -553,6 +568,20 @@ MenuFrame MenuState::build(unsigned id, unsigned context) const {
     break;
   case 17:
   case 206: {
+    if (f.theater()) {
+      f.title = "THEATER MODE";
+      for (const auto &film : films_) {
+        const auto *map = film_map(content_, film);
+        auto name = map && !map->name.empty() ? map->name : std::string(scenario_leaf(film.map));
+        if (!name.empty()) name += "  ";
+        f.entries.push_back({name + film.title, play_film, int(f.entries.size())});
+      }
+      if (f.entries.empty()) {
+        f.description = "No saved films yet.\nPlay a campaign mission or a local match to record a film.";
+        f.entries.push_back({"Refresh", browse_films, 0});
+      }
+      break;
+    }
     // Native profiles have no imported campaign-completion keys. Original
     // new-profile keys are zero/NONE; Foundation's literal unlock flag applies.
     const auto list = frontend_lobby_maps(content_.multiplayer_maps, content_.campaign_maps,
@@ -763,7 +792,7 @@ MenuFrame MenuState::build(unsigned id, unsigned context) const {
         f.entries.push_back({content_.localized(s, button.text.string), -4, 0});
     }
   }
-  if (!f.entries.empty() && id != 167) {
+  if (!f.entries.empty() && id != 167 && !f.theater()) {
     int selected_value = 0;
     if (id == 223 && f.parameter) {
       const auto parameter=variant_parameter(f.parameter);
@@ -1220,6 +1249,53 @@ void MenuState::unavailable(const std::string &description) {
   stack_.back().description = description;
   if(content_.gameplay_overlay)stack_.back().entries={{"OK",-104,0}};
 }
+const TheaterEntry *MenuState::focused_film(const MenuFrame &f) const {
+  if (!f.theater() || f.selected >= films_.size()) return nullptr;
+  return &films_[f.selected];
+}
+void MenuState::open_theater(bool returning) {
+  const auto *selected = focused_film(frame());
+  const auto path = selected ? selected->path : std::filesystem::path{};
+  std::string error;
+  films_.clear();
+  try {
+    if (theater_scanner_) films_ = theater_scanner_();
+  } catch (const std::exception &failure) {
+    error = failure.what();
+  }
+  if (returning) {
+    // Allocate both screens again after the game world releases the renderer.
+    // Preserve only the selected file identity across a rescan or clip save.
+    launch.reset();
+    quit = false;
+    auto home = build(6, 0);
+    const auto row = std::ranges::find(home.entries, browse_films, &MenuEntry::destination);
+    home.selected = unsigned(row - home.entries.begin());
+    stack_.clear();
+    stack_.push_back(std::move(home));
+  } else if (frame().theater()) {
+    stack_.pop_back();
+  }
+  open(206, theater_menu_context);
+  if (!error.empty()) stack_.back().description = std::move(error);
+  if (!path.empty()) {
+    const auto row = std::ranges::find(films_, path, &TheaterEntry::path);
+    if (row != films_.end()) select(unsigned(row - films_.begin()));
+  }
+}
+void MenuState::return_from_campaign() {
+  if (!launch || !launch->campaign)
+    throw FormatError("Campaign return requires a campaign launch");
+  launch.reset();
+  quit = false;
+  stack_.clear();
+  open(6);
+}
+void MenuState::return_to_theater() {
+  if (!frame().theater())
+    throw FormatError("Theater return requires a saved film selection");
+  open_theater(true);
+}
 void MenuState::dialog(unsigned id, int action, bool single) {
   const auto &d = content_.dialogs.at(id);
   open(d.screen);
@@ -1391,6 +1467,21 @@ void MenuState::accept() {
     return;
   }
   const auto entry = f.entries.at(f.selected);
+  if (entry.destination == browse_films) {
+    open_theater();
+    return;
+  }
+  if (entry.destination == play_film) {
+    const auto *film = focused_film(f);
+    if (!film || film->path.empty()) {
+      unavailable("This film is no longer available. Refresh the film list.");
+      return;
+    }
+    launch.emplace();
+    launch->theater_film = film->path;
+    ++revision;
+    return;
+  }
   if (entry.destination == -120) {
     if (!workshop_scanner_) { unavailable("Steam Workshop discovery is unavailable in this runtime."); return; }
     try {
@@ -1791,6 +1882,7 @@ void MenuState::back() {
   ++revision;
 }
 void MenuState::auxiliary() {
+  if (frame().theater()) { open_theater(); return; }
   if(frame().vista_pcr)return; // Source details is component3/Y, not X.
   if(frame().screen==14 && lobby_session_action_ &&
       lobby_session_action_(FrontendLobbySessionAction::Auxiliary))return;
@@ -2227,6 +2319,7 @@ void MenuState::save() const {
   std::filesystem::rename(temporary, preferences_);
 }
 const UiLobbyMap *MenuState::focused_lobby_map(const MenuFrame &frame) const {
+  if (const auto *film = focused_film(frame)) return film_map(content_, *film);
   if (frame.screen != 206 || frame.selected >= frame.entries.size()) return nullptr;
   const auto &entry = frame.entries[frame.selected];
   return entry.destination == -2 && entry.value >= 0

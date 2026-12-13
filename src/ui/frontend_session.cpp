@@ -163,6 +163,14 @@ MenuState &FrontendSession::enter(FrontendOptions::Entry entry,
   } else if(entry==FrontendOptions::Entry::online_return) {
     if(report)throw FormatError("ONLINE return cannot consume a report owner");
     state().return_online_lobby();
+  } else if (entry == FrontendOptions::Entry::campaign_return) {
+    if (report) throw FormatError("Campaign cannot consume a postgame report");
+    state().ui_clock(ui_clock());
+    state().return_from_campaign();
+  } else if (entry == FrontendOptions::Entry::theater_return) {
+    if (report) throw FormatError("Theater cannot consume a postgame report");
+    state().ui_clock(ui_clock());
+    state().return_to_theater();
   } else throw FormatError("Unsupported retained frontend factory");
   return state();
 }
@@ -178,5 +186,6 @@ void MenuState::clear_runtime_adapters() noexcept {
   pc_video_adapter_ = nullptr;
   pc_video_query_ = nullptr;
   multiplayer_map_validator_ = nullptr;
+  theater_scanner_ = nullptr;
 }
 } // namespace halo2

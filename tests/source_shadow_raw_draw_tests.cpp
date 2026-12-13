@@ -3,6 +3,8 @@
 #include "halo2/source_shadow_raw_plan.hpp"
 #include "halo2/source_effect_light_opaque.hpp"
 #include "halo2/source_shadow_bitmap_frames.hpp"
+#include "../src/rendering/shadows/source_shadow_material_completion.hpp"
+#include "../src/rendering/shadows/source_shadow_root_reads.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -10,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <type_traits>
 
 using namespace halo2;
 namespace {
@@ -22,6 +25,118 @@ unsigned rejected;
 template<class F>void rejects(F fn) {
     try{fn();}catch(const FormatError&){++rejected;return;}
     throw std::runtime_error("unsupported raw shadow join was admitted");
+}
+void root_local_reads() {
+    using detail::ShadowRootReads;
+    ShadowRootReads reads(850);
+    auto& last=reads.unit(849);
+    last.object=0u;last.geometry=true;
+    last.owner={MenuWorldSourceOwnerKind::dynamic_object,17,0,0};
+    last.palette.resize(1);last.palette[0][11]=-0.f;
+    for(unsigned ordinal=0;ordinal<849;++ordinal) {
+        auto& other=reads.unit(ordinal);
+        require(!other.object && !other.geometry && other.palette.empty(),
+            "different collected unit borrowed an existing owner");
+        other.object=ordinal|0xdead0000u;
+    }
+    auto& old=reads.unit(849);
+    require(old.object==0 && old.geometry && old.owner.generation==0 &&
+        old.palette.size()==1 && std::bit_cast<std::uint32_t>(old.palette[0][11])==0x80000000u,
+        "revisited unit lost its salted owner or exact c50 words");
+    const auto before=reads.interval();
+    reads.source_call();
+    require(reads.interval()!=before && old.object==0 && old.palette.size()==1,
+        "source call released rows still consumed by the current descriptor");
+    auto& fresh=reads.unit(849);
+    require(!fresh.object && !fresh.geometry && !fresh.owner.generation && fresh.palette.empty() &&
+        !reads.unit(123).object,"next descriptor retained a stale live owner after a source call");
+    fresh.object=0xbeef0000u;
+    require(reads.unit(849).object==0xbeef0000u,"reused ordinal discarded the new object salt");
+    ShadowRootReads next_root(850);
+    require(!next_root.unit(849).object,"next root inherited a previous live owner");
+    ShadowRootReads diagnostic(1,false);
+    diagnostic.unit(0).geometry=true;
+    require(!diagnostic.unit(0).geometry,"diagnostic walk reused an unchecked unit");
+    rejects([&]{(void)reads.unit(850);});
+    rejects([&]{(void)ShadowRootReads(851);});
+    rejects([&]{(void)ShadowRootReads(0).unit(0);});
+}
+void phase_constants() {
+    MenuWorldSourceConstants base{};
+    for(unsigned n=0;n<base.size();++n)base[n]={float(n),-.0f,float(n+1),std::bit_cast<float>(0x7fa12345u)};
+    auto other=base;other[170][3]=19;
+    SourceShadowUniforms uniforms{};
+    for(unsigned n=0;n<uniforms.projection.size();++n)uniforms.projection[n][3]=float(n+100);
+    for(unsigned n=0;n<uniforms.constants.size();++n)uniforms.constants[n][0]=float(n+200);
+    SourceShadowMaterial first{},second{};
+    for(unsigned n=0;n<16;++n) {
+        first.material.program_constants[1][n][1]=float(n+300);
+        second.material.program_constants[1][n][2]=float(n+400);
+    }
+    detail::ShadowPhaseConstants phase(uniforms);
+    const auto check=[&](const auto& input,const auto& material,unsigned interval) -> MenuWorldSourceConstants& {
+        const auto expected=source_shadow_raw_constants(input,material,uniforms);
+        auto& current=phase.prepare(input,material,interval);
+        require(!std::memcmp(expected.data(),current.data(),sizeof(expected)),
+            "reused shadow constants differ from full material, camera, projection or residue bytes");
+        return current;
+    };
+    detail::ShadowRootReads reads(1);
+    auto& foreground=check(base,first,reads.interval());
+    for(unsigned n=0;n<4;++n)foreground[n].fill(float(500+n));
+    check(base,second,reads.interval());
+    check(base,first,reads.interval());
+    check(other,first,reads.interval());
+    reads.source_call();
+    other[172][1]=-23;uniforms.projection[5][3]=.875f;uniforms.constants[8][3]=-0.f;
+    check(other,second,reads.interval());
+    other[37][2]=42;check(other,first,0u);
+    other[37][2]=43;check(other,first,0u);
+    uniforms.texture_height=64;
+    rejects([&]{(void)phase.prepare(other,first,0u);});
+}
+void resident_opacity() {
+    using detail::ResidentShadowMaterial;
+    auto resident=std::make_shared<SourceShadowMaterial>();
+    auto& material=resident->material;
+    material.forward_pass=true;material.forward_pass_index=0;material.passes.resize(1);
+    auto& pass=material.passes[0];
+    pass.program.words[10]=0x7f008180;
+    material.forward_program=pass.program;
+    require(ResidentShadowMaterial(resident).complete(.25f)==resident,
+        "opacity-independent shadow pass lost its immutable owner");
+    pass.pixel_externs.push_back({0,0,17});
+    material.forward_program.words[10]=0x7fff8180;
+    const auto authored=std::make_shared<const SourceShadowMaterial>(*resident);
+    const ResidentShadowMaterial slot(authored);
+    const auto partial=slot.complete(.25f);
+    require(partial && partial!=authored && partial->material.forward_program.words[10]==0x7f408180,
+        "partial opacity changed unowned combiner channels");
+    require(slot.complete(.25f)==partial,"repeated completed opacity copied its material");
+    const auto changed=slot.complete(.75f);
+    require(changed && changed!=partial && changed->material.forward_program.words[10]!=0x7f408180 &&
+        slot.complete(.75f)==changed,"changed opacity kept an obsolete completed pass");
+    require(slot.complete(1.f)==authored &&
+        partial->material.forward_program.words[10]==0x7f408180,
+        "another root overwrote the completed opacity");
+    rejects([&]{(void)slot.complete(std::numeric_limits<float>::quiet_NaN());});
+    require(slot.complete(.75f)==changed,"a rejected opacity changed the last admitted pass");
+    for(unsigned pair=0;pair<8;++pair)
+        require(slot.complete(.25f)==partial && slot.complete(.75f)==changed,
+            "alternating shadow roots rebuilt their immutable completed passes");
+    const auto third=slot.complete(.5f);
+    require(third && third!=partial && third!=changed && slot.complete(.75f)==changed,
+        "third opacity evicted the wrong shadow pass");
+    const auto rebuilt=slot.complete(.25f);
+    require(rebuilt && rebuilt!=partial &&
+        rebuilt->material.forward_program.words==partial->material.forward_program.words &&
+        partial->material.forward_program.words[10]==0x7f408180,
+        "bounded opacity eviction retained a third entry or mutated an outstanding root");
+    material.texture_states[0].color_sign=0x80000000u;
+    require(!ResidentShadowMaterial(resident).complete(1.f),"signed texture conversion was skipped");
+    material.texture_states[0].color_sign=0;
+    material.animated_textures[0].resize(2);
+    require(!ResidentShadowMaterial(resident).complete(1.f),"animated pass lost its live bitmap owner");
 }
 void bitmap_frame_dependencies() {
     // Literal Waterworks banshee_oil_cab frame curve and selector, with two
@@ -66,7 +181,11 @@ void bitmap_frame_dependencies() {
 }
 }
 int main(int argc,char **argv) {try {
+    static_assert(std::is_nothrow_copy_constructible_v<SourceShadowRawPassOwnerTu15>);
+    root_local_reads();
+    phase_constants();
     bitmap_frame_dependencies();
+    resident_opacity();
     const auto root=std::filesystem::path(HALO2_SOURCE_DIR);
     const auto map=argc>1?std::filesystem::path(argv[1]):root/"assets/disc/maps/lockout.map";
     if(!std::filesystem::exists(map))return 77;
@@ -88,7 +207,8 @@ int main(int argc,char **argv) {try {
     require(bool(file.read(reinterpret_cast<char*>(arena.words.data()),header[4]*4)),"raw shadow mask arena truncated");
     std::deque<SourceShadowMaterial> completed;
     std::vector<SourceShadowRawDraw> draws;
-    unsigned generate=0,apply=0,matrices=0,ranges=0;
+    MenuWorldSourceBindingCache bindings(cache);
+    unsigned generate=0,apply=0,matrices=0,ranges=0,reused=0;
     for(unsigned record=0;record<header[2];++record) {
         const auto info=read<std::array<std::uint32_t,5>>(file);
         SourceShadowRawCommandTu15 proof;
@@ -123,8 +243,36 @@ int main(int argc,char **argv) {try {
         require((c[5]&255u)<materials.size(),"actual native shadow pass is not authored");
         completed.push_back(std::move(materials[c[5]&255u]));
         const auto &material=completed.back();
+        if(materials.size()==1) {
+            auto preload=prepare_shadow_material(cache,authored,proof.phase,model,false,1.f);
+            auto resident=std::make_shared<const SourceShadowMaterial>(std::move(preload.at(0)));
+            const detail::ResidentShadowMaterial slot(resident);
+            if(auto bound=slot.complete(uniforms.opacity)) {
+                require(slot.complete(uniforms.opacity)==bound,"shadow slot copied identical program bytes");
+                const auto& actual=bound->material;
+                const auto& expected=material.material;
+                require(actual.forward_program.words==expected.forward_program.words &&
+                    actual.forward_program.fragment_offsets==expected.forward_program.fragment_offsets &&
+                    !std::memcmp(&actual.program_constants,&expected.program_constants,sizeof(actual.program_constants)) &&
+                    actual.texture_frames==expected.texture_frames && bound->external_targets==material.external_targets,
+                    "resident shadow completion differs from full authored preparation");
+                ++reused;
+            }
+        }
         const auto pass=load_menu_world_source_pass(cache,c[2],{(c[5]>>8)&255u,proof.layer,c[5]&255u,info[0]?4u:0u});
         require(pass.implementation_address()==proof.descriptor[4],"actual native/cache implementation namespaces differ");
+        const auto retained=[&] {
+            const detail::ResidentShadowPass slot(pass);
+            auto proof=slot.share();
+            require(proof.get()==&slot.selected().pass() && proof==slot.share() && proof.get()!=&pass,
+                "shadow pass did not share its own immutable slot");
+            return proof;
+        }();
+        require(&retained->cache_owner()==&cache && retained->choice()==pass.choice() &&
+            retained->implementation_address()==proof.descriptor[4] &&
+            retained->implementation_record()==pass.implementation_record() &&
+            retained->metadata_reads()==pass.metadata_reads(),
+            "outstanding shadow command lost its exact pass when the scene slot expired");
         MenuWorldSourceConstants previous;
         for(unsigned i=0;i<previous.size();++i)for(unsigned component=0;component<4;++component)
             previous[i][component]=std::bit_cast<float>(0x3f000000u+i*4+component);
@@ -143,13 +291,25 @@ int main(int argc,char **argv) {try {
         const auto surface=info[0]?std::array<float,2>{960,540}:std::array<float,2>{128,128};
         const auto surface_clip=info[0]?std::array<std::uint32_t,4>{0,0,960,540}:
             std::array<std::uint32_t,4>{0,0,128,128};
+        auto whole=model || instance?menu_world_source_draw(geometry,c[3]&255u,selected.topology,palette):
+            menu_world_source_cluster_draw(geometry,c[3]&255u,selected.topology);
+        const auto prepared=bindings.bind(proof.geometry_owner,std::move(whole),
+            pass.vertex_shader(),proof.descriptor[2]&65535u,constants);
         for(const auto range:selected.ranges) {
             if(!range.count)continue;
             auto source_draw=model || instance?menu_world_source_draw(geometry,c[3]&255u,selected.topology,palette,range):
                 menu_world_source_cluster_draw(geometry,c[3]&255u,selected.topology,range);
             auto binding=menu_world_source_binding_class(cache,proof.geometry_owner,std::move(source_draw),
                 pass.vertex_shader(),proof.descriptor[2]&65535u,constants);
-            const auto raw=source_shadow_raw_draw(record,material,pass,std::move(binding),proof,uniforms,
+            auto ranged=prepared;
+            ranged.set_index_range(range);
+            require(!prepared.draw().range && ranged.draw().index_range()==binding.draw().index_range() &&
+                ranged.draw().object_rows==binding.draw().object_rows && ranged.owner()==binding.owner() &&
+                ranged.declaration()==binding.declaration() &&
+                std::ranges::equal(ranged.program_bytes(),binding.program_bytes()) &&
+                !std::memcmp(ranged.constants().data(),binding.constants().data(),sizeof(MenuWorldSourceConstants)),
+                "shadow subrange differs from the independent raw binding");
+            const auto raw=source_shadow_raw_draw(record,material,pass,std::move(ranged),proof,uniforms,
                 {0,true,surface_clip},raster,{0,16777215,0.01f,1024},{1,1},surface);
             validate_source_shadow_raw_draw(raw,proof.phase,uniforms);
             require(raw.source.draw().object_rows==palette,"raw shadow discarded actual current palette");
@@ -162,6 +322,9 @@ int main(int argc,char **argv) {try {
             rejects([&]{auto bad=raw;bad.raster.source_stencil_mode=1;validate_source_shadow_raw_draw(bad,proof.phase,uniforms);});
             rejects([&]{auto bad=raw;bad.surface_size[0]=std::numeric_limits<float>::quiet_NaN();validate_source_shadow_raw_draw(bad,proof.phase,uniforms);});
             rejects([&]{auto bad=uniforms;bad.projection[0][0]+=1;validate_source_shadow_raw_draw(raw,proof.phase,bad);});
+            rejects([&]{auto bad=uniforms;bad.projection.back()[3]+=1;validate_source_shadow_raw_draw(raw,proof.phase,bad);});
+            rejects([&]{auto bad=uniforms;bad.constants.back()[3]+=1;validate_source_shadow_raw_draw(raw,proof.phase,bad);});
+            rejects([&]{auto bad=uniforms;bad.texture_width=64;validate_source_shadow_raw_draw(raw,proof.phase,bad);});
             rejects([&]{validate_source_shadow_raw_draw(raw,info[0]?SourceShadowPhase::Generate:SourceShadowPhase::Apply,uniforms);});
             if(raw.source.declaration().class_index)rejects([&]{
                 auto packed=material;packed.material.vertex_declaration=raw.source.declaration();
@@ -174,11 +337,18 @@ int main(int argc,char **argv) {try {
     }
     require(file.peek()==std::ifstream::traits_type::eof(),"raw shadow fixture has trailing bytes");
     require(generate==6 && apply==12 && matrices==21 && ranges>=18,"raw shadow fixture scope changed");
+    require(reused>0,"raw shadow fixture lost resident completion coverage");
     rejects([&]{validate_source_shadow_raw_material(completed.front(),static_cast<SourceShadowPhase>(2));});
     rejects([&]{validate_source_shadow_raw_draw(draws.front(),static_cast<SourceShadowPhase>(2),uniforms);});
     std::vector<SourceShadowRawDraw> casters,receivers;
     for(const auto &draw:draws)(draw.command.phase==SourceShadowPhase::Generate?casters:receivers).push_back(draw);
     for(const auto *sample:{&casters.front(),&receivers.front()}) {
+        for(const auto& [bank,row]:std::array<std::pair<unsigned,unsigned>,6>{{
+            {0,0},{0,15},{1,0},{1,12},{1,13},{1,15}}})rejects([&] {
+                auto bad=*sample;auto& word=bad.constants[bank][row][3];
+                word=std::bit_cast<float>(std::bit_cast<std::uint32_t>(word)^0x80000000u);
+                validate_source_shadow_raw_draw(bad,bad.command.phase,uniforms);
+            });
         rejects([&]{auto bad=*sample;bad.command.unit[0]|=0x800u;
             validate_source_shadow_raw_draw(bad,bad.command.phase,uniforms);});
         for(unsigned fade=0;fade<256;++fade) {
@@ -205,6 +375,24 @@ int main(int argc,char **argv) {try {
     require(stats.roots==1 && stats.caster_draws==casters.size() &&
         stats.receiver_draws==receivers.size() && stats.indices>0,
         "raw shadow plan lost actual descriptor/range counts");
+    {
+        auto shifted=resident;
+        auto a=casters,b=receivers;
+        const auto first=std::numeric_limits<unsigned>::max()-unsigned(shifted.size()-1);
+        for(auto& row:shifted)row.material_slot+=first;
+        for(auto* bank:{&a,&b})for(auto& draw:*bank)draw.material_slot+=first;
+        auto root=shadow_root;root.casters=a;root.receivers=b;
+        auto p=plan;p.roots={&root,1};
+        require(validate_source_shadow_raw_plan(p,shifted).indices==stats.indices,
+            "nonzero contiguous shadow slot bank lost a submitted range");
+        std::reverse(shifted.begin(),shifted.end());
+        require(validate_source_shadow_raw_plan(p,shifted).indices==stats.indices,
+            "unordered shadow slot lookup differs from contiguous lookup");
+        rejects([&]{auto duplicate=shifted;duplicate.push_back(shifted.front());
+            validate_source_shadow_raw_plan(p,duplicate);});
+        rejects([&]{auto missing=shifted;missing.front().authored=nullptr;
+            validate_source_shadow_raw_plan(p,missing);});
+    }
     rejects([&]{auto bad=casters.front();auto material=*bad.authored;
         material.material.animated_textures[0].resize(2);bad.authored=&material;
         validate_source_shadow_raw_draw(bad,SourceShadowPhase::Generate,uniforms);});
@@ -224,6 +412,24 @@ int main(int argc,char **argv) {try {
         !receiver_resident->authored->material.detail.pixels.empty(),
         "raw shadow image control lacks actual resident receiver stage1");
     const auto receiver_index=std::size_t(receiver_resident-resident.begin());
+    {
+        auto pair=std::array{receivers.front(),receivers.front()};
+        auto root=shadow_root;root.receivers=pair;
+        auto p=plan;p.roots={&root,1};
+        require(validate_source_shadow_raw_plan(p,resident).receiver_draws==2,
+            "repeated ranges lost a draw sharing the same resident material");
+        auto changed=*pair[1].authored;++changed.material.detail.width;
+        rejects([&]{auto bad=resident;bad[receiver_index].authored=&changed;
+            validate_source_shadow_raw_plan(p,bad);});
+        pair[1].authored=&changed;
+        rejects([&]{validate_source_shadow_raw_plan(p,resident);});
+        pair[1].authored=pair[0].authored;
+        pair[1].material_slot=std::numeric_limits<unsigned>::max();
+        rejects([&]{validate_source_shadow_raw_plan(p,resident);});
+        pair[1].material_slot=pair[0].material_slot;
+        pair[1].command.descriptor[4]^=4;
+        rejects([&]{validate_source_shadow_raw_plan(p,resident);});
+    }
     rejects([&]{auto altered=*receiver_resident->authored;++altered.material.detail.width;
         auto bad=resident;bad[receiver_index].authored=&altered;validate_source_shadow_raw_plan(plan,bad);});
     auto external_placeholder=*receiver_resident->authored;++external_placeholder.material.diffuse.width;

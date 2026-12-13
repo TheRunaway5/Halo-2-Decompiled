@@ -17,6 +17,7 @@ import statistics
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+OPTIONAL_PHASES = {'host_common_thread_cpu_ms'}
 
 
 
@@ -100,8 +101,12 @@ def measure(args, scenario, repetition):
         raise RuntimeError(f'{scenario}: expected {args.frames} submitted timing rows, got {len(rows)}')
     rows = rows[max(1, args.warmup):]
     phases = {}
+    unavailable_phases = []
     for name in rows[0]:
         if not name.endswith('_ms'):
+            continue
+        if name in OPTIONAL_PHASES and any(row[name] == '' for row in rows):
+            unavailable_phases.append(name)
             continue
         values = sorted(float(row[name]) for row in rows)
         phases[name] = {'mean': statistics.mean(values), 'median': statistics.median(values),
@@ -137,7 +142,7 @@ def measure(args, scenario, repetition):
               f'max {frame_budget["max_ms"]:.2f} ms', flush=True)
     return {'scenario': scenario, 'repetition': repetition, 'frames': len(rows),
             'fps': fps, 'phases': phases, 'dimensions': dimensions, 'command': command,
-            'frame_budget': frame_budget}
+            'frame_budget': frame_budget, 'unavailable_phases': unavailable_phases}
 
 
 def main():

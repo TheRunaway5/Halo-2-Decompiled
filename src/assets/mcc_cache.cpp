@@ -3,6 +3,7 @@
 #include "halo2/mcc_physics.hpp"
 #include "halo2/mcc_gameplay_scalar.hpp"
 #include "halo2/mcc_gameplay_reference.hpp"
+#include "mcc/mcc_classic_sound_references.hpp"
 #include "halo2/mcc_map_gameplay_vanilla.hpp"
 #include "halo2/mcc_bsp_collision_reference.hpp"
 #include "halo2/mcc_bsp_instance_bounds.hpp"
@@ -561,6 +562,7 @@ void Cache::initialize_mcc(const MccPreparedMapOwner* owner) {
             // Missing local dependencies stay unchanged and produce an explicit
             // requirement receipt for callers of the same pure profile converter.
             (void)convert_mcc_gameplay_references(t.type(),t.name,t.address,reference_access);
+        restore_mcc_classic_sound_references(tags_,reference_access);
         for(const auto& t:tags_)if(t.address && t.size &&
             (t.type()==tag_groups::biped || t.type()==tag_groups::vehicle))
             (void)convert_mcc_gameplay_unit_scalars(t.type(),t.name,t.address,reference_access.bytes);

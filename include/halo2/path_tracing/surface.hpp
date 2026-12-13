@@ -1,4 +1,5 @@
 #pragma once
+#include "halo2/path_tracing/character_material.hpp"
 #include "halo2/path_tracing/unlit_uv.hpp"
 #include <algorithm>
 
@@ -6,8 +7,10 @@ namespace halo2::path_tracing {
 enum class SurfaceFamily : std::uint32_t {None=0,TerrainBlend=1,LeafDetail=2,LeafDetailPerVertex=3,
     BumpLeafCoverage=4,BumpLeafCoveragePerVertex=5,OpaqueDetail=6,TerrainBlendThreeStage=7,
     TextureDetail=8,TextureTwoChangeColor=9,TextureFourChangeColor=10,DynamicDetail=11,
-    DynamicOneChangeColor=12,TextureHonorGuard=13};
+    DynamicOneChangeColor=12,TextureHonorGuard=13,TextureAlphaTest=14};
 inline constexpr std::uint32_t surface_flag=64u,surface_magic=0x53525448u,surface_record_words=52u;
+// The complete texture program's output alpha masks the environment pass.
+inline constexpr std::uint32_t destination_alpha_flag=2048u;
 // Primary-surface detail flags (GpuMaterial::texture[3]); see world.frag.
 inline constexpr std::uint32_t surface_detail_stage1_flag=8192u,surface_bump_stage2_flag=16384u,
     surface_bump_stage1_flag=32768u,surface_forward_combiner_flag=65536u;
@@ -129,6 +132,15 @@ inline constexpr std::array<std::uint32_t,60> default_one_change_color{
     0,0x00010040,0,0,0x4a4b4a45,0x0c010d02,0x0c120000,0x29200901,0x08090000,0x0c080108,
     0,0,0,0,0,0x000030cd,0x00000c00,0x000020d0,0x00000900,0x00000080,
     0x00010c00,0,0,0x00011106,0x00018421,0,0,0,0,0};
+// default_texture_zwrite_alphatest. The product of T2.a and T3.a
+// selects between the modulated surface alpha and the hole constant.
+inline constexpr auto texture_alpha_test=[] {
+    std::array<std::uint32_t,60> w{};
+    w[0]=0x1a1b1811;w[1]=0x11201819;w[8]=0x0c;w[9]=0x1c80;
+    w[26]=0xc8;w[27]=0x4c00;w[34]=0x08090000;w[45]=0x100c0;
+    w[53]=0x11102;w[54]=0x8421;
+    return w;
+}();
 // The honor guard stencil pass writes base times detail, then subtracts the
 // darkening from the illumination and armor-detail maps. Only C0.a of
 // combiner stage 1 controls the darkening. Output alpha stays T0.a*T1.a.
@@ -209,6 +221,7 @@ inline std::array<std::uint32_t,4> surface_constants(const std::array<std::uint3
     if(family==SurfaceFamily::TextureTwoChangeColor)return {w[11],w[12],0,0};
     if(family==SurfaceFamily::TextureFourChangeColor)return {w[11],w[12],w[13],w[14]};
     if(family==SurfaceFamily::TextureHonorGuard)return {w[11]&0xff000000u,0,0,0};
+    if(family==SurfaceFamily::TextureAlphaTest)return {w[10]&0xff000000u,w[11]&0xff000000u,0,0};
     if(family==SurfaceFamily::BumpLeafCoverage)return {w[13],w[22],w[43],w[44]};
     if(family==SurfaceFamily::BumpLeafCoveragePerVertex)return {w[15],w[17],w[43],w[44]};
     return {w[13],w[21],w[43],w[44]};
@@ -239,12 +252,22 @@ inline std::optional<SurfaceSource> qualified_surface(const Material& material) 
             (stages==1 || ((material.forward_program.words[10]&0xffffffu)==0xff0000u &&
                           (material.forward_program.words[18]&0xffffffu)==0x00ff00u));
     };
-    if(texture_family("default_texture",1)) {
+    // Dervish's clamped texture pass has the same complete RGBA combiner
+    // and c18/c19 coordinates. Keep its per-stage sampler addressing intact.
+    if(texture_family("default_texture",1) ||
+       (texture_family("default_texture_clamped",1) && arbiter_finish(character_finish(material.name)) &&
+        !material.forward_raster.alpha_test && material.texture_states[0].address_u==3 &&
+        material.texture_states[0].address_v==3)) {
         out.family=SurfaceFamily::TextureDetail;out.stages=3;
     } else if(texture_family("default_texture_two_change_color",4)) {
         out.family=SurfaceFamily::TextureTwoChangeColor;out.stages=11;
     } else if(texture_family("default_texture_four_change_color",7)) {
         out.family=SurfaceFamily::TextureFourChangeColor;out.stages=11;
+    } else if(uv->family==UnlitUvFamily::Texture && material.forward_raster.alpha_test &&
+              pass.name=="shaders\\shader_passes\\texture_mapping\\default_texture_zwrite_alphatest" &&
+              material.name=="objects\\characters\\dervish\\shaders\\dervish_teeth" && character_pbr_enabled() &&
+              surface_detail::controls(material.forward_program,surface_detail::texture_alpha_test)) {
+        out.family=SurfaceFamily::TextureAlphaTest;out.stages=15;
     } else if(uv->family==UnlitUvFamily::Texture && !material.forward_raster.alpha_test &&
               pass.name=="shaders\\shader_passes\\texture_mapping\\default_texture_zwrite_honor_guard" &&
               surface_detail::controls(material.forward_program,surface_detail::texture_honor_guard)) {
@@ -356,6 +379,11 @@ inline ShaderVector surface_color(SurfaceFamily family,const std::array<std::uin
             result[c]=sat(base*tint);
         }
         result[3]=sat(std::max(samples[0][3],0.f)*std::max(samples[1][3],0.f));
+    } else if(family==SurfaceFamily::TextureAlphaTest) {
+        for(unsigned c=0;c<3;++c)result[c]=sat(2.f*std::max(samples[0][c],0.f)*std::max(samples[1][c],0.f));
+        const auto alpha=[&](unsigned stage){return std::max(samples[stage][3],0.f);};
+        result[3]=alpha(2)*alpha(3)>=.5f?
+            sat(alpha(0)*surface_detail::argb(colors[0])[3]*alpha(1)):surface_detail::argb(colors[1])[3];
     } else if(family==SurfaceFamily::TextureHonorGuard) {
         const auto weight=surface_detail::argb(colors[0])[3];
         for(unsigned c=0;c<3;++c) {

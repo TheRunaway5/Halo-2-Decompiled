@@ -16,25 +16,26 @@
 // names its role (Access), and the boundary adapters (native_tu15_root_words.hpp,
 // native_tu15_root_flag.hpp) map the role to the original instruction.
 #include "physics/runtime/native_tu15_object_tick_systems.hpp"
+#include "halo2/detail/native_object_root_location.hpp"
 #include <cstdint>
 
 namespace halo2::native_object_root {
 using native_object_update::at;
 using native_object_update::none;
-namespace globals {inline constexpr std::uint32_t object_headers=0x4ecbd0u;}   // DataArray* of 12-byte object headers
-inline constexpr std::uint32_t datum_data=0x44u,header_size=12u,header_flags=2u,header_address=8u,parent=0x14u;
+namespace root_location=halo2::native_object_root_location;
+namespace globals {inline constexpr std::uint32_t object_headers=root_location::pool;}   // DataArray* of 12-byte object headers
+inline constexpr std::uint32_t datum_data=root_location::rows_offset,header_size=root_location::row_stride,
+    header_flags=2u,header_address=root_location::object_offset,parent=root_location::parent_offset;
 inline constexpr std::uint32_t root_flag_bit=6u;
 
 // The root of a handle's parent chain. Frame: stepped(handle) before each step.
 template<class Memory,class Frame,class Access>
 std::uint32_t root_of(Memory &memory,Frame &frame,std::uint32_t handle,std::uint32_t datums,Access object_role,Access parent_role) {
-    auto root=none;
-    for(auto current=handle;current!=none;) {
+    return root_location::find_root(handle,[&](std::uint32_t current) {
         frame.stepped(current);
-        root=current;
-        current=memory.load32(parent_role,at(memory.load32(object_role,datums+header_size*(current&0xffffu)+header_address),parent));
-    }
-    return root;
+        return memory.load32(parent_role,at(memory.load32(object_role,
+            datums+header_size*root_location::index(current)+header_address),parent));
+    });
 }
 
 namespace root_words {
@@ -47,8 +48,8 @@ template<class Memory,class Frame> void copy(Memory &memory,Frame &frame,std::ui
     frame.walked(root);
     const auto datums=memory.load32(datums_again,at(table,datum_data));
     const auto object=memory.load32(root_object,datums+header_size*(root&0xffffu)+header_address);
-    memory.store32(first_store,at(out,0u),memory.load32(first,at(object,0x28u)));
-    memory.store32(second_store,at(out,4u),memory.load32(second,at(object,0x2cu)));
+    memory.store32(first_store,at(out,0u),memory.load32(first,at(object,root_location::location_offset)));
+    memory.store32(second_store,at(out,4u),memory.load32(second,at(object,root_location::location_offset+4u)));
 }
 } // namespace root_words
 

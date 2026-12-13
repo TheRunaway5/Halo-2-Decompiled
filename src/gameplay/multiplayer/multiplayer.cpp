@@ -1,5 +1,8 @@
 #include "halo2/native_player_profile.hpp"
 #include "halo2/multiplayer.hpp"
+#include "halo2/multiplayer_sound_route_tu15.hpp"
+#include "halo2/multiplayer_sound_listeners_tu15.hpp"
+#include "halo2/kernels.hpp"
 #include "halo2/math.hpp"
 #include "halo2/native_weapon_inventory.hpp"
 #include "halo2/native_unit_interaction.hpp"
@@ -795,6 +798,37 @@ MultiplayerMatch::MultiplayerMatch(const LevelContent &content, std::size_t bsp,
       world.observe_multiplayer_events({});world.observe_multiplayer_teleporters({});throw;
     }
   }
+  if(source_object_world_ && source_object_world_->owns_physics()) {
+    source_object_world_->tu15_world().observe_multiplayer_sound_requests(
+        [this](std::uint32_t sound,std::span<const std::byte,160> raw) {
+      if(sound==null_datum || !(sound>>16))return;
+      const bool centered=(std::to_integer<unsigned>(raw[15])&15u)==0;
+      // Every native authority binds its immutable cache before joining.
+      // Never evict an audible request for a Remastered-only companion.
+      if(netcode_cache_ && netcode_cache_->is_mcc()) {
+        const auto *tag=netcode_cache_->query_tag({.handle=TagHandle{sound},.group=tag_groups::sound,
+            .require_address=true,.minimum_size=28});
+        if(!tag || !plays_in_classic_audio(*netcode_cache_,sound))return;
+        if(centered &&
+            netcode_cache_->read_tag_bytes(tag->address+2,1).front()!=std::byte{12})return;
+      }
+      // A centered first-person animation attached to a carried weapon is
+      // already replicated by its hand clock. Keep unit-attached throws.
+      if(centered) {
+        if(!netcode_cache_ || !multiplayer_unit_animation_tu15(*netcode_cache_,raw))return;
+        const auto owner=Bytes(raw).u32(0x50);
+        if(std::ranges::none_of(players_,[&](const auto &p){
+            return p.connected && p.source_current_object==owner;
+        }))return;
+      }
+      const auto payload=multiplayer_sound_payload_tu15(raw,centered);
+      if(!payload)return;
+      NativeAuthorityBoundary::Call active(authority_calls_);++authority_calls_.mutations;
+      if(source_sound_events_.size()==multiplayer_sound_event_capacity)
+        source_sound_events_.erase(source_sound_events_.begin());
+      source_sound_events_.push_back({++source_sound_serial_,simulation_.ticks(),sound,*payload});
+    });
+  }
 }
 namespace {
 // Current player/unit/view per slot for native lag compensation.
@@ -841,6 +875,7 @@ MultiplayerMatch::~MultiplayerMatch() {
     world.observe_player_scoreboard({});
   }
   if(source_object_world_ && source_object_world_->owns_physics()) {
+    source_object_world_->tu15_world().observe_multiplayer_sound_requests({});
     source_object_world_->publish_body_impulses({});
     source_object_world_->retire_projectile_effects();
   }
@@ -2474,6 +2509,20 @@ void MultiplayerMatch::step(
   const auto *voice_memory=simulation_.source_physics_movement_ && source_object_world_?
       &source_object_world_->memory():nullptr;
   const auto voice_pool=voice_memory?source_object_world_->object_pool():NativeRuntimeAddress{};
+  std::array<MultiplayerSoundListenersTu15::Point,multiplayer_capacity> remote_ears;
+  unsigned ear_count{};
+  if(voice_memory && netcode_capable_ && source_game_context_.game_type==2) {
+    for(unsigned id=0;id<players_.size();++id) {
+      const auto &player=players_[id];
+      if(!player.connected || player.source_current_object==null_datum || local_first_person_player(id))continue;
+      const auto &u=unit(id);
+      if(!u.exists || u.source_datum!=player.source_current_object)continue;
+      const auto eye=ordinary_unit_eye(u.body.position,u.definition.camera_height,
+                                      u.definition.crouch_camera_height,u.crouch);
+      remote_ears[ear_count++]={eye.x,eye.y,eye.z};
+    }
+  }
+  MultiplayerSoundListenersTu15 listeners(voice_memory,std::span(remote_ears).first(ear_count));
   std::unique_ptr<SourceFirstPersonActionObserverTu15> native_first_person;
   std::unique_ptr<SourceFirstPersonCompositionObserverTu15> native_first_person_composition;
   if(voice_memory && native_first_person_registry_)
@@ -3454,6 +3503,7 @@ MultiplayerState MultiplayerMatch::state() const {
   }
   result.weapon_effects=weapon_effect_journal_;
   result.weapon_zoom_audio=weapon_zoom_audio_journal_;
+  result.source_sound_events=source_sound_events_;
   result.source_engine_events=source_engine_events_;
   result.source_gameplay_fade=source_gameplay_fade_;
   result.physics_impulses=physics_impulses_;

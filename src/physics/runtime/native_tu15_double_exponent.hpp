@@ -32,6 +32,24 @@ struct VerifySummary : native_object_tick_detail::Tally {
     }
 };
 inline VerifySummary &summary(){static VerifySummary value;return value;}
+template<bool LiteralCallbacks, class State>
+void run_native(State &state) {
+    Port<State, true, LiteralCallbacks> p{state, nullptr, nullptr, {}};
+    auto &g = p.gp;
+    auto &flags = p.flags;
+    constexpr auto exponent = logic::double_exponent::exponent;
+    g[eax] = p.read(0x33210cu, g[esp] + 8u, 4);
+    p.at(0x332110u); g[eax] = flags.logic(g[eax] & exponent, 4);
+    p.at(0x332115u); flags.minus(g[eax], exponent, 4);
+    p.at(0x33211au);
+    if (flags.zf) {
+        g[eax] = p.read(0x33211du, g[esp] + 8u, 4);
+        p.ret(0x332121u, 0u);
+        return;
+    }
+    p.ret(0x33211cu, 0u);
+}
+
 template<class State> struct Leaf : Port<State> {
     Leaf(State &s,std::uint32_t *c,Trace<State> *t):Port<State>(s,c,t,{}){}
     using Access=logic::double_exponent::Access;

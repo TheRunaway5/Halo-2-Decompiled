@@ -47,6 +47,19 @@ inline long double fpatan(long double y, long double x) {
 #endif
 }
 
+inline long double fpatan(long double y, long double x, std::uint16_t &status) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    long double result;
+    std::uint16_t actual;
+    asm volatile("fpatan\n\tfnstsw %1" : "=t"(result), "=m"(actual) : "0"(x), "u"(y) : "st(1)");
+    status = std::uint16_t((status & ~0x200u) | (actual & 0x200u));
+    return result;
+#else
+    (void)y; (void)x; (void)status;
+    throw std::runtime_error("Required TU1.5 FPATAN backend unavailable");
+#endif
+}
+
 inline long double integer_multiply(long double x, std::int32_t integer, std::uint16_t &status) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     long double result;

@@ -320,7 +320,9 @@ bool tracePreviousHistory(vec3 worldPosition,vec3 position,vec3 normal,vec3 geom
 // compute trace reads it, replaces its free lanes with lighting and stores the
 // temporal history. Lanes: 0 geometric normal, 1-2 colour guide (half4),
 // 3 shading normal, 4 pixel footprint, 5 flags, 6 representative pixel,
-// 7 material (published last), 8-10 WORLD position, 11 roughness.
+// 7 material (published last), 8-10 WORLD position, 11 roughness. Character
+// highlights borrow 12 (normal) and 13 (local specular strengths) until
+// the compute trace replaces the request.
 const uint traceRequestViewDependent=1u;
 void traceLightingRequest(uint record,uvec2 pixel,vec3 position,vec3 normal,vec3 geometric,vec4 colorGuide,
                           uint material,float roughness,float pixelFootprint,bool viewDependent) {

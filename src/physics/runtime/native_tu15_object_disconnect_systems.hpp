@@ -50,9 +50,13 @@ template<class Memory,class Frame> bool disconnect(Memory &memory,Frame &frame) 
     const bool marked=(memory.load32(attachment,at(kept.object,offsetof(ObjectData,attachment_flags)))>>partition_bit)&1u;
     frame.remove(kept,marked?globals::marked_partition:globals::partition,at(kept.object,partition_references));
     const auto flags_address=at(kept.object,offsetof(ObjectData,attachment_flags));
-    memory.store32(attachment_clear,flags_address,memory.load32(attachment_clear,flags_address)&~connected);
+    if constexpr(requires { memory.clear32(attachment_clear,flags_address,connected); })
+        memory.clear32(attachment_clear,flags_address,connected);
+    else
+        memory.store32(attachment_clear,flags_address,memory.load32(attachment_clear,flags_address)&~connected);
     const auto header_flags_address=at(kept.header,offsetof(ObjectHeader,flags));
-    memory.store8(header_store,header_flags_address,memory.load8(header_flags,header_flags_address)&~header_connected&0xffu);
+    const auto header_flags_byte=memory.load8(header_flags,header_flags_address)&~header_connected&0xffu;
+    memory.store8(header_store,header_flags_address,header_flags_byte);
     return marked;
 }
 } // namespace object_disconnect

@@ -112,7 +112,7 @@ struct Simulation::ReplicaCheckpoint::Data {
   PropSandbox props;
   StaticSceneryCollision scenery;
   std::vector<PropRemoval> removals;
-  Data(const Simulation &s,const MultiplayerSnapshotOrigin &accepted):owner(&s),identity(s.replica_identity_),
+  Data(const Simulation &s,const MultiplayerSnapshotOrigin &accepted):owner(&s),identity(s.checkpoint_identity_),
       executor(std::this_thread::get_id()),origin(accepted),bsp(s.bsp_),scene_bsp(s.scene_.bsp_),
       pending_bsp(s.pending_bsp_),bsp_revision(s.bsp_revision_),world(s.world_),fixed(s.static_collision_),all(s.prop_collision_),
       objects(s.scene_.objects_),slots(s.scene_.slots_),names(s.scene_.names_),functions(s.scene_.functions_),
@@ -128,7 +128,7 @@ bool Simulation::ReplicaCheckpoint::matches(const MultiplayerSnapshotOrigin &ori
   return valid()&&data_->origin.same(origin);
 }
 bool Simulation::owns_replica_checkpoint(const ReplicaCheckpoint &saved)const noexcept {
-  return saved.valid()&&saved.data_->owner==this&&saved.data_->identity.lock()==replica_identity_&&
+  return saved.valid()&&saved.data_->owner==this&&saved.data_->identity.lock()==checkpoint_identity_&&
       replica_executor_&&*replica_executor_==std::this_thread::get_id();
 }
 Simulation::ReplicaCheckpoint Simulation::replica_checkpoint(const MultiplayerSnapshotOrigin &origin)const {
@@ -222,7 +222,7 @@ Simulation::PreparedReplica Simulation::prepare_replica(const ReplicaCheckpoint 
       object_lifetimes_.pool().source_memory()||!scene_.source_replica_||!devices_.replicated()||!props_.replica_)
     throw FormatError("Replica publication lost its completed display owner");
   PreparedReplica result;result.impl_=std::make_unique<PreparedReplica::Impl>();auto &p=*result.impl_;
-  p.owner=this;p.identity=replica_identity_;p.executor=std::this_thread::get_id();
+  p.owner=this;p.identity=checkpoint_identity_;p.executor=std::this_thread::get_id();
   p.values=std::make_unique<ReplicaCheckpoint::Data>(*saved.data_);
   p.boundaries={&authority_calls_,&devices_.authority_,&props_.authority_,&scenery_collision_.authority_,parent};
   for(std::size_t i=0;i<p.boundaries.size();++i)if(p.boundaries[i]){
@@ -239,8 +239,8 @@ bool Simulation::replica_ready(const PreparedReplica &prepared)const noexcept {
   if(!prepared.impl_)return false;const auto &p=*prepared.impl_;
   // Prepared values retain the checkpoint's identity independently of the
   // historical receipt; readiness concerns the current owners being replaced.
-  if(p.owner!=this||!p.staged||p.published||p.executor!=std::this_thread::get_id()||p.identity.lock()!=replica_identity_||
-      !p.values||p.values->identity.lock()!=replica_identity_||!replica_executor_||*replica_executor_!=p.executor||
+  if(p.owner!=this||!p.staged||p.published||p.executor!=std::this_thread::get_id()||p.identity.lock()!=checkpoint_identity_||
+      !p.values||p.values->identity.lock()!=checkpoint_identity_||!replica_executor_||*replica_executor_!=p.executor||
       source_physics_movement_||object_lifetimes_.pool().source_memory()||!scene_.source_replica_||
       !devices_.replicated()||!props_.replica_||world_!=p.current_world||static_collision_!=p.current_fixed||prop_collision_!=p.current_all)
     return false;
@@ -448,6 +448,75 @@ struct Simulation::SavedState {
   std::optional<CampaignSourceRuntime::Checkpoint> source_campaign;
   std::optional<CampaignCinematicState> cinematic_state;
 };
+// A campaign may create or consume its own checkpoint between two film
+// positions. Retain that immutable save separately from the current world.
+// Neither bookmark nor save should extend the lifetime of the Simulation.
+struct Simulation::TheaterCheckpoint::Data {
+  std::weak_ptr<const int> identity;
+  std::thread::id executor;
+  std::shared_ptr<const SavedState> current, gameplay_save;
+  std::optional<std::uint64_t> reverted_tick;
+  std::uint64_t restores;
+  bool skip_held, save_pending;
+  SourceWeatherState weather;
+  SourceWeatherClock weather_clock;
+  unsigned difficulty;
+};
+std::size_t Simulation::TheaterCheckpoint::bytes() const noexcept {
+  if (!data_) return 0;
+  std::size_t size = sizeof(Data);
+  // Count the full retained extent even if the source snapshot is file
+  // backed or several bookmarks still share the same gameplay save.
+  for (const auto *state : {data_->current.get(), data_->gameplay_save.get()}) {
+    if (!state) continue;
+    size += sizeof(SavedState) + state->object_bodies.capacity() +
+        state->actors.size() * sizeof(Unit) + state->projectiles.size() * sizeof(Projectile);
+    if (state->source_campaign) {
+      const auto &native = state->source_campaign->objects.world;
+      for (const auto &region : native.bank.regions)
+        size += region.bytes.size() + region.committed.size();
+      for (const auto &file : native.arena.files) size += file.bytes.size();
+    }
+  }
+  return size;
+}
+bool Simulation::theater_checkpoint_ready() const {
+  const auto &scene = scene_.authority_calls_;
+  if (authority_calls_.depth || authority_calls_.staging || authority_calls_.fault ||
+      scene.depth || scene.staging || scene.fault || scene_.source_replica() ||
+      devices_.replicated() || props_.replicated() || pending_bsp_ || revert_pending_ ||
+      reset_requested_) return false;
+  // Only CampaignSourceRuntime can rebind the source pool and its native
+  // memory together. A standalone local simulation owns its entire pool.
+  if (source_campaign_) return !source_campaign_->pending_bsp_request();
+  return !source_physics_movement_ && !multiplayer_weapon_steps_ &&
+      !object_lifetimes_.pool().source_memory() && !scene_.source_factory_bound() &&
+      !grenade_sandbox_ && !melee_animation_;
+}
+std::optional<Simulation::TheaterCheckpoint> Simulation::theater_checkpoint() const {
+  // A film may seek back from its final frame, but there is no subsequent
+  // command to resume from a completed level.
+  if (level_finished_ || !theater_checkpoint_ready()) return std::nullopt;
+  // GPU crossfade history is external and cannot be reconstructed from a
+  // timed control alone. Wait for a frame that needs no captured image.
+  if (const auto *state = cinematic_state(); state && state->crossfade.active &&
+      (state->crossfade.pending || state->crossfade.alpha > 0)) return std::nullopt;
+  TheaterCheckpoint result;
+  result.data_ = std::make_shared<TheaterCheckpoint::Data>(TheaterCheckpoint::Data{
+      checkpoint_identity_, std::this_thread::get_id(), save_campaign_state(), checkpoint_,
+      reverted_tick_, checkpoint_restores_, skip_held_, save_pending_, weather_, weather_clock_,
+      difficulty_});
+  return result;
+}
+bool Simulation::restore_theater_checkpoint(const TheaterCheckpoint &bookmark) {
+  const auto saved = bookmark.data_;
+  if (!saved || saved->executor != std::this_thread::get_id() ||
+      saved->identity.lock() != checkpoint_identity_ || !theater_checkpoint_ready()) return false;
+  NativeAuthorityBoundary::Call active(authority_calls_);
+  ++authority_calls_.mutations;
+  restore_campaign_state(*saved->current, saved.get());
+  return true;
+}
 void Simulation::request_checkpoint() {
   NativeAuthorityBoundary::Call active(authority_calls_);
   if (revert_pending_)
@@ -515,8 +584,8 @@ void Simulation::request_revert() {
   ++authority_calls_.mutations;revert_pending_ = true;
   scripts_->suspend_tick();
 }
-void Simulation::capture_checkpoint() {
-  checkpoint_ = std::make_shared<SavedState>(SavedState{
+std::shared_ptr<const Simulation::SavedState> Simulation::save_campaign_state() const {
+  return std::make_shared<SavedState>(SavedState{
       world_, bsp_, source_campaign_?std::optional<NativeObjectLifetimes>{}:std::optional(object_lifetimes_), object_bodies_, scene_, devices_, campaign_weapon_pickups_, vehicle_flips_, vehicle_rows_, props_, prop_removals_, presentation_, peace_, player_, actors_,
       scripts_->snapshot(), projectiles_, ticks_, shots_, hits_, player_pitch_,
       player_input_enabled_, cinematic_skip_enabled_, player_movement_disabled_,
@@ -525,18 +594,19 @@ void Simulation::capture_checkpoint() {
       flashlights_changed_tick_,suppress_automatic_objects_,weather_record_,training_,subtitle_,titles_,ai_dialogue_enabled_,level_finished_,reset_requested_,impulse_clocks_,script_lists_,next_script_list_,multiplayer_script_lists_,object_animations_,
       source_campaign_?std::optional(source_campaign_->checkpoint(object_lifetimes_)):std::nullopt,
       cinematic_state()?std::optional(*cinematic_state()):std::nullopt});
+}
+void Simulation::capture_checkpoint() {
+  checkpoint_ = save_campaign_state();
   save_pending_ = false;
 }
 void Simulation::restore_checkpoint() {
   if (!checkpoint_)
     throw FormatError("no recoverable campaign checkpoint");
-  const auto &saved = *checkpoint_;
-  if (bsp_ != saved.bsp) {
-    bsp_ = saved.bsp;
-    ++bsp_revision_;
-  }
-  world_ = saved.world;
-  pending_bsp_.reset();
+  restore_campaign_state(*checkpoint_, nullptr);
+}
+void Simulation::restore_campaign_state(const SavedState &saved, const TheaterCheckpoint::Data *film) {
+  // Validate and prepare the source World and pool before changing local
+  // geometry. A rejected native import must not advance the BSP revision.
   if(source_campaign_) {
     if(!saved.source_campaign || saved.object_lifetimes)throw FormatError("Campaign checkpoint lost its source world ownership");
     source_campaign_->restore(*saved.source_campaign,object_lifetimes_);
@@ -544,6 +614,12 @@ void Simulation::restore_checkpoint() {
     if(!saved.object_lifetimes || saved.source_campaign)throw FormatError("Campaign checkpoint changed its object authority");
     object_lifetimes_=*saved.object_lifetimes;
   }
+  if (bsp_ != saved.bsp) {
+    bsp_ = saved.bsp;
+    ++bsp_revision_;
+  }
+  world_ = saved.world;
+  pending_bsp_.reset();
   object_bodies_=saved.object_bodies;
   scene_.restore(saved.scene);
   devices_=saved.devices;
@@ -555,9 +631,9 @@ void Simulation::restore_checkpoint() {
   device_events_.clear();(void)devices_.take_events();
   props_=saved.props;
   prop_events_.clear();
-  prop_removals_=checkpoint_->prop_removals;
+  prop_removals_=saved.prop_removals;
   synchronize_props(true);
-  presentation_.restore(saved.presentation, bool(source_campaign_));
+  presentation_.restore(saved.presentation, source_campaign_ && !film);
   peace_ = saved.peace;
   player_ = saved.player;
   actors_ = saved.actors;
@@ -586,7 +662,11 @@ void Simulation::restore_checkpoint() {
   object_animations_=saved.object_animations;
   // Copy the value: the callable's shared service context is not a snapshot.
   const auto *current_cinematic=cinematic_state();
-  const double render_clock=current_cinematic?current_cinematic->render_clock:0.;
+  // Film time rewinds with the commands. A normal game revert instead
+  // retains the host clock. Both keep the currently bound screen consumer.
+  const auto *clock_state = film ? (saved.cinematic_state ? &*saved.cinematic_state : nullptr)
+                                 : current_cinematic;
+  const double render_clock=clock_state?clock_state->render_clock:0.;
   const bool screen_consumer=current_cinematic && current_cinematic->screen_consumer;
   if(saved.cinematic_state)mutable_cinematic_state()=*saved.cinematic_state;
   else if(auto *adapter=animation_loader_.target<CinematicAnimationLoader>())adapter->state.reset();
@@ -601,9 +681,8 @@ void Simulation::restore_checkpoint() {
   rumble_events_.clear();
   unit_damage_effects_.clear();
   unit_damage_voices_.clear();
-  // Original restore 188AC0 consumes this one-shot flag. Portal ambience
-  // traversal remains a separate dependency of the native listener service.
-  suppress_ambience_rebuild_ = false;
+  // Original restore 188AC0 consumes this one-shot flag only on game revert.
+  suppress_ambience_rebuild_ = film && saved.suppress_ambience_rebuild;
   sounds_.clear();
   sounds_.push_back({null_datum, {}, 1, SoundEvent::Reset});
   for (const auto &[id, loop] : active_loops_) {
@@ -611,11 +690,26 @@ void Simulation::restore_checkpoint() {
     if (loop.alternate)
       sounds_.push_back({id, {}, 1, SoundEvent::LoopAlternate, true});
   }
-  save_pending_ = revert_pending_ = false;
-  // 0x124620 stamps restored game time outside the checkpoint. 0x2A9D40
-  // compares it to the current tick, rather than latching a boolean.
-  reverted_tick_ = ticks_;
-  ++checkpoint_restores_;
+  revert_pending_ = false;
+  if (film) {
+    checkpoint_ = film->gameplay_save;
+    save_pending_ = film->save_pending;
+    reverted_tick_ = film->reverted_tick;
+    checkpoint_restores_ = film->restores;
+    skip_held_ = film->skip_held;
+    weather_ = film->weather;
+    weather_clock_ = film->weather_clock;
+    difficulty_ = film->difficulty;
+    bullet_impacts_.clear();
+    melee_impacts_.clear();
+    ++cinematic_camera_discontinuity_;
+  } else {
+    save_pending_ = false;
+    // 0x124620 stamps restored game time outside the checkpoint. 0x2A9D40
+    // compares it to the current tick, rather than latching a boolean.
+    reverted_tick_ = ticks_;
+    ++checkpoint_restores_;
+  }
   source_admit_queued_script_sounds_tu15(*this,sounds_);
 }
 namespace {
@@ -2396,6 +2490,9 @@ ScriptValue Simulation::host(const std::string &name,
         [&world](std::uint32_t reference,std::int16_t order){world.set_campaign_ai_orders_tu15(reference,order);},
         [&world](std::uint32_t parent,std::uint32_t parent_marker,std::uint32_t child_marker){
           world.clone_campaign_players_weapon_tu15(parent,parent_marker,child_marker);
+        },
+        [&world](std::uint32_t device,std::uint32_t track,std::uint32_t seconds){
+          return world.set_campaign_device_position_track_tu15(device,track,seconds);
         }};
     if(const auto value=native_campaign_script_builtin_tu15(name,args,services))return *value;
   }

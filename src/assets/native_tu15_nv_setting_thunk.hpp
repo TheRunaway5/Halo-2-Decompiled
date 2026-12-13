@@ -25,6 +25,18 @@ static_assert(unsigned(Outcome::forwarded) == Branch::forwarded);
 inline std::atomic<std::uint64_t> &coverage() { static std::atomic<std::uint64_t> v{0}; return v; }
 inline VerifySummary &summary() { static VerifySummary v{"NV setting thunk"}; return v; }
 
+template<bool Literal, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15,
+         class State, class Dispatch>
+void run(State& state, Dispatch dispatch) {
+    constexpr auto legacy = Image == SourcePhysicsContactImage::MapPack11;
+    constexpr auto pc = legacy ? 0x2dd56cu : 0x2e101cu;
+    constexpr auto cell = legacy ? 0x417c50u : logic::import_slot_global;
+    Port<State, true, Literal> port{state, nullptr, nullptr, {}};
+    port.at(pc);
+    const auto target = physics_step_detail::r(state.memory, cell);
+    dispatch(state, target, pc, true);
+}
+
 template<class State, class Dispatch> struct Adapter : Port<State> {
     Dispatch &dispatch_child;
     Adapter(State &s, std::uint32_t *c, Trace<State> *t, Dispatch &d)

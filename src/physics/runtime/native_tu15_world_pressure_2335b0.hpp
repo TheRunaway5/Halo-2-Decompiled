@@ -1,44 +1,32 @@
 #pragma once
 
 #include "halo2/detail/physics_scalar_memory.hpp"
+#include "physics/runtime/native_crt_stack_store.hpp"
 #include "physics/runtime/native_tu15_pool_pressure_metric.hpp"
-#include <cstdlib>
 
 namespace halo2::native_world_pressure_2335b0 {
 
 namespace metric = native_pool_pressure_metric;
-inline constexpr std::uint32_t entry = 0x2335b0u;
-inline constexpr unsigned eax=0, ecx=1, edx=2, esp=4, esi=6;
+inline constexpr unsigned eax=0, ecx=1, edx=2, ebx=3, esi=6, edi=7;
+using Word = std::uint32_t;
 
-template<class State> bool selected(const State &state) {
-    return state.selected_observation_pcs && state.image == SourcePhysicsContactImage::TitleUpdate15;
-}
+template<bool Literal> struct Observations {
+    bool tu15_pcs;
+
+    Word pc(Word canonical, Word relocation) const {
+        return canonical + (tu15_pcs ? relocation : 0u);
+    }
+
+    template<class State> void publish(State &state, Word instruction) const {
+        if constexpr(Literal) state.instruction_literal(instruction);
+        else if(state.services.instruction) state.services.instruction(instruction);
+    }
+};
 
 template<class State> bool quiet(const State &state) {
     const auto *cursor = state.immutable_cursor.cursor;
     return cursor && !(cursor->first_trace && *cursor->first_trace) &&
         !(cursor->second_trace && *cursor->second_trace);
-}
-
-template<class State> void publish(State &state, std::uint32_t pc) {
-    if(quiet(state)) *state.immutable_cursor.cursor->position = pc;
-    else if(state.services.instruction) state.services.instruction(pc);
-}
-
-template<class State> void push_esi(State &state) {
-    const auto address = state.gp[esp] - 4u;
-    const auto saved = state.gp[esi];
-    // Commit ESP after the write succeeds and before delivering a post-store observer.
-    if(state.observe) {
-        const SourcePhysicsContactRecordObserver observe = [&](const SourcePhysicsContactRecordStore &event) {
-            state.gp[esp] = address;
-            state.observe(event);
-        };
-        physics_step_detail::w(state.memory,observe,entry,address,4,saved);
-    } else {
-        physics_step_detail::w(state.memory,{},entry,address,4,saved);
-        state.gp[esp] = address;
-    }
 }
 
 inline const std::byte *slot_row(const SourcePhysicsContactMemory &memory, std::uint32_t last) {
@@ -79,57 +67,54 @@ template<class State> bool reduce_direct(State &state) {
     return true;
 }
 
-template<class State> void reduce_ordered(State &state) {
+template<class State, class At> void reduce_ordered(State &state, const At &at) {
     using physics_step_detail::r;
     auto &g = state.gp;
     auto &flags = state.flags;
     do {
-        publish(state,0x2335c0u);
+        at(0x22ecc0u);
         g[esi] = r(state.memory,g[eax],4);
-        publish(state,0x2335c2u);
+        at(0x22ecc2u);
         const auto occupied = r(state.memory,g[eax] + metric::occupied_offset,4);
         g[esi] = flags.minus(g[esi],occupied,4);
-        publish(state,0x2335c5u);
+        at(0x22ecc5u);
         const auto stride = r(state.memory,g[eax] + metric::stride_offset,4);
         g[esi] = flags.product(g[esi],stride);
-        publish(state,0x2335ccu);
+        at(0x22ecccu);
         g[ecx] = flags.plus(g[ecx],g[esi],4);
-        publish(state,0x2335ceu);
+        at(0x22ecceu);
         g[eax] = flags.minus(g[eax],metric::slot_size,4);
-        publish(state,0x2335d1u);
+        at(0x22ecd1u);
         g[edx] = flags.increment(g[edx],4,true);
-        publish(state,0x2335d2u);
+        at(0x22ecd2u);
     } while(!flags.zf);
 }
 
-template<class State> bool run(State &state) {
-    static const bool replay = [] {
-        const auto *value = std::getenv("HALO2_REFERENCE_WORLD_PRESSURE_2335B0");
-        return value && *value;
-    }();
-    if(replay || !selected(state)) return false;
+template<bool Literal, class State> void run(State &state, Observations<Literal> observe) {
+    constexpr Word relocation = 0x4900u;
+    const auto at = [&](Word canonical) { observe.publish(state, observe.pc(canonical, relocation)); };
     auto &g = state.gp;
     auto &flags = state.flags;
-    publish(state,entry);
-    push_esi(state);
-    publish(state,0x2335b1u);
+    at(0x22ecb0u);
+    native_crt_stack::push(state, observe.pc(0x22ecb0u, relocation), g[esi]);
+    at(0x22ecb1u);
     g[ecx] = flags.logic(0u,4);
-    publish(state,0x2335b3u);
+    at(0x22ecb3u);
     g[eax] = flags.plus(g[eax],metric::totals_offset,4);
-    publish(state,0x2335b8u);
+    at(0x22ecb8u);
     g[edx] = metric::slot_count;
-    publish(state,0x2335bdu);
-    if(!reduce_direct(state)) reduce_ordered(state);
-    publish(state,0x2335d4u);
+    at(0x22ecbdu);
+    if(!Literal || !reduce_direct(state)) reduce_ordered(state, at);
+    at(0x22ecd4u);
     state.xmm[0] = metric::convert(state.xmm[0],g[ecx]);
-    publish(state,0x2335d8u);
-    const auto scale = physics_step_detail::r(state.memory,metric::scale_address,4);
+    at(0x22ecd8u);
+    const auto scale_address = state.image == SourcePhysicsContactImage::TitleUpdate15 ? metric::scale_address : 0x465094u;
+    const auto scale = physics_step_detail::r(state.memory,scale_address,4);
     state.xmm[0] = metric::scale(state.xmm[0],scale);
-    publish(state,0x2335e0u);
+    at(0x22ece0u);
     g[esi] = state.pop();
-    publish(state,0x2335e1u);
+    at(0x22ece1u);
     state.pop();
-    return true;
 }
 
 } // namespace halo2::native_world_pressure_2335b0

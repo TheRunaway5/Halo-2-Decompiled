@@ -25,6 +25,7 @@ struct NativeCampaignScriptHostServices {
   std::function<std::uint32_t(std::uint32_t,std::uint32_t)> play_line_on_object;
   std::function<void(std::uint32_t,std::int16_t)> set_ai_orders;
   std::function<void(std::uint32_t,std::uint32_t,std::uint32_t)> clone_players_weapon;
+  std::function<bool(std::uint32_t,std::uint32_t,std::uint32_t)> set_device_position_track;
 };
 
 // Returns nullopt when the name is not one of the native semantic builtins.

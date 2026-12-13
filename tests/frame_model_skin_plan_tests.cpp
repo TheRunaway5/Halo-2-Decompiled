@@ -73,14 +73,25 @@ void grouped_parts_and_repeated_copies() {
     const auto transformed=parts | std::views::transform([](auto part){return part;});
     need(plan.contains_parts(transformed),"Grouped transform parts missed");plan.append_parts(transformed,10);
     plan.validate_complete();need(plan.mapped_vertices()==6 && plan.records().size()==6,"Grouped mapping lost vertices");
+    FrameModelSkinPlan direct;
+    direct.add_bank(pose->vertices,submission(0,pose));
+    const std::array<std::span<const Vertex>,2> owned{
+        std::span{pose->vertices}.last(3),std::span{pose->vertices}.first(3)};
+    direct.append_parts(owned,10);
+    direct.validate_complete();
+    need(direct.records().size()==plan.records().size(),"Submission-owned vertex count changed");
     for(unsigned i=0;i<6;++i) {
         const auto &record=plan.records()[i];need(record.destination==10+i,"Grouped destination order wrong");
+        need(!std::memcmp(&direct.records()[i],&record,sizeof(record)),"Submission-owned geometry changed skin records");
         const auto source=i<3?i+3:i-3;
         need(record.weights==pose->bindings[source].weights && record.palette==0 && record.palette_count==1,"Grouped binding/palette wrong");
         need(!record.post_identity_placement,"Ordinary WORLD geometry acquired first-person placement");
     }
     plan.append(std::span{bank}.subspan(1,3),30);plan.validate_complete();
     need(plan.records().size()==9 && plan.mapped_vertices()==6,"Repeated draw did not produce independent destinations");
+    const auto destinations=plan.destinations();
+    need(destinations.size()==2 && destinations[0].first==10 && destinations[0].end==16 &&
+        destinations[1].first==30 && destinations[1].end==33,"Skin writes did not cover the exact merged destination ranges");
     rejects([&]{plan.append(std::span{bank}.subspan(1,3),10);},"Duplicate final GPU destination accepted");
     rejects([&]{plan.add_bank({},{});},"Late bank registration accepted");
     plan.validate_complete();need(plan.records().size()==9,"Rejected append altered records");

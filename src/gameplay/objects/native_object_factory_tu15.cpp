@@ -7,6 +7,7 @@
 #include "halo2/native_tu15_data_array_delete.hpp"
 #include "halo2/native_tu15_lens_query_slots.hpp"
 #include "native_object_factory_tu15_internal.hpp"
+#include "native_tu15_havok_record_reset.hpp"
 #include <array>
 #include <span>
 
@@ -120,17 +121,6 @@ constexpr Store initialize_stores[]={
   {0x44,2,F},{0x46,2,F},{0x40,4,F},{0x44,2,F},{0x46,2,F},{0x50,1,0},{0x51,1,0},{0x52,2,0},{0x54,2,0},{0x56,2,0},
   {0x5c,4,0},{0x58,4,one},{0x48,4,F},{0x4e,2,F},{0x4c,1,F},{0x4d,1,F},
   {0x60,1,0},{0x61,1,0},{0x62,1,0},{0x63,1,0},{0x64,1,0},{0x65,1,0},{0x66,1,0},{0x67,1,0},
-};
-// 1D3270's ordered stores.
-constexpr Store reset_stores[]={
-  {0,4,F},{4,2,F},{6,2,F},{0x1c,4,0},{0x10,1,0},{0x11,1,0},{0x12,2,0},{0x18,4,one},{0x14,2,0},{0x16,2,0},
-  {8,4,F},{0xe,2,F},{0xc,1,F},{0xd,1,F},
-  {0x20,4,F},{0x24,2,F},{0x26,2,F},{0x3c,4,0},{0x30,1,0},{0x31,1,0},{0x32,2,0},{0x38,4,one},{0x34,2,0},{0x36,2,0},
-  {0x28,4,F},{0x2e,2,F},{0x2c,1,F},{0x2d,1,F},
-  {0x40,4,F},{0x44,2,F},{0x46,2,F},{0x5c,4,0},{0x50,1,0},{0x51,1,0},{0x52,2,0},{0x58,4,one},{0x54,2,0},{0x56,2,0},
-  {0x48,4,F},{0x4e,2,F},{0x4c,1,F},{0x4d,1,F},
-  {0x6c,2,0},{0x6e,2,0},{0x68,4,F},{0x65,1,0},{0x64,1,0},{0x67,1,0},{0x61,1,0},{0x60,1,0},{0x63,1,0},
-  {0x70,4,F},{0x7c,4,F},{0x74,4,F},{0x78,4,F},{0x80,4,0},
 };
 }
 
@@ -273,7 +263,11 @@ void havok_record_initialize(M& m,std::uint32_t record) {
   apply(m,record,initialize_stores);
   havok_record_reset(m,record);
 }
-void havok_record_reset(M& m,std::uint32_t record){apply(m,record,reset_stores);}
+void havok_record_reset(M& m,std::uint32_t record) {
+  reset_havok_record(one, [&](auto, std::uint32_t offset, unsigned width, std::uint32_t value) {
+    physics_step_detail::w(m, {}, 0, record+offset, width, value);
+  });
+}
 void havok_record_clear_links(M& m,std::uint32_t record) {
   for(std::uint32_t link=0x40u;;link-=0x20u) {
     w32(m,record+link,none);w16(m,record+link+4u,0xffffu);w16(m,record+link+6u,0xffffu);

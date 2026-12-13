@@ -63,6 +63,7 @@ namespace sse=native_campaign_script_fp;
 thread_local bool live_component_removal=false;
 thread_local const HavokPairContactCleanup* live_pair_contact_cleanup=nullptr;
 thread_local const HavokModelConstraintRemoval* live_model_constraint_removal=nullptr;
+thread_local const HavokVehicleShapeRefresh* live_vehicle_shape_refresh=nullptr;
 constexpr std::uint32_t havok_allocator_global=0x48c938u;  // allocator object, vtable 0x45F4CC
 constexpr std::uint32_t array_allocate_method=0x149da0u,array_release_method=0x149e00u;
 constexpr std::uint32_t pool_allocate_method=0x233250u,pool_release_method=0x233420u;
@@ -1355,16 +1356,36 @@ void remove_entity_broadphase(HavokMemory& m,std::uint32_t world,std::uint32_t b
 
 // ---- Shape bounds (the shape vtable +18 owners that are native).
 bool native_shape_bounds(std::uint32_t owner) {
-  return owner==0x306760u||owner==0x307e30u||owner==0x2e8d90u||owner==0x2e8120u;
+  return owner==0x306760u||owner==0x307e30u||owner==0x2e8d90u||owner==0x2e8120u||
+      owner==0x306170u||owner==0x306de0u||owner==0x2e8870u;
+}
+void shape_bounds(HavokMemory& m,std::uint32_t owner,NativeTu15BoundsShape shape,
+    NativeTu15BoundsTransform transform,std::uint32_t margin,NativeTu15BoundsOutput output,
+    HavokFp& fp,const char* caller) {
+  if(owner==0x306760u)native_tu15_convex_box_bounds(m,shape,transform,margin,output,fp,0);
+  else if(owner==0x307e30u)native_tu15_centered_shape_bounds(m,shape,transform,margin,output,fp,0);
+  else if(owner==0x2e8d90u)native_tu15_sphere_shape_bounds(m,shape,transform,margin,output,fp,0);
+  else if(owner==0x2e8120u)native_tu15_endpoint_shape_bounds(m,shape,transform,margin,output,fp,0);
+  else if(owner==0x306de0u)native_tu15_inline_sphere_shape_bounds(m,shape,transform,margin,output,fp);
+  else if(owner==0x306170u||owner==0x2e8870u) {
+    NativeTu15ShapeBoundsServices children;
+    children.child_bounds=[&](auto child,auto target,auto matrix,auto radius,auto bounds,auto& arithmetic) {
+      shape_bounds(m,target,child,matrix,radius,bounds,arithmetic,caller);
+    };
+    if(owner==0x306170u) {
+      Frame scratch(m,32u);
+      native_tu15_compound_shape_bounds(m,shape,transform,margin,output,{scratch.at},fp,children);
+    } else {
+      Frame scratch(m,64u);
+      native_tu15_transformed_shape_bounds(m,shape,transform,[margin]{return margin;},
+        [output]{return output;},{scratch.at},fp,children);
+    }
+  }
+  else refuse(caller,"shape bounds owner "+hex(owner));
 }
 void shape_bounds(HavokMemory& m,std::uint32_t shape,std::uint32_t transform,std::uint32_t margin,std::uint32_t output,
     HavokFp& fp,const char* caller) {
-  const auto owner=r32(m,r32(m,shape)+0x18u);
-  if(owner==0x306760u)native_tu15_convex_box_bounds(m,{shape},{transform},margin,{output},fp,0);
-  else if(owner==0x307e30u)native_tu15_centered_shape_bounds(m,{shape},{transform},margin,{output},fp,0);
-  else if(owner==0x2e8d90u)native_tu15_sphere_shape_bounds(m,{shape},{transform},margin,{output},fp,0);
-  else if(owner==0x2e8120u)native_tu15_endpoint_shape_bounds(m,{shape},{transform},margin,{output},fp,0);
-  else refuse(caller,"shape bounds owner "+hex(owner));
+  shape_bounds(m,r32(m,r32(m,shape)+0x18u),{shape},{transform},margin,{output},fp,caller);
 }
 // FLD m32; FMUL m32; FSTP m32 under the live x87 control word.
 std::uint32_t x87_multiply(std::uint32_t a,std::uint32_t b,std::uint16_t control) {
@@ -2017,7 +2038,8 @@ void publish_fixed_biped_slot(HavokMemory& m,std::uint32_t component,std::uint32
 void havok_component_refresh(M& base,std::uint32_t datum,HavokFp& fp,
     const HavokBipedRefreshServices* biped_services) {
   with_havok(base,[&](HavokMemory& m){
-    const auto component=r32(m,r32(m,0x52be5cu)+0x44u)+(datum&0xffffu)*0xa0u;
+    const auto rows=r32(m,r32(m,0x52be5cu)+0x44u);
+    const auto component=rows+(datum&0xffffu)*0xa0u;
     const auto header=detail::object_row(m,r32(m,component+8u));
     const auto body=r32(m,header+8u);
     const bool active=(r8(m,header+2u)&1u)!=0;
@@ -2031,7 +2053,10 @@ void havok_component_refresh(M& base,std::uint32_t datum,HavokFp& fp,
       if(!biped_services)refuse("1DEE30","unit (biped) shape construction");
       refresh_biped_component(m,component,fp,*biped_services);
       break;
-    case 1:refuse("1DD9A0","vehicle shape construction");
+    case 1:
+      if(!live_vehicle_shape_refresh)refuse("1DD9A0","vehicle shape construction requires the live component frame");
+      (*live_vehicle_shape_refresh)(component,body,rows,active,fp);
+      break;
     case 2:
       w32(m,component+4u,r32(m,component+4u)|0x80u);
       refuse("1DDBF0","machine shape construction");  // its AL becomes +1C
@@ -2049,17 +2074,19 @@ void havok_component_refresh(M& base,std::uint32_t datum,HavokFp& fp,
 }
 
 HavokComponentRemovalScope::HavokComponentRemovalScope(const HavokPairContactCleanup* cleanup,
-    const HavokModelConstraintRemoval* remove_constraint) noexcept
+    const HavokModelConstraintRemoval* remove_constraint,const HavokVehicleShapeRefresh* refresh_vehicle) noexcept
     :previous_(live_component_removal),previous_cleanup_(live_pair_contact_cleanup),
-     previous_constraint_removal_(live_model_constraint_removal) {
+     previous_constraint_removal_(live_model_constraint_removal),previous_vehicle_refresh_(live_vehicle_shape_refresh) {
   live_component_removal=true;
   live_pair_contact_cleanup=cleanup;
   live_model_constraint_removal=remove_constraint;
+  live_vehicle_shape_refresh=refresh_vehicle;
 }
 HavokComponentRemovalScope::~HavokComponentRemovalScope() {
   live_component_removal=previous_;
   live_pair_contact_cleanup=previous_cleanup_;
   live_model_constraint_removal=previous_constraint_removal_;
+  live_vehicle_shape_refresh=previous_vehicle_refresh_;
 }
 void havok_component_state_flags(M& m,std::uint32_t object,std::uint32_t flags,HavokFp& fp,std::uint32_t sp) {
   NativeTu15ComponentStateServices s;

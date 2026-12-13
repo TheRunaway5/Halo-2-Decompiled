@@ -120,6 +120,9 @@ int main(int argc,char **argv)try{
             std::swap(owners[0],owners[1]);
             compare(capture(actual,view,output/(name+"-reordered.ppm")),controls);
             std::swap(owners[0],owners[1]);
+            // Consecutive draws keep both source handles, but the override
+            // on one destination must now revert to the resident bitmap.
+            compare(capture(actual,view,output/(name+"-restored.ppm")),controls);
         }
     }
     actual_window.reset();SDL_Quit();

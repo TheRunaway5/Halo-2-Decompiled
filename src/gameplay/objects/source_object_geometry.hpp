@@ -7,6 +7,7 @@
 #include "halo2/model.hpp"
 #include "halo2/source_transparent_parts.hpp"
 #include "halo2/model_skin_submission.hpp"
+#include "gameplay/objects/selected_object_section.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -14,6 +15,7 @@
 #include <utility>
 
 namespace halo2 {
+class ModelWorldPoseCache;
 //Resident geometry/material union shared by source MACH/BLOC scenes. Source
 //section order, stream LOD and coefficient LOD stay together in each record.
 class SourceObjectGeometry {
@@ -30,12 +32,7 @@ public:
         SourceTransparentModelParts authored_parts;
     };
     struct Slot {unsigned material{},section{},lod{};bool prt{};unsigned shader_lod{};};
-    struct ViewDraw {
-        std::vector<Vertex> vertices;
-        // Source ordinals survive CPU and deferred selection identically.
-        std::vector<std::uint32_t> ordinals;
-        bool ordinary_lighting{},prt_lighting{};
-    };
+    using ViewDraw=SelectedObjectSection;
     struct ViewSelection {
         bool valid{},shader{};
         unsigned lod{};
@@ -126,7 +123,11 @@ public:
     ViewDraw selected_section(unsigned lod,unsigned section,const SourceModelShaderCollector&,
                               const SourceModelShaderView&)const;
     ViewDraw selected_section_world(unsigned lod,unsigned section,const SourceModelShaderCollector&,
-                              const SourceModelShaderView&,std::span<const Transform>)const;
+                              const SourceModelShaderView&,std::span<const Transform>,
+                              ModelWorldPoseCache *view_pose=nullptr)const;
+    std::shared_ptr<const ViewDraw> retain_section_world(unsigned lod,unsigned section,
+        const SourceModelShaderCollector&,const SourceModelShaderView&,std::span<const Transform>,
+        ModelWorldPoseCache&,SelectedObjectSections&,std::uint8_t alpha)const;
     // A frame-owned completed skin can serve several selected sections/views.
     // This retains the ordinary part/shader selector and leaves other LODs idle.
     ViewDraw selected_section_pose(unsigned lod,unsigned section,const SourceModelShaderCollector&,
@@ -184,6 +185,8 @@ private:
                          const std::array<std::int8_t,4> &)const;
     ViewDraw selected_section_vertices(unsigned,unsigned,const SourceModelShaderCollector&,
                               const SourceModelShaderView&,std::span<const Vertex>)const;
+    ObjectSectionPlan section_plan(unsigned,unsigned,const SourceModelShaderCollector&,
+                                  const SourceModelShaderView&,std::size_t)const;
     void load_impl(const Cache &,const ScenarioObject &,const SourceInitialModelDefinition &,
         const SourceInitialModelSelection *,std::uint32_t,bool);
     std::array<Lod,6> lods;

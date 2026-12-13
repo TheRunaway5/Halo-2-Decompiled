@@ -1,0 +1,151 @@
+{
+  "mode": "actual-original-sound-requests",
+  "passed": true,
+  "scope": "18CEFC caller bytes observed on native MCC worlds. No authored audio, feedback, or admission results supplied. Throw captured on Lockout from a single local player, controller input tick 8, pitch -1.2.",
+  "grenade_runtime_sha256": "bfc0d358da16ed24b08feea6133a94b86d91bb5e9283ca8f1d205f82728ad29d",
+  "inputs": {
+    "build/test-results/tu15-sound-wiring-20261212/grenade.json": "02f9ef60efbf4bc14f754e4b797c53c3a459df63cb4c94436523b987e7bef597",
+    "build/test-results/vehicle-destruction-client-sounds-20261102/actual-caller-plan.json": "2680fcf7fff0a7abf4da44577c819ca5b4ea2f2b100e80cd307b81701e92bc34"
+  },
+  "cases": [
+    {
+      "case": "lockout_frag",
+      "map": "lockout.map",
+      "local_unit": 3800170515,
+      "requests": [
+        {
+          "step": 10,
+          "sound": 4095694097,
+          "name": "sound\\weapons\\frag_grenade\\frag_throw",
+          "request_hex": "2d000000010000000b000d90000000000000803f00000000c960b9bfdb46043cbfdd1ec1f0f3dfff000000000000000074484abfee0000000400000056fb0e6014430d90ff00000006000d90d0de0690130082e26bfa0e60f4eb4400000000000000000000000000000000000000803f00000000000000002cfc0e6000000000ffffffff040000007c0e78bc2800f5ba5ff87f3faec11800ffffffff11551ff4"
+        },
+        {
+          "step": 33,
+          "sound": 3964423487,
+          "name": "sound\\weapons\\frag_grenade\\frag_bnc_metal",
+          "request_hex": "050000000300000000000000000000110000803f00000000e393a7bf159bb140368d26c122243f630000000000000000000000006308000009000000cdeb1c000000b041e6ff174202b6d882130082e2ffffffff01006ae60000000004006ae67cfc0e60a889eb8204006ae6010000008988083d000000000cc7170004006ae67777773f010000007cfc0e600000170028ff0e602c308444ffffffffe4070000"
+        },
+        {
+          "step": 41,
+          "sound": 3964554561,
+          "name": "sound\\weapons\\frag_grenade\\frag_bnc_stone",
+          "request_hex": "050000000300000000000000000000110000803f0000000004cda1bf3b87b240074519c1435c61ff0000000000000000000000006408000009000000cdeb1c000000f041e6ff174202b6d882130082e2ffffffff01006be60000000005006be67cfc0e60388beb8205006be6010000008988083d000000000cc7170005006be67777773f010000007cfc0e600000170028ff0e602e588844ffffffff2b040000"
+        },
+        {
+          "step": 50,
+          "sound": 3965078857,
+          "name": "sound\\weapons\\frag_grenade\\frag_expl",
+          "request_hex": "0500000003000000092f7e3f000000110000803f000000000aba9ebf4206a9404e421bc18d249cfd0000000000000000000000006408000009000000e99103403cfb0e60ffffffff28250c00140080e9ffffffffc5df483e0000000000f87f3f7cf8d58264f8d58290f7d5823ca9c890a52f0c00cecc52420000803fcc320c00140080e93cfb0e6090f7d58200000e6030fb0e60ffffffffffffffffccd2523f"
+        },
+        {
+          "step": 50,
+          "sound": 3921889974,
+          "name": "sound_remastered\\weapons\\frag_grenade\\frag_expl_lod",
+          "request_hex": "0500000003000000092f7e3f000000110000803f000000000aba9ebf4206a9404e421bc18d249cfd0000000000000000000000006408000009000000e99103403cfb0e60ffffffff28250c00140080e9ffffffffc5df483e0000000000f87f3f7cf8d58264f8d58290f7d5823ca9c890a52f0c00cecc52420000803fcc320c00140080e93cfb0e6090f7d58200000e6030fb0e60ffffffffffffffffccd2523f"
+        }
+      ]
+    },
+    {
+      "case": "warthog",
+      "map": "coagulation.map",
+      "requests": [
+        {
+          "name": "sound\\vehicles\\damage_effects\\warthog_hood_explode",
+          "request_hex": "2d0000000300000020ae0710000000110000803f000000005f5c3f42d2e892c2593d7cbf1fac072dc2ce083ca4f38bbfe4241abe1a1d00002e0000000cc71700100082e6000000004cf30e60ecf20e604400b3e217f20e60f4eb44000000c090aa73553f05d2823d3d4913bdcb03683f1876df316661d8beffff000000000000ffffffff2e0000006fa0fd3c280042bf13ee25bfaec11800ffffffffdd46eae5",
+          "sound": 3857336029,
+          "tick": 152
+        },
+        {
+          "name": "sound\\vehicles\\damage_effects\\hum_damage_large",
+          "request_hex": "2d00000003000000d8f20e60000000110000803f00000000a5133f42418892c2978d55bfff2bc15dc2ce083ca4f38bbfe4241abe1a1d00002e000000010000002000000004000000f04dc4906752d9824400b3e2fbf20e60f4eb44000000c0900d991c3fb2afd337ebb4833d0000803f79979eb4bf704c341b2000003839c490ffffffff2e0000006e98aeb9280076bf10b788beaec11800ffffffffb746c4e5",
+          "sound": 3854845623,
+          "tick": 152
+        },
+        {
+          "name": "sound\\vehicles\\damage_effects\\h_turret_explosion",
+          "request_hex": "2d0000000300000050f90e60000000110000803f00000000c20a3f4265f390c26209a0be0140207c0000000000000000a9eef63d1a1d00002e000000010000002000000004000000eb9485c2375ed9824500b4e2bbf80e60f4eb44000300c4904274d2bd630ca1b3f04ff5ba000080b4000080bf000080330000000000000000ffffffff2e0000003bdf7fbf2800073cb7f3f9bcaec11800ffffffff364743e6",
+          "sound": 3863168822,
+          "tick": 197
+        }
+      ]
+    },
+    {
+      "case": "ghost",
+      "map": "coagulation.map",
+      "requests": [
+        {
+          "name": "sound\\vehicles\\ghost\\ghost_initial_destroyed",
+          "request_hex": "2d0000000300000097de1000000000110000803f00000000023b3f42a06191c2783365bf1ff4bdacf60105bd721fb8bf4caf10bfa30b000012000000000000000000000000000000a6050003a60500034400b3e293f20e60f4eb44000000803f75cfe7bdc11dcd39354adc3d9e067fbf80b10132b27eb23d0000803fb0f40e60ffffffff120000001eb4f83c28006f3f967db23eaec11800ffffffff8c4999e8",
+          "sound": 3902359948,
+          "tick": 121
+        },
+        {
+          "name": "sound\\vehicles\\damage_effects\\cov_damage_large",
+          "request_hex": "2d0000000300000000000000000000110000803f0000000009393f421f9591c2c5b966bf3c44ff9952ed18bf687059c061b2ff3ea30b000012000000b00ad682681ced82741ced824400b3e2000000004400b3e2fffc0e60f4eb44000000eb8275cfe7bdc11dcd39354adc3d9e067fbf80b10132b27eb23d4400b3e23836d190ffffffff12000000ea72713d28007a3fe65a4e3eaec11800ffffffffab48b8e7",
+          "sound": 3887614123,
+          "tick": 121
+        },
+        {
+          "name": "sound\\vehicles\\damage_effects\\cov_damage_med",
+          "request_hex": "2d0000000300000000fa0710000000110000803f00000000371f3c427f6f97c2c565e5bfcdf251eccacb8abfe0ad8dbf70af9fbfa30b0000120000000cc7170010007fe6000000004cf30e60ecf20e604400b3e217f20e60f4eb44000000eb82a33efb3ce7b3a9b1ca1d68bd00000000000000000000803fe3c800009046d190ffffffff12000000da8a99be2800e1be83be583faec11800ffffffffba48c7e7",
+          "sound": 3888597178,
+          "tick": 157
+        },
+        {
+          "name": "sound\\vehicles\\damage_effects\\cov_damage_small",
+          "request_hex": "2d00000003000000402b0810000000110000803f000000001ae93c42e8ea97c22affe6bfe6ce11c308211fbf3471d2bfbcb252c0a30b0000120000000cc71700190081e6000000004cf30e60ecf20e604400b3e217f20e60f4eb44000000eb827dad573eb7f1803e4d3ba7bc00004034ca03683f6a61d83ebd6c0000f864d190ffffffff1200000018c0393f2800e3be0887063faec11800ffffffffbd48cae7",
+          "sound": 3888793789,
+          "tick": 157
+        },
+        {
+          "name": "sound\\vehicles\\damage_effects\\cov_damage_small",
+          "request_hex": "2d0000000300000060cc0710000000110000803f00000000b9f93a429fa297c28574f6bf17201c963d102fbf2319e8bfe19c47c0a30b0000120000000cc717001b0083e6000000004cf30e60ecf20e604400b3e217f20e60f4eb44000000eb829c95693e6e0c88be646522bdd8d0313e98555abf5a1cfc3e54bd00008479d190ffffffff120000004a407abf2800f8bd3099303eaec11800ffffffffbd48cae7",
+          "sound": 3888793789,
+          "tick": 157
+        }
+      ]
+    },
+    {
+      "case": "power_module",
+      "map": "lockout.map",
+      "requests": [
+        {
+          "name": "sound\\visual_effects\\fusion_coil_destroyed",
+          "request_hex": "0500000003000000f4f73290000000110000803f000000006182d7c0787f3bc042f5c0c0ff03e0ff000000000000000000000000c8050000090000000b000b0070ff0e60ffffffff28250c0013007fe9ffffffff0000803f000000000000803f6cf7d58254f7d58280f6d582b4d81290a52f0c00dfdd3d413c000000cc320c0013007fe970ff0e6080f6d58200000e6064ff0e60ffffffffffffffffd051d93e",
+          "sound": 4075443165,
+          "tick": 287
+        },
+        {
+          "name": "sound\\visual_effects\\fusion_coil_destroyed",
+          "request_hex": "05000000030000002872083e000000110000803f0000000094a7d9c08f7960c06dccbfc03564d6f9000000000000000000000000c805000009000000ea3f6f3f70ff0e60ffffffff28250c00140080e9ffffffff0000803f000000000000803f7cf8d58264f8d58290f7d582b4d81290a52f0c00343373423c000000cc320c00140080e970ff0e6090f7d58200000e6064ff0e60ffffffffffffffffd051d93e",
+          "sound": 4075443165,
+          "tick": 292
+        }
+      ]
+    },
+    {
+      "case": "fusion_coil",
+      "map": "foundation.map",
+      "requests": [
+        {
+          "name": "sound\\visual_effects\\fusion_coil_destroyed",
+          "request_hex": "0500000003000000f0881c3e000000110000803f0000000064f3083f1d60bcbf0d2b3ac0860f1178000000000000000000000000480900000c0000000000000070ff0e60ffffffff28250c00150081e9ffffffff0000803f000000000000803f8cf9d58274f9d582a0f8d58294a52091a52f0c0012112d423c000000cc320c00150081e970ff0e60a0f8d58200000e6064ff0e60ffffffffffffffff5794dc3e",
+          "sound": 4075443165,
+          "tick": 103
+        }
+      ]
+    },
+    {
+      "case": "gas_container_full",
+      "map": "colossus.map",
+      "requests": [
+        {
+          "name": "sound\\vehicles\\damage_effects\\cov_damage_med",
+          "request_hex": "050000000300000000000000000000110000803f00000000d92025c17c0d1b4249ce1c40ff2f1f80000000000000000000000000bc0100000a000000f5bc233f1cf70e600eae1700920a063f920a063fffffffff4000b3e200000000b049d9824cc41690000300000100000001000000000000004c24d8820000803fcc320c00260092e904f80e60b00ad68200000e60f8f70e60ffffffffffffffff0000803f",
+          "sound": 3888597178,
+          "tick": 99
+        }
+      ]
+    }
+  ]
+}

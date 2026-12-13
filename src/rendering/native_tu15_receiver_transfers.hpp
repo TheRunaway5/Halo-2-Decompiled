@@ -27,13 +27,24 @@ inline bool reference() {
 // executor for the entire call. Every transfer obtains its own policy lease.
 class Scope final {
 public:
-    enum class Root { View,Camera };
+    enum class Root { View,Camera,Shadow };
 
     Scope(SourceRuntimeMemory &bank,const SourceRuntimeWriteSerial &serial,
         const SourcePhysicsContactRuntimeServices &services,std::uint32_t root_stack,Root root=Root::View)
         :bank_(bank),serial_(serial),services_(services),root_stack_(root_stack),root_(root),previous_(active_),
-         fill_(&fill_retained),copy_(&copy_camera_retained) {
+         fill_(&fill_retained),copy_(&copy_camera_retained),arguments_(&arguments_retained) {
         active_=this;
+    }
+    // Shadow roots run while the main camera receipt can still be live.
+    // Its observer is inert only outside the clock and camera anchor words.
+    template<class Receipts>
+    Scope(SourceRuntimeMemory &bank,const SourceRuntimeWriteSerial &serial,
+        const SourcePhysicsContactRuntimeServices &services,std::uint32_t root_stack,const Receipts &receipts)
+        :Scope(bank,serial,services,root_stack,Root::Shadow) {
+        receipts_=&receipts;
+        anchors_=[](const void *p,std::uint32_t address,std::size_t bytes) noexcept {
+            return static_cast<const Receipts*>(p)->anchors(address,bytes);
+        };
     }
     ~Scope() { active_=previous_; }
     Scope(const Scope &)=delete;
@@ -56,18 +67,42 @@ public:
             args[3]==stack+0x1000u && args[4]==stack+0x2900u;
     }
 
+    static bool owns_shadow_root(const SourceRuntimeMemory &bank,std::uint32_t stack) {
+        // source_live_shadow_root_frames_tu15 places one camera immediately
+        // past the return word and seven arguments, followed by the center.
+        std::array<std::uint32_t,8> args;
+        const auto frame=bank.try_read_view(stack,sizeof(args));
+        if(!frame)return false;
+        std::memcpy(args.data(),frame->data(),sizeof(args));
+        return args[0]==0x60300000u && args[1]==0 && args[2]==stack+32u &&
+            args[3]==stack+32u+448u && args[5]==0x556e18u && args[6]==0;
+    }
+
     bool fill(std::uint32_t stack,std::uint32_t site,std::uint32_t address,
         std::uint32_t count,std::uint32_t value) const {
         // Parent's three saved registers and saved EDI, return address,
         // then the three registers saved by 1373F0.
-        return root_==Root::View && stack==root_stack_-0x20u && fill_(*this,site,address,count,value);
+        return root_!=Root::Camera && stack==root_stack_-0x20u && fill_(*this,site,address,count,value);
     }
 
     bool copy_camera(std::uint32_t stack,std::uint32_t source,std::uint32_t destination,std::uint32_t count) const {
         // Same saved registers, nine arguments and return address, then
         // 135690's three saved registers. The camera is the root's scratch.
-        return root_==Root::View && stack==root_stack_-0x44u && source==root_stack_+0x1000u &&
-            copy_(*this,source,destination,count);
+        if(root_==Root::Camera || stack!=root_stack_-0x44u)return false;
+        if(root_==Root::Shadow) {
+            if(count!=camera_words || source!=root_stack_+32u)return false;
+        } else if(source!=root_stack_+0x1000u)return false;
+        return copy_(*this,source,destination,count);
+    }
+
+    bool object_arguments(std::uint32_t stack,std::uint32_t site,std::uint32_t object,
+        std::uint32_t position,std::uint32_t fog) const {
+        // 134C00 keeps three registers, the view and the return word.
+        // 134D30 then reserves 0x24 bytes and saves four registers.
+        if(root_!=Root::Shadow || stack!=root_stack_-0x48u ||
+           (site!=0x134e2au && site!=0x134ee0u))return false;
+        const std::array words{site+5u,object,position,fog,0u};
+        return arguments_(*this,site,stack-20u,words);
     }
 
     bool clear_camera(std::uint32_t stack,std::uint32_t site,std::uint32_t address,
@@ -85,7 +120,8 @@ private:
     struct Receipt {
         std::uint64_t calls{},words{};
     };
-    inline static constexpr std::array sites_{0x13741eu,0x137435u,0x137457u,0x135768u,0xc3e51u,0xc45d4u};
+    inline static constexpr std::array sites_{0x13741eu,0x137435u,0x137457u,0x135768u,0xc3e51u,0xc45d4u,
+        0x134e2au,0x134ee0u};
     struct Stats {
         std::array<Receipt,sites_.size()> transfers{};
         ~Stats() {
@@ -95,7 +131,12 @@ private:
         }
     };
     bool commit(unsigned transfer,std::uint32_t address,std::span<const std::uint32_t> words) const {
-        if(!source_runtime_try_write_words(bank_,address,words,serial_))return false;
+        std::span<const void *const> inert;
+        if(receipts_) {
+            if(anchors_(receipts_,address,words.size_bytes()))return false;
+            inert={&receipts_,1};
+        }
+        if(!source_runtime_try_write_words(bank_,address,words,serial_,inert))return false;
         static const bool report=[] {
             const auto *value=std::getenv("HALO2_RECEIVER_TRANSFER_STATS");
             return value && *value;
@@ -107,6 +148,11 @@ private:
             receipt.words+=words.size();
         }
         return true;
+    }
+
+    static bool arguments_retained(const Scope &scope,std::uint32_t site,std::uint32_t address,
+        std::span<const std::uint32_t> words) {
+        return scope.commit(site==0x134e2au?6:7,address,words);
     }
 
     static bool fill_retained(const Scope &scope,std::uint32_t site,std::uint32_t address,
@@ -151,10 +197,13 @@ private:
     std::uint32_t root_stack_;
     Root root_;
     const Scope *previous_;
+    const void *receipts_{};
+    bool (*anchors_)(const void*,std::uint32_t,std::size_t) noexcept{};
     // Standalone original-instruction oracles exercise the adapters without
     // a retained bank. Link the commit operations only for a bound scope.
     decltype(&fill_retained) fill_;
     decltype(&copy_camera_retained) copy_;
+    decltype(&arguments_retained) arguments_;
 };
 
 template<class State>

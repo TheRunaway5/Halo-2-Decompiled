@@ -135,6 +135,14 @@ int run(int argc,char** argv) {
     for(unsigned n=0;n<passes.size();++n) {
         const auto& selected=passes[n];const bool apply=selected.phase==SourceShadowPhase::Apply;
         const auto& phase=owner.phase(use,cache,selected.phase,selected.pass,selected.vertex_class,selected.material);
+        const SourceLiveShadowPassTu15 resident(selected.pass);
+        for(unsigned repeat=0;repeat<2;++repeat)
+            check(&owner.phase(use,cache,selected.phase,resident,selected.vertex_class,selected.material)==&phase,
+                "resident phase changed the current attachment or camera owner");
+        const auto& logical=logical_owner.phase(use,cache,selected.phase,resident,selected.vertex_class,selected.material);
+        check(logical.constants[0]==logical_camera[0] &&
+            logical.surface_size==(apply?std::array<float,2>{960,540}:std::array<float,2>{128,128}),
+            "resident pass reused the previous view's logical surface or camera");
         check(phase.controls.cull==0x900 && phase.controls.depth_clamp,"actual source cull/W-clamp changed");
         check(phase.controls.surface_clip==(apply?std::array<std::uint32_t,4>{0,0,640,480}:std::array<std::uint32_t,4>{0,0,128,128}),"actual source surface clip changed");
         check(phase.surface_size==(apply?std::array<float,2>{640,480}:std::array<float,2>{128,128}),"actual source surface dimensions changed");
@@ -172,16 +180,27 @@ int run(int argc,char** argv) {
     reject("nonfinite constant residue",[&]{(void)source_live_shadow_phase_inputs_tu15(memory,use,bad_residue);},"constant residue");
     bad_residue=residue;bad_residue.fog_parameters[1]=std::numeric_limits<float>::infinity();
     reject("nonfinite fog residue",[&]{(void)source_live_shadow_phase_inputs_tu15(memory,use,bad_residue);},"FogParams residue");
-    const auto& first=passes.front();const auto access=[&](const SourceShadowMaterial& m) {return owner.phase(use,cache,first.phase,first.pass,first.vertex_class,m);};
+    const auto& first=passes.front();
+    const SourceLiveShadowPassTu15 retained(first.pass);
+    const auto access=[&](const SourceShadowMaterial& m) ->const SourceShadowScenePhaseInput& {
+        return owner.phase(use,cache,first.phase,retained,first.vertex_class,m);
+    };
+    const auto uncached=[&](const SourceShadowMaterial& m) ->const SourceShadowScenePhaseInput& {
+        return owner.phase(use,cache,first.phase,first.pass,first.vertex_class,m);
+    };
+    (void)access(first.material);
+    reject("resident unknown class",[&]{(void)owner.phase(use,cache,first.phase,retained,32,first.material);},"identity");
     reject("unknown phase enum",[&]{(void)owner.phase(use,cache,static_cast<SourceShadowPhase>(2),first.pass,first.vertex_class,first.material);},"two-phase");
     reject("unknown class",[&]{(void)owner.phase(use,cache,first.phase,first.pass,7,first.material);},"identity");
     for(unsigned state:{146u,147u,154u,155u}) {
         auto m=first.material;m.material.passes.at(m.material.forward_pass_index).states.push_back({std::uint8_t(state),0x901});
-        reject("completed cull/frontface/AA override",[&]{(void)access(m);},"completed material changed");
+        reject("completed cull/frontface/AA override",[&]{(void)uncached(m);},"completed material changed");
+        reject("resident cull/frontface/AA override",[&]{(void)access(m);},"completed material changed");
     }
     const auto fog_control=[&](unsigned word,unsigned shift) {
         auto m=first.material;auto& value=m.material.forward_program.words[word];value=(value&~(15u<<shift))|(3u<<shift);
-        reject("completed fog-register read",[&]{(void)access(m);},"unowned fog residue");
+        reject("completed fog-register read",[&]{(void)uncached(m);},"unowned fog residue");
+        reject("resident fog-register read",[&]{(void)access(m);},"unowned fog residue");
     };
     for(unsigned i=0;i<(first.material.material.forward_program.words[53]&255u);++i)
         for(unsigned shift=0;shift<32;shift+=8){fog_control(i,shift);fog_control(34+i,shift);}
@@ -199,6 +218,9 @@ int run(int argc,char** argv) {
         for(unsigned state:{146u,147u}) {
             auto bytes=original_map;bytes.at(physical)=std::byte(state);file_bytes(negative_map,bytes);
             Cache negative(negative_map,cache.shared_directory());auto negative_passes=selected(negative,argv[4]);
+            reject("resident pass with another Cache",[&] {
+                (void)owner.phase(use,negative,first.phase,retained,first.vertex_class,first.material);
+            },"foreign Cache");
             const auto& p=negative_passes.front();reject(range_offset==2?"actual main-range override":"actual default-range override",[&] {
                 (void)owner.phase(use,negative,p.phase,p.pass,p.vertex_class,p.material);
             },"selected pass overrides");
@@ -228,7 +250,12 @@ int run(int argc,char** argv) {
         controls.back()["declared_constant"]=constant;controls.back()["modified_program_copies"]=replacements;
     }
     const auto saved=get<std::uint32_t>(memory,0x4117e4u);put(memory,0x4117e4u,std::uint32_t(2));
-    reject("stale captured phase inputs",[&]{(void)owner.camera(use);},"changed before synchronous");put(memory,0x4117e4u,saved);
+    reject("stale captured phase inputs",[&]{(void)owner.camera(use);},"changed before synchronous");
+    reject("resident pass after AA change",[&]{(void)access(first.material);},"changed before synchronous");
+    put(memory,0x4117e4u,saved);
+    put(memory,effect+0x194u,std::uint32_t(1));
+    reject("resident pass after timed override",[&]{(void)access(first.material);},"changed before synchronous");
+    put(memory,effect+0x194u,std::uint32_t(0));
     check(owner.camera(use)==camera,"source input restoration changed camera output");
     std::string other_thread_error;std::thread thread([&]{try{(void)owner.camera(use);}catch(const std::exception& e){other_thread_error=e.what();}});thread.join();
     check(!other_thread_error.empty(),"other thread admitted Renderer lease");controls.push_back({{"name","other thread lease"},{"rejected",true},{"reason",other_thread_error}});
@@ -258,6 +285,7 @@ int run(int argc,char** argv) {
     report["actual960_bank"]=argv[3];report["actual960_descriptors"]=passes.size();
     reject("640 source against genuine960 attachments",[&]{(void)source_live_shadow_phase_inputs_tu15(memory,wide,residue);},"full unsplit");
     reject("retired640 attachment lease",[&]{(void)owner.camera(use);},"live native Renderer");
+    reject("resident pass after retiring lease",[&]{(void)access(first.material);},"live native Renderer");
     renderer.reset();reject("retired native Renderer",[&]{(void)source_live_shadow_phase_inputs_tu15(memory,wide,residue);},"live native Renderer");
     report["rejection_controls"]=controls;report["passed"]=true;
     std::ofstream json(output/"probe.json");json<<report.dump(2)<<'\n';

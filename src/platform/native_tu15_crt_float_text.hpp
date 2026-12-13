@@ -4,9 +4,9 @@
 
 namespace halo2::native_tu15_crt_float {
 
-template<class State, class Required>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required>
 void shift_string(State &state, Required required) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &first = state.gp[7];
     auto &flags = state.flags;
     frame.at(0x331b60u);
@@ -36,7 +36,7 @@ void shift_string(State &state, Required required) {
         frame.scratch = flags.plus(frame.scratch, frame.text, 4);
         frame.push(0x331b78u, frame.scratch);
         frame.call(0x331b79u, 0x331b7eu, [&](State &active) {
-            required(active, 0x32a990u, 0x331b79u);
+            required(active, FormatterCall<State, Image>::pc(0x32a990u), frame.pc(0x331b79u));
         });
         frame.discard_arguments(0x331b7eu, 12);
         first = frame.pop(0x331b81u);
@@ -44,9 +44,9 @@ void shift_string(State &state, Required required) {
     (void)frame.pop(0x331b82u);
 }
 
-template<class State, class Required>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required>
 void copy_rounded_digits(State &state, Required required) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &precision = state.gp[3];
     auto &digits = state.gp[7];
     auto &flags = state.flags;
@@ -148,7 +148,7 @@ void copy_rounded_digits(State &state, Required required) {
         frame.push(0x3333b9u, digits);
         frame.push(0x3333bau, frame.text);
         frame.call(0x3333bbu, 0x3333c0u, [&](State &active) {
-            required(active, 0x32a990u, 0x3333bbu);
+            required(active, FormatterCall<State, Image>::pc(0x32a990u), frame.pc(0x3333bbu));
         });
         frame.discard_arguments(0x3333c0u, 12);
     }
@@ -159,14 +159,14 @@ void copy_rounded_digits(State &state, Required required) {
     (void)frame.pop(0x3333c7u);
 }
 
-template<class State, class Required>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required>
 void insert_scientific_punctuation(State &state, Required required) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &record = state.gp[3];
     auto &destination = state.gp[7];
     auto &flags = state.flags;
-    constexpr std::uint32_t decimal_point = 0x46e8ecu;
-    constexpr std::uint32_t exponent_suffix = 0x4202acu;
+    constexpr std::uint32_t decimal_point = native_crt_image::Addresses<Image>::data(0x46e8ecu, 0x46982cu);
+    constexpr std::uint32_t exponent_suffix = native_crt_image::Addresses<Image>::data(0x4202acu, 0x41c83cu);
     const auto less = [&] { return flags.sf != flags.of; };
     frame.open(0x331b83u, 0x331b84u);
     flags.minus(frame.read(0x331b86u, frame.base + 20, 1), 0, 1);
@@ -189,7 +189,7 @@ void insert_scientific_punctuation(State &state, Required required) {
         frame.text = frame.result;
         frame.at(0x331ba3u);
         frame.scratch = flags.plus(frame.scratch, destination, 4);
-        frame.call(0x331ba5u, 0x331baau, [&](State &active) { shift_string(active, required); });
+        frame.call(0x331ba5u, 0x331baau, [&](State &active) { shift_string<Image>(active, required); });
     }
     flags.minus(frame.read(0x331baau, record), '-', 4);
     frame.at(0x331badu);
@@ -289,28 +289,28 @@ void insert_scientific_punctuation(State &state, Required required) {
     (void)frame.pop(0x331c2bu);
 }
 
-template<unsigned Width, class State>
-void write_format_padding(FormatterCall<State> &frame, std::uint32_t site, std::uint32_t &output) {
+template<unsigned Width, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
+void write_format_padding(FormatterCall<State, Image> &frame, std::uint32_t site, std::uint32_t &output) {
     const auto step = (frame.state.other_flags & 0x400u) ? std::uint32_t(-Width) : Width;
     frame.at(site);
     while (frame.scratch) {
-        physics_step_detail::w(frame.state.memory, frame.state.observe, site, output, Width, frame.result);
+        physics_step_detail::w(frame.state.memory, frame.state.observe, frame.pc(site), output, Width, frame.result);
         output += step;
         --frame.scratch;
         frame.at(site);
     }
 }
 
-template<class State, class Required>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required>
 void insert_fixed_punctuation(State &state, Required required) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &output = state.gp[3];
     auto &record = state.gp[7];
     auto &flags = state.flags;
-    constexpr std::uint32_t decimal_point = 0x46e8ecu;
+    constexpr std::uint32_t decimal_point = native_crt_image::Addresses<Image>::data(0x46e8ecu, 0x46982cu);
     const auto less = [&] { return flags.sf != flags.of; };
     const auto shift = [&](auto call, auto ret) {
-        frame.call(call, ret, [&](State &active) { shift_string(active, required); });
+        frame.call(call, ret, [&](State &active) { shift_string<Image>(active, required); });
     };
     frame.open(0x331c8au, 0x331c8bu);
     frame.push(0x331c8du, output);
@@ -429,8 +429,8 @@ struct LoadFormatDigitsSites {
     std::uint32_t buffer, push_buffer, record, push_record, input, high_word, low_word, call, ret;
 };
 
-template<class State>
-void load_format_digits(FormatterCall<State> &frame, LoadFormatDigitsSites sites) {
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
+void load_format_digits(FormatterCall<State, Image> &frame, LoadFormatDigitsSites sites) {
     frame.at(sites.buffer);
     frame.result = frame.base - 40;
     frame.push(sites.push_buffer, frame.result);
@@ -440,12 +440,12 @@ void load_format_digits(FormatterCall<State> &frame, LoadFormatDigitsSites sites
     frame.result = frame.read(sites.input, frame.base + 8);
     frame.forward(sites.high_word, frame.result + 4);
     frame.forward(sites.low_word, frame.result);
-    frame.call(sites.call, sites.ret, print_binary64_digits<State>);
+    frame.call(sites.call, sites.ret, print_binary64_digits<Image, State>);
 }
 
-template<class State, class Required>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required>
 void print_scientific(State &state, Required required) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &record = state.gp[3];
     auto &flags = state.flags;
     const auto format_record = [&] { return frame.base - 16; };
@@ -454,7 +454,7 @@ void print_scientific(State &state, Required required) {
     frame.stack = flags.minus(frame.stack, 40, 4);
     frame.push(0x331c32u, record);
     frame.push(0x331c33u, frame.text);
-    load_format_digits(frame, {0x331c34u, 0x331c37u, 0x331c38u, 0x331c3bu,
+    load_format_digits<Image>(frame, {0x331c34u, 0x331c37u, 0x331c38u, 0x331c3bu,
         0x331c3cu, 0x331c3fu, 0x331c42u, 0x331c44u, 0x331c49u});
     frame.text = frame.read(0x331c49u, frame.base + 16);
     frame.at(0x331c4cu);
@@ -478,7 +478,7 @@ void print_scientific(State &state, Required required) {
     frame.at(0x331c67u);
     frame.scratch = flags.plus(frame.scratch, frame.result, 4);
     frame.push(0x331c69u, frame.scratch);
-    frame.call(0x331c6au, 0x331c6fu, [&](State &active) { copy_rounded_digits(active, required); });
+    frame.call(0x331c6au, 0x331c6fu, [&](State &active) { copy_rounded_digits<Image>(active, required); });
 
     frame.push(0x331c6fu, 0);
     frame.forward(0x331c71u, frame.base + 20);
@@ -486,7 +486,7 @@ void print_scientific(State &state, Required required) {
     record = format_record();
     frame.push(0x331c77u, frame.text);
     frame.forward(0x331c78u, frame.base + 12);
-    frame.call(0x331c7bu, 0x331c80u, [&](State &active) { insert_scientific_punctuation(active, required); });
+    frame.call(0x331c7bu, 0x331c80u, [&](State &active) { insert_scientific_punctuation<Image>(active, required); });
     frame.result = frame.read(0x331c80u, frame.base + 12);
     frame.discard_arguments(0x331c83u, 44);
     frame.text = frame.pop(0x331c86u);
@@ -495,16 +495,16 @@ void print_scientific(State &state, Required required) {
     (void)frame.pop(0x331c89u);
 }
 
-template<class State, class Required>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required>
 void print_fixed(State &state, Required required) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &flags = state.flags;
     const auto format_record = [&] { return frame.base - 16; };
     frame.open(0x331d31u, 0x331d32u);
     frame.at(0x331d34u);
     frame.stack = flags.minus(frame.stack, 40, 4);
     frame.push(0x331d37u, frame.text);
-    load_format_digits(frame, {0x331d38u, 0x331d3bu, 0x331d3cu, 0x331d3fu,
+    load_format_digits<Image>(frame, {0x331d38u, 0x331d3bu, 0x331d3cu, 0x331d3fu,
         0x331d40u, 0x331d43u, 0x331d46u, 0x331d48u, 0x331d4du});
     frame.text = frame.read(0x331d4du, frame.base + 16);
     frame.at(0x331d50u);
@@ -521,14 +521,14 @@ void print_fixed(State &state, Required required) {
     state.set(0, flags.zf, 1, 0);
     frame.result = flags.plus(frame.result, frame.read(0x331d63u, frame.base + 12), 4);
     frame.push(0x331d66u, frame.result);
-    frame.call(0x331d67u, 0x331d6cu, [&](State &active) { copy_rounded_digits(active, required); });
+    frame.call(0x331d67u, 0x331d6cu, [&](State &active) { copy_rounded_digits<Image>(active, required); });
 
     frame.push(0x331d6cu, 0);
     frame.push(0x331d6eu, frame.text);
     frame.forward(0x331d6fu, frame.base + 12);
     frame.at(0x331d72u);
     frame.result = format_record();
-    frame.call(0x331d75u, 0x331d7au, [&](State &active) { insert_fixed_punctuation(active, required); });
+    frame.call(0x331d75u, 0x331d7au, [&](State &active) { insert_fixed_punctuation<Image>(active, required); });
     frame.result = frame.read(0x331d7au, frame.base + 12);
     frame.discard_arguments(0x331d7du, 40);
     frame.text = frame.pop(0x331d80u);
@@ -536,9 +536,9 @@ void print_fixed(State &state, Required required) {
     (void)frame.pop(0x331d82u);
 }
 
-template<class State, class Required>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required>
 void print_general(State &state, Required required) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &precision = state.gp[3];
     auto &destination = state.gp[7];
     auto &flags = state.flags;
@@ -550,7 +550,7 @@ void print_general(State &state, Required required) {
     frame.push(0x331d89u, precision);
     frame.push(0x331d8au, frame.text);
     frame.push(0x331d8bu, destination);
-    load_format_digits(frame, {0x331d8cu, 0x331d8fu, 0x331d90u, 0x331d93u,
+    load_format_digits<Image>(frame, {0x331d8cu, 0x331d8fu, 0x331d90u, 0x331d93u,
         0x331d94u, 0x331d97u, 0x331d9au, 0x331d9cu, 0x331da1u});
     frame.text = frame.read(0x331da1u, format_record() + 4);
     precision = frame.read(0x331da4u, frame.base + 16);
@@ -569,7 +569,7 @@ void print_general(State &state, Required required) {
     frame.push(0x331db9u, frame.result);
     frame.push(0x331dbau, precision);
     frame.push(0x331dbbu, destination);
-    frame.call(0x331dbcu, 0x331dc1u, [&](State &active) { copy_rounded_digits(active, required); });
+    frame.call(0x331dbcu, 0x331dc1u, [&](State &active) { copy_rounded_digits<Image>(active, required); });
 
     frame.result = frame.read(0x331dc1u, format_record() + 4);
     frame.discard_arguments(0x331dc4u, 28);
@@ -596,7 +596,7 @@ void print_general(State &state, Required required) {
         frame.forward(0x331dfdu, frame.base + 12);
         frame.at(0x331e00u);
         precision = format_record();
-        frame.call(0x331e03u, 0x331e08u, [&](State &active) { insert_scientific_punctuation(active, required); });
+        frame.call(0x331e03u, 0x331e08u, [&](State &active) { insert_scientific_punctuation<Image>(active, required); });
         frame.discard_arguments(0x331e08u, 16);
     } else {
         frame.at(0x331dd6u);
@@ -619,7 +619,7 @@ void print_general(State &state, Required required) {
         frame.forward(0x331de7u, frame.base + 12);
         frame.at(0x331deau);
         frame.result = format_record();
-        frame.call(0x331dedu, 0x331df2u, [&](State &active) { insert_fixed_punctuation(active, required); });
+        frame.call(0x331dedu, 0x331df2u, [&](State &active) { insert_fixed_punctuation<Image>(active, required); });
         frame.discard_arguments(0x331df2u, 12);
         frame.at(0x331df5u);
     }

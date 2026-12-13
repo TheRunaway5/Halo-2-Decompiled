@@ -310,6 +310,16 @@ helpers under the live control word.
 | 24F670 | `ray_hits_edge` | The capsule quadratic, x87 FSQRT, the [0, 1] clamps and the segment span; (1, 0, 0) for a zero normal |
 | 24F9C0 | `ray_hits_surface` | The slab (x87 plane dot against 1e-4) and the polygon's edge half-planes |
 
+The TU1.5 LiveSupport `1E6570` and fixed MapPack11 DeathStartup `1E1CB0`
+providers now share the placement edge-ring traversal. Their mapped ABI
+adapter publishes stack and list stores at the original sites, rereads
+the projection axes from the selected image, and calls the segment/sphere
+owner with the original child frame. Physical comparisons cover all
+242 sites in each image. The linked public callers match 68 normal
+returns and 120 read or write prefixes in each of three observer modes.
+[Public caller comparison](../../build/test-results/native-bsp-surface-visit-original-20261212/public-accounting.json),
+[MapPack11 required child comparison](../../build/test-results/native-bsp-surface-visit-original-20261212/public-mappack-native-child.json)
+
 16D740's arguments 3 and 4 to 16D2A0 are 0, so no feature is extruded and
 every feature radius is 0: 24DFB0/24E0F0/24E580's extrusion is unreachable
 from 16D740. The structure passes no transform; an instance (16CF00)
@@ -441,6 +451,77 @@ C2CB0 322, 13DE70 155, C2260 76, C2B30 63, 17F8A0 56, 134870 48, 17F790 45,
 | BBD10 | `native_tu15_object_or_ancestor_deleting` |
 | BCFB0 | local `root_object` / `native_tu15_render_root_owner` |
 | 37DC0A | CRT |
+
+The TU1.5 LiveSupport attachment refresh (`C0F60`), partition unlink
+(`C5250`), and placement sweep (`C3750`) reuse the same typed operations
+through their original register and memory interfaces. The observer
+adapters preserve instruction order, the original child call sites, and
+committed store state. Physical comparison covered all 209 sites across
+those entries and the shared hierarchy check (`BBD10`). The sampled
+reconnect child used the original executable's early-return path.
+[Attachment and placement comparison](../../build/test-results/native-observed-attachment-refresh-20261212/physical-placement.json)
+
+The AI and ShadowFrame providers also use the observed `BBD10` kernel.
+The four raw and selected public bindings matched 884 original return
+and fault cases with zero translated statements.
+[AI and ShadowFrame hierarchy comparison](../../build/test-results/native-observed-attachment-refresh-20261212/siblings.json)
+
+The LiveSupport `C4D30` adapter preserves the original light-frame ABI,
+including first-person and third-person marker paths, parent-node axes,
+collision-sphere fit, and location and partition handoffs. All 262 sites
+match across 108 physical parent runs and three host observer modes.
+The comparison captures each child entry and resumes with a deterministic
+child result. The separate gameplay and presentation qualification
+exercises the full child graph.
+[Light reconnect parent comparison](../../build/test-results/native-observed-attachment-refresh-20261212/light-reconnect-parent.json)
+
+The LiveSupport and SandboxSpecial `145070` entries use the same typed
+point transform as placement and AI geometry. The mapped adapter retains
+all floating-point lanes, aliasing between matrix and output, and each
+original read and store. Physical tests cover every site, including
+signaling and quiet NaNs, signed zero, subnormals, and aliased stack words.
+[Point transform comparison](../../build/test-results/native-observed-attachment-refresh-20261212/point-transform-physical.json)
+
+The LiveSupport and SandboxSpecial `BC330` entries share the root walk
+with placement and the typed object root queries. The adapter preserves
+each datum table lookup, the no-location sentinel, and both ordered
+location writes when the source and output overlap. Physical comparison
+matched all 25 sites across 30 returns and 19 observer or fault prefixes.
+[Root-location comparison](../../build/test-results/native-observed-attachment-refresh-20261212/root-location-physical.json)
+
+The configured raw and selected LiveSupport entry points matched 486
+point-transform and 286 root-location comparisons, with zero translated
+statements. The two SandboxSpecial modes matched the same counts.
+[LiveSupport](../../build/test-results/native-observed-attachment-refresh-20261212/point-and-root-public-final.json),
+[SandboxSpecial](../../build/test-results/native-observed-attachment-refresh-20261212/point-and-root-public-sandbox.json)
+
+The TU1.5 `11E600` point-location parent uses the typed location kernel
+in LiveSupport and VehicleEnvironmentState. The observer adapter passes
+the original point, collision BSP, register state, and return address to
+the existing `14CDB0` child. Physical tests covered all 27 parent sites,
+55 returns, and 31 observer or fault prefixes. The child ran on the normal
+loaded-BSP paths in the initial qualification. The four configured
+provider modes matched 992 comparisons with zero translated parent
+statements. The later native parent and child matched 303 comparisons
+through the original call boundary, including 50 parent or child fault
+prefixes.
+[Original child-frame comparison](../../build/test-results/native-observed-attachment-refresh-20261212/location-from-point-child-frame.json),
+[LiveSupport](../../build/test-results/native-observed-attachment-refresh-20261212/location-from-point-live-final.json),
+[VehicleEnvironmentState](../../build/test-results/native-observed-attachment-refresh-20261212/location-from-point-vehicle.json),
+[Native parent and child](../../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-native-closure-direct.json)
+
+The `14CDB0` packed BSP leaf shares its traversal with the placement point
+query. The observer adapter preserves the signed plane index, 24-bit child
+references, branch flags, and ordered scalar SSE. The isolated hardware
+suite matched all 39 sites across 84 returns and 19 observer or fault
+prefixes in each compiler run. The raw and selected LiveSupport, AIFrame,
+and VehicleEnvironmentState providers matched 1,842 public comparisons
+with zero translated statements. The registered BSP-leaf test also
+compares the authenticated original with both unconditional bindings.
+[Physical comparison](../../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-physical.json),
+[Sanitized comparison](../../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-final-sanitized.json),
+[Configured providers](../../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-configured-final.json),
+[Registered test](../../build/test-results/native-observed-attachment-refresh-20261212/bsp-point-leaf-registered/report.json)
 
 **Ownership.**
 

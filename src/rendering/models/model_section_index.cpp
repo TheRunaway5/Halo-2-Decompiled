@@ -42,12 +42,18 @@ std::size_t model_section_select(const RenderModel &model,std::span<const Vertex
         if(scan.size()!=selected.size() || !std::equal(scan.begin(),scan.end(),selected.begin()))
             throw FormatError("Model section index differs from the linear section scan");
     }
-    vertices.reserve(vertices.size()+selected.size());
+    if(selected.empty())return 0;
     if(ordinals)ordinals->reserve(ordinals->size()+selected.size());
-    for(const auto n:selected) {
-        vertices.push_back(posed[n]);
-        if(ordinals)ordinals->push_back(n);
+    // Section ordinals are unique and ascending. A dense interval can
+    // therefore be appended as one span even for a posed vertex bank.
+    if(selected.back()-selected.front()==selected.size()-1) {
+        const auto run=posed.subspan(selected.front(),selected.size());
+        vertices.insert(vertices.end(),run.begin(),run.end());
+    } else {
+        vertices.reserve(vertices.size()+selected.size());
+        for(const auto n:selected)vertices.push_back(posed[n]);
     }
+    if(ordinals)ordinals->insert(ordinals->end(),selected.begin(),selected.end());
     return selected.size();
 }
 }

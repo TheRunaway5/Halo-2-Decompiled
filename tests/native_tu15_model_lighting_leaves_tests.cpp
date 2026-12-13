@@ -1,8 +1,14 @@
 #include "rendering/models/native_tu15_model_lighting_leaves.hpp"
 #include "rendering/models/native_tu15_model_color.hpp"
+#include "rendering/models/native_tu15_model_color_observed.hpp"
 #include "rendering/models/native_tu15_model_direction.hpp"
 #include "rendering/models/native_tu15_model_color_step.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
+#ifdef HALO2_TEST_MODEL_COLOR_PROVIDER
+#include "halo2/source_lens_draw_tu15.hpp"
+#include "halo2/source_model_render_tu15.hpp"
+#include "halo2/physics_live_support_tu15.hpp"
+#endif
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -10,8 +16,16 @@
 
 using namespace halo2;
 namespace {
-constexpr std::array bases{0x46a000u,0x4ec000u,0x61000000u,0x62000000u};
-constexpr std::array sizes{4096u,4096u,32768u,8192u};
+constexpr std::array bases{0x46a000u,0x4ec000u,0x61000000u,0x62000000u
+#ifdef HALO2_TEST_MODEL_COLOR_PROVIDER
+    ,0x450000u,0x4f0000u
+#endif
+};
+constexpr std::array sizes{4096u,4096u,32768u,8192u
+#ifdef HALO2_TEST_MODEL_COLOR_PROVIDER
+    ,4096u,4096u
+#endif
+};
 class Memory final : public SourcePhysicsContactMemory {
 public:
     std::array<std::vector<std::byte>, bases.size()> banks;
@@ -24,6 +38,13 @@ public:
         throw std::out_of_range("PRT helper escaped declared original banks");
     }
     void read(std::uint32_t address, std::span<std::byte> bytes) const override {
+#ifdef HALO2_TEST_MODEL_COLOR_PROVIDER
+        if (address >= 0x138bbcu && address < 0x138c1cu && bytes.size() == 4u) {
+            const auto table = const_cast<Memory*>(this)->view(0x4f0800u + address - 0x138bbcu, 4u);
+            std::ranges::copy(table, bytes.begin());
+            return;
+        }
+#endif
         std::ranges::copy(const_cast<Memory*>(this)->view(address, bytes.size()), bytes.begin());
     }
     void write(std::uint32_t address, std::span<const std::byte> bytes) override {
@@ -65,11 +86,16 @@ void color_step_observer_transport() {
     if(result.gp[0]!=0xdeadbeefu||result.gp[2]!=0x00112233u)
         throw std::runtime_error("Color-step caller lost cached GP2 across the child's scratch reread");
 }
+
+struct ModelColorStop {};
 }
 int main() try {
     color_step_observer_transport();
     while (std::cin.peek() != std::char_traits<char>::eof()) {
         const auto entry = word();
+#ifdef HALO2_TEST_MODEL_COLOR_PROVIDER
+        const auto stop = word();
+#endif
         SourcePhysicsWorldRuntimeAbi abi{};
         for (auto& value : abi.gp) value = word();
         abi.eflags = word();
@@ -89,7 +115,33 @@ int main() try {
             if (!std::cin) throw std::runtime_error("Truncated native PRT bank");
         }
         std::vector<SourcePhysicsContactRecordStore> stores;
-        SourcePhysicsContactRecordObserver observer = [&](const auto& event) { stores.push_back(event); };
+        SourcePhysicsContactRecordObserver observer = [&](const auto& event) {
+            stores.push_back(event);
+#ifdef HALO2_TEST_MODEL_COLOR_PROVIDER
+            if (stop == (event.instruction | 0x80000000u)) throw ModelColorStop{};
+#endif
+        };
+#ifdef HALO2_TEST_MODEL_COLOR_PROVIDER
+        std::vector<std::uint32_t> instructions;
+        SourcePhysicsWorldRuntimeServices services;
+        services.instruction = [&](auto pc) {
+            if (pc == stop) throw ModelColorStop{};
+            instructions.push_back(pc);
+        };
+        const auto fp = *abi.floating_point;
+        try {
+            HALO2_TEST_MODEL_COLOR_PROVIDER(memory, entry, abi, fp, services, observer);
+            if (stop) throw std::runtime_error("RGB source boundary was not reached");
+        } catch (const ModelColorStop&) {
+            if (!stop) throw;
+        }
+        const auto& result = abi;
+        emit(instructions.size());
+        for (auto pc : instructions) emit(pc);
+        emit(result.x87_depth);
+        for (unsigned i = 0; i < result.x87_depth; ++i)
+            std::cout.write(reinterpret_cast<const char*>(&result.x87[i]), 10);
+#else
         unsigned instructions{};
         SourcePhysicsWorldRuntimeServices services;
         services.instruction = [&](auto) { ++instructions; };
@@ -98,13 +150,17 @@ int main() try {
         state.load(abi);
         if(entry==0x3e4d0u)model_color_step_detail::bridge(state);
         else if(entry==0x11a360u)model_direction_detail::bridge(state);
-        else if(entry==0x1346c0u||entry==0x1349e0u)model_color_detail::bridge(state,entry);
+        else if(entry==0x1346c0u)model_color_detail::unpack_observed<true>(state);
+        else if(entry==0x1349e0u)model_color_detail::pack_observed<true>(state);
         else model_lighting_leaves_detail::bridge(state,entry);
-        if (instructions) throw std::runtime_error("Native PRT executed translated instructions");
+        const auto expected_instructions = entry == 0x1346c0u ? 28u : entry == 0x1349e0u ? 27u : 0u;
+        if (instructions != expected_instructions)
+            throw std::runtime_error("Native leaf instruction observation differs from the original path");
         const auto result = state.save();
         if(result.x87_depth!=abi.x87_depth)throw std::runtime_error("Native leaf changed live x87 depth");
         for(unsigned i=0;i<abi.x87_depth;++i)
             if(std::memcmp(&result.x87[i],&abi.x87[i],10))throw std::runtime_error("Native leaf changed live x87 input");
+#endif
         for (auto value : result.gp) emit(value);
         emit(result.eflags);
         emit(result.floating_point->mxcsr);

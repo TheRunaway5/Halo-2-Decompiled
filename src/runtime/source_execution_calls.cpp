@@ -338,6 +338,7 @@ std::vector<std::byte> source_execution_attachment_result(const SourceBspPartCom
     return digest;
 }
 std::vector<std::byte> source_execution_state_result(const MultiplayerState &state){
+    validate_multiplayer_sound_events_tu15(state.source_sound_events,state.tick);
     if(state.source_object_loop_emitters)validate_source_object_loop_emitters_tu15(*state.source_object_loop_emitters);
     const auto bytes=arguments(state);std::vector<std::byte> digest(32);unsigned size{};
     if(EVP_Digest(bytes.data(),bytes.size(),reinterpret_cast<unsigned char*>(digest.data()),&size,EVP_sha256(),nullptr)!=1||size!=digest.size())

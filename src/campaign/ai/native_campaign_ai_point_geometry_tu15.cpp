@@ -1,4 +1,5 @@
 #include "halo2/native_campaign_ai_point_geometry_tu15.hpp"
+#include "halo2/detail/native_point_transform.hpp"
 #include <array>
 #include <bit>
 #include <stdexcept>
@@ -62,33 +63,49 @@ bool ordered_equal(__m128 left,__m128 right) {
 template<class Input,class Sink> void transform_point(const SourcePhysicsContactMemory &memory,
     std::uint32_t matrix,const Input &input,const Sink &sink,
     const NativeCampaignAiProjectionCoordinateObserverTu15 &coordinate={}) {
-    auto scale=scalar(read(memory,matrix));
-    const bool unit_scale=ordered_equal(scale,scalar(read(memory,0x46a0d0u)));
-    auto x=scalar(input(0));
-    if(coordinate)coordinate({NativeCampaignAiProjectionCoordinateTu15::Stage::LocalX,word(x)});
-    auto y=scalar(input(1)),z=scalar(input(2));
-    if(!unit_scale) {
-        x=multiply(scale,x);
-        if(coordinate)coordinate({NativeCampaignAiProjectionCoordinateTu15::Stage::ScaledLocalX,word(x)});
-        scale=scalar(read(memory,matrix));
-        y=multiply(scale,y);scale=scalar(read(memory,matrix));z=multiply(scale,z);
-    }
-    // Each output is published before the next matrix row is read. Matrix,
-    // source and destination may alias; do not snapshot the complete matrix.
-    auto z_term=scalar(read(memory,matrix+0x1c)),y_term=scalar(read(memory,matrix+0x10));
-    z_term=multiply(z_term,z);y_term=multiply(y_term,y);
-    auto sum=add(z_term,y_term);
-    sum=add(sum,multiply(scalar(read(memory,matrix+4)),x));
-    sum=add(sum,scalar(read(memory,matrix+0x28)));sink(0,word(sum),0x1450d8);
-    z_term=scalar(read(memory,matrix+0x20));y_term=scalar(read(memory,matrix+0x14));
-    z_term=multiply(z_term,z);y_term=multiply(y_term,y);sum=add(z_term,y_term);
-    sum=add(sum,multiply(scalar(read(memory,matrix+8)),x));
-    sum=add(sum,scalar(read(memory,matrix+0x2c)));sink(1,word(sum),0x145104);
-    z_term=multiply(scalar(read(memory,matrix+0x24)),z);
-    y_term=multiply(scalar(read(memory,matrix+0x18)),y);
-    const auto x_basis=scalar(read(memory,matrix+0xc));
-    sum=add(z_term,y_term);sum=add(sum,multiply(x_basis,x));
-    sum=add(sum,scalar(read(memory,matrix+0x30)));sink(2,word(sum),0x145131);
+    struct ValueTransform {
+        const SourcePhysicsContactMemory &memory;
+        std::uint32_t matrix;
+        const Input &input;
+        const Sink &sink;
+        const NativeCampaignAiProjectionCoordinateObserverTu15 &coordinate;
+        __m128 factor{},local[native_point_transform::size]{};
+        bool unit{};
+
+        void open() {
+            factor=scalar(read(memory,matrix));
+            unit=ordered_equal(factor,scalar(read(memory,native_point_transform::unit_scale_address)));
+            local[0]=scalar(input(0));
+            if(coordinate)coordinate({NativeCampaignAiProjectionCoordinateTu15::Stage::LocalX,word(local[0])});
+            local[1]=scalar(input(1));
+            local[2]=scalar(input(2));
+        }
+        bool needs_scale() const {return !unit;}
+        void scale(unsigned lane) {
+            local[lane]=multiply(lane?scalar(read(memory,matrix)):factor,local[lane]);
+            if(lane==0u&&coordinate)coordinate({NativeCampaignAiProjectionCoordinateTu15::Stage::ScaledLocalX,word(local[0])});
+        }
+        void output(unsigned lane,native_point_transform::BasisRow row) {
+            // The next matrix row is read after publishing this one.
+            auto z_term=scalar(read(memory,matrix+row.z));
+            auto y_term=scalar(read(memory,matrix+row.y));
+            z_term=multiply(z_term,local[2]);y_term=multiply(y_term,local[1]);
+            __m128 sum{},x_basis{};
+            if(lane==2u) {
+                x_basis=scalar(read(memory,matrix+row.x));
+                sum=add(z_term,y_term);
+            } else {
+                sum=add(z_term,y_term);
+                x_basis=scalar(read(memory,matrix+row.x));
+            }
+            sum=add(sum,multiply(x_basis,local[0]));
+            sum=add(sum,scalar(read(memory,matrix+row.translation)));
+            constexpr std::uint32_t sites[]{0x1450d8u,0x145104u,0x145131u};
+            sink(lane,word(sum),sites[lane]);
+        }
+        void finish() {}
+    } transform{memory,matrix,input,sink,coordinate};
+    native_point_transform::run(transform);
 }
 template<class Sink> bool resolve_frame(const SourcePhysicsContactMemory &memory,
     std::uint16_t frame,std::uint32_t source,const Sink &sink,

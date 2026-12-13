@@ -2,11 +2,13 @@
 #include "halo2/renderer.hpp"
 #include "halo2/source_world_depth_input.hpp"
 #include "halo2/source_world_depth_position_contract.hpp"
+#include "halo2/source_shader_lod.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -39,21 +41,22 @@ template<class F>void reject(const char* name,F fn) {
     try{fn();}catch(const FormatError& error){rejected.push_back({{"name",name},{"reason",error.what()}});return;}
     throw FormatError(std::string("Invalid bound-page control was admitted: ")+name);
 }
-struct ReferenceGeometry {
+struct DepthControl {
+    const char* key;
     std::optional<std::string> previous;
-    explicit ReferenceGeometry(bool enabled) {
-        if(const auto* value=std::getenv("HALO2_REFERENCE_FRESH_DEPTH_GEOMETRY"))previous=value;
+    explicit DepthControl(bool enabled,const char* name="HALO2_REFERENCE_FRESH_DEPTH_GEOMETRY"):key(name) {
+        if(const auto* value=std::getenv(key))previous=value;
         set(enabled?"1":"");
     }
-    static void set(const char* value) {
+    void set(const char* value) {
 #ifdef _WIN32
-        _putenv_s("HALO2_REFERENCE_FRESH_DEPTH_GEOMETRY",value);
+        _putenv_s(key,value);
 #else
-        if(*value)setenv("HALO2_REFERENCE_FRESH_DEPTH_GEOMETRY",value,1);
-        else unsetenv("HALO2_REFERENCE_FRESH_DEPTH_GEOMETRY");
+        if(*value)setenv(key,value,1);
+        else unsetenv(key);
 #endif
     }
-    ~ReferenceGeometry(){set(previous?previous->c_str():"");}
+    ~DepthControl(){set(previous?previous->c_str():"");}
 };
 int run(int argc,char**argv) {
     need(argc==5,"Supply original Lockout, actual640 camera bank, compiled shaders and JSON report");
@@ -87,8 +90,12 @@ int run(int argc,char**argv) {
     renderer.scene_bsp_atmosphere(cache.load_bsp_atmosphere(0));
     auto targets=renderer.target_resources();auto use=targets.acquire();
     auto owner=source_world_depth_input_tu15(memory,use,cache,mesh,resident,selection);
+    for(const auto& identity:owner.identities())
+        need(owner.admits_identity(identity),"Ordered lookup lost an admitted material");
+    need(!owner.admits_identity({selected.material,"invalid-child"}) &&
+         !owner.admits_identity({~0u,"root"}),"Ordered lookup admitted an unknown material");
     {
-        ReferenceGeometry reference(true);
+        DepthControl reference(true);
         const auto fresh=source_world_depth_input_tu15(memory,use,cache,mesh,resident,selection);
         need(owner.selected_geometry().size()==fresh.selected_geometry().size() &&
             !std::memcmp(owner.selected_geometry().data(),fresh.selected_geometry().data(),owner.selected_geometry().size_bytes()),
@@ -96,6 +103,96 @@ int run(int argc,char**argv) {
     }
     const auto vertices=owner.selected_geometry();
     need(!vertices.empty(),"Depth geometry mutation controls require actual vertices");
+    // Use the admitted Lockout pass in every role. Each copy has identical
+    // shader bytes but a distinct owner, including before10 versus before2.
+    {
+        Mesh fixture;fixture.lightmaps=mesh.lightmaps;
+        fixture.materials.resize(selected.material+1);
+        auto& root=fixture.materials.back();
+        const auto& original=mesh.materials.at(selected.material);
+        const auto clone=[&]{return std::make_shared<Material>(original);};
+        root=original;root.environment_pass=clone();root.planar_fog_pass=clone();
+        root.world_planar_passes={nullptr,clone(),nullptr};
+        root.world_overlays_before.clear();
+        for(unsigned n=0;n<11;++n)root.world_overlays_before.push_back(clone());
+        root.world_overlays_after={clone()};root.world_bloom_passes={clone()};
+        const auto input=source_world_depth_input_tu15(memory,use,cache,fixture,resident,selection);
+        need(input.identities().size()==17,"Depth owner fixture lost an admitted child");
+        auto faded=selection;faded.selected_parts.front().instance_alpha=0;
+        reject("zero selected part alpha",[&]{(void)source_world_depth_input_tu15(memory,use,cache,fixture,resident,faded);});
+        const auto check=[&]{input.validate_source_owners(use);};
+        for(bool verify:{false,true}) {
+            DepthControl mode(verify,"HALO2_VERIFY_DEPTH_MATERIAL_OWNERS");
+            check();
+            auto relocated=fixture.materials;
+            fixture.materials.swap(relocated);reject("relocated root owner",check);fixture.materials.swap(relocated);
+            auto& before=root.world_overlays_before;
+            std::swap(before[2],before[10]);reject("swapped overlay ordinals",check);std::swap(before[2],before[10]);
+            root.world_bloom_passes.push_back(std::move(before.back()));before.pop_back();
+            reject("overlay moved to bloom",check);
+            before.push_back(std::move(root.world_bloom_passes.back()));root.world_bloom_passes.pop_back();
+            auto& planar=root.world_planar_passes;
+            std::swap(planar[1],planar[2]);reject("moved planar slot",check);std::swap(planar[1],planar[2]);
+            planar[2]=planar[1];reject("extra planar child",check);planar[2].reset();
+            auto old=std::move(root.environment_pass);reject("removed environment",check);
+            root.environment_pass=clone();reject("replaced environment with equal bytes",check);
+            root.environment_pass=std::move(old);
+            old=std::move(before[0]);reject("null overlay",check);
+            before[0]=before[1];reject("duplicate overlay owner",check);before[0]=std::move(old);
+            ++root.selected_shader_lod;reject("changed selected part LOD",check);--root.selected_shader_lod;
+            before[0]->forward_program.words[2]^=1u;reject("changed child pixel program",check);
+            before[0]->forward_program.words[2]^=1u;
+            check();
+        }
+    }
+    // A material override can collapse different raw keys to the same draw.
+    // The two packed ranges then do not describe encounter order. Use the
+    // actual selected shader and explicitly interleaved diagnostic vertices.
+    {
+        const auto level=source_shader_instance_stipple_level(selected.instance_alpha);
+        std::array<Vertex,6> raw{};
+        for(unsigned i=0;i<raw.size();++i) {
+            raw[i]=vertices.front();
+            raw[i].material=selected.material^(i&1u);
+            raw[i].position.x=float(i);
+            raw[i].source_stipple_level=i?level:level^1u;
+        }
+        const SourceBspResidentPlan interleaved{raw};
+        need(interleaved.parts().size()==2 && !interleaved.parts()[0].uniform_stipple,
+            "Depth geometry control lacks distinct keys and mixed stipple");
+        SourceBspResidentViewPlan joined;
+        joined.selected_parts={selected};
+        joined.bindings.assign(2,{selected.material,level});
+        const auto expanded=interleaved.expand(joined.bindings);
+        auto key=interleaved.parts()[0].original;key.material=selected.material;
+        for(bool reference:{false,true}) {
+            DepthControl mode(reference);
+            auto bindings=joined;
+            const auto build=[&]{return source_world_depth_input_tu15(memory,use,cache,mesh,interleaved,bindings);};
+            const auto input=build();
+            auto copy=input;
+            bindings.bindings[0].stipple.reset();
+            reject("mixed raw stipple without override",build);
+            bindings.bindings[0].stipple=level^1u;
+            reject("wrong explicit stipple override",build);
+            bindings.bindings.assign(2,{});
+            reject("missing selected geometry",build);
+            // The source selection has since changed. A copied, lazily
+            // expanded owner must retain the original binding and ordering.
+            auto read=std::async(std::launch::async,[&copy]{return copy.selected_geometry();});
+            const auto original=input.selected_geometry();
+            const auto shared=read.get();
+            need(shared.data()==original.data() && shared.size()==expanded.size() &&
+                 !std::memcmp(shared.data(),expanded.data(),shared.size_bytes()),
+                 "Concurrent depth owners changed selected bytes or expanded twice");
+            copy.validate_draw(use,key,expanded,false);
+            input.validate_geometry(use,expanded);
+            auto reordered=expanded;
+            std::swap(reordered[1],reordered[2]);
+            reject("colliding draw reordered by catalogue",[&]{input.validate_draw(use,key,reordered,false);});
+            reject("colliding draw changed to resident",[&]{input.validate_draw(use,key,expanded,true);});
+        }
+    }
     auto changed=std::vector<Vertex>(vertices.begin(),vertices.end());
     changed.front().source_stipple_level^=1u;
     reject("changed selected vertex stipple",[&]{owner.validate_geometry(use,changed);});
@@ -106,7 +203,7 @@ int run(int argc,char**argv) {
     std::map<SourceBspDrawKey,std::vector<Vertex>> draws;
     for(const auto& v:vertices)draws[{v.material,v.lightmap,v.bsp_cluster,v.source_section,v.source_part}].push_back(v);
     for(bool reference:{false,true}) {
-        ReferenceGeometry mode(reference);
+        DepthControl mode(reference);
         for(auto& [key,payload]:draws) {
             if(owner.independent_draw(key))continue;
             need(owner.admits_draw(key),"Selected ordinary draw was not admitted");

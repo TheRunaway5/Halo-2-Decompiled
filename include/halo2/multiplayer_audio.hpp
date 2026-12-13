@@ -263,10 +263,16 @@ public:
   void first_person(unsigned view,const FirstPersonViewBinding &,
                     const FirstPersonAnimationEvent &);
   // Native stereo delivery of an actual completed source caller's raw
-  // one-shot request (18CEFC ->223B20). Does not change its original admission
-  // result, manufacture a source voice, or implement controller/loop ownership.
+  // one-shot request (18CEFC ->223B20). A static voice rejection is a
+  // scheduling decision. A paired producer must not replay that sound.
   std::optional<Voice> source_impulse(std::uint32_t sound,
-      std::span<const std::byte,160> request,MultiplayerAudioKind,unsigned view);
+      std::span<const std::byte,160> request,MultiplayerAudioKind,unsigned view,
+      bool* priority_rejected=nullptr);
+  // A spatial effect or gait event without an original caller competes
+  // for the same static slots. True consumes the paired event, including
+  // an intentional priority rejection.
+  bool present_world_impulse(std::uint32_t sound,Vec3 position,float control,
+      MultiplayerAudioKind,std::uint32_t owner);
   // Actual SDL output for one already selected loop-controller packet.
   // This creates no Xbox voice or readiness result, and schedules no future
   // loop phase. Completion/receipt ownership matches play_impulse_receipt.

@@ -110,4 +110,137 @@ template<class State,class Reference,class Parent,class Rider> bool bridge(State
     return run_owner(s,0x1ae5e0u,0x1ae6e4u,reference_mode(),verify_mode(),coverage(),summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Adapter<State,Parent,Rider>(v,c,t,parent,rider);});
 }
+
+template<bool LiteralCallbacks, class State, class Parent, class Rider>
+void run_native(State &state, Parent parent, Rider rider) {
+    using namespace logic;
+    Port<State, true, LiteralCallbacks> p{state, nullptr, nullptr, {}};
+    auto &g = p.gp;
+    auto &flags = p.flags;
+    const auto accept = [&] {
+        g[esi] = p.pop(0x1ae6dfu);
+        g[ebp] = p.pop(0x1ae6e0u);
+        p.at(0x1ae6e1u); set_low_byte(g[eax], 1u);
+        g[ebx] = p.pop(0x1ae6e3u);
+        p.ret(0x1ae6e4u, 12u);
+    };
+
+    g[ecx] = p.read(0x1ae5e0u, globals::object_headers, 4);
+    g[edx] = p.read(0x1ae5e6u, g[ecx] + datum_data, 4);
+    p.push(0x1ae5e9u, g[ebx]);
+    g[ebx] = p.read(0x1ae5eau, g[esp] + 0xcu, 4);
+    p.at(0x1ae5eeu); g[eax] = g[edi];
+    p.at(0x1ae5f0u); g[eax] = flags.logic(g[eax] & 0xffffu, 4);
+    p.at(0x1ae5f5u); g[eax] *= 3u;
+    p.push(0x1ae5f8u, g[ebp]);
+    g[ebp] = p.read(0x1ae5f9u, g[esp] + 0x14u, 4);
+    p.push(0x1ae5fdu, g[esi]);
+    g[esi] = p.read(0x1ae5feu, g[edx] + 4u * g[eax] + header_address, 4);
+    g[eax] = p.read(0x1ae602u, g[esi] + object::tag, 4);
+    g[edx] = p.read(0x1ae604u, globals::tag_instances, 4);
+    p.at(0x1ae60au); g[eax] = flags.logic(g[eax] & 0xffffu, 4);
+    p.at(0x1ae60fu); g[eax] = flags.shift(g[eax], 4u, 4);
+    g[eax] = p.read(0x1ae612u, g[edx] + g[eax] + instance_address, 4);
+    p.store(0x1ae616u, g[ebp], 1, 0u);
+    g[eax] = p.read(0x1ae61au, g[eax] + tag_flags, 4);
+    p.at(0x1ae620u); g[eax] = flags.right(g[eax], tag_passing_bit, 4, false);
+    p.at(0x1ae623u); p.test8(g[eax] & 1u);
+    p.at(0x1ae625u);
+    if (!flags.zf) {
+        accept();
+        return;
+    }
+
+    g[edx] = p.read(0x1ae62bu, g[esi] + object::parent, 4);
+    p.at(0x1ae62eu); p.compare32(g[edx], none);
+    p.at(0x1ae631u);
+    if (!flags.zf) {
+        g[eax] = p.read(0x1ae633u, g[esi] + object::flags, 4);
+        p.at(0x1ae636u); g[eax] = flags.right(g[eax], riding_bit, 4, false);
+        p.at(0x1ae639u); p.test8(g[eax] & 1u);
+        p.at(0x1ae63bu);
+        if (!flags.zf) {
+            g[ecx] = p.read(0x1ae63du, g[ecx] + datum_data, 4);
+            p.at(0x1ae640u); g[eax] = g[edx];
+            p.at(0x1ae642u); g[eax] = flags.logic(g[eax] & 0xffffu, 4);
+            p.at(0x1ae647u); g[eax] *= 3u;
+            set_low_byte(g[ecx], p.read(0x1ae64au, g[ecx] + 4u * g[eax] + header_type, 1));
+            p.at(0x1ae64eu); g[ebx] = 1u;
+            p.at(0x1ae653u); g[ebx] = flags.shift(g[ebx], g[ecx] & 0xffu, 4);
+            p.at(0x1ae655u); p.test8(g[ebx] & acting_types);
+            p.at(0x1ae658u);
+            if (!flags.zf) {
+                g[eax] = p.read(0x1ae65au, g[esp] + 0x14u, 4);
+                g[ecx] = p.read(0x1ae65eu, g[esp] + 0x10u, 4);
+                p.push(0x1ae662u, g[ebp]);
+                p.push(0x1ae663u, g[eax]);
+                p.push(0x1ae664u, g[ecx]);
+                p.push(0x1ae665u, g[edx]);
+                p.call(0x1ae666u, 0x1ae66bu, 0x1ae500u, parent);
+                g[esi] = p.pop(0x1ae66bu);
+                g[ebp] = p.pop(0x1ae66cu);
+                g[ebx] = p.pop(0x1ae66du);
+                p.ret(0x1ae66eu, 12u);
+                return;
+            }
+            g[ebx] = p.read(0x1ae671u, g[esp] + 0x14u, 4);
+        }
+    }
+
+    p.push(0x1ae675u, g[ebp]);
+    p.push(0x1ae676u, g[ebx]);
+    p.at(0x1ae677u); g[ecx] = g[edi];
+    p.call(0x1ae679u, 0x1ae67eu, 0x1ae6f0u, rider);
+    p.at(0x1ae67eu); p.test8(g[eax]);
+    p.at(0x1ae680u);
+    if (!flags.zf) {
+        accept();
+        return;
+    }
+    g[edx] = p.read(0x1ae682u, g[esi] + object::first_child, 4);
+    p.at(0x1ae685u); p.compare32(g[edx], none);
+    p.at(0x1ae688u);
+    if (!flags.zf) {
+        p.at(0x1ae68au); // The original six-byte LEA leaves EBX unchanged.
+        do {
+            g[ecx] = p.read(0x1ae690u, globals::object_headers, 4);
+            g[ecx] = p.read(0x1ae696u, g[ecx] + datum_data, 4);
+            p.at(0x1ae699u); g[eax] = g[edx];
+            p.at(0x1ae69bu); g[eax] = flags.logic(g[eax] & 0xffffu, 4);
+            p.at(0x1ae6a0u); g[eax] *= 3u;
+            g[esi] = p.read(0x1ae6a3u, g[ecx] + 4u * g[eax] + header_address, 4);
+            g[eax] = p.read(0x1ae6a7u, g[esi] + object::flags, 4);
+            p.at(0x1ae6aau); g[eax] = flags.right(g[eax], riding_bit, 4, false);
+            p.at(0x1ae6adu); p.test8(g[eax] & 1u);
+            p.at(0x1ae6afu);
+            if (!flags.zf) {
+                set_low_byte(g[ecx], p.read(0x1ae6b1u, g[esi] + object::kind, 1));
+                p.at(0x1ae6b7u); g[eax] = 1u;
+                p.at(0x1ae6bcu); g[eax] = flags.shift(g[eax], g[ecx] & 0xffu, 4);
+                p.at(0x1ae6beu); p.test8(g[eax] & acting_types);
+                p.at(0x1ae6c0u);
+                if (!flags.zf) {
+                    p.push(0x1ae6c2u, g[ebp]);
+                    p.push(0x1ae6c3u, g[ebx]);
+                    p.at(0x1ae6c4u); g[ecx] = g[edx];
+                    p.call(0x1ae6c6u, 0x1ae6cbu, 0x1ae6f0u, rider);
+                    p.at(0x1ae6cbu); p.test8(g[eax]);
+                    p.at(0x1ae6cdu);
+                    if (!flags.zf) {
+                        accept();
+                        return;
+                    }
+                }
+            }
+            g[edx] = p.read(0x1ae6cfu, g[esi] + object::next_sibling, 4);
+            p.at(0x1ae6d2u); p.compare32(g[edx], none);
+            p.at(0x1ae6d5u);
+        } while (!flags.zf);
+    }
+    g[esi] = p.pop(0x1ae6d7u);
+    g[ebp] = p.pop(0x1ae6d8u);
+    p.at(0x1ae6d9u); set_low_byte(g[eax], flags.logic(0u, 1));
+    g[ebx] = p.pop(0x1ae6dbu);
+    p.ret(0x1ae6dcu, 12u);
+}
 } // namespace halo2::native_action_target_defer_detail

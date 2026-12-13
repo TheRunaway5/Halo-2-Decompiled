@@ -10,6 +10,7 @@
 #include "halo2/world_material.hpp"
 #include "halo2/math.hpp"
 #include "gameplay/objects/source_object_geometry.hpp"
+#include "rendering/models/model_world_pose_cache.hpp"
 #include "halo2/render_interpolation.hpp"
 #include "halo2/source_live_model_geometry_tu15.hpp"
 #include <algorithm>
@@ -32,9 +33,8 @@ struct SourcePropScene::Impl {
     std::function<void(unsigned,std::uint32_t,std::uint32_t,std::span<const Vertex>)> draw_observer;
     struct SourceMainSection {
         unsigned lod{};
-        std::vector<Vertex> vertices;
+        std::shared_ptr<const SelectedObjectSection> draw;
         ObjectColors colors;
-        std::vector<std::uint32_t> ordinals;
     };
     struct SourceMainView {std::vector<SourceMainSection> sections;bool submitted{};};
     struct Prop {
@@ -47,6 +47,10 @@ struct SourcePropScene::Impl {
         SourcePropDefinition definition;
         std::uint32_t object_definition=0xffffffffu;
         SourceObjectGeometry geometry;
+        // Derived from immutable geometry and exact WORLD inputs, independent
+        // of retained view vectors and the legacy presentation checkpoint.
+        ModelWorldPoseCache view_pose;
+        SelectedObjectSections selections;
         SourcePropQueryState query_state;
         bool query_state_valid{};
         Transform object;
@@ -548,7 +552,10 @@ std::vector<std::uint32_t> SourcePropScene::source_render_models()const {
 }
 void SourcePropScene::begin_source_frame() {
     Impl::Mutation mutation(*impl_);
-    for(auto& prop:impl_->props)for(auto& view:prop.source_views)view.reset();
+    for(auto& prop:impl_->props) {
+        for(auto& view:prop.source_views)view.reset();
+        prop.selections.begin_frame();
+    }
 }
 bool SourcePropScene::retain_source_view(unsigned view,std::span<const SourceLiveModelBaseDrawTu15> draws,
     std::span<const Transform> nodes,const SourceModelShaderView& shader_view) {
@@ -570,12 +577,11 @@ bool SourcePropScene::retain_source_view(unsigned view,std::span<const SourceLiv
         const auto& sections=prop.geometry.at(draw.lod).sections;
         if(std::find(sections.begin(),sections.end(),section)==sections.end())return false;
         const SourceModelShaderCollector collector{0,draw.coverage};
-        auto selected=prop.geometry.selected_section_world(draw.lod,section,collector,shader_view,nodes);
-        const auto stipple=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
-        for(auto& vertex:selected.vertices)vertex.source_stipple_level=stipple;
-        if(selected.prt_lighting)return false;
-        count+=selected.vertices.size();
-        retained.sections.push_back({draw.lod,std::move(selected.vertices),source_live_model_base_colors_tu15(draw,prop.initial_colors),std::move(selected.ordinals)});
+        auto selected=prop.geometry.retain_section_world(draw.lod,section,collector,shader_view,nodes,
+            prop.view_pose,prop.selections,std::uint8_t(draw.unit.words[6]>>16));
+        if(selected->prt_lighting)return false;
+        count+=selected->vertices.size();
+        retained.sections.push_back({draw.lod,std::move(selected),source_live_model_base_colors_tu15(draw,prop.initial_colors)});
     }
     if(!count)return false;
     if(prop.source_views[view])throw FormatError("source prop owner was retained twice in one view");
@@ -590,13 +596,14 @@ void SourcePropScene::append_source_models(std::vector<ModelObjectDraw>& out,con
         impl_->retain_query_state(prop);
         const auto input=view.input(prop.source_object,prop.handle,prop.query_state.sphere.center,prop.query_state.sphere.radius);
         impl_->query_lighting(prop,impl_->render_frame,input.draw_metric);
-        for(const auto& section:source->sections)if(!section.vertices.empty()) {
-            out.push_back({section.vertices,prop.light.lighting,section.colors});
+        for(const auto& section:source->sections)if(!section.draw->vertices.empty()) {
+            out.push_back({section.draw->vertices,prop.light.lighting,section.colors});
+            out.back().material_runs=&section.draw->material_runs;
             out.back().source_model_selection=SourceModelDepthSelection{prop.handle,prop.object_definition,
-                prop.definition.render_model,section.lod,&prop.geometry.at(section.lod).model,0,section.ordinals};
+                prop.definition.render_model,section.lod,&prop.geometry.at(section.lod).model,0,section.draw->ordinals};
             if(impl_->source_draw_observer)impl_->source_draw_observer(view.view_index,prop.handle,prop.object_definition,
-                prop.light.lighting,prop.light.lighting_valid,section.lod,section.vertices);
-            if(impl_->draw_observer)impl_->draw_observer(view.view_index,prop.handle,std::uint32_t(prop.source_object),section.vertices);
+                prop.light.lighting,prop.light.lighting_valid,section.lod,section.draw->vertices);
+            if(impl_->draw_observer)impl_->draw_observer(view.view_index,prop.handle,std::uint32_t(prop.source_object),section.draw->vertices);
         }
         source->submitted=true;
     }

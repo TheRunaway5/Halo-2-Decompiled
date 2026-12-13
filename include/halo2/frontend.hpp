@@ -40,6 +40,8 @@ namespace halo2 {
 inline constexpr unsigned online_server_browser_context = 1;
 // The main menu uses the stock options dialog (218) for both branches.
 inline constexpr unsigned multiplayer_options_context = 1;
+// Reuse the Halo 2 map list, preview and button key for local saved films.
+inline constexpr unsigned theater_menu_context = 0x54480000u;
 class DesktopSession;
 class FrontendSession;
 // Literal wigl sound-table indices used by original236299 / Vista61DD04.
@@ -370,6 +372,7 @@ struct VistaLeaveTaskScreenOwner {
 struct MenuFrame {
   unsigned screen = 9, selected{}, context{};
   bool multiplayer_options() const { return screen == 218 && context == multiplayer_options_context; }
+  bool theater() const { return screen == 206 && context == theater_menu_context; }
   std::uint32_t parameter{};
   std::string title, description;
   std::vector<MenuEntry> entries;
@@ -422,6 +425,10 @@ struct FrontendLocalPlayer {
   int team{};
   std::int32_t input_instance=-1; // SDL instance; -1 is keyboard/mouse.
 };
+struct TheaterEntry {
+  std::filesystem::path path;
+  std::string title, detail, map;
+};
 struct FrontendLaunch {
   std::filesystem::path map;
   bool campaign{};
@@ -441,6 +448,7 @@ struct FrontendLaunch {
   std::optional<WorkshopMission> workshop;
   std::filesystem::path prepared_cache_root;
   bool workshop_preview{};
+  std::filesystem::path theater_film;
 };
 enum class FrontendLobbySessionAction { Start, Setup, Back, Auxiliary };
 // Native pointer actions share the menu's existing command handlers. Prompt
@@ -515,6 +523,13 @@ public:
   void initialize_mainmenu_map();
   std::optional<std::uint32_t> ui_map_intro_color() const;
   void open(unsigned screen, unsigned context = 0);
+  void set_theater_scanner(std::function<std::vector<TheaterEntry>()> scan) {
+    theater_scanner_ = std::move(scan);
+  }
+  void return_to_theater();
+  void return_from_campaign();
+  void theater_playback_error(const std::string &error) { unavailable(error); }
+  const TheaterEntry *focused_film(const MenuFrame &) const;
   void set_workshop_scanner(std::function<WorkshopCatalog()> scan) {
     workshop_scanner_ = std::move(scan);
   }
@@ -735,6 +750,9 @@ private:
   std::function<std::string(std::int16_t)> game_pause_change_team_;
   std::string game_pause_objectives_;
   const FrontendContent &content_;
+  std::function<std::vector<TheaterEntry>()> theater_scanner_;
+  std::vector<TheaterEntry> films_;
+  void open_theater(bool returning = false);
   std::function<WorkshopCatalog()> workshop_scanner_;
   WorkshopCatalog workshop_catalog_;
   std::optional<WorkshopMission> workshop_mission_;
@@ -905,9 +923,11 @@ struct FrontendOptions {
   // Retained configuration/content. A later invocation requires an explicit
   // source factory request; the old navigation stack cannot resume implicitly.
   std::shared_ptr<FrontendSession> session;
-  enum class Entry { initial, postgame_report, fresh_lobby, session_return, online_return, system_link_browser };
+  enum class Entry { initial, postgame_report, fresh_lobby, session_return, online_return, system_link_browser, theater_return, campaign_return };
   Entry entry=Entry::initial;
   std::shared_ptr<const VistaPcrScreenOwner> postgame_report;
+  std::function<std::vector<TheaterEntry>()> theater_scan;
+  std::string theater_error;
   // Called after actual mainmenu Cache/GPU initialization and before any old
   // frame is presented. The live source observer must request a new factory.
   std::function<void(MenuState&)> session_mainmenu_ready;

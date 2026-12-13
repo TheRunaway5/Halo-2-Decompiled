@@ -2,6 +2,7 @@
 // Complete authenticated bodies compile to native arithmetic and static calls.
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "halo2/source_sound_sdk_tu15.hpp"
+#include "audio/native_tu15_sound_sdk_get_speaker_config.hpp"
 namespace halo2 {
 namespace {
 using namespace physics_world_runtime_detail;
@@ -352,10 +353,7 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_33c29d(WorldState &s) {
-if(s.services.instruction){s.services.instruction(0x33c29du);} s.set(0,r(s.memory,(selected(0x41b784u,s.image)),4),4,0);
-if(s.services.instruction){s.services.instruction(0x33c2a2u);} s.set(0,r(s.memory,(selected(0x0u,s.image)+s.gp[0]),4),4,0);
-if(s.services.instruction){s.services.instruction(0x33c2a4u);} s.pop();s.gp[4]+=0u;return;
-throw std::runtime_error("Original solver fell outside authenticated CFG");
+    halo2::native_sound_sdk_get_speaker_config_detail::read_boot_mode(s);
 }
 
 static void run_37da9a(WorldState &s) {

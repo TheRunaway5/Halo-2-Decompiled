@@ -78,6 +78,7 @@ void detach_matching_objects(Memory &memory, Frame &frame) {
 
     for (;;) {
         memory.store32(saved_count_store, frame.local(0x10u), frame.matched_count());
+        frame.iteration_start();
         for (;;) {
             const std::uint32_t prev = memory.load32(iter_index_load, frame.local(0x20u));
             const std::uint32_t start_idx = frame.advance_index(prev);

@@ -41,11 +41,16 @@ int main(int argc,char**argv){try{
   const auto id=word(child,input);const auto&limits=metadata.at("cases").at(std::to_string(id));const auto boundary=limits.at("boundary").get<std::uint32_t>();const auto return_address=limits.at("return_address").get<std::uint32_t>();const auto fs_base=limits.at("fs_base").get<std::uint32_t>();
   std::map<std::uint32_t,std::uint64_t>retained;for(const auto&range:limits.at("retained_ranges")){const auto p=range.at(0).get<std::uint32_t>();retained.emplace(p,std::uint64_t(p)+range.at(1).get<unsigned>());}
   const auto fault=limits.value("unmapped_read_fault",J{});
+  std::size_t boundary_occurrences=0;
+  const auto stop_occurrence=limits.value("stop_occurrence",std::size_t{1});
   bool read_fault_observed=false;
   auto require_retained=[&](std::uint32_t p,unsigned width,std::uint32_t site){const auto end=std::uint64_t(p)+width;auto it=retained.upper_bound(p);if(it==retained.begin()||std::prev(it)->second<end){std::ostringstream why;why<<"Original hardware data access outside retained input at "<<std::hex<<site<<" address "<<p<<" width "<<width;throw std::runtime_error(why.str());}};
   J row{{"id",id},{"instructions",J::array()},{"writes",J::array()},{"estimates",J::array()},{"timestamps",J::array()},{"packets",J::array()}};request(PTRACE_SINGLESTEP,child);wait();check(WIFSTOPPED(status),"Missing entry jump stop");auto r=regs(child);
-  while((std::uint32_t(r.rip)!=boundary&&std::uint32_t(r.rip)!=return_address)||
-        (!fault.is_null()&&!read_fault_observed&&std::uint32_t(r.rip)==fault.at("instruction").get<std::uint32_t>())){
+  for(;;){
+   const auto active_pc=std::uint32_t(r.rip);
+   const bool pending_fault=!fault.is_null()&&!read_fault_observed&&active_pc==fault.at("instruction").get<std::uint32_t>();
+   if(active_pc==boundary&&++boundary_occurrences==stop_occurrence&&!pending_fault)break;
+   if(active_pc==return_address&&!pending_fault)break;
    const auto it=instructions.find(std::uint32_t(r.rip));check(it!=instructions.end(),"Original reached an undeclared owner");const auto&i=it->second;row["instructions"].push_back(i.canonical);J stores=J::array();
    if(!i.repeated||std::uint32_t(r.rcx)){
     for(const auto&w:i.reads){

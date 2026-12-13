@@ -5,35 +5,55 @@
 #include "halo2/detail/source_object_render_queue_promotion.hpp"
 #include "halo2/source_execution_calls.hpp"
 #include "halo2/source_execution_model_inputs.hpp"
+#include "runtime/source_runtime_host_physical_pages.hpp"
 #include <algorithm>
 #include <bit>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <set>
+#include <utility>
 
 namespace halo2 {
 namespace {
 constexpr std::uint32_t collector_stack_base=0x64000000u,collector_stack_size=0x100000u;
 
+std::shared_ptr<SourceRuntimeMemoryBacking> collector_stack_backing(bool reference) {
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+    // A fresh anonymous region has the same fully zeroed extent as the vector.
+    // Only the pages actually touched by collectors need physical storage.
+    if(!reference) {
+        namespace pages=source_runtime_detail::physical_pages;
+        const int saved_errno=errno;
+        void* allocation=nullptr;
+        try { allocation=pages::allocate(collector_stack_size); }
+        catch(const std::system_error&) { /* Keep the original heap fallback. */ }
+        errno=saved_errno;
+        if(allocation) {
+            std::shared_ptr<void> owner(allocation,[](void* p){pages::release(p,collector_stack_size);});
+            return std::make_shared<SourceRuntimeMemoryBacking>(std::move(owner),
+                std::span(static_cast<std::byte*>(allocation),collector_stack_size));
+        }
+    }
+#endif
+    auto bytes=std::make_shared<std::vector<std::byte>>(collector_stack_size);
+    return std::make_shared<SourceRuntimeMemoryBacking>(bytes,std::span(*bytes));
+}
+
 class LiveModelCollectorStack {
     SourceRuntimeMemory& memory_;
 public:
-    explicit LiveModelCollectorStack(SourceRuntimeMemory& memory):memory_(memory) {
+    LiveModelCollectorStack(SourceRuntimeMemory& memory,bool reference):memory_(memory) {
         constexpr auto owner="native TU1.5 live render collector stack";
         constexpr auto access=SourceRuntimeMemory::Access::ReadWrite;
-        static const bool reference=[] {
+        static const bool copy=[] {
             const auto* value=std::getenv("HALO2_REFERENCE_MODEL_COLLECTOR_STACK_COPY");
             return value && *value;
         }();
-        if(reference) {
+        if(copy) {
             memory_.mount(collector_stack_base,std::vector<std::byte>(collector_stack_size),access,owner);
         } else {
-            // The region owns the fresh zeroed caller storage directly. Its
-            // source address and observed mount/release boundaries stay the same.
-            auto bytes=std::make_shared<std::vector<std::byte>>(collector_stack_size);
-            auto backing=std::make_shared<SourceRuntimeMemoryBacking>(bytes,std::span(*bytes));
-            memory_.mount(collector_stack_base,std::move(backing),access,owner);
+            memory_.mount(collector_stack_base,collector_stack_backing(reference),access,owner);
         }
     }
     LiveModelCollectorStack(const LiveModelCollectorStack&)=delete;
@@ -48,6 +68,8 @@ void source_live_model_draws_tu15(PhysicsLiveWorldTu15& world,SourceObjectAdmiss
         throw FormatError("TU1.5 live model collector has inconsistent view/mode");
     auto& memory=world.memory();
     SourceExecutionCallScope journal(&memory,SourceExecutionCallKind::LiveModelDraws,[&]{return source_execution_arguments(admission,state,source_execution_model_input(context));});
+    const auto* override_path=std::getenv("HALO2_REFERENCE_LIVE_MODEL_COLLECTION");
+    const bool reference=override_path && *override_path;
     const auto read=[&](std::uint32_t p,std::size_t n){return Bytes(memory.view(p,n));};
     const auto word=[&](std::uint32_t p){return read(p,4).u32(0);};
     const auto body_address=[&](std::uint32_t owner) {
@@ -59,7 +81,7 @@ void source_live_model_draws_tu15(PhysicsLiveWorldTu15& world,SourceObjectAdmiss
     // Native caller storage for the original stack collectors and their
     // recursive copies. Outputs retain tokens into the separate live render
     // cache/geometry arena, so this caller storage expires after collection.
-    const LiveModelCollectorStack caller_storage(memory);
+    const LiveModelCollectorStack caller_storage(memory,reference);
     std::uint32_t cursor=collector_stack_base,section_counter=0;
     const auto allocate=[&]() {
         if(cursor-collector_stack_base>collector_stack_size-0x200u)
@@ -68,16 +90,25 @@ void source_live_model_draws_tu15(PhysicsLiveWorldTu15& world,SourceObjectAdmiss
     };
     SourceDrawResourceWorld resources{word(0x4f0414u),word(0x4ecc18u),word(0x4ecc14u),word(0x4ecbd0u),
         [&](auto p,auto n){return memory.view(p,n);},{}};
-    // 134240 classifies by the live root's current model. We already own
-    // the read-only lookup banks, so classify each row once from those banks.
-    source_object_render_queue_detail::promote(admission.objects,[&](const auto& row) {
-        constexpr auto none=0xffffffffu;
-        const auto definition=word(body_address(row.id));
-        if(definition==none)return false;
+    // During 134240 there are no builders or callbacks that can mutate the
+    // tag banks. Share classification only for the same full definition in
+    // this pass. Every row still resolves its own live, salt-checked body.
+    constexpr auto none=0xffffffffu;
+    struct Promotion {std::uint32_t definition=none;bool selected=false;};
+    std::array<Promotion,64> promotions;
+    const auto classify=[&](std::uint32_t definition) {
         const auto dp=metadata(definition),model=dp?word(dp+0x38u):none;
         if(model==none)return false;
         const auto mp=metadata(model),render=mp?word(mp+4u):none;
         return render!=none && std::bit_cast<std::int32_t>(word(metadata(render)+0x74u))>0;
+    };
+    source_object_render_queue_detail::promote(admission.objects,[&](const auto& row) {
+        const auto definition=word(reference?body_address(row.id):world.source_object_body(row.id));
+        if(definition==none)return false;
+        if(reference)return classify(definition);
+        auto& slot=promotions[definition%promotions.size()];
+        if(slot.definition!=definition)slot={definition,classify(definition)};
+        return slot.selected;
     });
     const auto unique=[&](auto& bank,auto value) {
         if(std::none_of(bank.begin(),bank.end(),[&](const auto& e){return e.identity==value.identity;}))bank.push_back(value);
@@ -103,32 +134,42 @@ void source_live_model_draws_tu15(PhysicsLiveWorldTu15& world,SourceObjectAdmiss
         source_object_collect_draw_units(state,collector,filter,draw,draw_services);
     };
     SourceObjectRenderEntryServices entry;
-    entry.sphere=[&](auto owner){const auto b=read(body_address(owner)+0x30,16);
+    // 133790 performs only coverage and distance arithmetic between sphere
+    // and fade. Consume the validated address exactly once, before any model
+    // build, observer, child traversal or alternate first-person entry.
+    std::uint32_t sphere_owner=none,sphere_body{};
+    entry.sphere=[&](auto owner){
+        sphere_body=body_address(owner);sphere_owner=owner;
+        const auto b=read(sphere_body+0x30,16);
         return SourceObjectRenderSphere{{b.f32(0),b.f32(4),b.f32(8)},b.f32(12)};};
+    // Scratch belongs to one collector call. Refill every mutable field for
+    // each fade, keeping only the capacity between owners.
+    std::vector<SourceModelFadeOwner> os;
+    std::vector<SourceModelFadeDefinition> ds;
     entry.fade=[&](auto owner,float metric) {
-        std::vector<SourceModelFadeOwner> os;
-        std::vector<SourceModelFadeDefinition> ds;
-        std::vector<SourceModelFadeModel> ms;
+        os.clear();ds.clear();
         const SourceModelFadeInput input{owner,metric,std::uint8_t(context.view_modifier)};
+        const auto validated_owner=std::exchange(sphere_owner,none);
         const auto read_owner=[&](std::uint32_t id) {
-            const auto b=read(body_address(id),0x40);
+            const auto body=!reference && id==validated_owner?sphere_body:body_address(id);
+            const auto b=read(body,0x40);
             return SourceModelFadeOwner{id,b.u32(4),b.u32(0x14),b.u32(0),b.f32(0x3c)};
         };
         os.push_back(read_owner(owner));
         // Whole4BAE0 returns before any definition/model/parent service for
         // these overrides. Do not resolve unconsumed metadata eagerly.
         if((*os.front().flags&0x80000u) || context.view_modifier)
-            return source_model_fade(os,ds,ms,input);
+            return source_model_fade(os,ds,{},input);
         const auto owner_model=[&](const SourceModelFadeOwner& o) {
             const auto definition=*o.definition,model=word(metadata(definition)+0x38u);
             unique(ds,SourceModelFadeDefinition{definition,model});return model;
         };
         auto selected=owner_model(os.front());
-        if(selected==0xffffffffu)return source_model_fade(os,ds,ms,input);
-        std::set<std::uint32_t> seen{owner};
+        if(selected==0xffffffffu)return source_model_fade(os,ds,{},input);
         while(*os.back().parent!=0xffffffffu) {
             const auto parent=*os.back().parent;
-            if(!seen.insert(parent).second)throw FormatError("TU1.5 fade owner parent cycle");
+            if(std::any_of(os.begin(),os.end(),[&](const auto& o){return o.identity==parent;}))
+                throw FormatError("TU1.5 fade owner parent cycle");
             os.push_back(read_owner(parent));
         }
         if(os.back().identity!=owner) {
@@ -138,8 +179,8 @@ void source_live_model_draws_tu15(PhysicsLiveWorldTu15& world,SourceObjectAdmiss
         const auto m=read(metadata(selected),0x4e);SourceModelFadeModel value;
         value.identity=selected;value.fade_end=m.f32(0x28);value.fade_start=m.f32(0x2c);
         for(unsigned n=0;n<5;++n)value.render_cutoffs[n]=m.f32(0x34+n*4);
-        value.render_lod_count=m.u16(0x4c);ms.push_back(value);
-        return source_model_fade(os,ds,ms,input);
+        value.render_lod_count=m.u16(0x4c);
+        return source_model_fade(os,ds,std::span(&value,1),input);
     };
     entry.build=presentation.build;
     entry.present=[&](auto& collector,auto children,auto skip,auto flags) {

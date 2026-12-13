@@ -10,10 +10,262 @@ completion of **all** remaining production ports. The active goal now covers
 campaign, multiplayer, rendering, audio, UI, startup and runtime dependencies.
 Track implementation and independent parity separately from runtime closure,
 performance and delivery in [the complete migration checklist](NATIVE_REPLACEMENT_CHECKLIST.md).
-The goal remains active until those completion gates are met.
+The goal is paused at the user's request. The completion gates remain open.
 
-The active work queue and the December 8 production inventory are in the
-[native Linux runtime TODO](native_replacement/TODO.md).
+The [native Linux runtime checklist](native_replacement/TODO.md) tracks the
+current source inventories, native ports, and qualifications. The December 12
+incremental Linux Release census records **8,026 translated bodies** after
+255 removals. The CRT replacements include bounded byte copy, reverse byte
+search, single-byte widening, UTF-16 routines, quotient-only division,
+thread-local random, binary64 classification, the free and clock routes,
+stack probing, x87 integer conversion, case-insensitive comparison, low
+64-bit multiply, signed division, short sort, quicksort, substring search,
+MapPack11 lock initialization, cleanup, finalization and exit registration,
+five CRT array construction and destruction routines, and World allocation
+retry. The platform boot-mode reader, CacheStartup language query and import,
+ten virtual allocation wrappers, ten CRC table writers, twelve CRC
+update callers and nine World virtual constant queries also use native
+providers. The mapped heap-pressure query and statistics child now use
+native kernels in all three configured providers. LiveSupport, AIFrame and
+CampaignDOFRecipe also use native CRT power, argument and control helpers.
+LiveSupport's two-operand math exception reporter and both x87 integer
+exponent classifiers now have native bodies. The CRT compiler inputs lose
+70 translated sites and the three bodies pass 4,964 linked comparisons.
+Both BSP surface-visit copies now use one native mapped-frame kernel.
+The two projected BSP tree callers also share a native kernel.
+The fixed MapPack11 segment/sphere child also uses the shared native kernel.
+LiveSupport, LensDraw and ModelRender use native RGB pack/unpack bodies.
+The AIFrame and ShadowFrame hierarchy-root entries `BBD10` also use the
+observed native kernel and record zero translated statements.
+AIFrame, EffectParticleFrame, PhysicsPoolStartup and VehicleEnvironmentState
+use the shared native datum deletion kernel, removing 248 translated sites.
+The LiveSupport disconnect, attachment refresh, hierarchy and placement
+entries use observed native kernels. The TU1.5 and fixed MapPack11 partition
+removal entries and the fixed datum delete child are native and match 896
+physical original comparisons.
+The `1DD9A0` vehicle shape parent now has a native body and matches
+the original at all 162 sites. Live Quarantine Zone validation is underway.
+The `B9A70` scenario-placement identity query removes 95 translated
+sites, and the `C4D30` light-reconnect parent removes 262. The `180790`
+surface plane distance now runs natively in LiveSupport and MapWorldSupport,
+removing another 102 sites. Native convex extent calculation replaces
+`1D1C00` in World, Contact and VehicleMotion, removing 183 sites.
+The two 3D BSP traversal bodies and both TU1.5 segment/sphere bodies use
+native kernels, removing 672 translated sites. Six point transform and
+location bodies remove another 202 sites across LiveSupport, SandboxSpecial
+and VehicleEnvironmentState.
+The two `180C10` BSP contact scans remove 862 translated parent sites.
+The parent qualification matches all seven original child call sites.
+The two BSP query initialization parents, two oriented-plane copies, and
+three packed point-to-leaf queries remove another 261 translated sites.
+Both `2439E0` polygon clipping children use native code, removing 572
+translated sites across LiveSupport and MapWorldSupport.
+The native LiveSupport `10F960` scenery lightmap row lookup removes 70 sites.
+The two `123150` surface projection entries and the LiveSupport `306DE0`
+inline-sphere bounds entry remove 148 more translated sites.
+World `303E30` now computes the combined shape margin and calls the native
+convex extents kernel in both original image layouts.
+World `318A90` uses the native body-property lookup and append, preserving
+the original reserve call and the reloads after its return.
+Both `11F910` angle entries now use the native kernel and preserve the
+original CRT FPATAN C1 flag. Both configured inputs have zero translated sites.
+LiveSupport weapon selection, ordinal lookup, sequence advancement and
+entity dirty update run through native kernels. Both configured modes
+remove 155 translated sites across these four bodies.
+The LiveSupport weapon eligibility and object physics disconnect kernels
+remove 100 more translated sites in both modes.
+Both `D1220` weapon removal providers use the native parent and account
+for zero translated sites. They retain the original child routing.
+The World collision-agent grid update `2EBFE0` uses one native kernel for
+both original images and removes its 165 translated sites.
+The weapon equip-label wrapper `1123B0` removes 27 translated sites and
+preserves the original query scope around `1D46A0`.
+The LiveSupport spatial marker filter `1A8850` removes 101 translated sites
+in the configured compiler inputs. Its original-code comparisons cover all
+sites, including the read and write interruptions and the observer-supplied
+positive retained-distance branch.
+The three TU1.5 dominant-axis entries `123210` use the same observed native
+kernel, removing 93 translated sites across LiveSupport, AIFrame and
+ShadowFrame. The MapPack11 death-object provider uses the same kernel and
+reports its original `121F70` addresses, removing 31 more sites.
+Both `180830` projected sweep transform bodies share a native kernel,
+removing 460 translated sites and preserving their direct and dispatched
+dominant-axis calls.
+Both packed-normal entries `183AF0` now use the same native quantization
+kernel, removing another 146 translated sites.
+The LiveSupport `D7FB0` weapon action selector uses a native kernel and
+removes another 26 translated sites.
+Generic LiveSupport `1D9510` component removal removes 218 parent sites
+and preserves its 11 child calls in both configured modes.
+[Per-provider translated body ledger](../build/test-results/native-replacement-crt-ledger-20261212.json),
+[Frozen engine inventory](../build/test-results/native-replacement-runtime-next-20261212/configured-census.json),
+[Heap-pressure qualification](../build/test-results/native-object-heap-pressure-20261212/qualification.json)
+
+The latest frozen engine inventory contains 8,138 translated bodies in
+178 providers. The 112 subsequently qualified bodies are included in the
+incremental ledger, with their own configured compiler and original-image
+receipts.
+
+The frozen engine passes all 50 multiplayer smoke cases at one and four
+players and ten of 15 campaign startup windows. All 65 reports have valid
+accounting. The matrix measures 219,615,728 translated statements, down
+823,812,658 (78.95%) from the previous 65 runs. The TU1.5 BSP surface visit
+records 85,703 native activations and zero translated statements. The
+launcher selections and selected binary hashes agree before and after.
+[Runtime replay](../build/test-results/native-replacement-runtime-next-20261212/replay.json),
+[Execution summary and remaining frontier](../build/test-results/native-replacement-runtime-next-20261212/execution-summary.json)
+
+The same frozen engine reproduces the selected engine's 4K frames for
+four-player Coagulation and one-player Lockout. Neither engine captures
+Needle or Street Sweeper because both reach the authored camouflage shader
+admission failure. The four interleaved Coagulation timing runs complete,
+with variable frame intervals under concurrent build load.
+[Frozen frame and timing comparison](../build/test-results/native-replacement-runtime-next-20261212/render-qualified.json)
+
+Three source-authenticated material profiles now prepare all six
+active-camouflage powerup map/material pairs on Needle and Street Sweeper.
+The profile relink captures Street Sweeper in 4K at one and four players.
+Needle advances past camouflage and exposes the Needler ammo shader. Its
+authored material and the admitted Dune plasma-alpha template now have a
+source-authenticated profile. The follow-up relink captures Needle at
+both player counts. Pixel comparisons for the four cases remain open
+because the selected engine stops at material admission.
+[Material admission on both maps](../build/test-results/native-camouflage-material-admission-20261212/current-profile.json),
+[4K frame replay](../build/test-results/native-camouflage-material-admission-20261212/older-frame/frame-regression.json),
+[Needler ammo profile](../build/test-results/native-camouflage-material-admission-20261212/ammo/profile-source.json),
+[Needle 4K captures](../build/test-results/native-camouflage-material-admission-20261212/ammo/frame/frame-regression.json)
+
+A later frozen campaign build passed four registered checks. All 15 maps
+produced valid accounting and ten reached tick 120 without script faults.
+The replay recorded 105,625,410 translated statements across those
+windows, 21.7% below the preceding 15-window campaign replay.
+The Great Journey reached tick 120 and cleared its earlier animation reader
+and decoder-table errors. Five missions reached the cinematic clone guard
+at `BAF4C`, and Quarantine Zone also exposed the missing native factory route
+to compound bounds at `306170`. The clone guard now reads the original
+parent return word at `ESP+0x150`, and the new factory route reuses the
+existing compound-bounds kernel. The follow-up linked, but its accounting
+test still expected the retired `14CDB0` runtime fallback. The updated test
+uses the current production binder and an independent reference fixture.
+All 18 focused accounting tests pass. The new frozen build includes that
+change and the `306DE0` typed and observed routes, and passes all four
+registered checks. A replay with access to local interfaces reaches tick
+120 without script faults in ten of 15 missions and reports valid
+accounting in all 15. It clears the earlier clone disconnect and compound
+bounds stops. Five missions now reach the original clone physics disconnect
+at `BB51D → BA870`. Quarantine Zone also requires transformed shape bounds
+at `318020 → 2E8870`, now routed to the existing native kernel in source.
+[Completed campaign replay](../build/test-results/native-replacement-campaign-current-20261212/qualification.json),
+[Campaign follow-up test result](../build/test-results/native-replacement-campaign-followup-20261212/cmake/tests.log),
+[Campaign bounds replay](../build/test-results/native-replacement-campaign-bounds-20261212/authorized/replay.json)
+
+The next frozen Release build passes all four registered checks and records
+valid accounting across all 15 campaign startup windows. Thirteen reach
+tick 120 without script faults, including Quarantine Zone. The Oracle and
+The Great Journey pass the clone disconnect and reach the `BB802 → C0F60`
+attachment refresh. That build records 93,126,064 translated statements,
+down 7.36% from the preceding 15-window replay. The follow-up Release
+snapshot routes the original caller frame to the native LiveSupport
+attachment refresh. All four registered tests pass, all 15 campaign
+startup windows reach tick 120 without script faults, and all 15 supply
+valid execution accounting. The Oracle records 3,689 native `C0F60`
+entries and The Great Journey records 2,494, with zero translated
+statements in that entry. The matrix records 87,813,872 translated
+statements overall, down another 5.70%. The launcher selection hashes
+match before and after both runs. Full mission and native-only proof remain
+open.
+[Campaign disconnect and bounds replay](../build/test-results/native-replacement-campaign-disconnect-20261212/qualification.json)
+[Campaign attachment refresh replay](../build/test-results/native-replacement-campaign-refresh-20261212/qualification.json)
+
+The next frozen Release replay was paused after 45 of 65 windows. All four
+registered tests and every completed window passed with valid execution
+accounting. The 15 campaign startups and 30 multiplayer smoke cases recorded
+114,338,072 translated statements in total. Twenty multiplayer cases and
+qualification of the later kernel changes remain open. The replay's private
+build was removed and the launcher selection hashes matched.
+[Paused Release replay](../build/test-results/native-replacement-contact-matrix-20261212/qualification.json),
+[Registered tests](../build/test-results/native-replacement-contact-matrix-20261212/cmake/tests.log)
+
+A separate coherent Release build of the preceding 21,994-file snapshot
+passes both registered tests and all 50 multiplayer smokes across 25 maps
+at one and four players. Ten of 15 campaign startup windows reach 120 ticks.
+All 65 cases have valid accounting. LiveSupport `1E6570` accounts for
+822,099,099 of 1,043,428,386 recorded literal statements. These windows
+include startup and teardown. The native-only, campaign and delivery gates
+remain open.
+[Frozen runtime matrix](../build/test-results/native-replacement-integrated-20261212/qualification.json),
+[Source-qualified execution queue](../build/test-results/native-replacement-integrated-20261212/qualified-fallback-summary.json)
+
+The same build matches the selected engine's rendered 4K frames on
+four-player Coagulation and one-player Lockout. Both engines reach the
+same active-camouflage shader check before frame capture in the Needle
+and Street Sweeper cases. A bounded four-player Coagulation timing run
+records mean frame intervals of 144.3 ms for the selected engine and
+136.5 ms for the frozen build on one Xvfb display.
+[4K frame comparison](../build/test-results/native-replacement-integrated-20261212/frozen-rendered-frame-comparison-r2.json),
+[Coagulation timing](../build/test-results/native-replacement-integrated-20261212/frozen-render-timing-summary.json)
+
+The component tests compare native results with both original images.
+The x87 conversion fault checks confirm that the sticky precision bit is
+published only after the original-width integer store succeeds.
+All 607 sites in the TU1.5 LiveSupport formatter now run through native
+kernels in both configured compiler modes. The focused comparison
+matches 27 original returns across the two modes, including registered
+float methods. Accounting across both complete LiveSupport aliases
+reports zero translated parser sites and dynamic instruction forwarders.
+The public LiveSupport parser and bounded-output entries also pass through
+the actual ABI wrapper and registered services in a focused link.
+Whole public World runtime linkage and MapPack11 float ownership
+remain on the checklist.
+[Complete TU1.5 formatter source check](../build/test-results/native-crt-formatter-parser-20261213/production-full-parser-frozen.json),
+[LiveSupport execution accounting](../build/test-results/native-crt-formatter-parser-20261213/full-parser-accounting-census.json),
+[Public LiveSupport ABI checks](../build/test-results/native-crt-formatter-parser-20261213/production-full-parser-public-frozen-r3.json)
+The separate bounded wide formatter wrapper, character writer, three
+emitters and wide flush in CombatAction are native in both configured
+compiler modes. All 603 sites of the wide parser are native in both
+configured compiler inputs. The expanded linked caller test covers the
+full parser through ProfileBinding and both CombatAction callers. Both
+compiler modes match 191 original cases, including 12 with the registered
+floating-point methods.
+[Bounded wide formatter census](../build/test-results/native-crt-bounded-wide-formatter-20261212/census-delta.json),
+[Wide output source census](../build/test-results/native-crt-wide-flush-20261213/census-delta.json),
+[Complete wide parser census](../build/test-results/native-crt-wide-parser-conversion-20261213/census-delta.json),
+[Fully native wide parser caller checks](../build/test-results/native-crt-wide-profile-binding-20261212/public-and-direct-r6-final.json)
+The later frozen Linux Release build passed all 50 local multiplayer
+smoke cases across the selected maps, two bounded campaign startup
+checks, and four byte-identical scripted 4K frame comparisons with the
+launcher-selected engine. The freeze includes 281 native formatter
+sites. Full parity, timing, native-only execution and launcher
+qualification remain open.
+[Frozen Release and smoke results](../build/test-results/native-replacement-current-release-20261212/integration.json),
+[4K frame comparison](../build/test-results/native-replacement-current-release-20261212/bounded-frame-parity.json)
+The next 21,936-file Release snapshot passes all 50 selected multiplayer
+smokes and both campaign startup checks again. It includes the complete
+narrow formatter and bounded wide wrapper. Its later wide parser stages
+were qualified separately. The scripted 4K matrix records 46
+byte-identical cases. Four cases stop before capture in both builds on
+Needle and Street Sweeper at one and four players, at the shared
+active-camouflage material admission.
+[Frozen complete-narrow-formatter Release](../build/test-results/native-replacement-full-formatter-release-20261212/integration.json),
+[Scripted 4K matrix](../build/test-results/native-replacement-full-formatter-release-20261212/all-map-frame-parity-adjacent-worker.json)
+The bounded timing comparison has eight measured cases. The isolated
+four-player Coagulation repeat averages 53.58 ms per candidate frame
+and 62.10 ms per reference frame. The 21,961-file Release
+snapshot with both complete CRT parsers linked and recorded all 51
+workloads across the selected multiplayer maps and Armory. The reports
+count 242,402,917 literal statements, so the native-only gate remains
+open. The source-qualified queue covers 50 of these workloads.
+[Frame timing](../build/test-results/native-replacement-full-formatter-release-20261212/bounded-frame-timing-intervals.json),
+[Isolated Coagulation timing](../build/test-results/native-replacement-full-formatter-release-20261212/isolated-coagulation-4p-timing.json),
+[Accounting build and runtime](../build/test-results/native-replacement-full-crt-accounting-20261212/accounting-runtime.json),
+[Source-qualified queue](../build/test-results/native-replacement-full-crt-accounting-20261212/qualified-fallback-queue.json)
+
+A 120-tick headless pass over the 15 prepared campaign maps identifies
+five startup failures on the launcher-selected build. Four reach the
+missing `BAF4C → BA7E0` weapon clone service. Quarantine Zone also stops in
+vehicle shape construction. The Great Journey stops in animation resource
+and backing-memory admission. The ten other startup windows complete.
+[Campaign startup matrix](../build/test-results/native-replacement-campaign-stock-20261212/startup-matrix.json)
 
 Latest coherent checkpoint R26 passes 258/258 components, the full engine and
 all eight exact-input 4K runtime/accounting workloads. Every frame hash matches

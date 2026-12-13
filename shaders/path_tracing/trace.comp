@@ -44,8 +44,14 @@ void main() {
     // (bit31 still set) cannot occur after the render pass, but is rejected.
     if(materialIndex>=0x80000000u){traceVisibility.words[tracePackedCell(cell)+4u]=0u;return;}
     TraceMaterial material=traceMaterials[materialIndex];
+    // The raster request sampled the source gloss at this cell's own UV.
+    // Carry the same GGX width through transport, history and denoising.
+    material.response.x=uintBitsToFloat(traceVisibility.words[record+11u]);
+    if(traceCharacterPbr(material))material.response.yz=unpackHalf2x16(traceVisibility.words[record+13u]);
     vec3 position=traceLightingLoad3(record+8u);
     vec3 normal=traceNormalize(unpackSnorm4x8(traceVisibility.words[record+3u]).xyz,vec3(0,0,1));
+    vec3 highlightNormal=traceCharacterPbr(material)?
+        traceNormalize(unpackSnorm4x8(traceVisibility.words[record+12u]).xyz,normal):normal;
     vec3 geometric=traceNormalize(unpackSnorm4x8(traceVisibility.words[record]).xyz,normal);
     vec4 colorGuide=vec4(unpackHalf2x16(traceVisibility.words[record+1u]),unpackHalf2x16(traceVisibility.words[record+2u]));
     float pixelFootprint=uintBitsToFloat(traceVisibility.words[record+4u]);
@@ -61,7 +67,7 @@ void main() {
     [[dont_unroll]] for(uint sampleIndex=0u;sampleIndex<samples;++sampleIndex) {
         vec3 diffuseSample,specularSample,directSample,directSpecularSample,incidentSample;
         // Primary albedo stays outside the estimate; bounce0 never reads it.
-        traceLighting(position,normal,geometric,incoming,material,vec3(1),colorGuide,primaryCachedStatic,state,
+        traceLighting(position,normal,geometric,incoming,highlightNormal,material,vec3(1),colorGuide,primaryCachedStatic,state,
                       diffuseSample,specularSample,directSample,directSpecularSample,incidentSample);
         // Clamped with its light, so a firefly cannot swing the direction.
         float sampleLuminance=dot(diffuseSample+directSample,vec3(.2126,.7152,.0722));

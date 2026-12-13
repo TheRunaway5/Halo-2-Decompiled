@@ -16,6 +16,7 @@ PAIRED_SHADER_PROVIDERS = {'objects\\gear\\covenant\\military\\shaders\\cov_stor
  'objects\\gear\\human\\military\\shaders\\military_decals_3': '01b_spacestation',
  'objects\\gear\\human\\military\\shaders\\military_decals_4': '01b_spacestation',
  'objects\\gear\\human\\military\\shaders\\military_decals_5': '01b_spacestation',
+ 'objects\\powerups\\active_camouflage\\shaders\\powerup_glass': 'coagulation',
  'objects\\vehicles\\civilian\\shaders\\panel_truck_chassis': '03a_oldmombasa',
  'objects\\vehicles\\civilian\\shaders\\panel_truck_destroyed': '03a_oldmombasa',
  'objects\\vehicles\\civilian\\uberchassis\\shaders\\uberchassis_body': '03a_oldmombasa',
@@ -212,6 +213,10 @@ def generate(raw):
  'ui\\hud\\shaders\\waypoint_icon_meter',
  'multiplayer\\hill\\hill',
  'objects\\powerups\\over_shield\\shaders\\over_shield',
+ 'objects\\powerups\\active_camouflage\\shaders\\active_camouflage',
+ 'objects\\powerups\\active_camouflage\\shaders\\powerup_edge',
+ 'objects\\powerups\\active_camouflage\\shaders\\powerup_glass',
+ 'objects\\powerups\\needler_ammo\\shaders\\needler_ammo_glow',
  'ui\\hud\\shaders\\waypoint_arrow',
  'ui\\hud\\shaders\\waypoint_arrow_meter']):
         raise ValueError('Unreviewed finite shared character source census')
@@ -224,6 +229,8 @@ def generate(raw):
             raise ValueError('Complete shared character source graph changed')
         expected_source = ('01b_spacestation' if p['template'] in
                            ('shaders\\shader_templates\\opaque\\overlay', 'shaders\\shader_templates\\hud\\widget_simple_flash') else '03a_oldmombasa' if p['template'] == 'shaders\\shader_templates\\transparent\\one_alpha_env' else 'coagulation')
+        if p['native_shader_record']['name'] == r'objects\powerups\needler_ammo\shaders\needler_ammo_glow':
+            expected_source = 'dune'
         if p['native_source_map'] != expected_source:
             raise ValueError('Unreviewed original character source owner')
         name = p['native_shader_record']['name']

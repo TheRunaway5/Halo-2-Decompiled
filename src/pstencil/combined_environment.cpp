@@ -22,14 +22,15 @@ constexpr auto alternate_highlight_controls=[] {
     return words;
 }();
 enum class CombinedEnvironmentProgram {Unsupported,Standard,AlternateHighlight};
-CombinedEnvironmentProgram combined_environment_program(const Material& m) {
+CombinedEnvironmentProgram combined_environment_program(const Material& m,bool clamped=false) {
     using Program=CombinedEnvironmentProgram;
     if(!m.forward_pass || m.forward_vertex!=6 || m.forward_blend!=0 ||
        m.forward_pass_index>=m.passes.size())return Program::Unsupported;
     const auto& pass=m.passes[m.forward_pass_index];
     if(pass.implementation!=2)return Program::Unsupported;
-    const bool plain=pass.name.ends_with("\\lightmap_env") && pass.vertex_shader.ends_with("\\lightmap_dynamic_env");
-    const bool textured=pass.name.ends_with("\\lightmap_tex_env") && pass.vertex_shader.ends_with("\\lightmap_dynamic_tex_env");
+    const bool plain=!clamped && pass.name.ends_with("\\lightmap_env") && pass.vertex_shader.ends_with("\\lightmap_dynamic_env");
+    const bool textured=(clamped?pass.name=="shaders\\shader_passes\\lightmap\\lightmap_tex_env_clamped":
+        pass.name.ends_with("\\lightmap_tex_env")) && pass.vertex_shader.ends_with("\\lightmap_dynamic_tex_env");
     if(!plain && !textured)return Program::Unsupported;
     const auto& words=m.forward_program.words;
     const bool alternate=plain && words[5]==alternate_highlight_controls[5];
@@ -93,6 +94,9 @@ std::optional<Texture> load_reference_visor_cube(const Cache& cache) {
 }
 bool supports_combined_environment_program(const Material& m) {
     return combined_environment_program(m)!=CombinedEnvironmentProgram::Unsupported;
+}
+bool supports_clamped_texture_environment(const Material& m) {
+    return combined_environment_program(m,true)==CombinedEnvironmentProgram::Standard;
 }
 bool supports_combined_visor_environment(const Material& m) {
     return (m.name==visor_name || m.name==multiplayer_visor_name) &&

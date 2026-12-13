@@ -21,14 +21,16 @@ with open(os.environ['HALO2_RENDER_TIMINGS'],'w') as stream:
     fields=['interval_ms','render_width','render_height','present_width','present_height']
     host=os.environ.get('HALO2_TEST_APPEND_HOST_TIMINGS')=='1'
     if host:fields+=['host_timings_present','host_frame','host_input_ms','host_view0_body_ms',
-        'host_match_step_ms','host_match_step_calls','host_shared_pre_view_ms','host_view0_model_collection_ms','host_view0_model_collection_calls']
+        'host_match_step_ms','host_match_step_calls','host_shared_pre_view_ms','host_view0_model_collection_ms',
+        'host_view0_model_collection_calls','host_common_thread_cpu_ms']
     writer=csv.DictWriter(stream,delimiter='\\t',fieldnames=fields)
     writer.writeheader()
     for frame in range(int(sys.argv[sys.argv.index('--frames')+1])):
         row=dict(interval_ms=5,render_width=width,render_height=height,present_width=1280,present_height=720)
         if host:row.update(host_timings_present=1,host_frame=frame,host_input_ms=frame+.25,host_view0_body_ms=1,
             host_match_step_ms=.75,host_match_step_calls=1,host_shared_pre_view_ms=.125,
-            host_view0_model_collection_ms=.25,host_view0_model_collection_calls=1)
+            host_view0_model_collection_ms=.25,host_view0_model_collection_calls=1,
+            host_common_thread_cpu_ms=.5 if frame%2==0 else '')
         writer.writerow(row)
 '''
 
@@ -79,6 +81,8 @@ class Dimensions(unittest.TestCase):
         self.assertEqual(result['phases']['host_shared_pre_view_ms']['mean'],.125)
         self.assertEqual(result['phases']['host_view0_model_collection_ms']['mean'],.25)
         self.assertNotIn('host_match_step_calls',result['phases'])
+        self.assertNotIn('host_common_thread_cpu_ms',result['phases'])
+        self.assertEqual(result['unavailable_phases'],['host_common_thread_cpu_ms'])
 
 if __name__=='__main__':
     unittest.main()

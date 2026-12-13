@@ -1,6 +1,8 @@
 #pragma once
 #include "halo2/scene.hpp"
+#include "rendering/models/model_material_runs.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <numeric>
 #include <unordered_map>
 #include <vector>
@@ -96,6 +98,19 @@ public:
     void add(std::span<const Vertex> vertices) {
         unsigned previous=absent;
         for(const auto &v:vertices)if(v.material!=previous) {add(v.material);previous=v.material;}
+    }
+    void add(std::span<const Vertex> vertices,const ModelMaterialRuns* retained) {
+        static const bool reference=[] {
+            const auto* p=std::getenv("HALO2_REFERENCE_SCAN_MODEL_MATERIALS");return p && *p && *p!='0';
+        }();
+        if(retained && !reference) {
+            const auto materials=retained->for_vertices(vertices);
+            if(!materials.empty()) {
+                for(const auto material:materials)add(material);
+                return;
+            }
+        }
+        add(vertices);
     }
     std::vector<unsigned> roots() {
         std::sort(candidates_.begin(),candidates_.end());return candidates_;

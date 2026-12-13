@@ -202,6 +202,49 @@ void native_write_lease(){
     {SourceRuntimeNativeWriteLease lease(bank,ranges);need(bool(lease),"Native policy refusal leaked its admission");}
 }
 
+void native_write_window(){
+    using Window=SourceRuntimeNativeWriteWindow;
+    using Range=SourceRuntimeNativeWriteRange;
+    using Visibility=SourceRuntimeWriteSerial::Visibility;
+    constexpr std::uint32_t base=0x10000u;
+    constexpr std::array ranges{Range{base+4090,16},Range{base+40,5}};
+    constexpr std::array bytes{std::byte{1},std::byte{2},std::byte{3},std::byte{4}};
+    SourceRuntimeMemory bank;
+    bank.mount(base,std::vector<std::byte>(8192),SourceRuntimeMemory::Access::ReadWrite,"native scratch");
+    SourceRuntimeWriteSerial serial(bank,Visibility::CallBoundary);
+    {
+        Window window(bank,ranges,serial);
+        need(window && window.store(base+4094,bytes) && window.store(base+41,bytes) &&
+             window.store(base+4095,std::span(bytes).first(1)),"Native scratch refused an admitted store");
+        need(!window.store(base+42,bytes) && !window.store(base+4089,bytes) &&
+             !window.store(0xffffffffu,bytes) && !window.store(base+41,{}),"Native scratch accepted an escaped store");
+        need(serial.load()==0 && window.writes()==3 && bank.view(base+4095,1)[0]==bytes[0],
+             "Native scratch lost an overlapping store or published early");
+    }
+    need(serial.load()==3 && std::ranges::equal(bank.view(base+41,4),bytes),"Native scratch lost stores");
+    const auto reject=[&](auto extents){
+        Window window(bank,extents,serial);
+        need(!window && !window.store(base+41,bytes),"Refused native range retained partial permissions");
+    };
+    reject(std::array{ranges[1],Range{base+8191,2}});
+    reject(std::array{ranges[0],ranges[1],ranges[1]});
+    {SourceRuntimeWriteSerial fine(bank);reject(ranges);}
+    {SourceRuntimePolicyHold hold(bank);reject(ranges);}
+    unsigned hits=0;
+    source_runtime_register_write_observer(bank,&hits,[&](auto,auto){++hits;});
+    reject(ranges);
+    source_runtime_unregister_write_observer(bank,&hits);
+    source_runtime_register_write_guard(bank,&hits,[&](auto,auto){++hits;});
+    reject(ranges);
+    source_runtime_unregister_write_guard(bank,&hits);
+    need(hits==0 && serial.load()==3,"Refused native window changed observer or serial");
+    try {
+        Window window(bank,ranges,serial);
+        need(window.store(base+40,bytes),"Native scratch stayed refused after guard removal");
+        throw 1;
+    } catch(int) {}
+    need(serial.load()==4,"Exception dropped a completed scratch store");
+}
 void native_word_block(){
     using Visibility=SourceRuntimeWriteSerial::Visibility;
     constexpr std::uint32_t base=0x10000u,first=base+0xff8u;
@@ -313,7 +356,8 @@ int main(){
     unsigned failed{};
     for(const auto &[name,run]:std::initializer_list<std::pair<const char *,void(*)()>>{
         {"input_binding",input_binding},{"backing_policy",backing_policy},{"registry",registry},{"active_admission",active_admission},
-        {"native_write_lease",native_write_lease},{"native_word_block",native_word_block}}){
+        {"native_write_lease",native_write_lease},{"native_write_window",native_write_window},
+        {"native_word_block",native_word_block}}){
         try{run();std::cout<<"PASS "<<name<<'\n';}
         catch(const std::exception &e){++failed;std::cerr<<"FAIL "<<name<<": "<<e.what()<<'\n';}
     }

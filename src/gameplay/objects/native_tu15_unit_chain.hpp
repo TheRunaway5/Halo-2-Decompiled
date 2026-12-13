@@ -101,4 +101,58 @@ template<class State,class Reference> bool bridge(State &s,Reference reference) 
         [&](State &v,std::uint32_t *c,Trace<State> *t){return UnitChain<State>(v,c,t);});
     return true;
 }
+
+template<bool LiteralCallbacks, class State>
+void run_native(State &state) {
+    using namespace logic;
+    Port<State, true, LiteralCallbacks> p{state, nullptr, nullptr, {}};
+    auto &g = p.gp;
+    auto &flags = p.flags;
+
+    g[ecx] = p.read(0xd2b00u, g[esi] + cursor::next, 4);
+    p.at(0xd2b03u); g[eax] = flags.logic(0u, 4);
+    p.at(0xd2b05u); p.compare32(g[ecx], none);
+    p.at(0xd2b08u);
+    if (flags.zf) {
+        p.ret(0xd2b5bu, 0u);
+        return;
+    }
+    p.push(0xd2b0au, g[ebp]);
+    g[ebp] = p.read(0xd2b0bu, globals::object_headers, 4);
+    p.push(0xd2b11u, g[edi]);
+
+    for (;;) {
+        g[edi] = p.read(0xd2b12u, g[esi] + cursor::next, 4);
+        p.at(0xd2b15u); g[ecx] = g[edi];
+        p.at(0xd2b17u); g[ecx] = flags.logic(g[ecx] & 0xffffu, 4);
+        p.at(0xd2b1du); g[eax] = 3u * g[ecx];
+        g[ecx] = p.read(0xd2b20u, g[ebp] + datum_data, 4);
+        g[edx] = p.read(0xd2b23u, g[ecx] + 4u * g[eax] + header_address, 4);
+        g[eax] = p.read(0xd2b27u, g[edx] + object::next, 4);
+        p.store(0xd2b2au, g[esi] + cursor::next, 4, g[eax]);
+        set_low_byte(g[ecx], p.read(0xd2b2du, g[edx] + object::type, 1));
+        p.at(0xd2b33u); g[eax] = 1u;
+        p.at(0xd2b38u); g[eax] = flags.shift(g[eax], g[ecx] & 0xffu, 4);
+        p.at(0xd2b3au); p.test8(g[eax] & unit_types);
+        p.at(0xd2b3cu);
+        if (!flags.zf) {
+            p.store(0xd2b49u, g[esi] + cursor::handle, 4, g[edi]);
+            const auto word = p.read(0xd2b4cu, g[edx] + object::word, 2);
+            g[ecx] = (g[ecx] & 0xffff0000u) | word;
+            g[edi] = p.pop(0xd2b53u);
+            p.store(0xd2b54u, g[esi] + cursor::word, 2, g[ecx] & 0xffffu);
+            p.at(0xd2b58u); g[eax] = g[edx];
+            g[ebp] = p.pop(0xd2b5au);
+            p.ret(0xd2b5bu, 0u);
+            return;
+        }
+        p.compare32(p.read(0xd2b3eu, g[esi] + cursor::next, 4), none);
+        p.at(0xd2b42u);
+        if (flags.zf) break;
+    }
+    g[edi] = p.pop(0xd2b44u);
+    p.at(0xd2b45u); g[eax] = flags.logic(0u, 4);
+    g[ebp] = p.pop(0xd2b47u);
+    p.ret(0xd2b48u, 0u);
+}
 } // namespace halo2::native_unit_chain_detail

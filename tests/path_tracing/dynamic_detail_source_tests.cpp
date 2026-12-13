@@ -30,6 +30,7 @@ bool reflection_finish_matches(const pt::GpuMaterial& source,const pt::GpuMateri
 }
 }
 #include "dynamic_npc_source_fixture.hpp"
+#include "character_source_fixture.hpp"
 #include "heretic_ship_source_fixture.hpp"
 #include "chamber_reflection_source_fixture.hpp"
 namespace {
@@ -260,16 +261,25 @@ nlohmann::json check_weapon_finishes(const Cache& cache) {
         if(!prepare_dynamic_material(cache,material,{},true,0.f))
             throw FormatError("Armory weapon finish lost its source pass: "+material.name);
         const auto response=pt::material_response(material);
-        const auto profile=pt::surface_material_response(fixture.finish);
+        const auto selected=pt::character_finish(material.name);
+        const bool pbr=response.texture[3]&pt::character_pbr_flag;
+        const auto coating=pt::character_response(selected);
+        const auto profile=pbr?coating.matte:pt::surface_material_response(fixture.finish);
         const auto finish=material.source_surface_material;
-        material.source_surface_material=Class::Unknown;
-        const auto original=pt::material_response(material);
+        auto legacy=material;
+        legacy.source_surface_material=Class::Unknown;
+        if(pbr)legacy.name.clear();
+        const auto original=pt::material_response(legacy);
+        auto texture=response.texture;
+        if(pbr)texture[3]&=~(pt::character_pbr_flag|pt::nearby_scene_reflection_flag);
+        const bool bare=pbr && selected==pt::CharacterFinish::DarkMetal && !pt::reflection_pass(material);
+        const bool strengths=bare?response.response[1]==.24f && response.response[2]==.55f:
+            reflection_finish_matches(original,response,profile);
         if(finish!=fixture.finish || response.response[0]!=profile.roughness ||
            response.detail[2]!=pt::pack_surface_material_response(profile,profile) ||
-           std::bit_cast<float>(response.detail[3])!=profile.roughness ||
+           std::bit_cast<float>(response.detail[3])!=(pbr?coating.polished:profile.roughness) ||
            response.base!=original.base || response.glancing_tint!=original.glancing_tint ||
-           response.emission!=original.emission || response.texture!=original.texture ||
-           !reflection_finish_matches(original,response,profile))
+           response.emission!=original.emission || texture!=original.texture || !strengths)
             throw FormatError("Armory weapon finish changed its source color, reflection or coverage: "+material.name);
         rows.push_back({{"name",material.name},{"roughness",response.response[0]},
             {"diffuse_retention",response.detail[2]}});
@@ -346,14 +356,19 @@ nlohmann::json check_weapon_reflections(const Cache& cache,std::mt19937& random)
 int main(int argc,char** argv)try {
     const std::string_view fixture=argc==4?argv[3]:"";
     const bool armory=fixture=="--armory",weapons=fixture=="--weapons",vehicles=fixture=="--vehicles";
-    const bool npcs=fixture=="--npcs";
-    if(argc!=3 && !armory && !weapons && !vehicles && !npcs)throw FormatError("Supply prepared map cache and small report path");
+    const bool npcs=fixture=="--npcs",characters=fixture=="--character-pbr" || fixture=="--character-pbr-off";
+    if(argc!=3 && !armory && !weapons && !vehicles && !npcs && !characters)
+        throw FormatError("Supply prepared map cache and small report path");
     if(!std::filesystem::is_regular_file(argv[1]))return 77;
     Cache cache(argv[1]);
-    if(npcs) {
-        const auto result=npc_source_fixture(cache);
+    if(npcs || characters) {
+        const auto cairo=std::filesystem::path(argv[1]).parent_path()/"01b_spacestation.map";
+        const auto delta=cairo.parent_path()/"05a_deltaapproach.map";
+        if(characters && (!std::filesystem::is_regular_file(cairo) || !std::filesystem::is_regular_file(delta)))return 77;
+        auto result=characters?character_source_fixture(cache,Cache(cairo),fixture=="--character-pbr"):npc_source_fixture(cache);
+        if(characters)result["props"]=prop_source_fixture(cache,Cache(delta),fixture=="--character-pbr");
         std::ofstream report(argv[2]);
-        if(!(report<<result.dump(2)<<'\n'))throw FormatError("Could not write NPC source shading report");
+        if(!(report<<result.dump(2)<<'\n'))throw FormatError("Could not write character source shading report");
         std::cout<<result.dump()<<'\n';
         return 0;
     }

@@ -292,10 +292,12 @@ void cinematic_crossfade_checkpoint() {
       "Headless cinematic crossfade silently dropped its required renderer");
   Simulation sim(c,0,{{0,0,0},0,0});sim.cinematic_screen_consumer(true);
   sim.run_script("begin_fade");sim.step({});
+  check(!sim.theater_checkpoint(),"Theater captured a pending GPU crossfade");
   sim.advance_cinematic_render_time(.25f,0,0);auto frame=sim.cinematic_crossfade_frame();
   check(frame.capture && frame.composite && frame.composite->words[43]==0xbf000000u,
       "Crossfade timer did not publish its actual capture and quantized program");
   sim.cinematic_crossfade_capture_complete();sim.advance_cinematic_render_time(.25f,0,0);
+  check(!sim.theater_checkpoint(),"Theater retained a crossfade that still needs the old frame");
   check(!sim.cinematic_crossfade_frame().capture && sim.cinematic_state()->render_clock==.5,
       "Captured scene was requested again or the render clock did not advance");
   sim.request_revert();sim.step({});
@@ -504,6 +506,8 @@ void bsp_streaming_checkpoint() {
             hit->position.z==-10 && sim.scripts().globals()[0].number()==13 &&
             sim.scripts().running()==1 && sim.scripts().diagnostics().empty(),
         "streaming replaces collision and preserves script globals and continuation");
+  const auto film = sim.theater_checkpoint();
+  check(film && film->bytes()>0,"Theater missed a completed post-stream world");
   sim.request_revert(); sim.step({});
   const auto old=sim.collision().raycast({0,0,1},{0,0,-1},20);
   check(sim.bsp()==0 && sim.bsp_revision()==2 && old && old->position.z==0 &&
@@ -515,6 +519,18 @@ void bsp_streaming_checkpoint() {
   check(sim.bsp()==1 && loads==2,"requesting current BSP cancels pending transition");
   sim.request_bsp(0); sim.request_bsp(99); sim.request_revert(); sim.step({});
   check(sim.bsp()==0 && loads==2,"revert cancels pending invalid-overwritten BSP request");
+  const auto revision = sim.bsp_revision();
+  check(sim.restore_theater_checkpoint(*film) && sim.bsp()==1 && loads==2 &&
+        sim.bsp_revision()==revision+1 && sim.ticks()==2 && sim.checkpoint_restores()==0 &&
+        sim.scripts().globals()[0].number()==13,"Theater failed to restore a retained BSP and VM");
+  const auto restored=sim.collision().raycast({0,0,1},{0,0,-1},20);
+  check(restored && restored->position.z==-10,"Theater retained the discarded BSP collision");
+  sim.request_revert();
+  check(!sim.theater_checkpoint() && !sim.restore_theater_checkpoint(*film),
+        "Theater interrupted a suspended script revert");
+  sim.step({});
+  check(sim.bsp()==0 && sim.ticks()==1 && sim.checkpoint_restores()==1,
+        "A film seek overwrote the campaign's independent pre-stream checkpoint");
 }
 void bsp_scene_lifetime() {
   auto c=arena(); c.objects.clear(); c.object_names.clear(); c.bsp_count=2;
@@ -1117,6 +1133,8 @@ void cinematic_checkpoint(bool user_skip) {
   sim.step({});
   check(sim.has_checkpoint() && sim.cinematic_skippable() && sim.ticks() == 1,
         "cinematic save captured after tick at safe boundary");
+  const auto film=sim.theater_checkpoint();
+  check(bool(film),"Theater missed an authored cinematic checkpoint");
   const auto saved_position = sim.player().body.position;
   const auto original = sim.scene().resolve(0);
   sim.step({});
@@ -1135,6 +1153,7 @@ void cinematic_checkpoint(bool user_skip) {
   const auto events = sim.take_sounds();
   check(events.size() == 1 && events.front().action == SoundEvent::Reset,
         "discarded timeline audio is stopped on restore");
+  const auto after_revert=sim.theater_checkpoint();
   Controls resumed_input;
   resumed_input.skip_cinematic = user_skip;
   sim.step(resumed_input);
@@ -1143,6 +1162,49 @@ void cinematic_checkpoint(bool user_skip) {
             !sim.cinematic_skippable() && !sim.presentation().cinematic &&
             !sim.scripts().running() && sim.checkpoint_restores() == 1,
         "restored-tick signal continues once even when skip input stays held");
+  sim.request_checkpoint();sim.step({});
+  check(sim.restore_theater_checkpoint(*film) && sim.cinematic_skippable() &&
+        sim.ticks()==1 && sim.checkpoint_restores()==0,
+        "Theater did not recover the original cinematic save after a later game save");
+  sim.step({});
+  check(sim.player().body.position.x==10 && sim.scripts().globals()[0].number()==0,
+        "Theater fabricated a game_reverted signal for an unskipped scene");
+  sim.request_revert();sim.step({});
+  check(sim.ticks()==1 && sim.cinematic_skippable() && sim.checkpoint_restores()==1,
+        "Gameplay revert targeted a later save after a Theater seek");
+  check(after_revert && sim.restore_theater_checkpoint(*after_revert),
+        "Theater lost the frame following an authored revert");
+  sim.step(resumed_input);
+  check(sim.scripts().globals()[0].number()==1 && !sim.cinematic_skippable() &&
+        sim.checkpoint_restores()==1,
+        "Theater lost the restored-tick signal or repeated a held skip input");
+}
+void theater_checkpoint_lifetime() {
+  auto c=arena();
+  Simulation sim(c,0,{{0,0,0},0,0});
+  sim.advance_frame_time(1.f/60.f,false);
+  sim.advance_cinematic_render_time(.25f,0,0);
+  sim.weather_render_state().state.current=.375f;
+  sim.weather_render_state().clock.previous=7.f;
+  const auto film=sim.theater_checkpoint();
+  check(film && !sim.has_checkpoint(),"Taking a film bookmark created a gameplay save");
+  Simulation other(c,0,{{0,0,0},0,0});
+  check(!other.restore_theater_checkpoint(*film) && !other.has_checkpoint() &&
+        !other.cinematic_state(),"Foreign film bookmark mutated a different Simulation");
+  sim.cinematic_screen_consumer(true);
+  sim.advance_cinematic_render_time(.5f,0,0);
+  sim.weather_render_state().state.current=.9f;
+  sim.weather_render_state().clock.previous=42.f;
+  sim.request_checkpoint();sim.step({});
+  check(sim.has_checkpoint() && sim.restore_theater_checkpoint(*film) &&
+        !sim.has_checkpoint() && sim.ticks()==0 && sim.cinematic_state() &&
+        sim.cinematic_state()->screen_consumer && sim.cinematic_state()->render_clock==.25 &&
+        sim.frame_fraction()==.5f && sim.weather().current==.375f && sim.weather_clock().previous==7.f,
+        "Film rewind lost the render clock, weather or current screen consumer");
+  const auto sounds=sim.take_sounds();
+  check(sounds.size()==1 && sounds.front().action==SoundEvent::Reset,
+        "Film rewind did not discard the previous audio timeline");
+  check(sim.restore_theater_checkpoint(*film),"A Theater bookmark was consumed by its first seek");
 }
 void retail_skip_controller(const std::filesystem::path &directory, bool skip) {
   Cache cache(directory / "01b_spacestation.map");
@@ -1274,7 +1336,7 @@ int main(int argc, char **argv) {
     campaign_look_cone();
     cinematic_object_cleanup();
     cinematic_lighting_checkpoint();
-    cinematic_checkpoint(false); cinematic_checkpoint(true);
+    cinematic_checkpoint(false); cinematic_checkpoint(true); theater_checkpoint_lifetime();
     if (argc > 1) {
       retail_skip_controller(argv[1],false);
       retail_skip_controller(argv[1],true);

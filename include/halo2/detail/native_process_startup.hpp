@@ -4,7 +4,7 @@
 
 namespace halo2::native_process_startup {
 
-template<class State, std::uint32_t ObservationOffset = 0>
+template<class State, std::uint32_t ObservationOffset = 0, bool LiteralCallbacks = false>
 struct Frame {
     State &state;
     std::uint32_t &result = state.gp[0];
@@ -19,7 +19,8 @@ struct Frame {
     auto &flags() const { return state.flags; }
     static constexpr auto observation_site(std::uint32_t site) { return site + ObservationOffset; }
     void at(std::uint32_t site) const {
-        if (state.services.instruction) state.services.instruction(observation_site(site));
+        if constexpr (LiteralCallbacks) state.instruction_literal(observation_site(site));
+        else if (state.services.instruction) state.services.instruction(observation_site(site));
     }
     auto read(std::uint32_t site, std::uint32_t address, unsigned width = 4) const {
         at(site);

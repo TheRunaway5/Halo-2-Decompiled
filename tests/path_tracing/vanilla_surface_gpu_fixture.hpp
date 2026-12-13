@@ -1,6 +1,46 @@
 #pragma once
 #include "../scalar_combiners.hpp"
 
+void arbiter_cutout_gpu(Fixture& gpu,Material teeth,std::vector<Vertex> receiver) {
+    // Both mask values pass on their own. Their product cuts the left
+    // half out, even though the base map alpha is constant throughout.
+    teeth.name="objects\\characters\\dervish\\shaders\\dervish_teeth";
+    teeth.passes[0].name="shaders\\shader_passes\\texture_mapping\\default_texture_zwrite_alphatest";
+    teeth.forward_raster.alpha_test=true;teeth.forward_raster.alpha_function=0x201;
+    teeth.forward_raster.alpha_reference=255;
+    teeth.forward_program.words=pt::surface_detail::texture_alpha_test;
+    teeth.forward_program.words[10]=0xfe000000;teeth.forward_program.words[11]=0xff000000;
+    teeth.diffuse=solid_texture({255,255,255,128});teeth.detail=solid_texture({128,128,128,255});
+    teeth.auxiliary=solid_texture({255,255,255,192});
+    teeth.bump={2,1,11,{std::byte{128},std::byte{128},std::byte{255},std::byte{144},
+                        std::byte{128},std::byte{128},std::byte{255},std::byte{240}}};
+    std::vector<std::uint8_t> mask(width*height*4,255);
+    for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x)
+        mask[(y*width+x)*4+3]=x<width/2?144:240;
+    gpu.primary_color({1,1,1,.5f});gpu.primary_color({.5f,.5f,.5f,1},1);
+    gpu.primary_texture(mask,2);gpu.primary_color({1,1,1,192.f/255},3);
+    native_uniform(gpu,teeth);
+    const auto scene=pt::build_scene(receiver,std::span(&teeth,1));
+    for(unsigned mode=0;mode<3;++mode) {
+        const auto frame=gpu.draw(scene,receiver,{.25f,.25f,.25f},Camera{},~0u,mode==1,mode==2);
+        require(mean(frame,0,8,20)<1 && mean(frame,0,44,56)>40,
+            "Tooth gaps closed in primary, depth or filtered rendering");
+    }
+    for(auto& v:receiver)v.color={1,1,1};
+    gpu.primary_color({1,1,1,1});
+    const std::array materials{white_material(),teeth};
+    const pt::Light light{{0,0,-2},10,{1,1,1},1.f};
+    auto geometry=receiver;quad(geometry,-.8f,-.8f,.8f,.8f,0,{0,0,-1},1);
+    const auto through=[&](float u) {
+        for(std::size_t n=receiver.size();n<geometry.size();++n)geometry[n].uv={u,.5f};
+        const auto shadow=pt::build_scene(geometry,materials,std::span(&light,1));
+        return mean(gpu.draw(shadow,receiver),0);
+    };
+    const auto gap=through(.25f),solid=through(.75f);
+    std::cout<<"Arbiter tooth shadow gap="<<gap<<" solid="<<solid<<'\n';
+    require(gap>solid+20,"Secondary shadow rays failed to distinguish a tooth from a gap");
+}
+
 int vanilla_surface_gpu(const std::filesystem::path& shaders) {
     Fixture gpu;gpu.initialize(shaders);gpu.renderer->set_quality(1,1);
     Material material;material.forward_pass=true;material.forward_vertex=3;material.forward_pass_index=0;
@@ -17,6 +57,10 @@ int vanilla_surface_gpu(const std::filesystem::path& shaders) {
     for(unsigned stage:{0u,1u,3u})gpu.primary_color(samples[stage],stage);
     std::vector<Vertex> primary;quad(primary,-1,-1,1,1,.5f,{0,0,-1},0);
     for(auto& vertex:primary)vertex.color={0,0,0}; // Source model radiance is not albedo.
+    if(pt::character_pbr_enabled()) {
+        arbiter_cutout_gpu(gpu,material,primary);
+        for(unsigned stage=0;stage<4;++stage)gpu.primary_color(samples[stage],stage);
+    }
     float maximum{};
     for(unsigned family=0;family<3;++family) {
         material.passes[0].name=std::string("shaders\\shader_passes\\texture_mapping\\")+
@@ -65,6 +109,75 @@ int vanilla_surface_gpu(const std::filesystem::path& shaders) {
     require(mean(lit,0)>5 && mean(lit,0)>mean(lit,1)*3,
         "Authored colored point-light highlight was absent or gained an invented white coat");
     require(std::abs(mean(lit,0)-mean(filtered,0))<3,"Direct specular vanished in the denoised lighting resolve");
+    // A black base and identical full gloss isolate the two materials in
+    // Chief's shared draw. Both paint colors should catch the same glint.
+    // Zero paint coverage should leave a broad, faint rubber highlight.
+    auto suit=material;
+    suit.name="objects\\characters\\masterchief\\shaders\\masterchief";
+    if(pt::character_finish(suit.name)==pt::CharacterFinish::Paint) {
+        suit.passes[0].name="shaders\\shader_passes\\texture_mapping\\default_texture_four_change_color_zwrite";
+        auto& words=suit.forward_program.words;
+        words=pt::surface_detail::texture_controls(7);
+        words[10]=0xff0000;words[18]=0xff00;
+        words[11]=words[12]=words[13]=words[14]=0xffffff;
+        native_uniform(gpu,suit);
+        const auto shared=pt::build_scene(primary,std::span(&suit,1),std::span(&light,1));
+        require((shared.materials[0].texture[3]&pt::character_pbr_flag) && shared.materials[0].detail[2],
+            "Synthetic armor lost its rubber substrate before upload");
+        for(bool denoised:{false,true}) {
+            const auto highlight=[&](float red,float green) {
+                gpu.primary_color({red,green,0,0},3);
+                return mean(gpu.draw(shared,primary,{},Camera{},~0u,false,denoised),0);
+            };
+            const auto plate=highlight(1,0),trim=highlight(0,1),rubber=highlight(0,0);
+            std::cout<<"Character highlights (filtered="<<denoised<<") plate="<<plate
+                <<" trim="<<trim<<" rubber="<<rubber<<'\n';
+            // Consecutive filtered frames sample different grid phases of
+            // the narrow glint. Compare their energy within five percent.
+            const float tolerance=denoised?.05f*plate:1.f;
+            require(plate>10.f && std::abs(plate-trim)<tolerance && std::min(plate,trim)>rubber*5.f,
+                "Paint and undersuit no longer have distinct highlights under identical light");
+        }
+        // The full-resolution sun uses a separate resolve and shadow ray.
+        // A black receiver isolates its specular term from diffuse lighting.
+        pt::Light sun;
+        sun.direction=Vec3{0,0,-1};sun.color={.5f,.45f,.35f};
+        const auto daylight=pt::build_scene(primary,std::span(&suit,1),std::span(&sun,1));
+        const auto sunlight=[&](const pt::Scene& target,float paint) {
+            gpu.primary_color({paint,0,0,0},3);
+            return mean(gpu.draw(target,primary,{},Camera{},~0u,false,true),0);
+        };
+        const auto sun_plate=sunlight(daylight,1),sun_rubber=sunlight(daylight,0);
+        auto shade=primary;quad(shade,-2,-2,2,2,-.5f,{0,0,-1},0);
+        const auto occluded=pt::build_scene(shade,std::span(&suit,1),std::span(&sun,1));
+        const auto sun_shadow=sunlight(occluded,1);
+        std::cout<<"Character sunlight plate="<<sun_plate<<" rubber="<<sun_rubber<<" shadow="<<sun_shadow<<'\n';
+        require(sun_plate>10.f && sun_plate>5.f*sun_rubber && sun_shadow<1.f,
+            "Sunlight ignored the material boundary or the direct shadow ray");
+        // Two black texels between lighter neighbors form a shallow groove.
+        // Both have identical color and gloss. Only the generated normals
+        // should move the glint across the groove when the sun moves.
+        std::vector<std::uint8_t> groove(width*height*4,255);
+        for(unsigned y=0;y<height;++y)for(unsigned x:{width/2-1,width/2})
+            std::fill_n(groove.begin()+4*(y*width+x),3,0);
+        gpu.primary_texture(groove);
+        for(float side:{-1.f,1.f}) {
+            sun.direction=Vec3{side*.45f,0,-1};
+            const auto raking=pt::build_scene(primary,std::span(&suit,1),std::span(&sun,1));
+            const auto contrast=[&](float paint) {
+                gpu.primary_color({paint,0,0,0},3);
+                const auto frame=gpu.draw(raking,primary,{},Camera{},~0u,false,true);
+                return mean(frame,0,width/2-1,width/2)-mean(frame,0,width/2,width/2+1);
+            };
+            const float plate=contrast(1),rubber=contrast(0);
+            std::cout<<"Character groove sun="<<side<<" plate="<<plate<<" rubber="<<rubber<<'\n';
+            require(side*plate>5.f && std::abs(rubber)<1.f,
+                "Plate relief did not follow the sun or leaked onto the undersuit");
+        }
+        gpu.primary_color({0,0,0,1});
+        native_uniform(gpu,material);
+        gpu.primary_color(samples[3],3);
+    }
     auto geometry=primary;quad(geometry,-2,-2,2,2,-.5f,{0,0,-1},0);
     auto blocked=pt::build_scene(geometry,std::span(&material,1),std::span(&light,1));
     require(mean(gpu.draw(blocked,primary),0)<1,"Occluded point light retained an unshadowed specular highlight");

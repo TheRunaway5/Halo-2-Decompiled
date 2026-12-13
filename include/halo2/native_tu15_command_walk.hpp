@@ -10,6 +10,9 @@ struct NativeTu15CommandPartServices {
     std::function<std::uint32_t(std::uint32_t unit,std::uint32_t owner_bits,NativeTu15PhysicsFrameFp&)> geometry_449d0;
     std::function<bool(std::uint32_t unit,std::uint32_t part,std::uint32_t matrix,NativeTu15PhysicsFrameFp&)> prepare_45cd0;
     std::function<void(const NativeTu15CommandEmitArgs&,NativeTu15PhysicsFrameFp&)> emit_41030;
+    // End the optional retained-store lease before a special row or a
+    // subsequent producer can enter another source call.
+    std::function<void()> finish_stores;
 };
 struct NativeTu15CommandFrameServices {
     NativeTu15CommandPartServices parts;
@@ -42,9 +45,14 @@ void native_tu15_command_frame_40e80(SourcePhysicsContactMemory&,std::uint32_t s
     NativeTu15PhysicsFrameFp&,const NativeTu15CommandFrameServices&);
 class PhysicsLiveWorldTu15;
 class SourceRuntimeMemory;
+namespace detail { struct EmptyRenderAttachments; }
 struct SourcePhysicsContactRuntimeAbi;
+// Only the enclosing World's command-frame call admits direct ordered stores
+// to its retained bank. HALO2_REFERENCE_MAIN_COMMAND_WRITES=1 keeps the
+// individual World calls for the main camera as well as recording and replay.
 NativeTu15PhysicsFrameFp source_native_command_frame_tu15(PhysicsLiveWorldTu15&,std::uint32_t selector=0,
-    SourceRuntimeMemory* admitted_light_store_memory=nullptr);
+    SourceRuntimeMemory* admitted_store_memory=nullptr,const void* camera_receipts=nullptr,
+    const detail::EmptyRenderAttachments* = nullptr);
 // Whole 40E80 at a native secondary-view caller (projected light, shadow
 // root) whose context is already published at 4CD3A0. EAX is the selector;
 // the call's FP words receive the completed arithmetic state. Native by
@@ -52,8 +60,9 @@ NativeTu15PhysicsFrameFp source_native_command_frame_tu15(PhysicsLiveWorldTu15&,
 // restore the original at that site; HALO2_SECONDARY_COMMANDS_ORACLE=1 runs
 // the native kernel in an undo journal, then the original, and compares every
 // non-stack store and the FP words (counts: HALO2_NATIVE_COMMAND_SITE_STATS=1).
-// HALO2_REFERENCE_PROJECTED_LIGHT_COMMAND_WRITES=1 keeps native projected
-// light packet and command stores on the individual World-call route.
+// HALO2_REFERENCE_PROJECTED_LIGHT_COMMAND_WRITES=1 and
+// HALO2_REFERENCE_SHADOW_COMMAND_WRITES=1 keep the corresponding native
+// packet and command stores on the individual World-call route.
 enum class SourceCommandFrameSiteTu15 : unsigned {light,shadow};
 void source_command_frame_site_tu15(PhysicsLiveWorldTu15&,SourcePhysicsContactRuntimeAbi&,SourceCommandFrameSiteTu15);
 void source_native_transparent_collection_tu15(PhysicsLiveWorldTu15&,SourcePhysicsContactRuntimeAbi&);

@@ -6,18 +6,18 @@
 
 namespace halo2::native_tu15_crt_float {
 
-template<class State, class Required, class CanonicalBranch>
+template<SourcePhysicsContactImage Image, class State, class Required, class CanonicalBranch>
 struct DecimalScanner {
-    FormatterCall<State> frame;
+    FormatterCall<State, Image> frame;
     Required required;
     CanonicalBranch canonical_branch;
     std::uint32_t &character = frame.saved_decimal;
     std::uint32_t &input = frame.state.gp[7];
 
-    static constexpr std::uint32_t decimal_point = 0x46e8ecu;
-    static constexpr std::uint32_t multibyte_width = 0x46e8e8u;
-    static constexpr std::uint32_t ctype_table = 0x46e8e0u;
-    static constexpr std::uint32_t phase_table = 0x3332ccu;
+    static constexpr std::uint32_t decimal_point = native_crt_image::Addresses<Image>::data(0x46e8ecu, 0x46982cu);
+    static constexpr std::uint32_t multibyte_width = native_crt_image::Addresses<Image>::data(0x46e8e8u, 0x469828u);
+    static constexpr std::uint32_t ctype_table = native_crt_image::Addresses<Image>::data(0x46e8e0u, 0x469820u);
+    static constexpr std::uint32_t phase_table = native_crt_image::Addresses<Image>::crt(0x3332ccu);
     static constexpr std::uint32_t max_decimal_exponent = 5200;
     static constexpr std::uint32_t digit_limit = 25;
     static constexpr std::uint32_t digit_mask = 4;
@@ -264,7 +264,7 @@ struct DecimalScanner {
             frame.push(sites.push_mask, mantissa ? frame.text : digit_mask);
             frame.push(sites.push_character, frame.result);
             frame.call(sites.call, sites.pop, [&](State &state) {
-                required(state, 0x32f05cu, sites.call);
+                required(state, frame.pc(0x32f05cu), frame.pc(sites.call));
             });
             frame.scratch = frame.pop(sites.pop);
             if (mantissa) {
@@ -659,7 +659,7 @@ struct DecimalScanner {
         frame.at(0x33322bu);
         frame.result = address(Local::digits);
         frame.push(0x33322eu, frame.result);
-        frame.call(0x33322fu, 0x333234u, digits_to_extended<State>);
+        frame.call(0x33322fu, 0x333234u, digits_to_extended<Image, State>);
         return true;
     }
 
@@ -711,7 +711,7 @@ struct DecimalScanner {
         frame.at(0x333268u);
         frame.result = address(Local::extended);
         frame.push(0x33326bu, frame.result);
-        frame.call(0x33326cu, 0x333271u, scale_power_of_ten<State>);
+        frame.call(0x33326cu, 0x333271u, scale_power_of_ten<Image, State>);
         frame.cursor = frame.read(0x333271u, address(Local::extended));
         character = frame.read(0x333274u, address(Local::extended) + 2);
         frame.text = frame.read(0x333277u, address(Local::extended) + 6);
@@ -750,9 +750,9 @@ struct DecimalScanner {
     }
 };
 
-template<class State, class Required, class CanonicalBranch>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required, class CanonicalBranch>
 void scan_decimal(State &state, Required required, CanonicalBranch canonical_branch) {
-    DecimalScanner<State, Required, CanonicalBranch> scanner{{state}, required, canonical_branch};
+    DecimalScanner<Image, State, Required, CanonicalBranch> scanner{{state}, required, canonical_branch};
     scanner.initialize();
     while (scanner.scan_character()) {}
     scanner.finish();

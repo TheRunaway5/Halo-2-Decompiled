@@ -52,9 +52,10 @@ public:
 
 NativeTu15PartPacket45cd0 command_part_prepare(const SourcePhysicsContactMemory&,std::uint32_t unit,
     std::uint32_t part,std::uint32_t matrix,const std::array<std::byte,44>&,NativeTu15PhysicsFrameFp&,
-    CommandArithmeticPolicy);
+    CommandArithmeticPolicy,std::optional<std::uint32_t> packet_address=std::nullopt);
 NativeTu15CommandEmitStores command_emit(const SourcePhysicsContactMemory&,
     const NativeTu15CommandEmitArgs&,NativeTu15PhysicsFrameFp&,CommandArithmeticPolicy);
 NativeTu15ShaderLod1bf30 command_shader_lod(const SourcePhysicsContactMemory&,std::uint32_t bias,
-    std::uint32_t shader,std::uint32_t metric_bits,NativeTu15PhysicsFrameFp&,CommandArithmeticPolicy);
+    std::uint32_t shader,std::uint32_t metric_bits,NativeTu15PhysicsFrameFp&,CommandArithmeticPolicy,
+    std::uint32_t* selected_block=nullptr);
 } // namespace halo2::detail

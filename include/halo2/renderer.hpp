@@ -56,6 +56,7 @@
 #include <memory>
 
 namespace halo2 {
+class ModelMaterialRuns;
 class SourceWorldDepthInput;
 class SourceModelDepthInput;
 class SourceWorldDepthFrameReceipt;
@@ -112,6 +113,15 @@ struct ModelObjectDraw {
     // dynamic object) whose posed geometry casts the pStencil sun shadow.
     // The renderer never reads it; Original submission is unaffected.
     bool pstencil_sun_caster{};
+    // Borrowed with the immutable vertices through frame material selection.
+    const ModelMaterialRuns* material_runs{};
+    std::uint64_t object_motion_epoch{}; // Same owner after a teleport starts a new pose.
+};
+// First-person arms and held models share one draw bank. Slots distinguish
+// separate hands even when their meshes and salted owner are identical.
+struct ForegroundMotionRange {
+    std::size_t first{}, count{};
+    std::uint32_t object{0xffffffffu}, definition{0xffffffffu}, render_model{0xffffffffu}, slot{};
 };
 // Read-only CPU metadata for the material image cache at uniform upload.
 // A draw may instead bind a baked lightmap, accumulation/scope/water target,
@@ -379,6 +389,7 @@ struct ModelView {
     std::array<std::uint64_t,3> object_motion_camera_epochs{};
     // Source-owned posed ranges submitted through a shared world vertex bank.
     std::span<const ModelObjectDraw> object_motion_owners;
+    std::span<const ForegroundMotionRange> foreground_motion_ranges;
 };
 // Optional Path Tracing ownership only. Borrowed original assets and shared
 // scene/presentation resources are excluded from these lifecycle diagnostics.

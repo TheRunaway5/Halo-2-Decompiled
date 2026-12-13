@@ -7,15 +7,18 @@
 #include "halo2/model.hpp"
 #include "halo2/model_skin_submission.hpp"
 #include "model_skin_vertices.hpp"
+#include "model_frame_pose_cache.hpp"
+#include "retained_model_draws.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
 #include <cstdlib>
 
 namespace halo2 {
-std::vector<Vertex> source_live_model_selected_vertices_tu15(std::uint32_t owner,unsigned lod,
+namespace {
+std::vector<Vertex> selected_vertices(std::uint32_t owner,unsigned lod,
     const RenderModel& model,std::span<const Transform> nodes,std::span<const unsigned> sections,
-    const SourceLiveModelPoseProviderTu15& provide_pose) {
+    const SourceLiveModelPoseProviderTu15& provide_pose,bool materialize) {
     if(nodes.size()!=model.bones.size())throw FormatError("posed model world bank count changed");
     if(model.skin.size()!=model.mesh.vertices.size())throw FormatError("invalid model skin mapping");
     std::vector<Vertex> owned_pose;
@@ -28,10 +31,118 @@ std::vector<Vertex> source_live_model_selected_vertices_tu15(std::uint32_t owner
     if(posed.size()!=model.mesh.vertices.size())
         throw FormatError("Selected WORLD pose provider lost its complete model vertex bank");
     std::vector<Vertex> vertices;
+    // Count selected ordinals before appending. A collector may repeat or
+    // reorder sections, so the full pose size isn't an allocation bound.
+    if(!sections.empty()) {
+        const auto index=model_section_index(model);
+        std::size_t count{};
+        bool ordered=true;
+        for(const auto section:sections) {
+            const auto ids=index->section(section);
+            if(ids.empty())throw FormatError("Third-person collector selected an unprepared original section");
+            if(ids.size()>vertices.max_size()-count)
+                throw FormatError("Third-person collector exceeded its vertex bank");
+            // Ordinals within a section are strictly increasing.
+            ordered=ordered && ids.front()==count && ids.back()==count+ids.size()-1;
+            count+=ids.size();
+        }
+        static const bool verify_index=[] {
+            const auto* value=std::getenv("HALO2_VERIFY_SECTION_INDEX");return value && *value;
+        }();
+        if(!materialize && !verify_index)return {};
+        if(ordered && !verify_index) {
+            if(!owned_pose.empty()) {
+                owned_pose.resize(count);
+                return owned_pose;
+            }
+            return {posed.begin(),posed.begin()+count};
+        }
+        vertices.reserve(count);
+    }
     for(auto section:sections)
         if(!model_section_select(model,posed,section,vertices))
             throw FormatError("Third-person collector selected an unprepared original section");
     return vertices;
+}
+}
+std::vector<Vertex> source_live_model_selected_vertices_tu15(std::uint32_t owner,unsigned lod,
+    const RenderModel& model,std::span<const Transform> nodes,std::span<const unsigned> sections,
+    const SourceLiveModelPoseProviderTu15& provide_pose) {
+    return selected_vertices(owner,lod,model,nodes,sections,provide_pose,true);
+}
+void validate_selected_model_pose(std::uint32_t owner,unsigned lod,const RenderModel& model,
+    std::span<const Transform> nodes,std::span<const unsigned> sections,
+    const SourceLiveModelPoseProviderTu15& provide_pose) {
+    (void)selected_vertices(owner,lod,model,nodes,sections,provide_pose,false);
+}
+namespace {
+bool admit_model_base(const SourceLiveModelBaseDrawTu15& draw,std::uint32_t owner,
+    std::uint32_t definition,std::uint32_t render_model,unsigned lod,
+    std::span<const RenderModel,6> lods,std::span<const Transform> nodes) {
+    if(draw.object!=owner || draw.definition!=definition)
+        throw FormatError("source unit base lost its full owner/definition identity");
+    if(draw.unit.words[1]!=render_model || draw.lighting_class!=2 ||
+       draw.override_slot!=255 || !(draw.unit.words[0]&1u))return false;
+    if(draw.lod>=6)throw FormatError("source unit base selected a LOD outside its six banks");
+    if(draw.lod!=lod)throw FormatError("source unit base changed LOD within one completed owner");
+    if(nodes.size()!=lods[lod].bones.size())
+        throw FormatError("source unit base lacks its completed render WORLD hierarchy");
+    return true;
+}
+}
+std::shared_ptr<const ModelBaseVertices> RetainedModelDraws::select(ModelFramePoseCache& frame,
+    std::uint32_t owner,std::uint32_t definition,std::uint32_t render_model,
+    std::span<const SourceLiveModelBaseDrawTu15> input,std::span<const RenderModel,6> lods,
+    const SourceDynamicModelShaders& programs,std::span<const Transform> nodes,const SourceModelShaderView& view,
+    unsigned material_base) {
+    if(input.empty() || nodes.empty())return {};
+    const auto lod=input.front().lod;
+    std::shared_ptr<const ModelSectionIndex> index;
+    std::span<const Vertex> pose;
+    std::vector<Draw> selected;selected.reserve(input.size());
+    std::size_t count=0;
+    for(const auto& draw:input) {
+        if(!admit_model_base(draw,owner,definition,render_model,lod,lods,nodes))return {};
+        if(!index) {
+            pose=frame.update(owner,lod,lods[lod],nodes);
+            if(pose.size()!=lods[lod].mesh.vertices.size())
+                throw FormatError("source unit pose provider lost its complete model vertex bank");
+            index=model_section_index(lods[lod]);
+        }
+        const auto section=draw.unit.words[3]>>9&511u;
+        const auto ids=index->section(section);
+        if(ids.empty())return {};
+        count+=ids.size();
+        // Always run this view's shader decisions, even for a stationary
+        // object. Only the resulting ordered material bindings are reusable.
+        auto slots=programs.select_parts({0,draw.coverage},view);
+        selected.push_back({section,source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16)),
+            std::move(slots)});
+    }
+    auto& slot=frame.poses_.at({owner,lod});
+    const auto& previous=slot.selection;
+    if(previous && previous->publication==slot.publication() && previous->shaders==&programs &&
+       previous->material_base==material_base && previous->draws==selected)return previous;
+
+    auto result=std::make_shared<RetainedModelDraws>();
+    result->material_base=material_base;
+    result->vertices.reserve(count);result->ordinals.reserve(count);
+    for(const auto& draw:selected) {
+        SourceDynamicModelShaders::PartLookup lookup{programs.parts_,draw.slots};
+        for(const auto id:index->section(draw.section)) {
+            const auto material=lookup(pose[id]);
+            if(material==0xffffffffu)continue;
+            auto& vertex=result->vertices.emplace_back(pose[id]);
+            vertex.material=material+material_base;vertex.source_stipple_level=draw.stipple;
+            result->material_runs.append(vertex.material);
+            result->ordinals.push_back(id);
+        }
+    }
+    if(result->vertices.empty())return {};
+    result->material_runs.publish(result->vertices);
+    result->draws=std::move(selected);result->publication=slot.publication();result->shaders=&programs;
+    slot.selection=result;
+    return result;
 }
 std::optional<std::vector<Vertex>> source_live_model_base_vertices_tu15(
     std::uint32_t owner,std::uint32_t definition,std::uint32_t render_model,
@@ -47,20 +158,15 @@ std::optional<std::vector<Vertex>> source_live_model_base_vertices_tu15(
     std::shared_ptr<ModelSkinGeometry> gpu;
     std::vector<Vertex> owned_pose;
     std::span<const Vertex> posed;
-    bool pose_ready{};
+    std::shared_ptr<const ModelSectionIndex> index;
+    const auto* reference=std::getenv("HALO2_REFERENCE_COPY_MODEL_SECTIONS");
+    const auto* verify=std::getenv("HALO2_VERIFY_SECTION_INDEX");
+    const bool gather=(reference && *reference) || (verify && *verify);
     std::vector<Vertex> result;
     for(const auto& draw:draws) {
-        if(draw.object!=owner || draw.definition!=definition)
-            throw FormatError("source unit base lost its full owner/definition identity");
-        if(draw.unit.words[1]!=render_model || draw.lighting_class!=2 ||
-           draw.override_slot!=255 || !(draw.unit.words[0]&1u))return std::nullopt;
-        if(draw.lod>=6)throw FormatError("source unit base selected a LOD outside its six banks");
-        if(draw.lod!=draws.front().lod)
-            throw FormatError("source unit base changed LOD within one completed owner");
+        if(!admit_model_base(draw,owner,definition,render_model,draws.front().lod,lods,nodes))return std::nullopt;
         const auto& model=lods[draw.lod];
-        if(nodes.size()!=model.bones.size())
-            throw FormatError("source unit base lacks its completed render WORLD hierarchy");
-        if(!pose_ready) {
+        if(!index) {
             // The guard above admits exactly one LOD for this complete owner.
             if(deferred_skin) {
                 ModelSkinWorldPose owned;
@@ -84,22 +190,44 @@ std::optional<std::vector<Vertex>> source_live_model_base_vertices_tu15(
             else {owned_pose=skin_model_world_nodes(model,nodes);posed=owned_pose;}
             if(posed.size()!=model.mesh.vertices.size())
                 throw FormatError("source unit pose provider lost its complete model vertex bank");
-            pose_ready=true;
+            index=model_section_index(model);
+            // Reserve for the actual draws, including repeated sections.
+            // Owner, LOD and material validation still run in draw order.
+            std::size_t extent=0;
+            for(const auto& entry:draws)extent+=index->section(entry.unit.words[3]>>9&511u).size();
+            result.reserve(extent);
+            if(source_ordinals)source_ordinals->reserve(extent);
+            if(gpu) {gpu->source_vertices.reserve(extent);gpu->bindings.reserve(extent);}
         }
         const auto section=draw.unit.words[3]>>9&511u;
-        std::vector<Vertex> vertices;
-        std::vector<std::uint32_t> ordinals;
-        model_section_select(model,posed,section,vertices,gpu || source_ordinals?&ordinals:nullptr);
-        if(vertices.empty())return std::nullopt;
-        if(gpu || source_ordinals)shaders.select_indexed(vertices,ordinals,SourceModelShaderCollector{0,draw.coverage},view);
-        else shaders.select(vertices,SourceModelShaderCollector{0,draw.coverage},view);
-        const auto stipple=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
-        for(auto& vertex:vertices)vertex.source_stipple_level=stipple;
-        if(gpu)for(const auto ordinal:ordinals) {
-            gpu->source_vertices.push_back(ordinal);gpu->bindings.push_back(model.skin.at(ordinal));
+        const auto ordinals=index->section(section);
+        const auto first=result.size();
+        auto* selected=gpu?&gpu->source_vertices:source_ordinals;
+        const SourceModelShaderCollector collector{0,draw.coverage};
+        if(!gather && !ordinals.empty() && ordinals.back()-ordinals.front()==ordinals.size()-1) {
+            // Dense sections can be filtered directly from the immutable
+            // complete pose. Append only the accepted shader parts.
+            const auto run=posed.subspan(ordinals.front(),ordinals.size());
+            std::optional<SourceDynamicModelShaders::SelectedOrdinals> ids;
+            if(selected)ids.emplace(ordinals,*selected);
+            shaders.append_selected(result,run,collector,view,0,ids);
+        } else {
+            std::vector<Vertex> vertices;
+            std::vector<std::uint32_t> ids;
+            if(!model_section_select(model,posed,section,vertices,selected?&ids:nullptr))return std::nullopt;
+            if(selected) {
+                shaders.select_indexed(vertices,ids,collector,view);
+                selected->insert(selected->end(),ids.begin(),ids.end());
+            } else shaders.select(vertices,collector,view);
+            result.insert(result.end(),vertices.begin(),vertices.end());
         }
-        if(source_ordinals)source_ordinals->insert(source_ordinals->end(),ordinals.begin(),ordinals.end());
-        result.insert(result.end(),vertices.begin(),vertices.end());
+        const auto stipple=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
+        for(auto& vertex:std::span(result).subspan(first))vertex.source_stipple_level=stipple;
+        if(gpu) {
+            const auto ids=std::span(gpu->source_vertices).subspan(first);
+            for(const auto ordinal:ids)gpu->bindings.push_back(model.skin.at(ordinal));
+            if(source_ordinals)source_ordinals->insert(source_ordinals->end(),ids.begin(),ids.end());
+        }
     }
     if(result.empty())return std::nullopt;
     if(gpu) {gpu->vertices=result;*deferred_skin=std::move(gpu);}
@@ -236,17 +364,6 @@ ObjectColors source_live_model_base_colors_tu15(const SourceLiveModelBaseDrawTu1
     }
     return retained;
 }
-bool source_live_model_base_matches_tu15(const SourceLiveModelBaseDrawTu15& base,
-    PhysicsLiveWorldTu15& world,const SourceCullDrawUnit& unit) {
-    const auto& a=base.unit.words;const auto& b=unit.words;
-    if(a[1]!=b[1] || a[2]!=b[2] || a[4]!=b[4] ||
-        (a[3]&0xe003fe0fu)!=(b[3]&0xe003fe0fu) || base.lighting_class!=(b[0]>>29))return false;
-    const Reader r{world.memory()};if(base.object!=r.word(b[4]))return false;
-    const auto geometry=source_live_model_command_geometry_tu15(world,unit);
-    const auto rows=source_live_model_palette_rows_tu15(world,unit,geometry);
-    return rows.size()==base.palette_rows.size() &&
-        (rows.empty() || !std::memcmp(rows.data(),base.palette_rows.data(),rows.size()*sizeof(rows.front())));
-}
 std::vector<SourceLiveModelBaseDrawTu15> SourceLiveModelBaseSelectionTu15::copy(
     PhysicsLiveWorldTu15& world,const SourceDrawUnitState& state,
     const std::function<bool(const SourceCullDrawUnit&)>& available)const {
@@ -303,7 +420,7 @@ struct CommandPaletteView {
     std::uint16_t base_count{},region_count{};
     std::int16_t rigid_node{};
     std::array<SourceModelPaletteRange,16> regions;
-    std::span<const std::byte> matrices;
+    std::span<const std::byte> parts,matrices;
 };
 
 CommandPaletteView read_model_command_banks(const Reader& r,const SourceCullDrawUnit& unit,
@@ -317,18 +434,27 @@ CommandPaletteView read_model_command_banks(const Reader& r,const SourceCullDraw
     if(parts>256u)throw FormatError("live model part bank exceeds source capacity");
     if(owned)owned->geometry.parts.resize(parts);
     if(parts) {
-        const auto bytes=r.memory.view(r.word(resident+4u),parts*72u);
-        if(owned)std::memcpy(owned->geometry.parts.data(),bytes.data(),bytes.size());
+        palette.parts=r.memory.view(r.word(resident+4u),parts*72u);
+        if(owned)std::memcpy(owned->geometry.parts.data(),palette.parts.data(),palette.parts.size());
     }
     const auto count=r.word(model+0x60u),materials=r.word(model+0x64u);
     if(count>65535u)throw FormatError("live model material bank exceeds source capacity");
     if(count) {
         const auto extent=(count-1u)*32u+4u;
-        // Material shader words are unused by this consumer. A complete
-        // ordinary view proves every requested word. If the intervening
-        // bytes cross an owner or hole, preserve the original scalar reads.
-        if(owned || std::uint64_t(materials)+12u+extent>(std::uint64_t{1}<<32) ||
-           !r.memory.try_read_view(materials+12u,extent)) {
+        // A contiguous read proves every shader word. Only consumers
+        // retaining the geometry need the values. Keep the individual
+        // reads for holes, wrapping addresses and split memory owners.
+        if(owned)owned->materials.reserve(count);
+        std::optional<std::span<const std::byte>> words;
+        if(std::uint64_t(materials)+12u+extent<=(std::uint64_t{1}<<32))
+            words=r.memory.try_read_view(materials+12u,extent);
+        if(words) {
+            if(owned)for(unsigned n=0;n<count;++n) {
+                std::uint32_t shader;
+                std::memcpy(&shader,words->data()+n*32u,sizeof(shader));
+                owned->materials.push_back({shader,255});
+            }
+        } else {
             for(unsigned n=0;n<count;++n) {
                 const auto shader=r.word(materials+n*32u+12u);
                 if(owned)owned->materials.push_back({shader,255});
@@ -348,13 +474,18 @@ CommandPaletteView read_model_command_banks(const Reader& r,const SourceCullDraw
     if(owned)owned->palette.base_count=palette.base_count;
     palette.region_count=r.get<std::uint16_t>(at+2u);
     if(palette.region_count>palette.regions.size())throw FormatError("live model palette region bank exceeds source capacity");
-    unsigned matrices=palette.base_count;
-    for(unsigned n=0;n<palette.region_count;++n) {
-        const auto range=r.get<SourceModelPaletteRange>(at+4u+n*4u);
-        palette.regions[n]=range;
-        if(owned)owned->palette.regions.push_back(range);
-        matrices=std::max(matrices,unsigned(range.first)+range.count);
+    static_assert(sizeof(SourceModelPaletteRange)==4);
+    if(palette.region_count) {
+        const auto extent=palette.region_count*sizeof(SourceModelPaletteRange);
+        if(const auto bank=r.memory.try_read_view(at+4u,extent))
+            std::memcpy(palette.regions.data(),bank->data(),extent);
+        else for(unsigned n=0;n<palette.region_count;++n)
+            palette.regions[n]=r.get<SourceModelPaletteRange>(at+4u+n*4u);
+        if(owned)owned->palette.regions.assign(palette.regions.begin(),palette.regions.begin()+palette.region_count);
     }
+    unsigned matrices=palette.base_count;
+    for(const auto& range:std::span(palette.regions).first(palette.region_count))
+        matrices=std::max(matrices,unsigned(range.first)+range.count);
     if(matrices>256u || matrices*48u>cursor-offset-0x44u)
         throw FormatError("live model palette matrices escape the current arena");
     if(owned)owned->palette.matrices.resize(matrices);
@@ -486,6 +617,22 @@ SelectedPalette select_palette(const SourceCullDrawUnit& unit,std::int16_t rigid
     return {unsigned(first),count,selected.count,!rigid_ordinal && unsigned(first)>=base_count};
 }
 
+SelectedPalette select_palette(const SourceCullDrawUnit& unit,const CommandPaletteView& palette) {
+    return select_palette(unit,palette.rigid_node,palette.base_count,
+        std::span(palette.regions).first(palette.region_count),palette.matrices.size()/sizeof(PaletteMatrix));
+}
+
+SelectedPalette copy_selected_palette(const SourceCullDrawUnit& unit,const CommandPaletteView& palette,
+    std::vector<PaletteMatrix>& rows) {
+    const auto selected=select_palette(unit,palette);
+    if(!selected.fault) {
+        rows.resize(selected.count);
+        std::memcpy(rows.data(),palette.matrices.data()+selected.first*sizeof(PaletteMatrix),
+            selected.count*sizeof(PaletteMatrix));
+    }
+    return selected;
+}
+
 void assign_presented_palette_rows(const Reader& r,const SourceCullDrawUnit& unit,
     const SelectedPalette& selected,std::span<const PaletteMatrix> presented,std::vector<PaletteMatrix>& rows) {
     // Translate compact c50 rows back to logical node indices before using
@@ -530,6 +677,40 @@ std::vector<PaletteMatrix> source_live_model_palette_rows_tu15(
     return owned_palette_rows(Reader{world.memory()},unit,geometry,presented);
 }
 
+bool source_live_model_base_matches_tu15(const SourceLiveModelBaseDrawTu15& base,
+    PhysicsLiveWorldTu15& world,const SourceCullDrawUnit& unit) {
+    const auto& a=base.unit.words;const auto& b=unit.words;
+    if(a[1]!=b[1] || a[2]!=b[2] || a[4]!=b[4] ||
+        (a[3]&0xe003fe0fu)!=(b[3]&0xe003fe0fu) || base.lighting_class!=(b[0]>>29))return false;
+    const Reader r{world.memory()};if(base.object!=r.word(b[4]))return false;
+    // Validate the same resource banks as an owned command. There are no
+    // intervening callbacks or writes, so compare c50 in place.
+    const auto palette=read_model_command_banks(r,unit,nullptr);
+    if(b[7]) {
+        const auto rows=rigid_palette_rows(r,b[7]);
+        return rows.size()==base.palette_rows.size() &&
+            !std::memcmp(rows.data(),base.palette_rows.data(),rows.size()*sizeof(PaletteMatrix));
+    }
+    const auto selected=select_palette(unit,palette);
+    if(selected.fault)throw FormatError(selected.fault);
+    return selected.count==base.palette_rows.size() &&
+        !std::memcmp(palette.matrices.data()+selected.first*sizeof(PaletteMatrix),
+                     base.palette_rows.data(),selected.count*sizeof(PaletteMatrix));
+}
+
+std::vector<PaletteMatrix> source_live_shadow_model_palette_tu15(
+    SourceRuntimeMemory& memory,const SourceCullDrawUnit& unit,std::span<const std::array<std::byte,72>> parts) {
+    const Reader r{memory};
+    const auto palette=read_model_command_banks(r,unit,nullptr);
+    if(!palette.resident || !std::ranges::equal(palette.parts,std::as_bytes(parts)))
+        throw FormatError("shadow scene live model parts differ from preloaded resources");
+    if(unit.words[7])return rigid_palette_rows(r,unit.words[7]);
+    std::vector<PaletteMatrix> rows;
+    const auto selected=copy_selected_palette(unit,palette,rows);
+    if(selected.fault)throw FormatError(selected.fault);
+    return rows;
+}
+
 SourceLiveProjectedModelPaletteTu15 source_live_projected_model_palette_tu15(
     SourceRuntimeMemory& memory,const SourceCullDrawUnit& unit,
     const std::function<std::span<const PaletteMatrix>(std::uint32_t,std::uint32_t)>& prepare) {
@@ -545,15 +726,7 @@ SourceLiveProjectedModelPaletteTu15 source_live_projected_model_palette_tu15(
         const auto palette=read_model_command_banks(r,unit,reference?&owned:nullptr);
         result.resident=palette.resident;
         if(!result.resident)return result;
-        if(!reference && !unit.words[7]) {
-            selected=select_palette(unit,palette.rigid_node,palette.base_count,
-                std::span(palette.regions).first(palette.region_count),palette.matrices.size()/sizeof(PaletteMatrix));
-            if(!selected.fault) {
-                result.rows.resize(selected.count);
-                std::memcpy(result.rows.data(),palette.matrices.data()+selected.first*sizeof(PaletteMatrix),
-                    selected.count*sizeof(PaletteMatrix));
-            }
-        }
+        if(!reference && !unit.words[7])selected=copy_selected_palette(unit,palette,result.rows);
     }
     // The original path validated the full resource before resolving the
     // object, then selected c50 after the presentation callback. The saved

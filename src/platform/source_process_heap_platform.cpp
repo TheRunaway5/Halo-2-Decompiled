@@ -3,6 +3,7 @@
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "platform/source_process_heap_platform_bindings.hpp"
 #include <algorithm>
+#include <bit>
 #include <system_error>
 
 namespace halo2 {
@@ -331,6 +332,20 @@ bool source_try_native_mappack11_heap_call(SourceRuntimeMemory &memory,SourcePhy
     SourcePhysicsFactoryFloatingPoint fp,const SourcePhysicsContactRuntimeServices &services,
     SourceRuntimeHostVirtualMemory &vm,PhysicsPlatformLocks &locks,const PhysicsPlatformLockServices &platform,
     const SourcePhysicsContactRecordObserver &observe,const SourceProcessHeapMemoryObserver &memory_observe) {
+    if(call.instruction==0x2dadeeu && call.target==0x2dd1d0u) {
+        if(&caller_bank!=&memory || !vm.backs(memory) || call.tail || word(memory,abi.gp[4])!=0x2dadf3u)
+            throw std::runtime_error("MapPack11 heap bitmap call lost its native caller frame");
+        if(services.instruction)services.instruction(0x2dd1d0u);
+        constexpr auto zero_flag=0x40u;
+        if(abi.gp[1]) {
+            abi.gp[0]=std::countr_zero(abi.gp[1]);
+            abi.eflags&=~zero_flag;
+        } else abi.eflags|=zero_flag;
+        if(services.instruction)services.instruction(0x2dd1d3u);
+        (void)word(memory,abi.gp[4]);
+        abi.gp[4]+=4u;
+        return true;
+    }
     if(!is_mappack11_heap_caller(call.instruction,call.target))return false;
     if(&caller_bank!=&memory || !vm.backs(memory) || call.tail ||
         word(memory,abi.gp[4])!=call.instruction+5u ||

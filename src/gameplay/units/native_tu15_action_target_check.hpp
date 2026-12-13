@@ -165,4 +165,116 @@ template<class State,class Reference,class Defer,class Route> bool bridge(State 
         [&](State &v,std::uint32_t *c,Trace<State> *t){return TargetCheck<State,Defer,Route>(v,c,t,defer,route);});
     return true;
 }
+
+// The production entry keeps registers live at both memory accesses and
+// register-only instructions so an observer can interrupt at any site.
+template<bool LiteralCallbacks, class State, class Defer, class Route>
+void run_native(State &state, Defer defer, Route route) {
+    Port<State, true, LiteralCallbacks> p{state, nullptr, nullptr, {}};
+    auto &g = p.gp;
+    auto &flags = p.flags;
+    const auto exclude = [&] {
+        g[esi] = p.pop(0x1ae5bbu);
+        g[ebx] = p.pop(0x1ae5bcu);
+        g[edi] = p.pop(0x1ae5bdu);
+        p.at(0x1ae5beu); set_low_byte(g[eax], flags.logic(0u, 1));
+        g[ebp] = p.pop(0x1ae5c0u);
+        p.ret(0x1ae5c1u, 16u);
+    };
+
+    g[eax] = p.read(0x1ae500u, g[esp] + 8u, 4);
+    p.push(0x1ae504u, g[ebp]);
+    g[ebp] = p.read(0x1ae505u, g[esp] + 0x14u, 4);
+    p.push(0x1ae509u, g[edi]);
+    g[edi] = p.read(0x1ae50au, g[esp] + 0xcu, 4);
+    p.at(0x1ae50eu); p.compare32(g[edi], g[eax]);
+    p.store(0x1ae510u, g[ebp], 1, 0u);
+    p.at(0x1ae514u);
+    if (flags.zf) {
+        g[edi] = p.pop(0x1ae5b4u);
+        p.at(0x1ae5b5u); set_low_byte(g[eax], flags.logic(0u, 1));
+        g[ebp] = p.pop(0x1ae5b7u);
+        p.ret(0x1ae5b8u, 16u);
+        return;
+    }
+
+    g[edx] = p.read(0x1ae51au, 0x4ecbd0u, 4);
+    g[edx] = p.read(0x1ae520u, g[edx] + 0x44u, 4);
+    p.at(0x1ae523u); g[ecx] = g[edi];
+    p.at(0x1ae525u); g[ecx] = flags.logic(g[ecx] & 0xffffu, 4);
+    p.at(0x1ae52bu); g[ecx] *= 3u;
+    p.push(0x1ae52eu, g[ebx]);
+    p.at(0x1ae52fu); g[edx] += 4u * g[ecx];
+    set_low_byte(g[ecx], p.read(0x1ae532u, g[edx] + 3u, 1));
+    p.at(0x1ae535u); g[ebx] = 1u;
+    p.at(0x1ae53au); g[ebx] = flags.shift(g[ebx], g[ecx] & 0xffu, 4);
+    p.at(0x1ae53cu); set_low_byte(g[eax], 1u);
+    p.at(0x1ae53eu); p.test8(g[ebx] & logic::acting_types);
+    p.at(0x1ae541u);
+    if (!flags.zf) {
+        g[eax] = p.read(0x1ae547u, g[edx] + 8u, 4);
+        g[ecx] = p.read(0x1ae54au, g[eax], 4);
+        g[edx] = p.read(0x1ae54cu, 0x4f0414u, 4);
+        p.at(0x1ae552u); g[ecx] = flags.logic(g[ecx] & 0xffffu, 4);
+        p.at(0x1ae558u); g[ecx] = flags.shift(g[ecx], logic::tag_instance_shift, 4);
+        g[ecx] = p.read(0x1ae55bu, g[edx] + g[ecx] + 8u, 4);
+        set_low_byte(g[edx], p.read(0x1ae55fu, g[eax] + 0x10au, 1));
+        p.at(0x1ae565u); set_low_byte(g[edx], flags.right(g[edx] & 0xffu, logic::excluded_bit, 1, false));
+        p.at(0x1ae568u); p.test8(g[edx] & 1u);
+        p.push(0x1ae56bu, g[esi]);
+        const auto link = p.read(0x1ae56cu, g[eax] + 0x138u, 2);
+        g[esi] = (g[esi] & 0xffff0000u) | link;
+        p.at(0x1ae573u);
+        if (!flags.zf) {
+            exclude();
+            return;
+        }
+        g[ecx] = p.read(0x1ae575u, g[ecx] + 0xbcu, 4);
+        p.at(0x1ae57bu); g[ecx] = flags.right(g[ecx], logic::tag_excluded_bit, 4, false);
+        p.at(0x1ae57eu); p.test8(g[ecx] & 1u);
+        p.at(0x1ae581u);
+        if (!flags.zf) {
+            exclude();
+            return;
+        }
+
+        set_low_byte(g[ecx], p.read(0x1ae583u, g[eax] + 0xaau, 1));
+        p.at(0x1ae589u); g[edx] = 1u;
+        p.at(0x1ae58eu); g[edx] = flags.shift(g[edx], g[ecx] & 0xffu, 4);
+        p.at(0x1ae590u); set_low_byte(g[ebx], 1u);
+        p.at(0x1ae592u); p.test8(g[edx] & logic::deferring_kinds);
+        p.at(0x1ae595u);
+        if (!flags.zf) {
+            p.at(0x1ae597u); flags.minus(g[esi] & 0xffffu, 0xffffffffu, 2);
+            p.at(0x1ae59bu);
+            if (flags.zf) {
+                g[eax] = p.read(0x1ae59du, g[esp] + 0x1cu, 4);
+                g[ecx] = p.read(0x1ae5a1u, g[esp] + 0x18u, 4);
+                p.push(0x1ae5a5u, g[ebp]);
+                p.push(0x1ae5a6u, g[eax]);
+                p.push(0x1ae5a7u, g[ecx]);
+                p.call(0x1ae5a8u, 0x1ae5adu, 0x1ae5e0u, defer);
+                g[esi] = p.pop(0x1ae5adu);
+                g[ebx] = p.pop(0x1ae5aeu);
+                g[edi] = p.pop(0x1ae5afu);
+                g[ebp] = p.pop(0x1ae5b0u);
+                p.ret(0x1ae5b1u, 16u);
+                return;
+            }
+        }
+
+        g[ecx] = p.read(0x1ae5c4u, g[esp] + 0x1cu, 4);
+        p.call_routed(route, 0x1ae5c8u, 0x1ae5cdu, 0x1e7810u);
+        p.at(0x1ae5cdu); set_low_byte(g[eax], flags.minus(0u, g[eax] & 0xffu, 1));
+        p.at(0x1ae5cfu); set_low_byte(g[eax], flags.borrow(g[eax] & 0xffu, g[eax] & 0xffu, 1));
+        p.at(0x1ae5d1u); set_low_byte(g[eax], flags.increment(g[eax] & 0xffu, 1, false));
+        p.store(0x1ae5d3u, g[ebp], 1, g[eax] & 0xffu);
+        p.at(0x1ae5d6u); set_low_byte(g[eax], g[ebx]);
+        g[esi] = p.pop(0x1ae5d8u);
+    }
+    g[ebx] = p.pop(0x1ae5d9u);
+    g[edi] = p.pop(0x1ae5dau);
+    g[ebp] = p.pop(0x1ae5dbu);
+    p.ret(0x1ae5dcu, 16u);
+}
 } // namespace halo2::native_action_target_check_detail

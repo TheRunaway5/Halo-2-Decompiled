@@ -286,6 +286,8 @@ public:
     void set_campaign_ai_orders_tu15(std::uint32_t reference,std::int16_t order);
     void clone_campaign_players_weapon_tu15(std::uint32_t parent,std::uint32_t parent_marker,
         std::uint32_t child_marker);
+    bool set_campaign_device_position_track_tu15(std::uint32_t device,std::uint32_t track,
+        std::uint32_t seconds_bits);
     // Explicit caller input, including retained native stack scratch. The
     // journal owns a copy; arbitrary memory writes remain unrecorded work.
     void write_source_call_input(std::uint32_t,std::span<const std::byte>);
@@ -465,6 +467,9 @@ public:
     void observe_sound_submissions(SourceSoundSubmitObserverTu15);
     void observe_sound_requests(SourceSoundRequestObserverTu15);
     void observe_sound_requests_with_context(SourceSoundRequestContextObserverTu15);
+    // Match publication remains active on muted and headless hosts. Zoom
+    // has its own recipient journal, independent of these world impulses.
+    void observe_multiplayer_sound_requests(SourceSoundRequestObserverTu15);
     // Committed native CABC0 decision before its local-user sound gate.
     // Independent of sound tracing/output so nonlocal resets remain visible.
     void observe_weapon_zoom_resets(SourceWeaponZoomResetObserverTu15);

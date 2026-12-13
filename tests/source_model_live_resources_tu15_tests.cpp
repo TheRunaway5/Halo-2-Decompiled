@@ -6,6 +6,7 @@
 #include "halo2/source_object_admission.hpp"
 #include "halo2/source_live_model_draws_tu15.hpp"
 #include "halo2/source_live_model_geometry_tu15.hpp"
+#include "halo2/source_live_projected_model_palette_tu15.hpp"
 #include "rendering/models/model_frame_pose_cache.hpp"
 #include "halo2/source_effect_light_opaque.hpp"
 #include "halo2/source_bsp_effect_lights.hpp"
@@ -459,6 +460,17 @@ int main(int argc,char**argv)try {
         // It cannot rely on an explosion to select ordinary model geometry.
         const auto lit_base=base_draws;
         for(const auto& draw:lit_base) {
+            auto parts=draw.geometry.geometry.parts;
+            const auto rows=source_live_shadow_model_palette_tu15(world.memory(),draw.unit,parts);
+            if(rows.size()!=draw.palette_rows.size() || rows.empty() ||
+               std::memcmp(rows.data(),draw.palette_rows.data(),rows.size()*sizeof(rows.front())))
+                throw FormatError("shadow selection changed the completed c50 rows");
+            if(parts.empty())throw FormatError("shadow parts negative control has no source part");
+            parts.back().back()^=std::byte{1};
+            rejected=false;
+            try{source_live_shadow_model_palette_tu15(world.memory(),draw.unit,parts);}
+            catch(const FormatError&){rejected=true;}
+            if(!rejected)throw FormatError("shadow palette accepted a one-bit part mismatch");
             if(!source_live_model_base_matches_tu15(draw,world,draw.unit))
                 throw FormatError("completed main unit no longer owns its actual original palette");
             auto wrong=draw;wrong.object^=0x10000u;
@@ -469,6 +481,9 @@ int main(int argc,char**argv)try {
             wrong.palette_rows[0][0]=std::bit_cast<float>(std::bit_cast<std::uint32_t>(wrong.palette_rows[0][0])^1u);
             if(source_live_model_base_matches_tu15(wrong,world,draw.unit))
                 throw FormatError("base/light handoff accepted a one-bit pose difference behind matching tokens");
+            wrong=draw;wrong.palette_rows.pop_back();
+            if(source_live_model_base_matches_tu15(wrong,world,draw.unit))
+                throw FormatError("base/light handoff accepted a truncated palette prefix");
         }
         // Every byte is exactly idempotent through the existing renderer's
         // 131ED0/131BB0 boundary; absent source channels retain prior values.

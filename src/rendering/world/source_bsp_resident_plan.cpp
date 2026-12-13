@@ -324,15 +324,65 @@ void SourceBspResidentPlan::merge_into(SourceBspMergedDrawPlan &result,
     result.borrowed_runs.clear();
     result.draws.clear();result.descriptors.clear();result.dynamic_vertices.clear();result.logical_vertices=0;result.borrowed_object_vertices=0;
     if(bindings.size()!=resident_parts_.size())throw FormatError("BSP view bindings differ from resident catalogue");
+    const auto validate=[&](const SourceBspDrawKey &key) {
+        if(key.material>=material_count || key.lightmap>=lightmap_count)
+            throw FormatError("invalid dynamic material/lightmap index");
+    };
+    const auto resident_part=[&](unsigned p) {
+        return resident_parts_[p].original.geometry!=-1 &&
+            (!bindings[p].stipple || bindings[p].stipple==resident_parts_[p].uniform_stipple);
+    };
+    const auto append_vertex=[&](const Vertex& raw,unsigned p) {
+        auto v=raw;v.material=*bindings[p].material;
+        if(bindings[p].stipple)v.source_stipple_level=*bindings[p].stipple;
+        result.dynamic_vertices.push_back(v);
+    };
+    const auto append_part=[&](unsigned p) {
+        const auto& part=resident_parts_[p];
+        for(const auto& raw:std::span{packed_vertices_}.subspan(part.first,part.count))append_vertex(raw,p);
+    };
+    // The depth owner requests a BSP-only plan. With distinct final keys
+    // there is no run merge: sort the tokens in place, keeping the catalogue
+    // ordinal in first until the final vertex ranges are assigned.
+    const auto* fresh=std::getenv("HALO2_REFERENCE_FRESH_BSP_PLANS");
+    if(objects.empty() && !(fresh && *fresh)) {
+        result.draws.reserve(resident_parts_.size());
+        std::size_t dynamic_count{};
+        for(unsigned p=0;p<resident_parts_.size();++p)if(bindings[p].material) {
+            const auto& part=resident_parts_[p];
+            auto key=part.original;key.material=*bindings[p].material;validate(key);
+            const auto storage=resident_part(p)?SourceBspVertexStorage::resident:SourceBspVertexStorage::dynamic;
+            if(storage==SourceBspVertexStorage::dynamic)dynamic_count+=part.count;
+            result.draws.push_back({key,storage,p,part.count});
+        }
+        auto& draws=result.draws;
+        std::sort(draws.begin(),draws.end(),[](const auto& a,const auto& b){return a.key<b.key;});
+        if(std::adjacent_find(draws.begin(),draws.end(),[](const auto& a,const auto& b){return a.key==b.key;})==draws.end()) {
+            narrowed(std::size_t(dynamic_first)+dynamic_count);
+            result.dynamic_vertices.reserve(dynamic_count);
+            result.descriptors.reserve(draws.size());
+            std::size_t logical=logical_first;
+            for(auto& draw:draws) {
+                const auto p=draw.first;
+                draw.logical_first=narrowed(logical);logical+=draw.count;
+                result.descriptors.push_back({draw.key.material,draw.key.lightmap});
+                if(draw.storage==SourceBspVertexStorage::resident)draw.first=resident_parts_[p].first;
+                else {
+                    draw.first=narrowed(std::size_t(dynamic_first)+result.dynamic_vertices.size());
+                    append_part(p);
+                }
+            }
+            narrowed(logical);result.logical_vertices=narrowed(logical-std::size_t(logical_first));
+            return;
+        }
+        // Rebound parts with the same key must use raw global encounter order.
+        draws.clear();
+    }
     struct Run {std::size_t first{},count{};};
     struct InputRun {SourceBspDrawKey key;unsigned part{};Run object;bool resident{};};
     struct Entry {std::span<const InputRun> parts,object_runs;std::size_t object_count{};};
     std::vector<InputRun> inputs;inputs.reserve(resident_parts_.size());
     std::vector<std::pair<SourceBspDrawKey,Entry>> entries;
-    const auto validate=[&](const SourceBspDrawKey &key) {
-        if(key.material>=material_count || key.lightmap>=lightmap_count)
-            throw FormatError("invalid dynamic material/lightmap index");
-    };
     for(unsigned i=0;i<resident_parts_.size();++i)if(bindings[i].material) {
         auto key=resident_parts_[i].original;key.material=*bindings[i].material;validate(key);
         inputs.push_back({key,i,{},true});
@@ -356,11 +406,7 @@ void SourceBspResidentPlan::merge_into(SourceBspMergedDrawPlan &result,
         first=last;
     }
     const auto resident_entry=[&](const Entry &entry) {
-        if(entry.parts.size()!=1 || !entry.object_runs.empty())return false;
-        const auto p=entry.parts.front().part;
-        return resident_parts_[p].original.geometry!=-1 &&
-            (!bindings[p].stipple || (resident_parts_[p].uniform_stipple &&
-                *bindings[p].stipple==*resident_parts_[p].uniform_stipple));
+        return entry.parts.size()==1 && entry.object_runs.empty() && resident_part(entry.parts.front().part);
     };
     const auto borrowed_entry=[&](const Entry &entry) {
         return borrow_objects && entry.parts.empty() && !entry.object_runs.empty();
@@ -392,20 +438,15 @@ void SourceBspResidentPlan::merge_into(SourceBspMergedDrawPlan &result,
             result.borrowed_object_vertices+=token.count;
         } else {
             token.first=narrowed(std::size_t(dynamic_first)+result.dynamic_vertices.size());
-            const auto append=[&](const Vertex &raw,const SourceBspPartBinding &binding) {
-                auto v=raw;v.material=*binding.material;if(binding.stipple)v.source_stipple_level=*binding.stipple;
-                result.dynamic_vertices.push_back(v);
-            };
             if(entry.parts.size()==1) {
-                const auto &part=resident_parts_[p];
-                for(const auto &raw:std::span{packed_vertices_}.subspan(part.first,part.count))append(raw,bindings[p]);
+                append_part(p);
             } else if(!entry.parts.empty()) {
                 // Explicit colliding-binding control: preserve raw global
                 // input order when several catalogue keys collapse together.
                 for(unsigned i=0;i<raw_vertices_.size();++i) {
                     const auto part=raw_part_[i];if(!bindings[part].material)continue;
                     auto actual=resident_parts_[part].original;actual.material=*bindings[part].material;
-                    if(actual==key)append(raw_vertices_[i],bindings[part]);
+                    if(actual==key)append_vertex(raw_vertices_[i],part);
                 }
             }
             // The ordinary caller appends dynamic objects after the BSP base.

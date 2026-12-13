@@ -1,5 +1,6 @@
 #include "rendering/native_tu15_view_reset.hpp"
 #include "rendering/native_tu15_view_setup.hpp"
+#include "rendering/native_tu15_cluster_contents.hpp"
 #include "halo2/source_execution_inputs.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -188,9 +189,95 @@ void compare_camera_clear(std::uint32_t site,unsigned row,Policy policy,bool eli
          after.x87_status==before.x87_status && after.floating_point->mxcsr==before.floating_point->mxcsr,
          "Camera REP publication differs");
 }
+void shadow_receiver() {
+    SourceRuntimeMemory bank;
+    using Access=SourceRuntimeMemory::Access;
+    bank.mount(root-0x1000u,std::vector<std::byte>(0x2000,std::byte{0x5a}),Access::ReadWrite,"shadow stack");
+    bank.mount(view_bank,std::vector<std::byte>(0x6000,std::byte{0x76}),Access::ReadWrite,"shadow view");
+    constexpr auto source=root+32u;
+    constexpr std::array frame{0x60300000u,0u,source,source+448u,0x3f000000u,0x556e18u,0u,2u};
+    for(unsigned n=0;n<frame.size();++n)put(bank,root+n*4u,frame[n]);
+    need(Scope::owns_shadow_root(bank,root),"Shadow caller refused");
+    for(unsigned n:{0u,1u,2u,3u,5u,6u}) {
+        put(bank,root+n*4u,frame[n]^1u);
+        need(!Scope::owns_shadow_root(bank,root),"Unexpected shadow input admitted");
+        put(bank,root+n*4u,frame[n]);
+    }
+    for(unsigned i=0;i<camera_words;++i)put(bank,source+4u*i,0x3e000000u+3u*i);
+    struct Watch {
+        std::uint32_t word{};
+        bool anchors(std::uint32_t address,std::size_t bytes) const noexcept {
+            return word>=address && word-address<bytes;
+        }
+    } watch;
+    unsigned anchored_writes{};
+    source_runtime_register_write_observer(bank,&watch,[&](auto address,auto bytes) {
+        if(watch.anchors(address,bytes))++anchored_writes;
+    });
+    std::uint32_t pc{};
+    SourcePhysicsContactRuntimeServices services;
+    services.instruction=[&](auto address){pc=address;};
+    services.instruction_cursor={&pc,nullptr,nullptr,service_sites,
+        std::this_thread::get_id(),&services.instruction.target_type(),true,true};
+    SourceRuntimeWriteSerial serial(bank,SourceRuntimeWriteSerial::Visibility::CallBoundary);
+    std::optional<Scope> scope;
+    if(!reference()) {
+        scope.emplace(bank,serial,services,root,watch);
+        watch.word=camera_buffer+8u;
+        need(!scope->copy_camera(root-0x44u,source,camera_buffer,camera_words),"Anchor overwritten");
+        watch.word=0u;
+        need(!scope->copy_camera(root-0x44u,source+4u,camera_buffer,camera_words) &&
+             !scope->copy_camera(root-0x44u,source,camera_buffer,2u*camera_words) &&
+             !scope->object_arguments(root-0x44u,0x134e2au,1,2,3) &&
+             !scope->object_arguments(root-0x48u,0x134e2bu,1,2,3),"Foreign shadow frame accepted");
+        need(!serial.load() && !anchored_writes,"Refused transfer published a write");
+        need(scope->copy_camera(root-0x44u,source,camera_buffer,camera_words) &&
+             !std::memcmp(bank.view(source,camera_bytes).data(),bank.view(camera_buffer,camera_bytes).data(),camera_bytes),
+             "Shadow camera words differ");
+        need(scope->fill(root-0x20u,0x137457u,secondary_view+0x1cu,128u,0xffffffffu) &&
+             serial.load()==camera_words+128u,"Shadow reset serial differs");
+    }
+
+    // Both object lists must preserve all four arguments, including the
+    // high bytes of the fog word, and publish the original CALL cursor.
+    namespace cluster=native_cluster_contents_detail;
+    for(const auto walk:{cluster::Walk::collideable_next,cluster::Walk::other_next}) {
+        const auto site=walk==cluster::Walk::collideable_next?0x134e2au:0x134ee0u;
+        constexpr auto sp=root-0x48u;
+        for(const bool guarded:{false,true}) {
+            watch.word=guarded?sp-8u:0u;
+            const auto prior=serial.load();
+            const auto observed=anchored_writes;
+            SourcePhysicsContactRecordObserver observer;
+            State state{bank,observer,services,SourcePhysicsContactImage::TitleUpdate15};
+            SourcePhysicsContactRuntimeAbi abi{};
+            abi.gp[4]=sp;
+            abi.floating_point=SourcePhysicsFactoryFloatingPoint{0x37fu,0x1f80u};
+            state.load(abi);
+            cluster::Kept kept{};
+            kept.view=secondary_view;kept.next=0xffffffffu;kept.inside_fog=0x789abc01u;
+            const std::array expected{site+5u,0x98760001u,guarded?4u:3u,kept.inside_fog,0u};
+            unsigned calls{};
+            auto child=[&](State &s,std::uint32_t target,std::uint32_t from,auto&) {
+                need(target==0x135b60u && from==site && pc==site && s.gp[4]==sp-20u &&
+                     s.gp[0]==secondary_view && serial.load()==prior+5u,"Shadow object child ABI differs");
+                need(!std::memcmp(bank.view(sp-20u,20u).data(),expected.data(),20u),"Shadow arguments differ");
+                ++calls;s.gp[4]+=20u;
+            };
+            cluster::Noop before;
+            cluster::Adapter adapter{state,child,before};
+            adapter.admit_object(walk,{expected[1],expected[2],expected[3],expected[4]},kept);
+            need(calls==1 && state.gp[4]==sp && anchored_writes==observed+unsigned(guarded),
+                 "Object arguments skipped an observer or child");
+        }
+    }
+    scope.reset();
+    source_runtime_unregister_write_observer(bank,&watch);
+}
 } // namespace
 
 int main() try {
+    shadow_receiver();
     compare(false,0,Policy::Ordinary);
     compare(false,1,Policy::Ordinary);
     compare(false,512,Policy::Ordinary);

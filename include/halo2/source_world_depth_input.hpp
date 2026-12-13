@@ -5,6 +5,7 @@
 #include "halo2/source_main_camera_receipt_tu15.hpp"
 #include "halo2/native_world_kernel.hpp"
 #include "halo2/bitmap_frame_animation.hpp"
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <variant>
@@ -108,7 +109,8 @@ struct SourceWorldDepthCompletedMaterial {
     std::array<std::uint32_t,60> native_controls{};
 };
 // Complete native source input admission for ordinary BSP W depth.
-// The source memory, complete Mesh and real target use must outlive it.
+// The source memory, complete Mesh, immutable resident plan and real target
+// use must outlive it.
 class SourceWorldDepthInput {
 public:
     // Access checks the live World/borrow/camera/device. The Renderer audits
@@ -116,6 +118,9 @@ public:
     // boundaries; individual draw checks do not rescan unrelated texture banks.
     const SourceWorldDepthRaster& raster(const RendererTargets::Use&) const;
     std::span<const SourceWorldDepthMaterialIdentity> identities() const {return identities_;}
+    bool admits_identity(const SourceWorldDepthMaterialIdentity& identity) const {
+        return std::binary_search(identities_.begin(),identities_.end(),identity);
+    }
     // Complete owner coverage is mandatory. No partial root/child success is
     // returned; callers validate before uploading or recording anything.
     void validate_completed(const RendererTargets::Use&,
@@ -154,7 +159,9 @@ public:
         std::array<float,3> forward,std::array<float,3> up) const;
     void validate_camera_push(const RendererTargets::Use&,ShaderVector forward,
         ShaderVector eye,ShaderVector viewport) const;
-    std::span<const Vertex> selected_geometry() const {return selected_geometry_;}
+    // Only callers needing all vertices in original encounter order pay for
+    // expansion. Resident submissions use the immutable catalogue directly.
+    std::span<const Vertex> selected_geometry() const;
     const Cache& cache_owner()const {return *cache_;}
 private:
     void validate_lifetime(const RendererTargets::Use&) const;
@@ -178,13 +185,22 @@ private:
     friend SourceWorldDepthInput source_world_depth_input_tu15(
         const SourceRuntimeMemory&,const RendererTargets::Use&,const Cache&,
         const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&,std::array<std::uint32_t,2>);
+    // The textual identity keeps its original sort order. This separate
+    // location resolves that same child in the live mesh without parsing it.
+    struct MaterialLocation {
+        enum Role {Root,Environment,Before,After,Bloom,Planar,WorldPlanar} role;
+        unsigned ordinal{};
+        const Material* resolve(const Material& root)const;
+    };
+    struct SelectedMaterial;
+    static std::vector<SelectedMaterial> selected_materials(const Mesh&,std::span<const SourceBspShaderPart>);
     struct MaterialOwner {
         SourceWorldDepthMaterialIdentity identity;
         const Material* material{};
+        MaterialLocation location;
         std::uint32_t shader{},lod{},template_pass{},implementation{};
         unsigned forward_vertex{},blend{};
         ForwardRasterState raster;
-        VertexProgram vertex;
         std::vector<std::byte> tokens;
         PackedSourceVertexDeclaration declaration;
         ShaderConstants constants;
@@ -209,16 +225,15 @@ private:
     // requires that plan to outlive this input.
     std::span<const Vertex> resident_atlas_;
     std::shared_ptr<const std::vector<Vertex>> owned_atlas_;
-    std::vector<Vertex> selected_geometry_;
+    struct Selection;
+    std::shared_ptr<Selection> selection_;
     std::vector<SourceBspPartBinding> bindings_;
     SourceBspMergedDrawPlan expected_bsp_;
     std::vector<SourceBspDrawKey> selected_draws_;
     std::vector<SourceBspDrawKey> independent_draws_;
-    struct GeometryRun {std::size_t first{},count{};};
     struct DrawGeometry {
         SourceBspDrawKey key;
-        std::size_t count{};
-        std::vector<GeometryRun> runs;
+        std::size_t part{};
     };
     std::vector<DrawGeometry> draw_geometry_;
     struct WaterOwner {

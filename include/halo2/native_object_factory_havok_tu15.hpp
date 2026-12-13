@@ -193,7 +193,7 @@ bool havok_construct_fixed_biped_body(SourcePhysicsContactMemory&,std::uint32_t 
 // +4 |= 0x80; its result is +1C), crate 1DD950 or creature 1DEF50 shape
 // builder, then 1CD6A0 (+88/+94, no force), +4 |= 1 and bit 17 from the
 // header's +2 bit 0. Supplying the biped services admits 1DEE30's native
-// caller. Each selected child still requires its actual construction owner.
+// caller. The live vehicle scope supplies 1DD9A0 and its original child routes.
 void havok_component_refresh(SourcePhysicsContactMemory&,std::uint32_t datum,HavokFp&,
     const HavokBipedRefreshServices* biped_services=nullptr);
 // 1CC310(object, flags): with a Havok component (+B4) the component row
@@ -206,11 +206,13 @@ using HavokPairContactCleanup=std::function<void(SourcePhysicsContactMemory&,std
     std::uint32_t owner,std::uint32_t scratch_end,HavokFp&)>;
 using HavokModelConstraintRemoval=std::function<void(SourcePhysicsContactMemory&,std::uint32_t constraint,
     std::uint32_t scratch,HavokFp&)>;
+using HavokVehicleShapeRefresh=std::function<void(std::uint32_t component,std::uint32_t body,
+    std::uint32_t component_rows,bool active,HavokFp&)>;
 class HavokComponentRemovalScope final {
  public:
   // Supplied World callbacks must outlive the synchronous removal scope.
   explicit HavokComponentRemovalScope(const HavokPairContactCleanup* = nullptr,
-      const HavokModelConstraintRemoval* = nullptr) noexcept;
+      const HavokModelConstraintRemoval* = nullptr,const HavokVehicleShapeRefresh* = nullptr) noexcept;
   ~HavokComponentRemovalScope();
   HavokComponentRemovalScope(const HavokComponentRemovalScope&)=delete;
   HavokComponentRemovalScope& operator=(const HavokComponentRemovalScope&)=delete;
@@ -218,6 +220,7 @@ class HavokComponentRemovalScope final {
   bool previous_;
   const HavokPairContactCleanup* previous_cleanup_;
   const HavokModelConstraintRemoval* previous_constraint_removal_;
+  const HavokVehicleShapeRefresh* previous_vehicle_refresh_;
 };
 void havok_component_state_flags(SourcePhysicsContactMemory&,std::uint32_t object,std::uint32_t flags,HavokFp&,
     std::uint32_t sp=0);

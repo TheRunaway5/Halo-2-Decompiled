@@ -1,4 +1,5 @@
 #include "halo2/native_tu15_render_prepare.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include <bit>
 #include <stdexcept>
 #include <vector>
@@ -6,8 +7,7 @@
 namespace halo2 {
 namespace {
 std::uint32_t read(const SourcePhysicsContactMemory& m,std::uint32_t at,unsigned size=4) {
-    std::array<std::byte,4> b{};m.read(at,std::span(b).first(size));std::uint32_t v{};
-    for(unsigned i=0;i<size;++i)v|=std::to_integer<unsigned>(b[i])<<(8*i);return v;
+    return physics_step_detail::r(m,at,size);
 }
 std::int32_t signed_half(std::uint32_t v){return std::bit_cast<std::int16_t>(std::uint16_t(v));}
 }
@@ -18,7 +18,10 @@ void native_tu15_render_object_prepare_41c10(const SourcePhysicsContactMemory& m
     for(;;) {
         const auto pool=read(m,0x4ecbd0u),rows=read(m,pool+0x44u);
         auto body=read(m,rows+12u*(object&65535u)+8u);
-        s.update_d7230(object,mode,flags,fp);s.attached_41970(mode,object,fp);
+        if(!s.try_empty_pair || !s.try_empty_pair(object,mode,flags)) {
+            s.update_d7230(object,mode,flags,fp);
+            s.attached_41970(mode,object,fp);
+        }
         const auto child=read(m,body+0x10u);
         if(child!=0xffffffffu){parents.push_back(body);object=child;continue;}
         for(;;) {

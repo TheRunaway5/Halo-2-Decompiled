@@ -244,29 +244,6 @@ SampledSkeleton sample_skeleton(const RenderModel &model,
     resolve(i);
   return {std::move(world), std::move(mapping)};
 }
-std::vector<std::array<float,12>> skin_palette(const RenderModel &model,
-                               const std::vector<Transform> &world,
-                               const std::vector<int> &mapping) {
-  if (model.skin.size() != model.mesh.vertices.size() ||
-      mapping.size() != model.bones.size())
-    throw FormatError("invalid model skin mapping");
-  std::vector<Transform> model_world,inverse;
-  model_world.reserve(model.bones.size());inverse.reserve(model.bones.size());
-  for (std::size_t i = 0; i < model.bones.size(); ++i) {
-    if(mapping[i]<0 || std::size_t(mapping[i])>=world.size())
-      throw FormatError("model skin node outside actual world bank");
-    model_world.push_back(world[std::size_t(mapping[i])]);
-    const auto &b=model.bones[i];Transform bind;bind.scale=b.inverse_scale;
-    for(unsigned c=0;c<3;++c)
-      bind.basis[c]={b.inverse[c*3],b.inverse[c*3+1],b.inverse[c*3+2]};
-    bind.position={b.inverse[9],b.inverse[10],b.inverse[11]};
-    inverse.push_back(bind);
-  }
-  //1376C0 composes the original Transform bank before flattening its rows.
-  auto skin=source_model_skin_palette(model_world,inverse);
-  append_source_model_compounds(skin,model.compound_nodes);
-  return skin;
-}
 void finish_skin(const RenderModel &model,std::vector<Vertex> &vertices,
                  std::span<const std::array<float,12>> skin) {
   const auto *reference=std::getenv("HALO2_REFERENCE_SCALAR_SKINNING");
@@ -281,10 +258,21 @@ void finish_skin(const RenderModel &model,std::vector<Vertex> &vertices,
 std::vector<Vertex> skin_model(const RenderModel &model,
                                const std::vector<Transform> &world,
                                const std::vector<int> &mapping) {
-  auto skin=skin_palette(model,world,mapping);
-  auto vertices=model.mesh.vertices;
-  finish_skin(model,vertices,skin);
-  return vertices;
+  if(model.skin.size()!=model.mesh.vertices.size() || mapping.size()!=model.bones.size())
+    throw FormatError("invalid model skin mapping");
+  if(mapping.size()==world.size()) {
+    std::size_t first=0;
+    while(first<mapping.size() && std::size_t(mapping[first])==first)++first;
+    if(first==mapping.size())return skin_model_world_nodes(model,world);
+  }
+  std::vector<Transform> model_world;
+  model_world.reserve(mapping.size());
+  for(const auto node:mapping) {
+    if(node<0 || std::size_t(node)>=world.size())
+      throw FormatError("model skin node outside actual world bank");
+    model_world.push_back(world[std::size_t(node)]);
+  }
+  return skin_model_world_nodes(model,model_world);
 }
 std::vector<Transform> model_order_nodes(const SampledSkeleton &pose) {
   std::vector<Transform> nodes;nodes.reserve(pose.model_mapping.size());
@@ -299,9 +287,20 @@ std::vector<Transform> model_order_nodes(const SampledSkeleton &pose) {
 std::vector<std::array<float,12>> model_skin_world_palette(const RenderModel &model,
                                                         std::span<const Transform> nodes) {
   if(nodes.size()!=model.bones.size())throw FormatError("posed model world bank count changed");
-  std::vector<int> mapping(nodes.size());
-  for(std::size_t i=0;i<mapping.size();++i)mapping[i]=int(i);
-  return skin_palette(model,std::vector<Transform>(nodes.begin(),nodes.end()),mapping);
+  if(model.skin.size()!=model.mesh.vertices.size())throw FormatError("invalid model skin mapping");
+  // Completed WORLD banks are already in model order. 1376C0 reads them
+  // synchronously, so neither an identity map nor a reordered copy is needed.
+  std::vector<Transform> inverse;inverse.reserve(model.bones.size());
+  for(const auto& b:model.bones) {
+    Transform bind;bind.scale=b.inverse_scale;
+    for(unsigned c=0;c<3;++c)
+      bind.basis[c]={b.inverse[c*3],b.inverse[c*3+1],b.inverse[c*3+2]};
+    bind.position={b.inverse[9],b.inverse[10],b.inverse[11]};
+    inverse.push_back(bind);
+  }
+  auto skin=source_model_skin_palette(nodes,inverse);
+  append_source_model_compounds(skin,model.compound_nodes);
+  return skin;
 }
 namespace {
 // Keep each reused resident model's palette-independent admission summary by
@@ -384,10 +383,10 @@ bool model_skin_gpu_requested()noexcept {
 }
 std::vector<Vertex> skin_model_world_nodes(const RenderModel &model,
                                           std::span<const Transform> nodes) {
-  if(nodes.size()!=model.bones.size())throw FormatError("posed model world bank count changed");
-  std::vector<int> mapping(nodes.size());
-  for(std::size_t i=0;i<mapping.size();++i)mapping[i]=int(i);
-  return skin_model(model,std::vector<Transform>(nodes.begin(),nodes.end()),mapping);
+  auto skin=model_skin_world_palette(model,nodes);
+  auto vertices=model.mesh.vertices;
+  finish_skin(model,vertices,skin);
+  return vertices;
 }
 std::vector<Vertex> pose_model(const RenderModel &model,
                                const AnimationClip *clip, float seconds,

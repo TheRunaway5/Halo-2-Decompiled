@@ -10,19 +10,22 @@ layout(push_constant) uniform MotionBlur {
     ivec4 bounds;
     vec2 extent;
     float shutterFraction;
-    uint wDepth;
+    float wDistance;
 } blur;
 
 void main() {
     // Z and reciprocal W are affine in screen space. Use the local plane
     // to keep the gather on sloping surfaces and reject depth discontinuities.
-    bool wDepth = blur.wDepth != 0u;
-    float plane = wDepth ? 1024.0 * gl_FragCoord.w : gl_FragCoord.z;
+    // The foreground projection already carries the title's 0.15 W scale.
+    bool wDepth = blur.wDistance > 0.0;
+    float plane = wDepth ? blur.wDistance * gl_FragCoord.w : gl_FragCoord.z;
     vec2 slope = vec2(dFdx(plane), dFdy(plane));
     float expected = wDepth ? 1.0 / plane : plane;
     ivec2 center = ivec2(gl_FragCoord.xy);
     float actual = texelFetch(rawDepth, center, 0).r;
-    float tolerance = wDepth ? max(0.000002, abs(expected) * 0.0002) : 0.000002;
+    // A broad depth floor spans distinct fingers and props in the compressed
+    // first-person W range. Allow four D24 steps near the eye.
+    float tolerance = wDepth ? max(4.0 / 16777215.0, abs(expected) * 0.0002) : 0.000002;
     if (actual >= 1.0 || abs(actual - expected) > tolerance || previousClip.w <= 0.0)
         discard;
 

@@ -5,6 +5,7 @@
 #include "halo2/object_lighting.hpp"
 #include "rendering/models/model_skin_vertices.hpp"
 #include "rendering/models/model_frame_pose_cache.hpp"
+#include "rendering/models/retained_model_draws.hpp"
 #include <algorithm>
 #include <bit>
 #include <cerrno>
@@ -366,15 +367,61 @@ void prepared_assets(const std::filesystem::path &path) {
             draw.unit.words[0]=1;draw.unit.words[1]=tag->datum;draw.unit.words[3]=section<<9;draws.push_back(draw);
         }
         const SourceModelShaderView view{{{0,0,-1,0},240.f},source_shader_lod_view(0,480,false,false),1.f,.85f,false};
-        const auto expected=source_live_model_base_vertices_tu15(owner,definition,tag->datum,draws,lods,shaders,nodes,view);
+        Environment gather("HALO2_REFERENCE_COPY_MODEL_SECTIONS");
+        gather.set(true);
+        std::vector<std::uint32_t> expected_ids,actual_ids;
+        const auto expected=source_live_model_base_vertices_tu15(owner,definition,tag->datum,draws,lods,shaders,nodes,view,
+            {},nullptr,{},&expected_ids);
         need(expected && !expected->empty(),"Prepared MCC selected CPU owner is absent");
+        gather.set(false);
+        const auto cpu=source_live_model_base_vertices_tu15(owner,definition,tag->datum,draws,lods,shaders,nodes,view);
+        need(cpu.has_value(),"Direct CPU selection lost prepared owner");
+        same_vertices(*expected,*cpu,"Direct section selection changed selected CPU vertex bytes");
+        ModelFramePoseCache retained_cpu;
+        const auto retain=[&](const auto& commands) {
+            return RetainedModelDraws::select(retained_cpu,owner,definition,tag->datum,
+                commands,lods,shaders,nodes,view);
+        };
+        const auto first=retain(draws);
+        need(first && first->ordinals==expected_ids,"Retained model base lost original source ordinals");
+        same_vertices(*expected,first->vertices,"Retained model base changed shader or pose bytes");
+        need(first==retain(draws),"Identical selection did not retain its vertex allocation");
+        retained_cpu.begin_cpu_frame();
+        const auto next=retain(draws);
+        need(next && next->ordinals==expected_ids,"Adjacent frame lost its selected draw");
+        if(retained_cpu.reuses())need(next==first,"Adjacent frame rebuilt a matching selection");
+        auto alternate=draws;
+        alternate.front().unit.words[6]^=255u<<16;
+        const auto different=retain(alternate);
+        const auto check=source_live_model_base_vertices_tu15(owner,definition,tag->datum,alternate,lods,shaders,nodes,view);
+        need(check && different && different!=next,"Changed stipple reused a previous draw");
+        same_vertices(*check,different->vertices,"Retained draw ignored new stipple");
+        alternate.back().override_slot=1;
+        need(!retain(alternate),"Retained model base accepted a late override");
+        same_vertices(*expected,first->vertices,"Later submissions changed retained draw storage");
+        const auto world_draw=RetainedModelDraws::select(retained_cpu,owner,definition,tag->datum,
+            draws,lods,shaders,nodes,view,777);
+        need(world_draw && world_draw->material_base==777 && world_draw->ordinals==expected_ids,
+            "Loose object material base lost its owner or ordinals");
+        auto rebased=*expected;
+        for(auto& v:rebased)v.material+=777;
+        same_vertices(rebased,world_draw->vertices,"Loose object material base changed selected vertices");
+        std::vector<unsigned> slots;
+        for(const auto& v:rebased)if(slots.empty() || slots.back()!=v.material)slots.push_back(v.material);
+        need(std::ranges::equal(world_draw->material_runs.for_vertices(world_draw->vertices),slots),
+            "Loose object material summary omitted the final material base");
+        need(world_draw->material_runs.for_vertices(first->vertices).empty(),
+            "Loose object material summary admitted another selection");
         _mm_setcsr((_mm_getcsr()&~0x6000u)|0x1fa0u);
         describe_numeric_admission(model,nodes);
         std::shared_ptr<const ModelSkinGeometry> deferred;
-        auto actual=source_live_model_base_vertices_tu15(owner,definition,tag->datum,draws,lods,shaders,nodes,view,{},&deferred);
+        auto actual=source_live_model_base_vertices_tu15(owner,definition,tag->datum,draws,lods,shaders,nodes,view,
+            {},&deferred,{},&actual_ids);
         need(actual.has_value(),"Prepared MCC deferred owner was lost");
+        need(actual_ids==expected_ids,"Direct section selection changed source ordinals");
         const bool owner_gpu=bool(deferred);
         if(deferred) {
+            need(deferred->source_vertices==expected_ids,"Deferred ordinals diverged from gathered source ordinals");
             need(deferred->owner==owner && deferred->definition==definition && deferred->render_model==tag->datum && deferred->lod==5,
                 "Deferred owner/definition/render-model/LOD identity changed");
             same_vertices(*actual,deferred->vertices,"Deferred immutable handoff differs from selected local records");

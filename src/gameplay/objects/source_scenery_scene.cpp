@@ -1,4 +1,5 @@
 #include "halo2/source_scenery_scene.hpp"
+#include "gameplay/objects/selected_object_section.hpp"
 #include "halo2/native_parallel.hpp"
 #include "halo2/render_interpolation.hpp"
 #include "halo2/scenery.hpp"
@@ -29,14 +30,23 @@
 
 namespace halo2 {
 struct SourceSceneryScene::Impl {
-    struct SourceSection {unsigned lod{};std::vector<Vertex> vertices;std::vector<std::uint32_t> ordinals;ObjectColors colors;};
+    struct SourceSection {unsigned lod{};std::shared_ptr<const SelectedObjectSection> draw;ObjectColors colors;};
     struct SourceView {std::vector<SourceSection> sections;bool submitted{};};
     struct Lod {
         struct ShaderPart {unsigned section{},part{},material{};float scale=1;std::uint32_t shader{};};
+        // Skinning preserves the complete source order. Keep disjoint runs
+        // separate, even when the same part occurs again later in the bank.
+        struct PartRun {unsigned section,part;std::size_t first,count;};
         RenderModel model;
         std::vector<unsigned> sections,active_sections,materials;
         std::vector<Vertex> vertices;
         std::vector<ShaderPart> shader_parts;
+        std::vector<PartRun> runs;
+        std::size_t section_size(unsigned section)const {
+            std::size_t count=0;
+            for(const auto &run:runs)if(run.section==section)count+=run.count;
+            return count;
+        }
     };
     struct Scenery {
         std::size_t source_object{};
@@ -69,6 +79,7 @@ struct SourceSceneryScene::Impl {
         // LOD, keyed by the node bytes and the fresh skin's FP/errno effects
         // (ModelWorldPoseCache's strict gate). Not scene or checkpoint state.
         std::array<ModelWorldPoseCache,6> view_pose_cache;
+        SelectedObjectSections selections;
     };
     // Only the values written after resident resource preparation. A cut must
     // own all six posed streams and active collector lists, not just node0.
@@ -279,6 +290,9 @@ struct SourceSceneryScene::Impl {
                         apply_object_colors(material,colors);slot->second=unsigned(mesh.materials.size());
                         mesh.materials.push_back(std::move(material));
                     }
+                    if(g.runs.empty() || g.runs.back().section!=v.source_section || g.runs.back().part!=v.source_part)
+                        g.runs.push_back({v.source_section,v.source_part,g.materials.size(),0});
+                    ++g.runs.back().count;
                     g.materials.push_back(slot->second);
                 }
                 const auto parts=cache.load_source_transparent_model_parts(initial.render_model,g.sections);
@@ -515,11 +529,10 @@ struct SourceSceneryScene::Impl {
         const auto choice=source_geometry_lod_choice(s.lod_definition,metric,s.previous_lod[view.view_index]);
         const auto lod=unsigned(source_geometry_lod_cap(choice,view.detail_policy.value_or(source_geometry_lod_policy(view.local_players)),input.object_flags,false));
         const auto &geometry=s.lods[lod];std::size_t size=0;
-        if(s.region_union)for(auto section:geometry.active_sections)
-            size+=std::count_if(geometry.vertices.begin(),geometry.vertices.end(),[&](const auto &v){return v.source_section==section;});
+        if(s.region_union)for(auto section:geometry.active_sections)size+=geometry.section_size(section);
         else size=geometry.vertices.size();
         if(size)s.previous_lod[view.view_index]=std::int8_t(lod);
-        return {s.source_object,lod,choice.transition,size,input.draw_metric};
+        return {s.source_object,lod,choice.transition,size,input.draw_metric,s.handle};
     }
     std::vector<Vertex> shader_vertices(const Scenery &s,const Lod &g,const SourceObjectViewLod &view)const {
         std::vector<Vertex> vertices;append_shader_vertices(vertices,s,g,view);return vertices;
@@ -537,14 +550,17 @@ struct SourceSceneryScene::Impl {
         };
         // Retain source region order and repeated collectors; the resource
         // union itself never chooses a live draw or consumes RNG.
-        const auto for_each_source_vertex=[&](const auto &visit) {
+        const auto for_each_source_run=[&](const auto &visit) {
             if(s.region_union) {
-                for(auto section:g.active_sections)for(const auto &vertex:g.vertices)
-                    if(vertex.source_section==section)visit(vertex);
-            } else for(const auto &vertex:g.vertices)visit(vertex);
+                for(auto section:g.active_sections)for(const auto &run:g.runs)
+                    if(run.section==section)visit(run);
+            } else for(const auto &run:g.runs)visit(run);
         };
         if(!view.shader) {
-            for_each_source_vertex([&](const Vertex &vertex){out.push_back(vertex);});
+            for_each_source_run([&](const Lod::PartRun &run){
+                const auto source=std::span(g.vertices).subspan(run.first,run.count);
+                out.insert(out.end(),source.begin(),source.end());
+            });
             for(auto at=out.begin()+std::ptrdiff_t(mark);at!=out.end();++at)require_bound(at->material);
             return out.size()-mark;
         }
@@ -559,23 +575,17 @@ struct SourceSceneryScene::Impl {
             auto [binding,inserted]=selected.emplace(std::pair{part.section,part.part},target);
             if(!inserted && binding->second!=target)throw FormatError("SCEN duplicate collector changed shader binding");
         }
-        // Vertices arrive in runs of one (section, part): repeat the previous
-        // binding and admission result instead of two map searches per vertex.
-        std::pair<unsigned,unsigned> last_part{~0u,~0u};unsigned last_target=0;bool have_part=false;
-        unsigned admitted_slot=0;bool have_admitted=false;
-        for_each_source_vertex([&](const Vertex &vertex) {
-            const std::pair<unsigned,unsigned> part{vertex.source_section,vertex.source_part};
-            if(!have_part || part!=last_part) {
-                const auto binding=selected.find(part);
-                if(binding==selected.end())throw FormatError("SCEN emitted vertex lost its source shader part");
-                last_part=part;last_target=binding->second;have_part=true;
-            }
-            if(last_target==0xffffffffu)return;
+        for_each_source_run([&](const Lod::PartRun &run) {
+            const auto binding=selected.find({run.section,run.part});
+            if(binding==selected.end())throw FormatError("SCEN emitted vertex lost its source shader part");
+            if(binding->second==0xffffffffu)return;
             // Resource union preparation may retain an unbound shader for a
             // different BSP or unselected LOD.41040 requires its actual inputs
             // only after this part is admitted. Never submit unresolved values.
-            if(!have_admitted || admitted_slot!=last_target){require_bound(last_target);admitted_slot=last_target;have_admitted=true;}
-            out.push_back(vertex);out.back().material=last_target;
+            require_bound(binding->second);
+            for(const auto &vertex:std::span(g.vertices).subspan(run.first,run.count)) {
+                out.push_back(vertex);out.back().material=binding->second;
+            }
         });
         return out.size()-mark;
         } catch(...){out.resize(mark);throw;}
@@ -709,7 +719,11 @@ std::vector<std::uint32_t> SourceSceneryScene::source_render_models()const {
     return {roots.begin(),roots.end()};
 }
 void SourceSceneryScene::begin_source_frame() {
-    Impl::Mutation mutation(*impl_);for(auto& s:impl_->scenery)for(auto& view:s.source_views)view.reset();
+    Impl::Mutation mutation(*impl_);
+    for(auto& s:impl_->scenery) {
+        for(auto& view:s.source_views)view.reset();
+        s.selections.begin_frame();
+    }
 }
 bool SourceSceneryScene::retain_source_view(unsigned view,std::span<const SourceLiveModelBaseDrawTu15> draws,
     std::span<const Transform> nodes,const SourceModelShaderView& shader) {
@@ -741,15 +755,19 @@ bool SourceSceneryScene::retain_source_view(unsigned view,std::span<const Source
                 scenery.shader_slots.at(part.material).at(unsigned(choice.index)):~0u);
         }
         Impl::SourceSection selected;selected.lod=draw.lod;selected.colors=source_live_model_base_colors_tu15(draw,scenery.initial_colors);
-        for(unsigned n=0;n<posed.size();++n)if(posed[n].source_section==section) {
-            const auto binding=parts.find({posed[n].source_section,posed[n].source_part});
+        if(posed.size()!=geometry.model.mesh.vertices.size())
+            throw FormatError("Native SCEN WORLD pose changed source vertex order");
+        ObjectSectionPlan plan;
+        for(const auto &run:geometry.runs)if(run.section==section) {
+            const auto binding=parts.find({run.section,run.part});
             if(binding==parts.end())throw FormatError("Native SCEN vertex lost its actual shader part");
             if(binding->second==~0u)continue;
             if(impl_->unresolved_materials.contains(binding->second))throw FormatError("Native SCEN selected unresolved shader inputs");
-            selected.vertices.push_back(posed[n]);selected.vertices.back().material=binding->second;
-            selected.vertices.back().source_stipple_level=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
-            selected.ordinals.push_back(n);
+            if(run.count && !plan.stipple)plan.stipple=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
+            plan.runs.push_back({run.first,run.count,binding->second});
         }
+        selected.draw=scenery.selections.select(reference_skins?nullptr:&scenery.view_pose_cache[draw.lod],
+            draw.lod,section,posed,std::move(plan));
         retained.sections.push_back(std::move(selected));
     }
     scenery.source_views[view]=std::move(retained);return true;
@@ -763,10 +781,11 @@ void SourceSceneryScene::append_source_models(std::vector<ModelObjectDraw>& outp
         const auto sphere=view.source_bound?view.source_bound(scenery.handle):ShadowCasterSphere{scenery.query_state.sphere_center,scenery.query_state.sphere_radius};
         const auto input=view.input(scenery.source_object,scenery.handle,sphere.center,sphere.radius);
         impl_->query_lighting(scenery,input.draw_metric);
-        for(const auto& section:source->sections)if(!section.vertices.empty()) {
-            output.push_back({section.vertices,scenery.dynamic?std::optional{scenery.probe?scenery.probe->lighting:scenery.light.lighting}:std::nullopt,section.colors});
+        for(const auto& section:source->sections)if(!section.draw->vertices.empty()) {
+            output.push_back({section.draw->vertices,scenery.dynamic?std::optional{scenery.probe?scenery.probe->lighting:scenery.light.lighting}:std::nullopt,section.colors});
+            output.back().material_runs=&section.draw->material_runs;
             output.back().source_model_selection=SourceModelDepthSelection{scenery.handle,scenery.authored.definition,
-                scenery.initial.render_model,section.lod,&scenery.lods[section.lod].model,0,section.ordinals};
+                scenery.initial.render_model,section.lod,&scenery.lods[section.lod].model,0,section.draw->ordinals};
         }
         source->submitted=true;
     }

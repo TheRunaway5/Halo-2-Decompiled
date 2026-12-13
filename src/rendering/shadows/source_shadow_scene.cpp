@@ -1,9 +1,13 @@
 #include "halo2/source_shadow_scene.hpp"
+#include "source_shadow_material_completion.hpp"
+#include "source_shadow_raw_plan_internal.hpp"
+#include "source_shadow_root_reads.hpp"
 #include "assets/tag_owner_index.hpp"
 #include "halo2/source_live_shadow_phase_inputs_tu15.hpp"
 #include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/source_effect_light_opaque.hpp"
 #include "halo2/source_live_model_geometry_tu15.hpp"
+#include "halo2/source_live_projected_model_palette_tu15.hpp"
 #include "halo2/model_selection.hpp"
 #include "halo2/source_transparent_parts.hpp"
 #include "halo2/source_shadow_bitmap_frames.hpp"
@@ -11,27 +15,43 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <set>
 #include <tuple>
 
 namespace halo2 {
 // The cache library validates immutable pass capsules without a World. Their
 // native allocation must be admitted here, in the World-owning systems layer.
-SourceShadowRawPassOwnerTu15 source_shadow_raw_pass_owner_tu15(
+static std::uint32_t native_shadow_pass_address(
     PhysicsLiveWorldTu15& world,const Cache& cache,const MenuWorldSourcePass& pass) {
     if(&pass.cache_owner()!=&cache)
         throw FormatError("raw shadow native pass has a foreign Cache owner");
     const auto& expected=pass.implementation_record();
     const auto backing=world.resident_cache_address(cache,pass.implementation_address(),expected.size());
     const auto& memory=world.memory();const auto address=memory.source_address(backing,expected.size());
-    if(!std::ranges::equal(memory.view(backing,expected.size()),expected))
+    if(!std::ranges::equal(memory.view(address,expected.size()),expected))
         throw FormatError("raw shadow native implementation differs from its complete Cache preimage");
-    return SourceShadowRawPassOwnerTu15(pass,address);
+    return address;
+}
+SourceShadowRawPassOwnerTu15 source_shadow_raw_pass_owner_tu15(
+    PhysicsLiveWorldTu15& world,const Cache& cache,const MenuWorldSourcePass& pass) {
+    const auto address=native_shadow_pass_address(world,cache,pass);
+    // Independent callers may supply a temporary or subsequently replace the
+    // pass. Give those proofs an immutable snapshot of their own.
+    return SourceShadowRawPassOwnerTu15(std::make_shared<const MenuWorldSourcePass>(pass),address);
 }
 namespace {
+bool reference_shadow_collection() {
+    static const bool reference=[] {
+        const auto* value=std::getenv("HALO2_REFERENCE_SHADOW_COLLECTION");
+        return value && *value;
+    }();
+    return reference;
+}
 template<class F>decltype(auto) shadow_preload_context(const std::string& context,F&& run) {
     try {return run();}
     catch(const FormatError& error) {throw FormatError("shadow scene preload ["+context+"]: "+error.what());}
@@ -203,12 +223,20 @@ struct SourceShadowScene::Impl {
     using MaterialKey=std::tuple<SourceShadowPhase,std::uint32_t,unsigned,unsigned>;
     struct Slot {
         unsigned material_slot;
-        std::unique_ptr<SourceShadowMaterial> authored;
-        MenuWorldSourcePass pass;
+        detail::ResidentShadowMaterial material;
+        detail::ResidentShadowPass resident_pass;
+        bool single_pass;
+        Slot(unsigned slot,std::shared_ptr<const SourceShadowMaterial> material,
+            MenuWorldSourcePass pass,bool single)
+            :material_slot(slot),material(std::move(material)),resident_pass(std::move(pass)),single_pass(single){}
     };
     std::map<MaterialKey,Slot> slots;
     std::vector<SourceShadowRawPlanMaterial> resident;
     SourceShadowModelPartBank model_parts;
+    // A scene owns immutable sections and shader declarations. Only the
+    // input layout is shared across roots, never a live palette or owner.
+    mutable MenuWorldSourceBindingCache bindings{cache};
+    mutable std::mutex bindings_mutex;
 
     Impl(const Cache& c,Mesh& mesh,std::size_t bsp,std::span<const std::uint32_t> models)
       :cache(c),bsp_index(bsp),bsp_datum(c.bsps().at(bsp).datum),
@@ -326,11 +354,11 @@ struct SourceShadowScene::Impl {
                         // Mesh retains textures for renderer residency. The separate
                         // immutable authored value keeps a stable identity thereafter.
                         mesh.materials.push_back(materials[n].material);
-                        auto material=std::make_unique<SourceShadowMaterial>(std::move(materials[n]));
+                        auto material=std::make_shared<const SourceShadowMaterial>(std::move(materials[n]));
                         auto pass=load_menu_world_source_pass(cache,shader,{lod,layer,pass_ordinal,phase?4u:0u});
                         const auto pointer=material.get();
-                        if(!slots.emplace(MaterialKey{kind,shader,lod,pass_ordinal},
-                                Slot{slot,std::move(material),std::move(pass)}).second)
+                        if(!slots.try_emplace(MaterialKey{kind,shader,lod,pass_ordinal},
+                                slot,std::move(material),std::move(pass),materials.size()==1).second)
                             throw FormatError("shadow scene preload duplicated an original pass ordinal");
                         resident.push_back({slot,pointer});
                     }
@@ -369,10 +397,10 @@ SourceShadowBitmapFrameOwnerTu15 SourceShadowScene::complete_bitmap_frames(
     const auto phase=choice.layer==10?SourceShadowPhase::Generate:SourceShadowPhase::Apply;
     const auto slot=i.slots.find({phase,pass.shader(),choice.shader_lod,choice.pass_in_layer});
     if(slot==i.slots.end())throw FormatError("shadow bitmap completion has no immutable resident pass");
-    const auto& authored=*slot->second.authored;const auto& original=authored.material;
+    const auto& authored=slot->second.material.authored();const auto& original=authored.material;
     const auto& selected=original.passes.at(original.forward_pass_index);
     const auto& actual=completed.material;
-    if(!source_shadow_raw_pass_owner_tu15(world,i.cache,pass).matches(slot->second.pass,
+    if(!source_shadow_raw_pass_owner_tu15(world,i.cache,pass).matches(slot->second.resident_pass.pass(),
             world.memory().source_address(world.resident_cache_address(i.cache,
                 pass.implementation_address(),pass.implementation_record().size()),pass.implementation_record().size())) ||
        actual.source_shader_datum!=original.source_shader_datum ||
@@ -406,7 +434,7 @@ SourceShadowSceneRoot SourceShadowScene::draw(PhysicsLiveWorldTu15& world,
     const SourceLiveShadowRootTu15& root,const SourceShadowUniforms& uniforms,
     const std::array<SourceShadowScenePhaseInput,2>& inputs)const {
     return draw_with_phase(world,root,uniforms,[&](SourceShadowPhase phase,
-        const MenuWorldSourcePass&,unsigned,const SourceShadowMaterial&)->const SourceShadowScenePhaseInput& {
+        const SourceLiveShadowPassTu15&,unsigned,const SourceShadowMaterial&)->const SourceShadowScenePhaseInput& {
         return inputs[phase==SourceShadowPhase::Apply?1u:0u];
     },[&] {
         std::array<ShaderVector,12> camera;std::copy_n(inputs[0].constants.begin(),camera.size(),camera.begin());return camera;
@@ -416,8 +444,10 @@ SourceShadowSceneRoot SourceShadowScene::draw(PhysicsLiveWorldTu15& world,
     const SourceLiveShadowRootTu15& root,const SourceShadowUniforms& uniforms,
     const SourceLiveShadowPhaseInputsTu15& owner,const RendererTargets::Use& use)const {
     return draw_with_phase(world,root,uniforms,[&](SourceShadowPhase phase,
-        const MenuWorldSourcePass& pass,unsigned vertex_class,
+        const SourceLiveShadowPassTu15& pass,unsigned vertex_class,
         const SourceShadowMaterial& material)->const SourceShadowScenePhaseInput& {
+        if(reference_shadow_collection())
+            return owner.phase(use,impl_->cache,phase,pass.pass(),vertex_class,material);
         return owner.phase(use,impl_->cache,phase,pass,vertex_class,material);
     },[&] {return owner.camera(use);},nullptr);
 }
@@ -480,11 +510,30 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
     //exposing a phase bank. Inactive command guards already returned above.
     const auto camera=provide_camera();
     struct Completed {
-        const SourceShadowMaterial* material;
+        const SourceShadowMaterial* material{};
         std::optional<SourceShadowBitmapFrameOwnerTu15> frames;
+        // The native implementation mapping belongs only to this root,
+        // even when its immutable pass is shared by other roots or views.
+        std::uint32_t pass_address{};
+        unsigned pass_interval{},phase_interval{};
+        std::array<const SourceShadowScenePhaseInput*,7> inputs{};
     };
     using CompletedKey=std::tuple<Impl::MaterialKey,unsigned,std::uint32_t,std::uint32_t,std::uint32_t>;
     std::map<CompletedKey,Completed> completed;
+    const bool reference=reference_shadow_collection();
+    const bool reuse=!reference && !diagnostic_inputs;
+    detail::ShadowRootReads reads(state.draw_count,reuse,
+        (*root.ordered_draws)[0].records.size()+(*root.ordered_draws)[1].records.size());
+    const auto first_interval=reads.interval();
+    auto* stats=detail::shadow_collection_stats();
+    const auto model_owner=[&](detail::ShadowRootReads::Unit& current,std::uint32_t context) {
+        if(!current.object) {
+            const auto object=word(memory,context);
+            (void)world.object_body(object);
+            current.object=object;
+        } else if(stats)++stats->object_hits;
+        return *current.object;
+    };
     for(unsigned phase=0;phase<2;++phase) {
         const auto kind=phase?SourceShadowPhase::Apply:SourceShadowPhase::Generate;
         const auto& ordered=(*root.ordered_draws)[phase];
@@ -495,7 +544,10 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
            ordered.phase!=kind || ordered.bank!=address || ordered.category!=(phase?1u:2u) ||
            ordered.layer!=(phase?11u:10u) || ordered.capacity!=2560 || ordered.records.size()>ordered.capacity)
             throw FormatError("shadow scene phase bank differs from its original ordered owner");
-        std::map<unsigned,std::size_t> model_command_indices;
+        // The validated command bank is dense. Unowned entries must still
+        // reject a descriptor that tries to mark one as a model command.
+        std::array<unsigned,1024> model_command_indices;
+        if(phase)std::fill_n(model_command_indices.begin(),bank.commands.size(),~0u);
         if(phase)for(unsigned index=bank.header[3];index<bank.commands.size();++index) {
             const auto& command=bank.commands[index];const auto unit_index=command[3]>>8&65535u;
             if(unit_index>=state.draw_count)throw FormatError("shadow model part command escaped actual unit bank");
@@ -506,11 +558,13 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
             if(command[0]!=0x4cbe0u || command[1]!=0x4d0a0u || command[2]!=authored.shader ||
                lod>=authored.template_lod_layers.size() || command[4]!=authored.template_lod_layers[lod])
                 throw FormatError("shadow model command lost its authored shader/template-LOD layers");
-            const auto owner=word(memory,u[4]);(void)world.object_body(owner);
-            model_command_indices.emplace(index,output.model_commands_.size());
+            const auto owner=model_owner(reads.unit(unit_index),u[4]);
+            model_command_indices[index]=unsigned(output.model_commands_.size());
             output.model_commands_.push_back({owner,u[1],section,part,command[2],lod,command[4],false});
         }
         auto& draws=phase?output.receivers_:output.casters_;
+        draws.reserve(ordered.records.size());
+        detail::ShadowPhaseConstants phase_constants(uniforms);
         for(unsigned ordinal=0;ordinal<ordered.records.size();++ordinal) {
             const auto& descriptor=ordered.records[ordinal];const auto command_index=descriptor[0]&65535u;
             if(command_index<bank.header[3] || command_index>=bank.commands.size())
@@ -525,14 +579,19 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
             const auto part=command[3]&255u;
             if(part>=section.raw->parts().size() || section.raw->parts()[part].shader!=command[2])
                 throw FormatError("shadow scene selected a missing part or unowned shader override");
-            MenuWorldSourceOwner owner;std::vector<std::array<float,12>> palette;
-            if(model) {
-                const auto salted_owner=word(memory,u[4]);(void)world.object_body(salted_owner);
+            auto& current=reads.unit(unit_index);
+            auto& owner=current.owner;auto& palette=current.palette;
+            if(current.geometry) {
+                if(stats)++stats->geometry_hits;
+            } else if(model) {
+                const auto salted_owner=model_owner(current,u[4]);
                 owner={MenuWorldSourceOwnerKind::dynamic_object,u[1],salted_owner&65535u,salted_owner};
-                const auto live=source_live_model_command_geometry_tu15(world,unit);
-                if(!live.geometry.resident || live.geometry.parts!=section.ranges.parts)
-                    throw FormatError("shadow scene live model parts differ from preloaded resources");
-                palette=source_live_model_palette_rows_tu15(world,unit,live);
+                if(reference) {
+                    const auto live=source_live_model_command_geometry_tu15(world,unit);
+                    if(!live.geometry.resident || live.geometry.parts!=section.ranges.parts)
+                        throw FormatError("shadow scene live model parts differ from preloaded resources");
+                    palette=source_live_model_palette_rows_tu15(world,unit,live);
+                } else palette=source_live_shadow_model_palette_tu15(memory,unit,section.ranges.parts);
             } else {
                 const auto native_section=resident(section.source_section,instance?0xc8u:0xb0u);
                 same_parts(memory,word(memory,native_section+0x50u),section.ranges);
@@ -545,53 +604,97 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
                     palette.push_back(actual.owner.rows);
                 } else owner={MenuWorldSourceOwnerKind::bsp_cluster,i.bsp_datum,u[3]>>9&511u,{}};
             }
+            current.geometry=true;
             const Impl::MaterialKey key{kind,command[2],command[5]>>8&255u,command[5]&255u};
             const auto slot=i.slots.find(key);
             if(slot==i.slots.end())throw FormatError("shadow scene selected a pass that was not preloaded");
             // Empty filtered descriptors still own a source binding. Validate
             // their command identity even though no nonempty GPU range follows.
-            const auto pass_owner=source_shadow_raw_pass_owner_tu15(world,i.cache,slot->second.pass);
+            const auto& pass=slot->second.resident_pass.pass();
+            const bool animated=slot->second.material.animated();
+            const CompletedKey completed_key{key,animated?unsigned(owner.kind):0u,
+                animated?owner.scope_datum:0xffffffffu,animated?owner.ordinal:0xffffffffu,
+                animated?owner.generation.value_or(0xffffffffu):0xffffffffu};
+            auto& bound=completed[completed_key];
+            if(reuse) {
+                if(bound.pass_interval!=reads.interval()) {
+                    bound.pass_address=native_shadow_pass_address(world,i.cache,pass);
+                    bound.pass_interval=reads.interval();
+                } else if(stats)++stats->pass_hits;
+                if(stats)++stats->shared_passes;
+            }
+            auto pass_owner=reuse?
+                SourceShadowRawPassOwnerTu15(slot->second.resident_pass.share(),bound.pass_address):
+                source_shadow_raw_pass_owner_tu15(world,i.cache,pass);
             if(command[0]!=0x4cbe0u || command[1]!=0x4d0a0u ||
                !(command[4]&(1u<<(phase?11u:10u))) ||
                (descriptor[0]>>16)!=(command[2]&65535u) ||
                (descriptor[1]&255u)!=(phase?4u:0u) ||
                (descriptor[1]>>8&255u)!=((u[3]>>29)<=1?1u:2u) ||
                ((u[3]>>29)!=0 && descriptor[3]!=((u[3]>>9&511u)|((u[1]&65535u)<<11))) ||
-               !pass_owner.matches(slot->second.pass,descriptor[4]) || descriptor[5]!=u[4])
+               !pass_owner.matches(pass,descriptor[4]) || descriptor[5]!=u[4])
                 throw FormatError("shadow scene original descriptor/command identity changed");
-            const bool animated=std::any_of(slot->second.authored->material.animated_textures.begin(),
-                slot->second.authored->material.animated_textures.end(),[](const auto& bank){return !bank.empty();});
-            const CompletedKey completed_key{key,animated?unsigned(owner.kind):0u,
-                animated?owner.scope_datum:0xffffffffu,animated?owner.ordinal:0xffffffffu,
-                animated?owner.generation.value_or(0xffffffffu):0xffffffffu};
-            const Completed* bound;
-            if(const auto at=completed.find(completed_key);at!=completed.end())bound=&at->second;
-            else {
-                auto authored=i.shaders.at(command[2]);authored.selected_shader_lod=command[5]>>8&255u;
-                auto values=prepare_shadow_material(i.cache,authored,kind,true,false,uniforms.opacity);
-                const auto& expected=slot->second.authored->material;
-                const auto& expected_pass=expected.passes.at(expected.forward_pass_index);
-                const auto selected=std::find_if(values.begin(),values.end(),[&](const auto& value) {
-                    const auto& m=value.material;const auto& pass=m.passes.at(m.forward_pass_index);
-                    return pass.template_pass==expected_pass.template_pass && pass.implementation==expected_pass.implementation;
-                });
-                if(selected==values.end())throw FormatError("shadow scene selected pass disappeared during completion");
-                output.materials_.push_back(std::make_unique<SourceShadowMaterial>(std::move(*selected)));
-                auto& material=*output.materials_.back();static_pass(material.material);
+            if(!bound.material) {
+                // A multi-pass layer must still complete every sibling, even
+                // if the command names only one of its implementations.
+                std::shared_ptr<const SourceShadowMaterial> material;
                 std::optional<SourceShadowBitmapFrameOwnerTu15> frames;
-                if(animated)frames=complete_bitmap_frames(world,slot->second.pass,owner,material);
-                else (void)source_shadow_bitmap_frames(material.material,[](std::uint32_t)->float {
-                    throw FormatError("shadow bitmap function lost its actual native model owner");
-                });
-                bound=&completed.emplace(completed_key,Completed{&material,std::move(frames)}).first->second;
+                if(!reference && slot->second.single_pass)
+                    material=slot->second.material.complete(uniforms.opacity);
+                if(!material) {
+                    if(auto* stats=detail::shadow_collection_stats())++stats->full;
+                    auto authored=i.shaders.at(command[2]);authored.selected_shader_lod=command[5]>>8&255u;
+                    auto values=prepare_shadow_material(i.cache,authored,kind,true,false,uniforms.opacity);
+                    const auto& expected=slot->second.material.authored().material;
+                    const auto& expected_pass=expected.passes.at(expected.forward_pass_index);
+                    const auto selected=std::find_if(values.begin(),values.end(),[&](const auto& value) {
+                        const auto& m=value.material;const auto& pass=m.passes.at(m.forward_pass_index);
+                        return pass.template_pass==expected_pass.template_pass && pass.implementation==expected_pass.implementation;
+                    });
+                    if(selected==values.end())throw FormatError("shadow scene selected pass disappeared during completion");
+                    auto fresh=std::make_shared<SourceShadowMaterial>(std::move(*selected));
+                    if(animated) {
+                        static_pass(fresh->material);
+                        // The only callback into the live executor in this
+                        // walk is BCB70. Keep this descriptor's captured
+                        // rows and pass, then validate all future live reads
+                        // and the phase camera again after its return.
+                        reads.source_call();
+                        if(stats)++stats->source_calls;
+                        frames=complete_bitmap_frames(world,pass,owner,*fresh);
+                    }
+                    material=std::move(fresh);
+                }
+                if(!animated) {
+                    static_pass(material->material);
+                    (void)source_shadow_bitmap_frames(material->material,[](std::uint32_t)->float {
+                        throw FormatError("shadow bitmap function lost its actual native model owner");
+                    });
+                }
+                output.materials_.push_back(std::move(material));
+                bound.material=output.materials_.back().get();bound.frames=std::move(frames);
             }
-            const auto* material=bound->material;
-            static_pass(material->material);
-            auto input=provide(kind,slot->second.pass,descriptor[2]&65535u,*material);
-            phase_input(input,phase);
-            if(std::memcmp(camera.data(),input.constants.data(),sizeof(camera)))
-                throw FormatError("shadow scene selected phases changed the actual main camera bank");
+            const auto* material=bound.material;
+            const auto vertex_class=descriptor[2]&65535u;
+            if(bound.phase_interval!=reads.interval()) {
+                bound.inputs.fill(nullptr);
+                bound.phase_interval=reads.interval();
+            }
+            const auto* prepared=reuse && vertex_class<bound.inputs.size()?bound.inputs[vertex_class]:nullptr;
+            if(!prepared) {
+                static_pass(material->material);
+                prepared=&provide(kind,slot->second.resident_pass.selected(),vertex_class,*material);
+                phase_input(*prepared,phase);
+                if(std::memcmp(camera.data(),prepared->constants.data(),sizeof(camera)))
+                    throw FormatError("shadow scene selected phases changed the actual main camera bank");
+                if(vertex_class<bound.inputs.size())bound.inputs[vertex_class]=prepared;
+            } else if(stats)++stats->phase_hits;
+            const auto& input=*prepared;
             std::optional<SourceShadowRawEntryOwnerTu15> entry;
+            auto clip_range=input.clip_range;
+            // c18..36 and c40..48 are disjoint from the optional entry c0..3.
+            // Populate both in the same owned constant bank.
+            auto& constants=phase_constants.prepare(input.constants,*material,reuse?reads.interval():0u);
             if(u[0]&0x800u) {
                 //4D630's EAX0/BL1 selects the same completed submitting
                 // projection as12D30's normal entry, then stores all16
@@ -606,21 +709,25 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
                    std::memcmp(ordinary.data(),input.constants.data(),sizeof(ordinary)))
                     throw FormatError("Shadow per-entry projection lost its actual main bank or authenticated44A8A0 operand");
                 const auto foreground=source_view_shader_constants(projection,distance,true);
-                std::copy_n(foreground.begin(),4,input.constants.begin());
-                input.clip_range[2]=source_shadow_raw_entry_minimum_w_tu15(input.clip_range[2],
+                std::copy_n(foreground.begin(),4,constants.begin());
+                clip_range[2]=source_shadow_raw_entry_minimum_w_tu15(clip_range[2],
                     std::bit_cast<float>(word(memory,0x44a8a0u)));
-                std::array<ShaderVector,12> current;std::copy_n(input.constants.begin(),12,current.begin());
-                entry=SourceShadowRawEntryOwnerTu15(kind,u,camera,current,input.clip_range);
+                std::array<ShaderVector,12> current;std::copy_n(constants.begin(),12,current.begin());
+                entry=SourceShadowRawEntryOwnerTu15(kind,u,camera,current,clip_range);
             }
-            const auto constants=source_shadow_raw_constants(input.constants,*material,uniforms);
             // Construct the owned raw resource/class/palette binding first.
             // This is native raw admission, never an invented1CAA0 return.
             const auto topology=(u[0]&0x200u) && !(section.raw->parts()[part].flags&8u)?
                 MenuWorldSourceTopology::triangle_strip:MenuWorldSourceTopology::triangle_list;
             auto whole=model || instance?menu_world_source_draw(section.raw,part,topology,palette):
                 menu_world_source_cluster_draw(section.raw,part,topology);
-            (void)menu_world_source_binding_class(i.cache,owner,std::move(whole),
-                slot->second.pass.vertex_shader(),descriptor[2]&65535u,constants);
+            const auto shader=pass.vertex_shader();
+            auto whole_binding=[&] {
+                if(reference)return menu_world_source_binding_class(i.cache,owner,std::move(whole),
+                    shader,vertex_class,constants);
+                const std::lock_guard lock(i.bindings_mutex);
+                return i.bindings.bind(owner,std::move(whole),shader,vertex_class,constants);
+            }();
             const SourceBspRangeArena* arena=&root.collected->main_arena;
             auto arena_address=root.collected->main_arena_address;
             if((u[0]&0x40u) && u[5] && section.ranges.subpart_count) {
@@ -636,17 +743,26 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
             bool submitted=false;
             SourceShadowRawCommandTu15 proof{kind,root.owner,address,phase?1u:2u,phase?11u:10u,
                 ordinal,unit_index,descriptor,command,u,owner};
-            proof.native_pass_owner=pass_owner;
-            for(auto range:ranges.ranges) {
+            proof.native_pass_owner=std::move(pass_owner);
+            for(const auto& range:ranges.ranges) {
                 if(!range.count)continue;
-                auto raw=model || instance?menu_world_source_draw(section.raw,part,ranges.topology,palette,range):
-                    menu_world_source_cluster_draw(section.raw,part,ranges.topology,range);
-                if(!raw.triangle_count())continue;
-                auto binding=menu_world_source_binding_class(i.cache,owner,std::move(raw),
-                    slot->second.pass.vertex_shader(),descriptor[2]&65535u,constants);
-                draws.push_back(source_shadow_raw_draw(slot->second.material_slot,*material,slot->second.pass,
-                    std::move(binding),proof,uniforms,input.controls,input.raster,
-                    input.clip_range,input.fog_parameters,input.surface_size,bound->frames,entry));
+                // Every filtered range belongs to this same admitted part.
+                // Keep the range checks and the original independent bind
+                // if the range producer selected a different topology.
+                const bool last=&range==&ranges.ranges.back();
+                auto binding=last?std::move(whole_binding):whole_binding;
+                if(reference || ranges.topology!=topology) {
+                    auto raw=model || instance?menu_world_source_draw(section.raw,part,ranges.topology,palette,range):
+                        menu_world_source_cluster_draw(section.raw,part,ranges.topology,range);
+                    if(!raw.triangle_count())continue;
+                    binding=menu_world_source_binding_class(i.cache,owner,std::move(raw),shader,vertex_class,constants);
+                } else {
+                    binding.set_index_range(range);
+                    if(!binding.draw().triangle_count())continue;
+                }
+                draws.push_back(source_shadow_raw_draw(slot->second.material_slot,*material,pass,
+                    std::move(binding),last?std::move(proof):proof,uniforms,input.controls,input.raster,
+                    clip_range,input.fog_parameters,input.surface_size,bound.frames,entry));
                 submitted=true;
             }
             if(!submitted) {
@@ -657,7 +773,13 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
     }
     const auto view=output.view();SourceShadowRawPlan plan;
     plan.camera=camera;plan.roots=std::span(&view,1);
-    (void)validate_source_shadow_raw_plan(plan,i.resident);
+    // source_shadow_raw_draw checked every draw as it was emitted. If the
+    // root remained private and no bitmap callback ran, only the cross-draw,
+    // root, camera and residency joins remain. Published plans still undergo
+    // the complete independent validation before recording.
+    if(reuse && reads.interval()==first_interval)
+        detail::ShadowScenePlanChecks::validate_new_root(plan,i.resident);
+    else (void)validate_source_shadow_raw_plan(plan,i.resident);
     return output;
 }
 } // namespace halo2

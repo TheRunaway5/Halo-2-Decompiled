@@ -51,7 +51,10 @@ def main():
     native=scratch/'native-prt-cache-build'
     command=['c++','-std=c++20','-O2','-fno-fast-math','-ffp-contract=off','-frounding-math',
         '-I'+str(ROOT/'include'),'-I'+str(ROOT/'src'),'-DHALO2_PRT_CACHE_CHILD_REFERENCE="'+str(reference)+'"',
-        str(ROOT/'tests/native_tu15_prt_cache_build_tests.cpp'),'-o',str(native)]
+        str(ROOT/'tests/native_tu15_prt_cache_build_tests.cpp'),
+        str(ROOT/'src/rendering/models/native_tu15_live_prt.cpp'),
+        str(ROOT/'src/runtime/source_runtime_memory.cpp'),str(ROOT/'src/runtime/source_runtime_snapshot_bytes.cpp'),
+        str(ROOT/'src/assets/cache_file_snapshot.cpp'),'-pthread','-o',str(native)]
     if args.sanitizers:command+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
     subprocess.run(command,check=True)
     rng=random.Random(0x23670146100)
@@ -213,6 +216,8 @@ def main():
               for label,site in branch_sites.items()}
     if not all(coverage.values()):raise ValueError(f'23670 required branch was not reached: {coverage}')
     paths=('src/rendering/models/native_tu15_prt_cache_build.hpp','tests/native_tu15_prt_cache_build_tests.cpp',
+           'src/rendering/models/native_tu15_live_prt.cpp','src/rendering/models/native_tu15_live_prt.hpp',
+           'include/halo2/source_runtime_write_protection.hpp','src/runtime/source_runtime_write_protection.inc',
            'tools/validate_native_tu15_prt_cache_build.py','tools/validate_native_tu15_prt_helpers.py',
            'tools/model_prt_cache_build_native_replacements.py','tools/model_prt_binding_common.py',
            'tools/native_geometry_request_replacements.py',
@@ -231,6 +236,7 @@ def main():
         compared_bytes=actual.stat().st_size,comparison_sha256=digest(actual),
         native_instruction_callbacks=0,rejected_semantic_mutations=rejected,branch_cases=coverage,
         resource_owner_entry_abi_verified=True,
+        live_model_banks_abi_and_store_count_verified=True,
         resource_owner_entry_calls=sum(receipt['resource_owner_calls'] for receipt in receipts),
         resource_request_children_qualified=False,memory_fault_prefix_abi_verified=False,
         ordered_read_fault_semantics_verified=False,validation_scope='complete normal-return state and ordered stores',

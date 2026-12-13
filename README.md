@@ -211,6 +211,14 @@ for release verification and logs. Runtime flags and direct reference-backed dev
 commands are documented in [native systems and controls](docs/NATIVE_SYSTEMS.md)
 and [frontend inspection](docs/FRONTEND.md#controls-and-inspection).
 
+## Theater Mode
+
+Open **Theater Mode** on the home screen to play recent campaign missions
+and local multiplayer matches. Press **Space** to pause, **C** to fly,
+**R** to mark the start and end of a clip, or **F5** to keep a recording.
+See [Theater controls and film storage](docs/THEATER_MODE.md) for controller
+bindings, recording limits and supported sessions.
+
 ## Multiplayer and online services
 
 Existing subsystem builds support local split screen and native LAN

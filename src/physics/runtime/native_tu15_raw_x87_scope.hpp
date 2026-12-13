@@ -1,4 +1,6 @@
 #pragma once
+#include "halo2/physics_contact_record.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -277,6 +279,25 @@ public:
     void commit(const SingleSpill&spill) {
         require(spill.owner_==this&&spill.generation_==generation_&&equivalent(capture(),spill.before_),"Stale or foreign raw x87 spill token");
         restore(spill.after_);publish(spill.after_);++generation_;
+    }
+    void store_single(std::uint32_t pc, std::uint32_t address, bool pop = true) {
+        const auto pending = stage_single(pop);
+        const std::array<std::byte, 4> bytes{
+            std::byte(pending.bits), std::byte(pending.bits >> 8u),
+            std::byte(pending.bits >> 16u), std::byte(pending.bits >> 24u),
+        };
+        if (!state_.observe) {
+            io([&] { state_.memory.write(address, bytes); });
+            commit(pending);
+            return;
+        }
+
+        SourcePhysicsContactRecordStore event{pc, address, {}, {bytes.begin(), bytes.end()}};
+        event.before.resize(bytes.size());
+        io([&] { state_.memory.read(address, event.before); });
+        io([&] { state_.memory.write(address, event.written); });
+        commit(pending);
+        if (state_.observe) io([&] { state_.observe(event); });
     }
 };
 }

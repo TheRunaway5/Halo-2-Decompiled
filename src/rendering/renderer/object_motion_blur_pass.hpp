@@ -11,6 +11,7 @@ namespace halo2 {
 
 struct ObjectMotionBlurVertex {
     Vec3 current, previous;
+    std::uint32_t source_raster{}; // Authored oPos uses the title's pixel phase.
 };
 
 // Reprojects consecutive object poses in the current camera and filters the
@@ -26,8 +27,10 @@ public:
     void begin_frame();
     // Outside a render pass, with the scene copy ready to sample and D24S8
     // in its attachment layout. The scene and depth layouts are restored.
+    // Zero selects device Z. Positive W distance uses the submitting camera's
+    // normalization and a matrix that already includes any foreground scale.
     void record(VkCommandBuffer, VkFramebuffer, VkViewport, VkRect2D,
-        const glm::mat4& matrix, glm::vec2 jitter, bool w_depth,
+        const glm::mat4& matrix, glm::vec2 jitter, float w_distance,
         float shutter_fraction, std::span<const ObjectMotionBlurVertex>);
 
 private:

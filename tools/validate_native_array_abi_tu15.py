@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 from specialize_native_operands import ARRAY_ABI_ENTRIES,digest,leaf_body,specialize,CALL,CASE,MAPPING
+from native_frame_misc_replacements import reference_name
 from validate_native_collision_matrix_leaves_tu15 import qualify_hardware
 
 SERVICES=r'''
@@ -43,11 +44,26 @@ def main():
         'src/rendering/renderer/source_scene_device_constructor_tu15_generated.cpp')):
         directory=scratch/f'copy-{number}';directory.mkdir()
         source=root/path;canonical=source.read_text();specialized,receipt=specialize(canonical)
+        if number == 0:
+            prepared = directory/'world.cpp'
+            subprocess.run([sys.executable, '-B', root/'tools/specialize_native_operands.py',
+                            '--source', source, '--output', prepared, '--bind-crt-allocation'],
+                           check=True, stdout=subprocess.DEVNULL)
+            specialized = prepared.read_text()
+            world_entries = json.loads(prepared.with_suffix('.operands.json').read_text())[
+                'native_observed_world_manager_grid_entries']
+            assert all(not world_entries[name]['reference_body_retained']
+                       for name in ('2df360', '2df710', '2df780'))
         mapping={int(a,16):int(b,16) for a,b in CASE.findall(MAPPING.search(canonical)['cases'])}
         names=('2df360','2df710','2df780') if number<2 else ('2e2e30','2e3250')
         bodies=[]
         for namespace,text in (('reference',canonical),('production',specialized)):
             selected=[]
+            if number == 2 and namespace == 'production':
+                # This scene provider's specialization emits callable
+                # reference bodies for its independent verification switches.
+                selected.extend(f'static void {reference_name(name)}(ObservedWorldState &s) '
+                                f'{{ reference::run_{name}(s); }}' for name in names)
             for name in names:
                 original=leaf_body(canonical,name)
                 assert digest(original[0].replace(original[1]+' &s','STATE &s')) in ARRAY_ABI_ENTRIES[name][0]

@@ -278,6 +278,11 @@ void NativeUnitDamageAudio::hud(unsigned view,std::uint32_t unit,bool dead,float
     else {h.previous=shield;h.trend+=elapsed;h.stamp=i.tick;}
   }
 }
+bool NativeUnitDamageAudio::owns_damage_sound(const BipedDefinition &biped,std::uint32_t sound) {
+  const auto owner=impl_;auto &i=*owner;Impl::Operation operation(i);
+  const auto &sounds=i.definition(biped).sounds;
+  return sound!=none && std::ranges::find(sounds,sound)!=sounds.end();
+}
 void NativeUnitDamageAudio::damage(const BipedDefinition &biped,const UnitDamageVoiceEvent &e) {
   const auto owner=impl_;auto &i=*owner;Impl::Operation operation(i);const auto &d=i.definition(biped);auto &v=i.voices[e.target];
   int type=0;bool special=false;

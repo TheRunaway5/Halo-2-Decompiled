@@ -1,13 +1,15 @@
 #pragma once
 
+#include "halo2/detail/native_crt_image.hpp"
 #include "halo2/detail/physics_scalar_memory.hpp"
 
 namespace halo2::native_tu15_crt_float {
 
 // Only the call boundary retains the source registers, stack words, and
 // observation tags. Each formatter owns its decisions and memory traversal.
-template<class State>
+template<class State, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15>
 struct FormatterCall {
+    static constexpr auto pc = native_crt_image::Addresses<Image>::crt;
     State &state;
     std::uint32_t &result = state.gp[0];
     std::uint32_t &scratch = state.gp[1];
@@ -18,7 +20,7 @@ struct FormatterCall {
     std::uint32_t &text = state.gp[6];
 
     void at(std::uint32_t site) const {
-        if (state.services.instruction) state.services.instruction(site);
+        if (state.services.instruction) state.services.instruction(pc(site));
     }
     std::uint32_t read(std::uint32_t site, std::uint32_t address, unsigned width = 4) const {
         at(site);
@@ -26,20 +28,20 @@ struct FormatterCall {
     }
     void store(std::uint32_t site, std::uint32_t address, unsigned width, std::uint32_t value) const {
         at(site);
-        physics_step_detail::w(state.memory, state.observe, site, address, width, value);
+        physics_step_detail::w(state.memory, state.observe, pc(site), address, width, value);
     }
     template<class Update>
     void modify(std::uint32_t site, std::uint32_t address, unsigned width, Update update) const {
         const auto before = read(site, address, width);
-        physics_step_detail::w(state.memory, state.observe, site, address, width, update(before));
+        physics_step_detail::w(state.memory, state.observe, pc(site), address, width, update(before));
     }
     void push(std::uint32_t site, std::uint32_t value) const {
         at(site);
-        state.push(site, value);
+        state.push(pc(site), value);
     }
     void forward(std::uint32_t site, std::uint32_t address) const {
         const auto value = read(site, address);
-        state.push(site, value);
+        state.push(pc(site), value);
     }
     std::uint32_t pop(std::uint32_t site) const {
         at(site);
@@ -61,192 +63,198 @@ struct FormatterCall {
     }
     template<class Child>
     void call(std::uint32_t site, std::uint32_t return_site, Child child) const {
-        push(site, return_site);
+        push(site, pc(return_site));
         child(state);
     }
 };
 
-template<class State, class Required>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Required>
 void ensure_decimal_point(State &state, Required required) {
+    using Address = native_crt_image::Addresses<Image>;
+    constexpr auto pc = Address::crt;
     FormatterCall<State> frame{state};
-    constexpr std::uint32_t decimal_point = 0x46e8ecu;
-    constexpr std::uint32_t multibyte_width = 0x46e8e8u;
-    constexpr std::uint32_t ctype_table = 0x46e8e0u;
+    constexpr std::uint32_t decimal_point = Address::data(0x46e8ecu, 0x46982cu);
+    constexpr std::uint32_t multibyte_width = Address::data(0x46e8e8u, 0x469828u);
+    constexpr std::uint32_t ctype_table = Address::data(0x46e8e0u, 0x469820u);
     constexpr unsigned digit_mask = 4;
     const auto signed_byte = [](std::uint32_t byte) {
         return std::uint32_t(std::bit_cast<std::int8_t>(std::uint8_t(byte)));
     };
 
-    frame.push(0x331a65u, frame.text);
-    frame.text = frame.read(0x331a66u, frame.stack + 8);
-    frame.result = signed_byte(frame.read(0x331a6au, frame.text, 1));
-    frame.push(0x331a6du, frame.result);
-    frame.call(0x331a6eu, 0x331a73u, [&](State &s) { required(s, 0x32b98du, 0x331a6eu); });
-    frame.at(0x331a73u);
+    frame.push(pc(0x331a65u), frame.text);
+    frame.text = frame.read(pc(0x331a66u), frame.stack + 8);
+    frame.result = signed_byte(frame.read(pc(0x331a6au), frame.text, 1));
+    frame.push(pc(0x331a6du), frame.result);
+    frame.call(pc(0x331a6eu), pc(0x331a73u), [&](State &s) { required(s, pc(0x32b98du), pc(0x331a6eu)); });
+    frame.at(pc(0x331a73u));
     state.flags.minus(frame.result, 'e', 4);
-    frame.scratch = frame.pop(0x331a76u);
-    frame.at(0x331a77u);
+    frame.scratch = frame.pop(pc(0x331a76u));
+    frame.at(pc(0x331a77u));
 
     while (!state.flags.zf) {
-        frame.at(0x331a79u);
+        frame.at(pc(0x331a79u));
         frame.text = state.flags.increment(frame.text, 4, false);
-        state.flags.minus(frame.read(0x331a7au, multibyte_width), 1, 4);
-        frame.result = signed_byte(frame.read(0x331a81u, frame.text, 1));
-        frame.at(0x331a84u);
+        state.flags.minus(frame.read(pc(0x331a7au), multibyte_width), 1, 4);
+        frame.result = signed_byte(frame.read(pc(0x331a81u), frame.text, 1));
+        frame.at(pc(0x331a84u));
         if (state.flags.zf || state.flags.sf != state.flags.of) {
-            frame.scratch = frame.read(0x331a92u, ctype_table);
-            frame.result = frame.read(0x331a98u, frame.scratch + frame.result * 2u, 1);
-            frame.at(0x331a9cu);
+            frame.scratch = frame.read(pc(0x331a92u), ctype_table);
+            frame.result = frame.read(pc(0x331a98u), frame.scratch + frame.result * 2u, 1);
+            frame.at(pc(0x331a9cu));
             frame.result = state.flags.logic(frame.result & digit_mask, 4);
         } else {
-            frame.push(0x331a86u, digit_mask);
-            frame.push(0x331a88u, frame.result);
-            frame.call(0x331a89u, 0x331a8eu, [&](State &s) { required(s, 0x32f05cu, 0x331a89u); });
-            frame.scratch = frame.pop(0x331a8eu);
-            frame.scratch = frame.pop(0x331a8fu);
-            frame.at(0x331a90u);
+            frame.push(pc(0x331a86u), digit_mask);
+            frame.push(pc(0x331a88u), frame.result);
+            frame.call(pc(0x331a89u), pc(0x331a8eu), [&](State &s) { required(s, pc(0x32f05cu), pc(0x331a89u)); });
+            frame.scratch = frame.pop(pc(0x331a8eu));
+            frame.scratch = frame.pop(pc(0x331a8fu));
+            frame.at(pc(0x331a90u));
         }
-        frame.at(0x331a9fu);
+        frame.at(pc(0x331a9fu));
         state.flags.logic(frame.result, 4);
-        frame.at(0x331aa1u);
+        frame.at(pc(0x331aa1u));
     }
 
-    state.set(0, frame.read(0x331aa3u, frame.text, 1), 1, 0);
-    state.set(1, frame.read(0x331aa5u, decimal_point, 1), 1, 0);
-    frame.store(0x331aabu, frame.text, 1, std::uint8_t(frame.scratch));
-    frame.at(0x331aadu);
+    state.set(0, frame.read(pc(0x331aa3u), frame.text, 1), 1, 0);
+    state.set(1, frame.read(pc(0x331aa5u), decimal_point, 1), 1, 0);
+    frame.store(pc(0x331aabu), frame.text, 1, std::uint8_t(frame.scratch));
+    frame.at(pc(0x331aadu));
     frame.text = state.flags.increment(frame.text, 4, false);
     do {
-        state.set(1, frame.read(0x331aaeu, frame.text, 1), 1, 0);
-        frame.store(0x331ab0u, frame.text, 1, std::uint8_t(frame.result));
-        frame.at(0x331ab2u);
+        state.set(1, frame.read(pc(0x331aaeu), frame.text, 1), 1, 0);
+        frame.store(pc(0x331ab0u), frame.text, 1, std::uint8_t(frame.result));
+        frame.at(pc(0x331ab2u));
         state.set(0, std::uint8_t(frame.scratch), 1, 0);
-        state.set(1, frame.read(0x331ab4u, frame.text, 1), 1, 0);
-        frame.at(0x331ab6u);
+        state.set(1, frame.read(pc(0x331ab4u), frame.text, 1), 1, 0);
+        frame.at(pc(0x331ab6u));
         frame.text = state.flags.increment(frame.text, 4, false);
-        frame.at(0x331ab7u);
+        frame.at(pc(0x331ab7u));
         state.flags.logic(std::uint8_t(frame.scratch), 1);
-        frame.at(0x331ab9u);
+        frame.at(pc(0x331ab9u));
     } while (!state.flags.zf);
-    frame.text = frame.pop(0x331abbu);
-    (void)frame.pop(0x331abcu);
+    frame.text = frame.pop(pc(0x331abbu));
+    (void)frame.pop(pc(0x331abcu));
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void trim_fraction(State &state) {
+    using Address = native_crt_image::Addresses<Image>;
+    constexpr auto pc = Address::crt;
     FormatterCall<State> frame{state};
-    constexpr std::uint32_t decimal_point = 0x46e8ecu;
-    frame.result = frame.read(0x331abdu, frame.stack + 4);
-    frame.push(0x331ac1u, frame.saved_decimal);
-    state.set(3, frame.read(0x331ac2u, decimal_point, 1), 1, 0);
-    frame.at(0x331ac8u);
+    constexpr std::uint32_t decimal_point = Address::data(0x46e8ecu, 0x46982cu);
+    frame.result = frame.read(pc(0x331abdu), frame.stack + 4);
+    frame.push(pc(0x331ac1u), frame.saved_decimal);
+    state.set(3, frame.read(pc(0x331ac2u), decimal_point, 1), 1, 0);
+    frame.at(pc(0x331ac8u));
 
     // Find the decimal separator, then advance to the exponent or terminator.
     for (;;) {
-        state.set(1, frame.read(0x331acfu, frame.result, 1), 1, 0);
-        frame.at(0x331ad1u);
+        state.set(1, frame.read(pc(0x331acfu), frame.result, 1), 1, 0);
+        frame.at(pc(0x331ad1u));
         state.flags.logic(std::uint8_t(frame.scratch), 1);
-        frame.at(0x331ad3u);
+        frame.at(pc(0x331ad3u));
         if (state.flags.zf) break;
-        frame.at(0x331acau);
+        frame.at(pc(0x331acau));
         state.flags.minus(std::uint8_t(frame.scratch), std::uint8_t(frame.saved_decimal), 1);
-        frame.at(0x331accu);
+        frame.at(pc(0x331accu));
         if (state.flags.zf) break;
-        frame.at(0x331aceu);
+        frame.at(pc(0x331aceu));
         frame.result = state.flags.increment(frame.result, 4, false);
     }
-    state.set(1, frame.read(0x331ad5u, frame.result, 1), 1, 0);
-    frame.at(0x331ad7u);
+    state.set(1, frame.read(pc(0x331ad5u), frame.result, 1), 1, 0);
+    frame.at(pc(0x331ad7u));
     frame.result = state.flags.increment(frame.result, 4, false);
-    frame.at(0x331ad8u);
+    frame.at(pc(0x331ad8u));
     state.flags.logic(std::uint8_t(frame.scratch), 1);
-    frame.at(0x331adau);
+    frame.at(pc(0x331adau));
 
     if (!state.flags.zf) {
-        frame.at(0x331adcu);
+        frame.at(pc(0x331adcu));
         for (;;) {
-            state.set(1, frame.read(0x331ae9u, frame.result, 1), 1, 0);
-            frame.at(0x331aebu);
+            state.set(1, frame.read(pc(0x331ae9u), frame.result, 1), 1, 0);
+            frame.at(pc(0x331aebu));
             state.flags.logic(std::uint8_t(frame.scratch), 1);
-            frame.at(0x331aedu);
+            frame.at(pc(0x331aedu));
             if (state.flags.zf) break;
-            frame.at(0x331adeu);
+            frame.at(pc(0x331adeu));
             state.flags.minus(std::uint8_t(frame.scratch), 'e', 1);
-            frame.at(0x331ae1u);
+            frame.at(pc(0x331ae1u));
             if (state.flags.zf) break;
-            frame.at(0x331ae3u);
+            frame.at(pc(0x331ae3u));
             state.flags.minus(std::uint8_t(frame.scratch), 'E', 1);
-            frame.at(0x331ae6u);
+            frame.at(pc(0x331ae6u));
             if (state.flags.zf) break;
-            frame.at(0x331ae8u);
+            frame.at(pc(0x331ae8u));
             frame.result = state.flags.increment(frame.result, 4, false);
         }
 
         // Remove trailing zeroes and a redundant separator, then move the suffix.
-        frame.at(0x331aefu);
+        frame.at(pc(0x331aefu));
         frame.cursor = frame.result;
         do {
-            frame.at(0x331af1u);
+            frame.at(pc(0x331af1u));
             frame.result = state.flags.increment(frame.result, 4, true);
-            state.flags.minus(frame.read(0x331af2u, frame.result, 1), '0', 1);
-            frame.at(0x331af5u);
+            state.flags.minus(frame.read(pc(0x331af2u), frame.result, 1), '0', 1);
+            frame.at(pc(0x331af5u));
         } while (state.flags.zf);
-        state.flags.minus(frame.read(0x331af7u, frame.result, 1), std::uint8_t(frame.saved_decimal), 1);
-        frame.at(0x331af9u);
+        state.flags.minus(frame.read(pc(0x331af7u), frame.result, 1), std::uint8_t(frame.saved_decimal), 1);
+        frame.at(pc(0x331af9u));
         if (state.flags.zf) {
-            frame.at(0x331afbu);
+            frame.at(pc(0x331afbu));
             frame.result = state.flags.increment(frame.result, 4, true);
         }
         do {
-            state.set(1, frame.read(0x331afcu, frame.cursor, 1), 1, 0);
-            frame.at(0x331afeu);
+            state.set(1, frame.read(pc(0x331afcu), frame.cursor, 1), 1, 0);
+            frame.at(pc(0x331afeu));
             frame.result = state.flags.increment(frame.result, 4, false);
-            frame.at(0x331affu);
+            frame.at(pc(0x331affu));
             frame.cursor = state.flags.increment(frame.cursor, 4, false);
-            frame.at(0x331b00u);
+            frame.at(pc(0x331b00u));
             state.flags.logic(std::uint8_t(frame.scratch), 1);
-            frame.store(0x331b02u, frame.result, 1, std::uint8_t(frame.scratch));
-            frame.at(0x331b04u);
+            frame.store(pc(0x331b02u), frame.result, 1, std::uint8_t(frame.scratch));
+            frame.at(pc(0x331b04u));
         } while (!state.flags.zf);
     }
-    frame.saved_decimal = frame.pop(0x331b06u);
-    (void)frame.pop(0x331b07u);
+    frame.saved_decimal = frame.pop(pc(0x331b06u));
+    (void)frame.pop(pc(0x331b07u));
 }
 
-template<class State, class Load>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Load>
 void nonnegative_float(State &state, Load load) {
+    using Address = native_crt_image::Addresses<Image>;
+    constexpr auto pc = Address::crt;
     FormatterCall<State> frame{state};
-    constexpr std::uint32_t comparison_zero = 0x46a0f0u;
+    constexpr std::uint32_t comparison_zero = Address::data(0x46a0f0u, 0x465050u);
     const auto value = [&](std::uint32_t address) {
         return static_cast<long double>(std::bit_cast<double>(load(state.memory, address)));
     };
-    frame.result = frame.read(0x331b08u, frame.stack + 4);
-    frame.at(0x331b0cu);
+    frame.result = frame.read(pc(0x331b08u), frame.stack + 4);
+    frame.at(pc(0x331b0cu));
     state.fp.push(value(frame.result));
     state.fp.status &= ~0x200u;
-    frame.at(0x331b0eu);
+    frame.at(pc(0x331b0eu));
     state.fp.comparison(value(comparison_zero), 1);
-    frame.at(0x331b14u);
+    frame.at(pc(0x331b14u));
     state.set(0, state.fp.word(), 2, 0);
-    frame.at(0x331b16u);
+    frame.at(pc(0x331b16u));
     state.flags.logic((frame.result >> 8) & 1u, 1);
-    frame.at(0x331b19u);
+    frame.at(pc(0x331b19u));
     if (state.flags.zf) {
-        frame.at(0x331b1bu);
+        frame.at(pc(0x331b1bu));
         frame.result = state.flags.logic(0, 4);
-        frame.at(0x331b1du);
+        frame.at(pc(0x331b1du));
         frame.result = state.flags.increment(frame.result, 4, false);
-        (void)frame.pop(0x331b1eu);
+        (void)frame.pop(pc(0x331b1eu));
     } else {
-        frame.at(0x331b1fu);
+        frame.at(pc(0x331b1fu));
         frame.result = state.flags.logic(0, 4);
-        (void)frame.pop(0x331b21u);
+        (void)frame.pop(pc(0x331b21u));
     }
 }
 
-template<class State, class Wide, class Narrow>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Wide, class Narrow>
 void parse_float_result(State &state, Wide wide, Narrow narrow) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     frame.open(0x331b22u, 0x331b23u);
     frame.push(0x331b25u, frame.scratch);
     frame.push(0x331b26u, frame.scratch);
@@ -282,9 +290,9 @@ void parse_float_result(State &state, Wide wide, Narrow narrow) {
     }
 }
 
-template<class State, class Scientific, class Fixed, class General>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Scientific, class Fixed, class General>
 void format_float(State &state, Scientific scientific, Fixed fixed, General general) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     frame.open(0x331e10u, 0x331e11u);
     const auto accepts = [&](std::uint32_t read_site, std::uint32_t branch_site, char format) {
         state.flags.minus(frame.read(read_site, frame.base + 16), format, 4);
@@ -321,15 +329,15 @@ void format_float(State &state, Scientific scientific, Fixed fixed, General gene
 
 enum class FloatWidth { binary32, binary64 };
 
-template<FloatWidth Width, class State, class Convert>
+template<FloatWidth Width, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Convert>
 void convert_float_width(State &state, Convert convert) {
     struct Conversion {
         std::uint32_t format, format_site, output_site, input_site, call_site, cleanup_site, return_site;
     };
     constexpr Conversion conversion = Width == FloatWidth::binary64
-        ? Conversion{0x46ef2cu, 0x332dffu, 0x332e04u, 0x332e08u, 0x332e0cu, 0x332e11u, 0x332e14u}
-        : Conversion{0x46ef44u, 0x332e15u, 0x332e1au, 0x332e1eu, 0x332e22u, 0x332e27u, 0x332e2au};
-    FormatterCall<State> frame{state};
+        ? Conversion{native_crt_image::Addresses<Image>::data(0x46ef2cu, 0x469e6cu), 0x332dffu, 0x332e04u, 0x332e08u, 0x332e0cu, 0x332e11u, 0x332e14u}
+        : Conversion{native_crt_image::Addresses<Image>::data(0x46ef44u, 0x469e84u), 0x332e15u, 0x332e1au, 0x332e1eu, 0x332e22u, 0x332e27u, 0x332e2au};
+    FormatterCall<State, Image> frame{state};
     frame.push(conversion.format_site, conversion.format);
     // Each push changes the stack base for the next inbound argument.
     frame.forward(conversion.output_site, frame.stack + 12);
@@ -339,7 +347,7 @@ void convert_float_width(State &state, Convert convert) {
     (void)frame.pop(conversion.return_site);
 }
 
-template<FloatWidth Width, class State, class Parse, class Convert>
+template<FloatWidth Width, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State, class Parse, class Convert>
 void parse_then_convert(State &state, Parse parse, Convert convert) {
     struct CallSites {
         std::uint32_t open, base, reserve, zero;
@@ -360,7 +368,7 @@ void parse_then_convert(State &state, Parse parse, Convert convert) {
     constexpr std::uint32_t extended_result_size = 12;
     constexpr std::uint32_t pointer_size = 4;
     constexpr std::uint32_t local_size = extended_result_size + pointer_size;
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     frame.open(sites.open, sites.base);
     frame.at(sites.reserve);
     frame.stack = state.flags.minus(frame.stack, local_size, 4);

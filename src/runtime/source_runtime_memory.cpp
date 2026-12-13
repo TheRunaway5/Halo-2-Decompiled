@@ -487,7 +487,17 @@ SourceRuntimeMemory::Position SourceRuntimeMemory::small_lookup(std::uint32_t p)
     // A region beginning before this tile can still contain the address.
     first+=lower-(lower!=0);
     limit=entries.begin()+(*bounds)[tile+1];
-    if(limit-first==1)return p>=first->base && p<=first->last?first->found:Position{};
+  }
+  // Sparse pages and most populated tiles have very few candidate
+  // owners. Select the predecessor directly, including a region entering
+  // from the previous tile, then check both ends for an unmapped gap.
+  const auto count=limit-first;
+  if(!reference_small_region_lookup && count<=4) {
+    if(!count)return {};
+    unsigned index=count>=2 && p>=first[1].base;
+    if(count>=3)index+=(p>=first[2].base)+(count==4 && p>=first[3].base);
+    const auto &e=first[index];
+    return p>=e.base && p<=e.last?e.found:Position{};
   }
   auto at=std::upper_bound(first,limit,p,
       [](std::uint32_t a,const SourceSmallEntry &e){return a<e.base;});
@@ -633,13 +643,13 @@ void SourceRuntimeMemory::read(std::uint32_t p,
     transfer(output.data(),page->bytes+(p&4095u),output.size());return;
   }
   // The partial index identifies the current owner of a complete scalar.
-  if(direct_partial_scalar_reads && output.size()==4u) {
+  if(direct_partial_scalar_reads && !output.empty() && output.size()<=8u) {
     const auto found=small_lookup(p);
     if(found!=Position{} && !found->second.page_bytes) {
       const auto bytes=found->second.storage();
       const auto offset=std::size_t(p-found->first);
-      if(4u<=bytes.size()-offset) {
-        std::memmove(output.data(),bytes.data()+offset,4u);
+      if(output.size()<=bytes.size()-offset) {
+        transfer(output.data(),bytes.data()+offset,output.size());
         return;
       }
     }
@@ -774,6 +784,14 @@ std::span<const std::byte> SourceRuntimeMemory::view(std::uint32_t p,
   // A complete committed direct page already proves the extent, single
   // owner and commitment the checked route validates for this span.
   if(const auto *page=direct_page(p,n))return {page->bytes+(p&4095u),n};
+  if(direct_partial_scalar_reads && n<=4096u-(p&4095u)) {
+    const auto owner=small_lookup(p);
+    if(owner!=Position{} && !owner->second.page_bytes) {
+      const auto bytes=owner->second.storage();
+      const auto offset=std::size_t(p-owner->first);
+      if(n<=bytes.size()-offset)return bytes.subspan(offset,n);
+    }
+  }
   const auto limit=end(p,n);
   const auto found = locate(p);
   const auto offset = std::size_t(p - found->first);

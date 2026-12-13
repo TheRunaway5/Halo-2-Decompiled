@@ -14,7 +14,7 @@ from unittest import mock
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from instrument_native_execution import encode_manifest,instrument,instrument_translation
-from specialize_native_operands import install_leaves
+from native_observed_bsp_point_leaf_replacements import INCLUDE, LIVE, install as install_point_leaf
 from native_execution_report import analyze
 from native_service_observations import NATIVE_SERVICE_OBSERVATIONS
 
@@ -224,6 +224,39 @@ class Accounting(unittest.TestCase):
         with self.assertRaises(ValueError):instrument(source,source,'src/fixture_generated.cpp')
         transformed,_=instrument(FIXTURE,FIXTURE,'src/fixture_generated.cpp')
         with self.assertRaises(ValueError):instrument(transformed,FIXTURE,'src/fixture_generated.cpp')
+
+    def test_same_line_template_owns_its_original_callback(self):
+        name='src/campaign/native_campaign_map_clock_retirement_tu15.hpp'
+        source=(ROOT/name).read_text()
+        transformed,manifest=instrument(source,source,name,embedded=True)
+        self.assertEqual([(row['symbol'],row['state_type'],row['literal_sites'])
+                          for row in manifest['functions']], [('drain_empty_sound_clock','State',1)])
+        declaration='template<class State,class Push,class Store> void drain_empty_sound_clock'
+        self.assertIn(declaration,transformed)
+        self.assertIn('s.instruction_literal(0x33b595u);',transformed)
+
+    def test_dsp_service_counts_inside_the_state_publication_guard(self):
+        name='src/audio/dsp/native_tu15_sound_dsp_image_load_effects.hpp'
+        source=(ROOT/name).read_text()
+        transformed,manifest=instrument(source,source,name,embedded=True)
+        row=next(row for row in manifest['functions'] if row['symbol']=='deliver_publish_service_site')
+        self.assertEqual((row['literal_sites'],row['source_body_semantics']),(1,'native_service_observation_sites'))
+        self.assertIn('runtime_image(this->s)',transformed)
+        self.assertEqual(source.count('this->s.services.instruction(0x38846eu);'),
+                         transformed.count('this->s.services.instruction(0x38846eu);'))
+        with self.assertRaisesRegex(ValueError,'Unowned literal service instruction'):
+            changed=source+'\n// Hash drift must not exempt the complex guard.\n'
+            instrument(changed,changed,name,embedded=True)
+
+    def test_native_only_canonical_unit_can_report_no_direct_sites(self):
+        name='src/platform/source_tu15_status_runtime_generated.cpp'
+        source=(ROOT/name).read_text()
+        transformed,manifest=instrument(source,source,name)
+        self.assertEqual(transformed,source)
+        self.assertEqual((manifest['function_count'],manifest['literal_sites']),(0,0))
+        self.assertFalse(manifest['native_closure_proved'])
+        with self.assertRaisesRegex(ValueError,'No generated function definitions'):
+            instrument(source+'\n// Unrecognized alias.\n',source,name)
 
     def test_scoped_reference_getter_keeps_native_and_empty_service_counts(self):
         name='src/runtime/native_tu15_diagnostic_logger_owner.hpp'
@@ -485,7 +518,10 @@ int main(){State s{};errno=EDOM;fail_allocation=true;
 
     def test_real_post_binding_bsp_admission_with_callbacks_disabled(self):
         original=(ROOT/'src/physics/physics_live_support_tu15_generated.cpp').read_text()
-        body=re.search(r'static void run_14cdb0\(WorldState &s\) \{.*?\n\}',original,re.S).group()
+        prepared,leaves=install_point_leaf(original,original,LIVE,literal=False)
+        self.assertEqual(set(leaves),{'14cdb0'})
+        self.assertFalse(leaves['14cdb0']['reference_body_retained'])
+        body_pattern=r'static void run_14cdb0\(WorldState &s\) \{.*?\n\}'
         harness=r'''
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include <iostream>
@@ -505,22 +541,21 @@ int main(){Bank bank;bank.put(0x1004,0x2000);bank.put(0x100c,0x4000);
  SourcePhysicsWorldRuntimeAbi abi{};abi.eflags=2;abi.gp[1]=0x1000;abi.gp[2]=0x3000;abi.gp[4]=0xf000;
  state.load(abi);run_14cdb0(state);std::cout<<state.gp[0]<<' '<<state.gp[4]<<'\n';}
 '''
-        canonical=harness.replace('// BODY',body)
-        admitted,leaves=install_leaves(canonical,canonical)
-        self.assertEqual(leaves,['14cdb0'])
-        counted,manifest=instrument(admitted,canonical,'src/physics/physics_live_support_tu15_generated.cpp')
-        source=self.directory/'bsp.cpp';source.write_text(counted);binary=self.directory/'bsp'
-        subprocess.run(['c++','-std=c++20','-O2','-I'+str(ROOT/'include'),'-I'+str(ROOT/'src'),
-            str(source),str(ROOT/'src/runtime/native_execution_accounting.cpp'),'-o',str(binary)],check=True,capture_output=True)
+        canonical=harness.replace('// BODY',re.search(body_pattern,original,re.S).group())
+        admitted=INCLUDE+harness.replace('// BODY',re.search(body_pattern,prepared,re.S).group())
         outputs=[]
-        for reference in (False,True):
-            report=self.directory/('bsp-reference.json' if reference else 'bsp-native.json')
+        for name,fixture,reference in (('bsp-native',admitted,False),('bsp-reference',canonical,True)):
+            counted,_=instrument(fixture,canonical,'src/physics/physics_live_support_tu15_generated.cpp')
+            source=self.directory/(name+'.cpp')
+            binary=self.directory/name
+            source.write_text(counted)
+            subprocess.run(['c++','-std=c++20','-O2','-I'+str(ROOT/'include'),'-I'+str(ROOT/'src'),
+                str(source),str(ROOT/'src/runtime/native_execution_accounting.cpp'),'-o',str(binary)],check=True,capture_output=True)
+            report=self.directory/(name+'.json')
             env=dict(os.environ,HALO2_NATIVE_EXECUTION_REPORT=str(report))
-            env.pop('HALO2_REFERENCE_MATRIX_LEAVES',None);env.pop('HALO2_VERIFY_MATRIX_LEAVES',None)
-            if reference:env['HALO2_REFERENCE_MATRIX_LEAVES']='1'
             outputs.append(subprocess.check_output([str(binary)],env=env,text=True))
             data=json.loads(report.read_text());row=dict(zip(data['row_fields'],data['rows'][0]))
-            REPORTS['bsp-reference' if reference else 'bsp-native']=dict(runtime=data,analysis=analyze(data),output=outputs[-1])
+            REPORTS[name]=dict(runtime=data,analysis=analyze(data),output=outputs[-1])
             self.assertEqual(row['entries'],1)
             self.assertEqual(row['body_entries'],int(reference))
             self.assertEqual(row['returns_without_body'],int(not reference))

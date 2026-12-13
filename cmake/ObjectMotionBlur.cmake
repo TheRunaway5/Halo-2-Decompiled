@@ -26,4 +26,16 @@ if(BUILD_TESTING)
     target_link_libraries(object_motion_blur_gpu_tests PRIVATE halo2_object_motion_blur)
     add_test(NAME object_motion_blur_gpu COMMAND object_motion_blur_gpu_tests ${CMAKE_CURRENT_BINARY_DIR}/shaders)
     set_tests_properties(object_motion_blur_gpu PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+
+    add_executable(object_motion_blur_render_tests tests/object_motion_blur_render_tests.cpp)
+    target_link_libraries(object_motion_blur_render_tests PRIVATE halo2_renderer)
+    find_program(HALO2_MOTION_BLUR_XVFB_RUN xvfb-run)
+    if(HALO2_MOTION_BLUR_XVFB_RUN)
+        add_test(NAME object_motion_blur_render COMMAND "${HALO2_MOTION_BLUR_XVFB_RUN}" -a
+            "--server-args=-screen 0 640x480x24 -nolisten tcp"
+            $<TARGET_FILE:object_motion_blur_render_tests> ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+    else()
+        add_test(NAME object_motion_blur_render COMMAND object_motion_blur_render_tests ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+    endif()
+    set_tests_properties(object_motion_blur_render PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL TRUE)
 endif()

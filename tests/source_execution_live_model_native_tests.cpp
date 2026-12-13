@@ -8,6 +8,10 @@
 #include <cstring>
 
 namespace {
+void reference_collection(bool reference) {
+    check(!::setenv("HALO2_REFERENCE_LIVE_MODEL_COLLECTION",reference?"1":"",1),
+        "Cannot select live model comparison path");
+}
 void equal(Owner &a,Owner &b){check(encode_source_authority(a.authority->checkpoint(binding))==encode_source_authority(b.authority->checkpoint(binding)),
     "Live model replay changed the complete canonical coupled world");}
 void restore(Owner &a,Owner &b){auto p=b.authority->prepare(a.authority->checkpoint(binding),binding);check(b.authority->commit(std::move(p)),"Live-model repair failed");equal(a,b);}
@@ -41,8 +45,12 @@ int main(int argc,char **argv)try {
     const std::array<unsigned,4> locals{0,1,2,3};Owner host(argv[1],argv[2],locals,1000),replica(argv[1],argv[2],locals,900000);restore(host,replica);
     unsigned observed{},drawn{},root_calls{};
     for(unsigned frame=0;frame<2;++frame){
+        // Cross the reference and optimized paths in both directions. Replay
+        // verifies the sealed admission and draw banks as well as world state.
+        reference_collection(frame==1);
         auto phase=host.authority->capture_execution_phase([&]{host.step({});host.world->begin_model_frame();
             for(unsigned local=0;local<4;++local){auto v=view(host,local);v.context.built=[&](const auto &collector){++observed;
+                    check(word(host.world->tu15_world().memory(),0x640ffffcu)==0,"Unwritten collector stack tail was not zero");
                     check(Bytes(collector.bytes).u32(0)!=null_datum,"Original collector lost its owner");(void)host.world->tu15_world().rendered_world_nodes(Bytes(collector.bytes).u32(0));};
                 source_live_model_draws_tu15(host.world->tu15_world(),v.admission,v.units,v.context);drawn+=v.units.draw_count;
                 const auto prefix=v.units.main_prefix;v.context.entry.mode=v.context.draw.draw.mode=1;source_draw_units_begin(v.units,1);
@@ -51,6 +59,7 @@ int main(int argc,char **argv)try {
                 drawn+=v.units.draw_count-prefix;}
         });
         for(const auto &call:phase.calls)if(call.kind==SourceExecutionCallKind::LiveModelDraws){++root_calls;check(call.result.size()==32,"Live draw result was not sealed");}
+        reference_collection(frame==0);
         replica.authority->replay_execution_phase(decode_source_execution_phase(encode_source_execution_phase(phase)));equal(host,replica);
     }
     check(observed&&drawn&&root_calls==16,"Native four-view live collection omitted original main/secondary builders/draws");
@@ -67,6 +76,22 @@ int main(int argc,char **argv)try {
     rejects([&]{host.authority->capture_execution_phase([&]{source_live_model_draws_tu15(host.world->tu15_world(),v.admission,v.units,v.context);});});
     check(continued>0,"Observer recording failure stopped actual host collection");restore(host,replica);
     phase=host.authority->capture_execution_phase([&]{host.step({});});replica.authority->replay_execution_phase(decode_source_execution_phase(encode_source_execution_phase(phase)));equal(host,replica);
+    // A repeated owner can share its definition classification. A stale
+    // handle with the same slot must still fail before any queue permutation.
+    for(const bool reference:{true,false}) {
+        reference_collection(reference);
+        auto invalid=view(host,0);
+        const auto row=invalid.admission.objects.front();
+        invalid.admission.objects={row,row,row};invalid.admission.objects.back().id^=0x10000u;
+        const auto before=source_execution_model_result(invalid.admission,invalid.units);
+        auto& world=host.world->tu15_world();
+        bool stale=false;
+        try {source_live_model_draws_tu15(world,invalid.admission,invalid.units,invalid.context);}
+        catch(const FormatError& error){stale=std::string_view(error.what())=="TU1.5 body requires a live full source object identity";}
+        check(stale,"Promotion skipped a stale full object identity");
+        check(before==source_execution_model_result(invalid.admission,invalid.units),"Rejected promotion changed queue or draws");
+        check(!world.memory().try_read_view(0x64000000u,4),"Rejected promotion left the collector stack mounted");
+    }
     std::cout<<"PASS actual live model journal: sixteen real-player four-view main/secondary collections, "<<observed<<" collectors, "<<drawn
         <<" draws, complete coupled worlds, actual result digests, observer isolation, rejection and repair\n";return 0;
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}

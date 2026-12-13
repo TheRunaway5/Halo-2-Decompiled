@@ -14,6 +14,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_action_candidates_systems.hpp"
+#include "physics/runtime/native_tu15_matrix_leaves.hpp"
 
 namespace halo2::native_action_candidates_detail {
 using native_object_tick_detail::Trace;
@@ -213,5 +214,226 @@ template<class State,class Fill,class Score,class Dispatch> struct Adapter : Por
 template<class State,class Reference,class Fill,class Score,class Dispatch> bool bridge(State &s,Reference reference,Fill fill,Score score,Dispatch dispatch) {
     return run_owner(s,0x1ae7f0u,0x1aea22u,reference_mode(),verify_mode(),coverage(),summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Adapter<State,Fill,Score,Dispatch>(v,c,t,fill,score,dispatch);});
+}
+
+template<bool LiteralCallbacks, class State, class Fill, class Score, class Dispatch>
+void run_native(State &state, Fill fill, Score score, Dispatch dispatch) {
+    using namespace logic;
+    Port<State, true, LiteralCallbacks> p{state, nullptr, nullptr, {}};
+    auto &g = p.gp;
+    auto &flags = p.flags;
+    auto &radius = state.xmm[0];
+    const auto radius_bits = [&] { return std::uint32_t(_mm_cvtsi128_si32(_mm_castps_si128(radius))); };
+
+    // The saved-register pushes are interleaved with the initial lookups.
+    p.at(0x1ae7f0u); g[esp] = flags.minus(g[esp], local::size, 4);
+    g[ecx] = p.read(0x1ae7f6u, globals::object_headers, 4);
+    g[edx] = p.read(0x1ae7fcu, g[ecx] + datum_data, 4);
+    radius = lane0(p.read(0x1ae7ffu, globals::one, 4));
+    p.push(0x1ae807u, g[ebx]);
+    p.push(0x1ae808u, g[ebp]);
+    g[ebp] = p.read(0x1ae809u, g[esp] + argument::unit - 8u, 4);
+    p.at(0x1ae810u); g[eax] = g[ebp];
+    p.at(0x1ae812u); g[eax] = flags.logic(g[eax] & handle_mask, 4);
+    p.at(0x1ae817u); g[eax] *= 3u;
+    g[eax] = p.read(0x1ae81au, g[edx] + 4u * g[eax] + header_address, 4);
+    g[ecx] = p.read(0x1ae81eu, g[eax] + object::tag, 4);
+    p.at(0x1ae820u); g[ecx] = flags.logic(g[ecx] & handle_mask, 4);
+    p.push(0x1ae826u, g[esi]);
+    g[esi] = p.read(0x1ae827u, globals::tag_instances, 4);
+    p.at(0x1ae82du); g[ecx] = flags.shift(g[ecx], 4u, 4);
+    g[edx] = p.read(0x1ae830u, g[esi] + g[ecx] + tag_data, 4);
+    set_low_byte(g[ecx], p.read(0x1ae834u, g[eax] + object::type, 1));
+    p.store(0x1ae83au, g[esp] + local::definition - 4u, 4, g[edx]);
+    p.at(0x1ae83eu); g[edx] = 1u;
+    p.at(0x1ae843u); g[edx] = flags.shift(g[edx], g[ecx] & 0xffu, 4);
+    p.push(0x1ae845u, g[edi]);
+    p.store(0x1ae846u, g[esp] + local::scale, 4, radius_bits());
+    p.at(0x1ae84cu); p.test8(g[edx] & typed_mask);
+    p.at(0x1ae84fu);
+    if (!flags.zf) {
+        g[eax] = p.read(0x1ae851u, g[eax] + object::tag, 4);
+        p.at(0x1ae853u); g[eax] = flags.logic(g[eax] & handle_mask, 4);
+        p.at(0x1ae858u); g[eax] = flags.shift(g[eax], 4u, 4);
+        g[ecx] = p.read(0x1ae85bu, g[esi] + g[eax] + tag_data, 4);
+        g[edx] = p.read(0x1ae85fu, g[ecx] + definition::flags, 4);
+        p.at(0x1ae865u); g[edx] = flags.right(g[edx], definition::scaled_bit, 4, false);
+        p.at(0x1ae868u); p.test8(g[edx] & 1u);
+        p.at(0x1ae86bu);
+        if (!flags.zf) {
+            g[eax] = p.read(0x1ae86du, globals::game, 4);
+            g[ecx] = p.read(0x1ae872u, g[eax] + game::scales, 4);
+            radius = lane0(p.read(0x1ae878u, g[ecx] + game::scale, 4));
+            p.store(0x1ae87du, g[esp] + local::scale, 4, radius_bits());
+        }
+    }
+
+    // Fill and score the candidate for the unit itself.
+    g[ebx] = p.read(0x1ae883u, g[esp] + argument::count, 4);
+    p.at(0x1ae88au); p.compare32(g[ebx], most);
+    p.at(0x1ae88du);
+    if (flags.sf != flags.of) {
+        g[eax] = p.read(0x1ae88fu, g[esp] + argument::candidates, 4);
+        g[edx] = p.read(0x1ae896u, g[esp] + argument::second, 4);
+        g[ecx] = p.read(0x1ae89du, g[esp] + argument::context, 4);
+        p.at(0x1ae8a4u); g[esi] = g[ebx] * 3u;
+        p.push(0x1ae8a7u, g[edx]);
+        p.at(0x1ae8a8u); g[esi] = flags.shift(g[esi], 5u, 4);
+        p.at(0x1ae8abu); g[esi] = flags.plus(g[esi], g[eax], 4);
+        g[eax] = p.read(0x1ae8adu, g[esp] + argument::first + 4u, 4);
+        p.push(0x1ae8b4u, g[eax]);
+        p.push(0x1ae8b5u, 0u);
+        p.push(0x1ae8b7u, none);
+        p.push(0x1ae8b9u, g[ecx]);
+        p.at(0x1ae8bau); g[eax] = flags.logic(0u, 4);
+        p.at(0x1ae8bcu); g[ecx] = flags.logic(0u, 4);
+        p.at(0x1ae8beu); g[edx] = g[ebp];
+        p.call(0x1ae8c0u, 0x1ae8c5u, 0x1aea30u, fill);
+        p.at(0x1ae8c5u); p.test8(g[eax]);
+        p.at(0x1ae8c7u);
+        if (!flags.zf) {
+            g[edx] = p.read(0x1ae8c9u, g[esp] + local::scale, 4);
+            g[edi] = p.read(0x1ae8cdu, g[esp] + argument::scorer, 4);
+            p.push(0x1ae8d4u, g[edx]);
+            p.call(0x1ae8d5u, 0x1ae8dau, 0x1aece0u, score);
+            p.at(0x1ae8dau); p.test8(g[eax]);
+            p.at(0x1ae8dcu);
+            if (!flags.zf) {
+                p.at(0x1ae8deu); g[ebx] = flags.increment(g[ebx], 4, false);
+                p.store(0x1ae8dfu, g[esp] + argument::count, 4, g[ebx]);
+            }
+        }
+    }
+
+    const auto finish_without_entries = [&] {
+        g[edi] = p.pop(0x1aea16u);
+        g[esi] = p.pop(0x1aea17u);
+        g[ebp] = p.pop(0x1aea18u);
+        p.at(0x1aea19u); g[eax] = g[ebx];
+        g[ebx] = p.pop(0x1aea1bu);
+        p.at(0x1aea1cu); g[esp] = flags.plus(g[esp], local::size, 4);
+        p.ret(0x1aea22u, 28u);
+    };
+    g[eax] = p.read(0x1ae8e6u, g[esp] + local::definition, 4);
+    g[eax] = p.read(0x1ae8eau, g[eax] + definition::actions, 4);
+    p.at(0x1ae8edu); p.compare32(g[eax], none);
+    p.at(0x1ae8f0u);
+    if (flags.zf) {
+        finish_without_entries();
+        return;
+    }
+    g[ecx] = p.read(0x1ae8f6u, globals::tag_instances, 4);
+    p.at(0x1ae8fcu); g[eax] = flags.logic(g[eax] & handle_mask, 4);
+    p.at(0x1ae901u); g[eax] = flags.shift(g[eax], 4u, 4);
+    g[eax] = p.read(0x1ae904u, g[ecx] + g[eax] + tag_data, 4);
+    g[edx] = p.read(0x1ae908u, g[eax] + definition::count, 4);
+    p.at(0x1ae90bu); g[ecx] = flags.logic(0u, 4);
+    p.at(0x1ae90du); p.compare32(g[edx], g[ecx]);
+    p.store(0x1ae90fu, g[esp] + local::definition, 4, g[eax]);
+    p.store(0x1ae913u, g[esp] + local::index, 4, g[ecx]);
+    p.at(0x1ae917u);
+    if (flags.zf || flags.sf != flags.of) {
+        finish_without_entries();
+        return;
+    }
+    p.at(0x1ae91du); g[esi] = g[ebx] * 3u;
+    p.store(0x1ae920u, g[esp] + local::offset, 4, g[ecx]);
+    g[ecx] = p.read(0x1ae924u, g[esp] + argument::candidates, 4);
+    p.at(0x1ae92bu); g[esi] = flags.shift(g[esi], 5u, 4);
+    p.at(0x1ae92eu); g[esi] = flags.plus(g[esi], g[ecx], 4);
+    p.at(0x1ae930u);
+
+    const auto append_entry = [&] {
+        g[ecx] = p.read(0x1ae95cu, g[esp] + argument::count, 4);
+        p.at(0x1ae963u); g[edx] = flags.logic(0u, 4);
+        p.at(0x1ae965u); p.compare32(g[eax], found_kind);
+        p.at(0x1ae968u); set_low_byte(g[edx], !flags.zf);
+        p.at(0x1ae96bu); g[eax] = g[esp] + local::found;
+        p.at(0x1ae972u); g[edx] = flags.increment(g[edx], 4, true);
+        p.at(0x1ae973u); g[eax] = flags.logic(g[eax] & g[edx], 4);
+        p.at(0x1ae975u); p.compare32(g[ecx], most);
+        p.at(0x1ae978u);
+        if (flags.sf == flags.of) return;
+        p.at(0x1ae97au); p.test32(g[eax]);
+        p.at(0x1ae97cu);
+        if (flags.zf) {
+            p.at(0x1ae983u); g[eax] = flags.logic(0u, 4);
+        } else {
+            p.at(0x1ae97eu); g[eax] = flags.plus(g[eax], local::found_part, 4);
+            p.at(0x1ae981u);
+        }
+        g[ecx] = p.read(0x1ae985u, g[esp] + argument::second, 4);
+        g[edx] = p.read(0x1ae98cu, g[esp] + argument::first, 4);
+        p.push(0x1ae993u, g[ecx]);
+        p.push(0x1ae994u, g[edx]);
+        g[edx] = p.read(0x1ae995u, g[esp] + local::index + 8u, 4);
+        p.at(0x1ae999u); g[ecx] = g[esp] + local::work + 8u;
+        p.push(0x1ae99du, g[ecx]);
+        g[ecx] = p.read(0x1ae99eu, g[esp] + argument::context + 12u, 4);
+        p.push(0x1ae9a5u, g[edx]);
+        p.push(0x1ae9a6u, g[ecx]);
+        p.at(0x1ae9a7u); g[ecx] = g[edi];
+        p.at(0x1ae9a9u); g[edx] = g[ebp];
+        p.call(0x1ae9abu, 0x1ae9b0u, 0x1aea30u, fill);
+        p.at(0x1ae9b0u); p.test8(g[eax]);
+        p.at(0x1ae9b2u);
+        if (flags.zf) return;
+        radius = lane0(p.read(0x1ae9b4u, g[edi] + entry::weight, 4));
+        const auto scale = p.read(0x1ae9b9u, g[esp] + local::scale, 4);
+        radius = native_tu15_leaves::ordered_mul_ss(radius, lane0(scale));
+        g[edi] = p.read(0x1ae9bfu, g[esp] + argument::scorer, 4);
+        p.push(0x1ae9c6u, g[ecx]);
+        p.store(0x1ae9c7u, g[esp], 4, radius_bits());
+        p.call(0x1ae9ccu, 0x1ae9d1u, 0x1aece0u, score);
+        p.at(0x1ae9d1u); p.test8(g[eax]);
+        p.at(0x1ae9d3u);
+        if (flags.zf) return;
+
+        p.at(0x1ae9d5u);
+        const auto count_address = g[esp] + argument::count;
+        const auto count = physics_step_detail::r(state.memory, count_address, 4);
+        physics_step_detail::w(state.memory, state.observe, 0x1ae9d5u, count_address, 4,
+            flags.increment(count, 4, false));
+        p.at(0x1ae9dcu); g[esi] = flags.plus(g[esi], candidate_size, 4);
+    };
+
+    // The first iteration receives the definition in EAX. The back edge
+    // reloads it from the frame, since a child may have changed the register.
+    for (;;) {
+        g[edi] = p.read(0x1ae936u, g[eax] + definition::entries, 4);
+        g[edx] = p.read(0x1ae939u, g[esp] + local::offset, 4);
+        g[eax] = p.read(0x1ae93du, g[edi] + g[edx] + entry::kind, 4);
+        p.at(0x1ae940u); g[edi] = flags.plus(g[edi], g[edx], 4);
+        p.push(0x1ae942u, lookup_kind);
+        p.push(0x1ae944u, g[eax]);
+        p.push(0x1ae945u, g[ebp]);
+        p.at(0x1ae946u); set_low_byte(g[ecx], flags.logic(0u, 1));
+        p.at(0x1ae948u); g[ebx] = g[esp] + local::lookup + 12u;
+        p.call_routed(dispatch, 0x1ae94cu, 0x1ae951u, 0xbad60u);
+        p.at(0x1ae951u); g[eax] = sx16(g[eax]);
+        p.at(0x1ae954u); p.test32(g[eax]);
+        p.at(0x1ae956u);
+        if (!flags.zf) append_entry();
+
+        g[edx] = p.read(0x1ae9dfu, g[esp] + local::offset, 4);
+        g[eax] = p.read(0x1ae9e3u, g[esp] + local::index, 4);
+        p.at(0x1ae9e7u); g[edx] = flags.plus(g[edx], entry::size, 4);
+        p.store(0x1ae9eau, g[esp] + local::offset, 4, g[edx]);
+        g[edx] = p.read(0x1ae9eeu, g[esp] + local::definition, 4);
+        g[ecx] = p.read(0x1ae9f2u, g[edx] + definition::count, 4);
+        p.at(0x1ae9f5u); g[eax] = flags.increment(g[eax], 4, false);
+        p.at(0x1ae9f6u); p.compare32(g[eax], g[ecx]);
+        p.store(0x1ae9f8u, g[esp] + local::index, 4, g[eax]);
+        p.at(0x1ae9fcu);
+        if (flags.sf == flags.of) break;
+        g[eax] = p.read(0x1ae932u, g[esp] + local::definition, 4);
+    }
+    g[eax] = p.read(0x1aea02u, g[esp] + argument::count, 4);
+    g[edi] = p.pop(0x1aea09u);
+    g[esi] = p.pop(0x1aea0au);
+    g[ebp] = p.pop(0x1aea0bu);
+    g[ebx] = p.pop(0x1aea0cu);
+    p.at(0x1aea0du); g[esp] = flags.plus(g[esp], local::size, 4);
+    p.ret(0x1aea13u, 28u);
 }
 } // namespace halo2::native_action_candidates_detail

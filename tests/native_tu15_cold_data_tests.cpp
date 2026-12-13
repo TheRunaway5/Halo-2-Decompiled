@@ -594,6 +594,27 @@ int main()try {
         check(rejected,"Cold factory admitted an invalid retained platform dependency");
     }
     auto memory=native_tu15_world_memory(clock);
+    constexpr std::array<std::uint32_t,10> invalid_descriptor{
+        0xffffffffu,0x00000a80u,0u,0u,0u,0u,0u,0u,0u,0u};
+    constexpr std::array<std::uint32_t,8> standard_output{0u,0u,0u,2u,1u,0u,0u,0u};
+    constexpr std::array<std::uint32_t,8> standard_error{0u,0u,0u,2u,2u,0u,0u,0u};
+    const auto crt_checkpoint=memory.checkpoint();
+    const auto check_stream = [&](std::uint32_t address,std::span<const std::byte> expected) {
+        const auto& row=region(crt_checkpoint,address);
+        check(row.bytes.size()==expected.size() && row.access==SourceRuntimeMemory::Access::ReadWrite &&
+            std::ranges::equal(row.bytes,expected),"Cold factory lost an authored CRT descriptor or stream row");
+    };
+    check_stream(0x46ea60u,std::as_bytes(std::span(invalid_descriptor)));
+    check_stream(0x46e680u,std::as_bytes(std::span(standard_output)));
+    check_stream(0x46e6a0u,std::as_bytes(std::span(standard_error)));
+    constexpr std::array close_import{std::byte{0xbb}, std::byte{0}, std::byte{0}, std::byte{0x80}};
+    constexpr std::array read_import{std::byte{0xdb}, std::byte{0}, std::byte{0}, std::byte{0x80}};
+    check(std::ranges::equal(memory.view(0x41b624u, close_import.size()), close_import) &&
+        memory.is_read_only(0x41b624u, close_import.size()),
+        "Native CRT CloseHandle import lacks its immutable cold owner");
+    check(std::ranges::equal(memory.view(0x41b6acu, read_import.size()), read_import) &&
+        memory.is_read_only(0x41b6acu, read_import.size()),
+        "Native CRT ReadFile import lacks its immutable cold owner");
     const auto check_crt_operand=[&](std::uint32_t address,std::span<const std::byte> expected) {
         check(memory.is_read_only(address,expected.size()) &&
             std::ranges::equal(memory.view(address,expected.size()),expected),
@@ -610,6 +631,16 @@ int main()try {
     check_crt_operand(0x4202acu,std::as_bytes(std::span("e+000")));
     check_crt_operand(0x4206acu,std::as_bytes(std::span("1#QNAN\0\0" "1#INF\0\0\0" "1#IND\0\0\0" "1#SNAN")));
     check_crt_operand(0x41fa46u,std::array<std::byte,2>{});
+    constexpr std::array formatter_null_strings{
+        std::byte{0x28},std::byte{0x6e},std::byte{0x75},std::byte{0x6c},
+        std::byte{0x6c},std::byte{0x29},std::byte{},std::byte{},
+        std::byte{0x28},std::byte{},std::byte{0x6e},std::byte{},
+        std::byte{0x75},std::byte{},std::byte{0x6c},std::byte{},
+        std::byte{0x6c},std::byte{},std::byte{0x29},std::byte{},std::byte{},std::byte{}};
+    check(memory.is_read_only(0x41f824u,formatter_null_strings.size()) &&
+        std::ranges::equal(memory.view(0x41f824u,formatter_null_strings.size()),formatter_null_strings) &&
+        std::ranges::equal(memory.view(0x41f82cu,14),std::span(formatter_null_strings).subspan(8)),
+        "Cold factory lost the original narrow and UTF-16 formatter null strings");
     view_angle_scalar(memory);
     camera_projection_operands(memory);
     default_camera_fov(memory);

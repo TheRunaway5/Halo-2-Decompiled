@@ -117,6 +117,10 @@ if sys.argv[3]:
         fail('GPU timestamps are missing or malformed', detail=str(error)[-1500:])
 for k in rows[0]:
     if k.endswith('_ms'):
+        # Multiplayer has no common-thread CPU sample. Still reject partial
+        # coverage or malformed numbers when the counter is present.
+        if k == 'host_common_thread_cpu_ms' and all(r[k] == '' for r in rows):
+            continue
         v = sorted(float(r[k]) for r in rows)
         out[k] = (statistics.mean(v), statistics.median(v), v[int(.95*(len(v)-1))])
 fps = 1000 / out['interval_ms'][0]

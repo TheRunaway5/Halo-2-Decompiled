@@ -1,4 +1,5 @@
 #include "halo2/native_tu15_shader_lod.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include "native_tu15_command_arithmetic.hpp"
 #include <bit>
 #include <stdexcept>
@@ -9,8 +10,7 @@
 namespace halo2 {
 namespace {
 std::uint32_t word(const SourcePhysicsContactMemory& m,std::uint32_t at,unsigned size=4) {
-    std::array<std::byte,4> b{};m.read(at,std::span(b).first(size));std::uint32_t v{};
-    for(unsigned i=0;i<size;++i)v|=std::to_integer<unsigned>(b[i])<<(8*i);return v;
+    return physics_step_detail::r(m,at,size);
 }
 std::int32_t signed_word(std::uint32_t v){return std::bit_cast<std::int32_t>(v);}
 void ordinary(std::uint32_t group) {
@@ -36,12 +36,13 @@ bool at_least(Scalar metric,Scalar threshold) {
 }
 NativeTu15ShaderLod1bf30 detail::command_shader_lod(const SourcePhysicsContactMemory& m,
     std::uint32_t bias,std::uint32_t shader,std::uint32_t metric_bits,NativeTu15PhysicsFrameFp& fp,
-    CommandArithmeticPolicy policy) {
+    CommandArithmeticPolicy policy,std::uint32_t* selected_block) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     const auto tags=word(m,0x4f0414u);
     const auto group_at=tags+16u*std::uint32_t(std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(shader))));
     ordinary(word(m,group_at));
-    const auto count=word(m,lod_block(m,tags,shader));
+    const auto block=lod_block(m,tags,shader);
+    const auto count=word(m,block);
     auto arithmetic=fp;std::uint32_t index{};
     {
         CommandArithmeticScope environment(arithmetic,policy);
@@ -51,9 +52,14 @@ NativeTu15ShaderLod1bf30 detail::command_shader_lod(const SourcePhysicsContactMe
             //1BFB8 loads the bias factor into the MULSS destination. Preserve
             // its operand order when both inputs are NaNs.
             metric=mul(scalar(word(m,0x492348u+4u*bias)),metric);
+            // The retained bank has no callbacks or stores during the scan.
+            // Do not fetch the row pointer for an empty or bias-free scan.
+            std::uint32_t rows{};
             while(signed_word(index)<signed_word(count)) {
-                ordinary(word(m,group_at));
-                const auto rows=word(m,lod_block(m,tags,shader)+4u);
+                if(policy==CommandArithmeticPolicy::Full) {
+                    ordinary(word(m,group_at));
+                    rows=word(m,lod_block(m,tags,shader)+4u);
+                } else if(index==0)rows=word(m,block+4u);
                 if(at_least(metric,scalar(word(m,rows+10u*index+6u))))break;
                 ++index;
             }
@@ -61,10 +67,11 @@ NativeTu15ShaderLod1bf30 detail::command_shader_lod(const SourcePhysicsContactMe
     }
     const auto upper=signed_word(count-1u),scan=signed_word(index);
     const auto final=scan>upper?upper:scan;
+    if(selected_block)*selected_block=block;
     arithmetic.control_word=fp.control_word;fp=arithmetic;
     return {final,final<signed_word(count),{scan,final}};
 #else
-    (void)m;(void)bias;(void)shader;(void)metric_bits;(void)fp;(void)policy;
+    (void)m;(void)bias;(void)shader;(void)metric_bits;(void)fp;(void)policy;(void)selected_block;
     throw std::invalid_argument("Exact native1BF30 arithmetic backend unavailable");
 #endif
 }

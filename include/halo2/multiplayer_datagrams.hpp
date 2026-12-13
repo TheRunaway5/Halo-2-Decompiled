@@ -103,7 +103,9 @@ namespace halo2 {
 //WORLD bank for full-body secondary rays. The matrix codec remains H2WP1.
 //124 carries actual source zoom requests and committed native reset sound
 //selections. Earlier body codecs omit this journal; peer headers still match.
-inline constexpr unsigned native_multiplayer_protocol = 124;
+//125 appends the retained TU1.5 world sound requests. Listeners and voice
+//allocation stay local. Earlier body codecs omit the journal.
+inline constexpr unsigned native_multiplayer_protocol = 125;
 // Endpoint numbers are authenticated room slots for ONLINE, opaque UDP peers
 // for local transport. Packet contents retain the native host/client protocol.
 class MultiplayerDatagrams {

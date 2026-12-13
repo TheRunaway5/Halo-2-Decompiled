@@ -6,6 +6,12 @@ launcher-selected native build in campaign, cinematics, local multiplayer,
 split-screen and LAN. Use the owned TU1.5 executable and matching Xbox
 assets as the reference, and the prepared MCC maps as runtime inputs.
 
+The [December 12 world sound investigation](TU15_WORLD_SOUND_WIRING_20261212.md)
+traces dropped multiplayer requests, tests the host routing fix and lists
+outstanding authored differences in the prepared maps. The [joined audio
+follow-up](TU15_JOINED_AUDIO_20261212.md) covers the protocol update,
+Classic reference repairs, Xbox static voice priority and remaining limits.
+
 ## Completion gates
 
 | Gate | Pass criteria | Current evidence |

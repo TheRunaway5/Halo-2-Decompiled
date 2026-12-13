@@ -51,7 +51,11 @@ int main(int argc,char** argv) {
             try{(void)menu_world_vertex_metadata_lookup(code,declared);return false;}
             catch(const UnsupportedVertexProgram&){++rejected;return true;}
         };
-        auto changed=bytes;changed.back()^=std::byte{128};if(!reject(changed,declaration))return 3;
+        auto changed=bytes;
+        if(&menu_world_vertex_metadata_lookup(changed,declaration)!=&found)return 6;
+        bytes.back()^=std::byte{128};if(!reject(bytes,declaration))return 3;
+        bytes.back()^=std::byte{128};
+        if(&menu_world_vertex_metadata_lookup(bytes,declaration)!=&found)return 7;
         changed=bytes;changed.push_back(std::byte{});if(!reject(changed,declaration))return 4;
         auto wrong=declaration;wrong.semantics[0]^=32768u;if(!reject(bytes,wrong))return 5;
     }

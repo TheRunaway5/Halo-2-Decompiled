@@ -128,7 +128,7 @@ Surface relief at the resolve (`source_detail.glsl`):
 Lighting records are 20 words and histories 24: every size is a multiple of four words,
 because the denoiser and the resolve read them as 16-byte lanes.
 
-Reflections are additive, as in Halo 2: the retail environment pass adds its (alpha-masked)
+By default reflections are additive, as in Halo 2. The retail environment pass adds its (alpha-masked)
 reflection on top of the whole lit surface and never darkens the surface to make room. The
 resolve therefore keeps the full diffuse term, and the transport loop gives each lobe its
 full strength over the probability of choosing it, capping that probability at one half on
@@ -235,6 +235,90 @@ nonempty geometry with an observed interpolated pose in that final screenshot;
 an empty bank or an earlier moving object cannot satisfy that check.
 
 ## Lighting and material policy
+
+### Character PBR test
+
+Master Chief's armor, undersuit and gold visor and the Arbiter's plate,
+cloth and flesh use a specular/glossiness response in Path Tracing. The lookup in
+`character_material.hpp` uses nine exact campaign character shader names,
+including the first-person arms, and the original shader paths for the
+Battle Rifle, Plasma Rifle and Brute Plasma Rifle. The dark alloy uses
+a traced GGX reflection. The glass and iridescent
+surfaces retain the original environment maps and angular tints. The luminous
+accents keep their source emission. The Arbiter's eyes and teeth have separate
+checks for their original shader names and passes. Unrelated cutouts, forward
+layers and unsupported distant passes keep their existing paths.
+Set `HALO2_PATH_TRACING_CHARACTER_PBR=0` before startup to compare with the
+previous response. The Original renderer and map assets are unchanged.
+
+The Brute Plasma Rifle keeps its red base texture, relief and crimson
+reflection tints. The shell's GGX roughness ranges from 0.49 to 0.215.
+The close model uses the alpha left by the base and detail textures.
+The combined dynamic shader reads base alpha directly. The distant card
+pairs a dimmer mask with a stronger reflection cube, so both source gains
+are preserved. The shell, dull metal and amber surfaces can also reflect
+nearby geometry. The luminous inlays keep a separate finish. The gauge
+and additive current stay in their original transparent passes. Fixed
+lighting passes without a qualified gloss program retain their prior
+response. The character tests exercise all seven shader tags in Delta Halo
+with the feature both enabled and disabled.
+
+Chief's plates and flexible suit share a draw. The red and green channels of
+the existing change-color texture select the two painted regions. Their
+combined coverage blends the painted-metal response with matte rubber at
+the seams. Unpainted dark trim shares the rubber response. The separate
+texture pass alpha controls the interpolation between matte and polished
+GGX roughness in `surface_material.hpp`. Intact paint keeps a broad highlight.
+High gloss selects a tighter one. Paint uses the source cube gain to set a
+weaker head-on reflection and a stronger grazing reflection, with partial
+absorption through the original pigment.
+
+In the primary lighting and resolve passes, four samples of the undyed base
+texture provide a local height gradient on the paint. Dark marks read as
+recesses. The shader adds these slopes to the original bump normals in the
+surface's UV frame. The extra relief fades between one and three source
+texels per screen pixel. It changes shading only. Silhouettes, ray origins,
+secondary hit normals and the undersuit keep their previous geometry or
+normal data. The source bitmaps are unchanged.
+
+The visor's paired angular lines come from its original gloss and normal
+maps. The low-gloss grooves reflect less light, while their steep edges
+deflect reflections more than the smooth lens. A narrow clear highlight
+sits over a broader gold reflection. Both respond to the same visible light.
+The sun uses full-resolution GGX with a visibility ray. Armor and the visor
+also trace nearby geometry within the reflection mask. The local term
+supplements the original cube. Its visor blend is capped at one quarter
+and fades out at the helmet rim and on unlit hits.
+
+The Arbiter's plate, helmet and first-person armor use the original combined
+base and detail gloss to vary GGX roughness from 0.60 on worn areas to 0.29
+on polished ridges. The metal still reflects nearby geometry. The flesh pass
+has much lower gloss and black legacy cube tints. When both tints are black,
+the skin uses a weak neutral highlight, masked by the low end of the gloss
+map. The eyes keep the transparent iris and optics cube pass. Its template
+name contains `illum`, so the light collector explicitly excludes this pass
+from area emitters.
+
+The teeth use the original `default_texture_zwrite_alphatest` program.
+The product of the bump and auxiliary alpha channels selects between the
+scaled base/detail alpha and the discard value. The source LESS 255 test
+then cuts the triangular teeth out of each mandible strip. Color, depth and
+traced visibility evaluate the same mask, including both live alpha constants.
+Both shader LODs are checked against the source combiner and the full 64×32
+mask. `path_tracing_vanilla_surface_gpu` checks the gaps in the primary
+image and in a cast shadow.
+
+`path_tracing_character_pbr` checks source programs and live material aliases
+from The Arbiter, Cairo Station and Delta Halo. For a repeatable portrait, run
+`path_tracing_gpu_tests SHADER_DIR --character-preview MAP OUTPUT SIZE` through
+`tools/run_test.py` with `04a_gasgiant.map` and an output directory under
+`HALO2_TEST_SCRATCH`. This renders the opaque bind poses under three fixed
+lights for 20 frames at two samples and two bounces. Append `--raking-light`
+after `SIZE` for a low view of Chief under warm side lighting and cool fill.
+These light choices are confined to the portrait fixture. Use the game
+renderer to check animation, the transparent eye layer and level lighting.
+
+### Material aliases and ray transport
 
 Qualified native model surfaces use per-view, full-generation owner material
 aliases. The primary material index and its matching BVH triangles share the

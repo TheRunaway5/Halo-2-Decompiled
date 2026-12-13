@@ -38,6 +38,10 @@ public:
   SourcePhysicsContactMemory &memory();
   void run(std::uint32_t canonical_entry,SourcePhysicsWorldRuntimeAbi &);
   void stop();
+  // Borrow a retained save file while executing an original synchronous CRT
+  // kernel frame. Persistent arena slots keep their checkpoint ownership.
+  bool try_crt_file_call(SourcePhysicsContactMemory &,const SourcePhysicsContactRuntimeCall &,
+      SourcePhysicsWorldRuntimeAbi &,const SourcePhysicsContactRecordObserver &);
   using CheckpointWriteStep = void (*)(SourcePhysicsContactMemory &, SourcePhysicsWorldRuntimeAbi &,
       SourcePhysicsFactoryFloatingPoint, const SourcePhysicsWorldRuntimeServices &,
       const SourcePhysicsContactRecordObserver &, NativeCheckpointWriteProgressPhaseTu15);

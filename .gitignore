@@ -180,6 +180,8 @@
 !/tests/fixtures/shadow_array_swap_tu15_original.json
 !/tests/fixtures/loop_audio_locations_tu15_original.json
 !/tests/fixtures/loop_combined_driver_tu15.json
+!/tests/fixtures/multiplayer_sound_requests_tu15.json
+!/tests/fixtures/footstep_selection_tu15.tsv
 !/tests/fixtures/mcc_action_prompt_templates.json
 !/tests/fixtures/mcc-pc-sky-closure-regions.json
 !/tests/fixtures/*.md

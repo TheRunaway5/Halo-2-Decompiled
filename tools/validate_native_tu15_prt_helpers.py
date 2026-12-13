@@ -135,6 +135,13 @@ def physical_original(image, rows, scratch, *, entries=None, regions=None, trace
             'result.back()["returned_extended"]=hex(std::span(reinterpret_cast<const std::byte*>(fp.st_space),10));'
             + result_marker)
     if capture_boundary_x87:
+        # A requested instruction PC is an observation stop, including when
+        # the original has a partially evaluated x87 expression at that PC.
+        # Keep the return topology checks for every actual return.
+        topology = '  if(finished) {\n   if(sampled_pose)'
+        if observer_text.count(topology) == 1:
+            observer_text = observer_text.replace(
+                topology, '  if(finished && !c.contains("stop_before_entries")) {\n   if(sampled_pose)', 1)
         marker='if(c.contains("stop_before_entries"))result.back()["stopped_at"]=std::uint32_t(regs.rip);'
         if observer_text.count(marker)!=1:raise ValueError('Physical boundary x87 observer anchor drifted')
         capture=('J boundary_x87=J::array();const auto result_top=(fp.swd>>11u)&7u;'

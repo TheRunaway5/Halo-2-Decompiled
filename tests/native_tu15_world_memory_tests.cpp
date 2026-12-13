@@ -404,6 +404,38 @@ int main(int argc,char** argv)try {
     }
     auto memory=native_tu15_world_memory(input);
     check_projected_light_cold_storage(memory,input);
+    // TU1.5 original decoder table at 48C33C uses nine 40-byte rows.
+    // Both selections read three consecutive words, including the six
+    // intentional null words in the static row.
+    constexpr std::array<std::array<std::uint32_t,6>,9> animation_decoders{{
+        {0,0,0,0,0,0},
+        {0x296180,0x2961f0,0x296220,0x296180,0x2961f0,0x296220},
+        {0x2cebe0,0x2cec20,0x2cec60,0x2cebe0,0x2cec20,0x2cec60},
+        {0x296680,0x296410,0x2cec60,0x296450,0x296540,0x296620},
+        {0x296ad0,0x296c60,0x296db0,0x296700,0x296890,0x2969e0},
+        {0x297270,0x297400,0x297550,0x296e90,0x297030,0x297180},
+        {0x296ad0,0x296c60,0x296db0,0x296700,0x296890,0x2969e0},
+        {0x297270,0x297400,0x297550,0x296e90,0x297030,0x297180},
+        {0x2963d0,0x296410,0x2cec60,0x296240,0x2962f0,0x296620}
+    }};
+    for(std::size_t format=0;format<animation_decoders.size();++format) {
+        const auto row=0x48c33cu+std::uint32_t(format)*40u;
+        for(std::uint32_t decoder=0;decoder<6u;++decoder) {
+            const auto address=row+decoder*4u;
+            const bool immutable=format!=8u || decoder<3u;
+            check(memory.is_read_only(address,4u)==immutable && word(memory,address)==animation_decoders[format][decoder],
+                  "Original animation decoder table word differs");
+        }
+    }
+    {
+        auto older=memory.checkpoint();
+        const auto missing=std::array{0x48c33cu,0x48c38cu};
+        std::erase_if(older.regions,[&](const auto& region) {
+            return std::ranges::find(missing,region.address)!=missing.end();
+        });
+        native_tu15_admit_animation_decoders(memory,older);
+        check(memory.matches_read_only_checkpoint(older),"Older native authority lost its animation decoder words");
+    }
     // Authenticated21b207e7... D3D section flags7: exact eight file-backed
     // bytes4117E0..E7 are zero. They are requested-AA inputs, not a device
     // pointer or a completed hardware/default-state initialization result.

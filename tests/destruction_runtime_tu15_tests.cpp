@@ -16,6 +16,7 @@
 #include "halo2/native_tu15_phantom_creation_activity.hpp"
 #include "halo2/posed_collision.hpp"
 #include "helpers/gameplay_fixture.hpp"
+#include "helpers/joined_destruction_sound_tu15.hpp"
 #include "helpers/campaign_vehicle_observer_inputs_tu15.hpp"
 #include "helpers/live_physics_entry_capture_tu15.hpp"
 #include "helpers/native_contact_manager_input_capture_tu15.hpp"
@@ -807,6 +808,9 @@ int main(int argc,char **argv){Report report;try {
     report.data["campaign_inputs"]["original_equipment_birth"]={{"unit",unit},{"weapon",weapon},{"definition",campaign_weapon}};
   }
   std::array<Controls,multiplayer_capacity> commands{};
+  std::unique_ptr<test::JoinedDestructionSoundTu15> joined_sound;
+  if(!campaign && std::getenv("HALO2_DESTRUCTION_JOINED_SOUND"))
+    joined_sound=std::make_unique<test::JoinedDestructionSoundTu15>(world,report.data["joined_sound"]);
   const auto initial_view=world.match.state();
   for(const auto local:world.local_slots){
     commands[local].yaw=initial_view.players[local].yaw;
@@ -814,6 +818,7 @@ int main(int argc,char **argv){Report report;try {
   }
   for(unsigned tick=0;tick<60;++tick) {
     world.match.step(commands);
+    if(joined_sound)joined_sound->receive();
     if(campaign_query_capture && std::getenv("HALO2_DESTRUCTION_QUERY_CAPTURE_ONLY") &&
         std::filesystem::exists(campaign_query_directory/"capture.json")) {
       report.data["capture_only"]=true;
@@ -1135,7 +1140,7 @@ int main(int argc,char **argv){Report report;try {
     commands[slot].yaw=std::atan2(delta.y,delta.x);
     commands[slot].pitch=std::atan2(delta.z,std::hypot(delta.x,delta.y));
   };
-  aim();for(unsigned tick=0;tick<30;++tick){world.match.step(commands);aim();}
+  aim();for(unsigned tick=0;tick<30;++tick){world.match.step(commands);if(joined_sound)joined_sound->receive();aim();}
   const auto settled=world.match.state();const auto unit_position=source.object_transform(unit).position;
   report.data["settled_scene"]={{"source_unit_position",{unit_position.x,unit_position.y,unit_position.z}},
       {"published_unit_position",{settled.players[slot].position.x,settled.players[slot].position.y,settled.players[slot].position.z}},
@@ -1267,7 +1272,7 @@ int main(int argc,char **argv){Report report;try {
   const bool require_native_region_eligibility=std::getenv("HALO2_DESTRUCTION_REGION_ELIGIBILITY_NATIVE");
   bool observe_native_pending=true;
   std::optional<SoundRequestObservation> sound_request_observation;
-  if(std::getenv("HALO2_DESTRUCTION_SOUND_REQUESTS")) {
+  if(joined_sound || std::getenv("HALO2_DESTRUCTION_SOUND_REQUESTS")) {
     observe_original_sound_requests(source,cache,report,&observe_native_pending);
     sound_request_observation.emplace(source);
   }
@@ -1497,6 +1502,7 @@ int main(int argc,char **argv){Report report;try {
     commands[slot].reload=exists && !dead && state.players[slot].loaded==0;
     const auto previous_shot=state.players[slot].shot_tick;
     world.match.step(commands);source.advance_effect_frame(tick_seconds);state=world.match.state();
+    if(joined_sound)joined_sound->receive();
     if(campaign_query_capture && std::getenv("HALO2_DESTRUCTION_QUERY_CAPTURE_ONLY") &&
         std::filesystem::exists(campaign_query_directory/"capture.json")) {
       report.data["capture_only"]=true;
@@ -1572,6 +1578,7 @@ int main(int argc,char **argv){Report report;try {
     if((retired && (!chain || witness_retired)) || (!prop && dead)){
       if(!prop && dead)for(unsigned settle=0;settle<60;++settle){
         commands[slot].fire=commands[slot].reload=false;world.match.step(commands);source.advance_effect_frame(tick_seconds);
+        if(joined_sound)joined_sound->receive();
         for(const auto &object:source.live_objects())if(!initial.contains(object.object) && object.type==11)
           created_debris.insert(object.object);
       }
@@ -1580,6 +1587,7 @@ int main(int argc,char **argv){Report report;try {
     if(prop && death_tick && tick>=*death_tick+90)break;
   }
   sound_request_observation.reset();
+  if(joined_sound)joined_sound->finish(report.data.at("original_sound_requests"));
   pending_observation.reset();
   eligibility_observation.reset();
   source.observe_physics_stores({});

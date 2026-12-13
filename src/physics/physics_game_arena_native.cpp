@@ -15,6 +15,7 @@
 #include "physics/physics_game_arena_call_frames.hpp"
 #include "halo2/native_threads.hpp"
 #include "platform/native_startup_resources.hpp"
+#include "platform/native_crt_file_open.hpp"
 #include "halo2/source_runtime_host_storage.hpp"
 #include <atomic>
 #include <bit>
@@ -218,6 +219,7 @@ struct SourcePhysicsGameArenaNative::Impl {
     }
   };
   std::map<std::uint32_t,NativeFile> files;
+  native_crt_file_services::CrtFiles crt_files;
   std::uint32_t next_file = first_file, worker = 0,worker_semaphore=0;
   std::uint32_t worker_stack = 0;
   std::uint32_t checkpoint_node = 0;
@@ -450,6 +452,7 @@ struct SourcePhysicsGameArenaNative::Impl {
       finish(0,std::uint32_t(n));return true; // cdecl caller owns its four args.
     }
     case 0x2dc640: {
+      std::lock_guard lock(shared.mutex);
       require(arg(1)==0xc0000000u && !arg(2) && !arg(3) && arg(4)==4 && !arg(5) && !arg(6),
               "Reached startup CreateFile argument owner unavailable");
       const auto name=string(shared,arg(0));
@@ -477,6 +480,7 @@ struct SourcePhysicsGameArenaNative::Impl {
 #endif
     }
     case 0x2dc378: {
+      std::lock_guard lock(shared.mutex);
       const auto found=files.find(arg(0));
       require(found!=files.end() && arg(2) && word(shared,arg(2))==0 && arg(3)==0,
               "Reached startup seek owner unavailable");
@@ -493,6 +497,7 @@ struct SourcePhysicsGameArenaNative::Impl {
 #endif
     }
     case 0x2dc2f4: {
+      std::lock_guard lock(shared.mutex);
       const auto found=files.find(arg(0));require(found!=files.end(),"Reached startup file extent owner unavailable");
 #if defined(_WIN32)
       const auto position=::_lseeki64(found->second.fd,0,SEEK_CUR);
@@ -873,6 +878,32 @@ void SourcePhysicsGameArenaNative::stop(){
   // any local resource callbacks; never hold the call gate while joining it.
   impl_->stopped=true;operation.unlock();impl_->stop();
 }
+bool SourcePhysicsGameArenaNative::try_crt_file_call(SourcePhysicsContactMemory &memory,
+    const SourcePhysicsContactRuntimeCall &call,SourcePhysicsWorldRuntimeAbi &abi,
+    const SourcePhysicsContactRecordObserver &observe) {
+  constexpr auto image=SourcePhysicsContactImage::TitleUpdate15;
+  if(!native_crt_file_services::binding(image,call) &&
+     !native_crt_file_services::recognizes_status(image,call) &&
+     !native_crt_file_services::recognizes_create(image,call)) return false;
+  if(&memory!=&impl_->shared.bank && &memory!=&impl_->shared) return false;
+  require(impl_->parent_executor==std::this_thread::get_id(),
+          "Native CRT arena file call requires its retained executor");
+  std::lock_guard operation_gate(impl_->operation_gate);
+  Impl::ActiveCall operation(*impl_);
+  std::lock_guard lock(impl_->shared.mutex);
+  if (native_crt_file_services::try_create_call(impl_->shared.bank,memory,image,call,abi,observe,
+        impl_->crt_files,impl_->config.savegame_directory,[&](char slot) {
+          const auto name = slot == '0' ? "savegame0.bin" : "savegame1.bin";
+          return std::ranges::any_of(impl_->files,[&](const auto &entry) { return entry.second.name == name; });
+        })) return true;
+  return native_crt_file_services::try_call(impl_->shared.bank,memory,image,call,abi,observe,
+      [&](auto alias) -> std::optional<int> {
+        if (const auto fd = impl_->crt_files.borrow(alias)) return fd;
+        const auto file=impl_->files.find(alias);
+        if(file==impl_->files.end()) return std::nullopt;
+        return file->second.fd;
+      },[&](auto alias) { return impl_->crt_files.retire(alias); });
+}
 void SourcePhysicsGameArenaNative::run_checkpoint_write_step(SourcePhysicsWorldRuntimeAbi &abi,
     CheckpointWriteStep step, const SourcePhysicsContactRecordObserver &record) {
   impl_->checkpoint_operation([&] { impl_->checkpoint_write_step(abi, step, record); });
@@ -905,6 +936,7 @@ SourcePhysicsGameArenaNative::OwnershipCheckpoint SourcePhysicsGameArenaNative::
   require(operation.owns_lock() && !impl_->active_calls && !impl_->staging,"Arena checkpoint has active native callers or restore");
   std::lock_guard lock(impl_->shared.mutex);impl_->require_retired_worker();
   require(!impl_->checkpoint_node,"Arena checkpoint has a pending save-file write");
+  require(!impl_->crt_files.has_open_files(),"Arena checkpoint requires independently opened CRT files to be closed");
   OwnershipCheckpoint saved{1,impl_->worker,impl_->worker_stack,impl_->worker_semaphore,impl_->next_file,
       impl_->scratch.cursor_checkpoint(),impl_->physical.ownership_checkpoint(),impl_->synchronization.checkpoint(),{}};
   for(const auto &[alias,file]:impl_->files) {
@@ -958,6 +990,7 @@ struct SourcePhysicsGameArenaNative::PreparedOwnership::Impl {
     require(operation.owns_lock() && !target.active_calls && !target.staging,"Arena import has active native callers or restore");
     bank_lock.lock();target.require_retired_worker();
     require(!target.checkpoint_node,"Arena import has a pending save-file write");
+    require(!target.crt_files.has_open_files(),"Arena import requires independently opened CRT files to be closed");
     require(saved.worker==target.worker && saved.worker_stack==target.worker_stack &&
             saved.worker_semaphore==target.worker_semaphore,"Arena import cannot rebind a different native worker namespace");
     barrier.emplace(target);

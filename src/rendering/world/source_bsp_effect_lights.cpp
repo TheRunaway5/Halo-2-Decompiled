@@ -808,10 +808,8 @@ std::vector<EffectLightRawDraw> SourceBspEffectLights::draw(const SourceEffectLi
         if(objects->main_collected)objects->main_collected(admission,objects->main,context);
     }
     i.main_arena=i.units.arena;
-    std::optional<std::pair<SourceEffectLightView,std::vector<WorldEffectLightReceiver>>> current_lights;
-    if(objects && objects->current_lights)current_lights=objects->current_lights();
-    const auto& lights=current_lights?current_lights->first:initial_lights;
-    const auto receivers=current_lights?std::span<const WorldEffectLightReceiver>(current_lights->second):initial_receivers;
+    const auto& [lights,receivers]=objects && objects->current_lights?objects->current_lights():
+        SourceEffectLightModelViewTu15::CurrentLights{initial_lights,initial_receivers};
     SourceBspPartCommandWorld command_world{i.cluster_commands,i.definition_commands,i.instance_definitions,
         i.materials,current_visibility?std::span<const std::byte>(*current_visibility):std::span<const std::byte>(i.visibility),
         std::int16_t(i.bsp_index),[&](auto datum)->const SourceBspCommandShader&{return i.shaders.at(datum);}};

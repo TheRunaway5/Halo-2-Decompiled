@@ -7,16 +7,20 @@ namespace halo2::native_projectile_length_measure {
 // Both source owners form the same x87 X/Y/Z sum and use FCOMIP on the
 // extended magnitude after saving its single-precision copy. The stack
 // encoding of that write differs, so the following absolute-value PC is explicit.
-template<class State>
+template<bool LiteralCallbacks = true, class State>
 void measure(State &state, std::uint32_t vector, std::uint32_t residue,
              std::uint32_t first, std::uint32_t absolute) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     native_raw_x87_detail::Scope<State> fp(state);
-    const auto at = [&](std::uint32_t pc) { fp.io([&] { state.instruction_literal(pc); }); };
+    const auto site = [&](std::uint32_t pc) {
+        if constexpr (LiteralCallbacks) state.instruction_literal(pc);
+        else if (state.services.instruction) state.services.instruction(pc);
+    };
+    const auto at = [&](std::uint32_t pc) { fp.io([&] { site(pc); }); };
     const auto load = [&](std::uint32_t pc, std::uint32_t address) {
         std::uint32_t bits;
         fp.io([&] {
-            state.instruction_literal(pc);
+            site(pc);
             bits = physics_step_detail::r(state.memory, address, 4);
         });
         fp.require_capacity(1);

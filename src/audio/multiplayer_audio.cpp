@@ -18,6 +18,7 @@
 #include "halo2/source_loop_combined_listener_tu15.hpp"
 #include "halo2/source_sound_doppler_tu15.hpp"
 #include "halo2/source_sound_hrtf_tu15.hpp"
+#include "halo2/source_sound_voice_priority_tu15.hpp"
 #include "halo2/math.hpp"
 #include "halo2/mcc_mono_distortion_definition.hpp"
 #include <algorithm>
@@ -309,12 +310,24 @@ struct MultiplayerAudio::State {
     std::optional<std::array<float,2>> bounds;
     std::uint16_t source_flags;
   };
-  enum class PlaybackRetirement { Natural=2, Explicit=1, Fade=4, Reset=10, DeviceLost };
+  enum class PlaybackRetirement { Natural=2, Explicit=1, Fade=4, OwnerLimit=5, TagLimit=6,
+      Priority=9, Reset=10, DeviceLost, Exclusive=13 };
   struct RetiredPlaybackEffect {
     std::uint64_t parent;
     std::uint32_t emitter;
     PlaybackRetirement reason;
     PlaybackEffect effect;
+  };
+  struct SourceSlot {
+    tu15_voice_priority::Source source;
+    int index=-1;
+    std::optional<float> height;
+  };
+  struct SourceAdmission {
+    SourceSlot slot;
+    std::uint64_t displaced{},also_release{};
+    unsigned reason{};
+    bool rejected{};
   };
   struct Voice {std::uint64_t id{};std::uint32_t sound{},owner{},loop_tag=none;unsigned view{},track{};
     MultiplayerAudioKind kind{};float gain_db{},relative_rate=1,ambient_gain=1;unsigned sound_class{};
@@ -360,6 +373,8 @@ struct MultiplayerAudio::State {
     std::optional<SourceAttachedSoundLocationTu15> source_attachment;
     std::optional<SdlSoundVoiceFilter> voice_filter;
     std::optional<PlaybackEffectInput> playback_effect_input;
+    // The slot, unlike an SDL voice ID, is stable across checkpoint remaps.
+    std::optional<SourceSlot> source_slot;
   };
   struct PacketCompletion {
     SdlSoundCompletion value;
@@ -511,6 +526,7 @@ struct MultiplayerAudio::State {
   bool loop_views_bound{};
   std::map<std::pair<std::uint32_t,unsigned>,Bank> banks;
   std::map<std::uint64_t,Voice> voices;
+  unsigned source_admission_depth{};
   std::map<std::uint32_t,Ambient> ambience;
   std::map<std::pair<std::uint32_t,std::uint32_t>,ObjectLoop> object_loops;
   SourceLoopPhasedStateTu15 phased_loops;
@@ -740,6 +756,121 @@ struct MultiplayerAudio::State {
     if(!b.pcm.empty() && std::ranges::all_of(b.pcm,[](const auto& sample){return sample.original.has_value();}))
       b.native_pcm_rate=b.pcm.front().original->sample_rate;
     return banks.emplace(key,std::move(b)).first->second;
+  }
+  std::uint8_t source_encoding(const SoundVariationDefinition& d)const {
+    if(native_metadata || loop_metadata || !cache.is_mcc())
+      return std::to_integer<std::uint8_t>(d.sound[4]);
+    // Raw MCC +4 is a remastered index. The exact owning gestalt has
+    // three-byte rate/encoding/compression rows indexed by +3.
+    const auto& gestalt=cache.mcc_sound_gestalt_owner(TagHandle{d.datum});
+    const auto codecs=read_tag_block_descriptor(Bytes(cache.read_tag_bytes(gestalt.address,8)),0);
+    const auto rows=cache.read_tag_bytes(codecs.address,codecs.extent(3,65536));
+    const auto at=3*std::to_integer<unsigned>(d.sound[3]);
+    Bytes(rows).require(at,3);
+    return std::to_integer<std::uint8_t>(rows[at+1]);
+  }
+  float priority_distance(std::optional<Vec3> position,std::optional<Vec3> head,
+      std::optional<float> height)const {
+    // Undo the SDK axis transform before evaluating 12A930 in Halo axes.
+    if(head)return tu15_voice_priority::head_distance(head->z,-head->x,head->y);
+    if(!position)return 0;
+    float nearest=std::numeric_limits<float>::max();
+    for(const auto& listener:listeners){
+      const auto delta=listener-*position;
+      nearest=std::min(nearest,tu15_voice_priority::world_distance(delta.x,delta.y,delta.z,height));
+    }
+    return nearest;
+  }
+  bool dlc_stationary_device(const SoundVariationDefinition& definition)const {
+    // The stock class conversion supplies the disc's one-owner limit in
+    // every map. All eleven Xbox DLC banks have two at sncl[29]+2.
+    if(definition.sound[2]!=std::byte{29} || (!native_metadata && !loop_metadata) ||
+        !cache.is_mcc() || cache.is_custom_mcc() || cache.preserves_mcc_authoring())return false;
+    const Bytes cls(definition.sound_class);
+    if(cls.u32(0)!=0x00010004u || cls.u32(4)!=100 || cls.u32(8)!=0x61 || cls.u16(12)!=1)return false;
+    const auto* scenario=cache.find_tag(cache.scenario_tag(),TagGroup{"scnr"});
+    if(!scenario || scenario->datum!=0xe1790000u || scenario->name!=cache.scenario())return false;
+    // Only authenticated stock class publications reach this branch.
+    // Use the scenario tag identity and extent, never a map filename.
+    struct Scenario {std::string_view path;unsigned size;};
+    static constexpr Scenario dlc[]{
+      {R"(scenarios\multi\backwash\backwash)",58152},
+      {R"(scenarios\multi\containment\containment)",63564},
+      {R"(scenarios\multi\deltatap\deltatap)",37612},
+      {R"(scenarios\multi\halo\derelict\derelict)",71524},
+      {R"(scenarios\multi\dune\dune)",72388},
+      {R"(scenarios\multi\elongation\elongation)",53112},
+      {R"(scenarios\multi\marathon\gemini\gemini)",37520},
+      {R"(scenarios\multi\halo\highplains\highplains)",77292},
+      {R"(scenarios\multi\triplicate\triplicate)",64572},
+      {R"(scenarios\multi\turf\turf)",62656},
+      {R"(scenarios\multi\halo\warlock\warlock)",39956},
+    };
+    return std::ranges::any_of(dlc,[&](Scenario s){
+      return scenario->name==s.path && scenario->size==s.size;
+    });
+  }
+  std::optional<SourceAdmission> admit_source(std::uint32_t sound,std::uint32_t owner,
+      std::uint32_t callback,std::uint8_t location,std::optional<float> height,
+      std::optional<Vec3> position,std::optional<Vec3> head) {
+    const auto& definition=bank(sound).definition;
+    // 1299D0 publishes -1 for an absent promotion. A tag with a promotion
+    // table needs its live counters and cooldown before static admission.
+    if(definition.sound[12]!=std::byte{0xff})return {};
+    const auto encoding=source_encoding(definition);
+    if(encoding>=3)return {}; // No Xbox category for MCC's extra codec.
+    const auto& startup=cache.original_data()->sound_startup_constants;
+    if(!startup)throw FormatError("Source voice admission requires its original sound policy");
+    const Bytes policy(startup->voice_policy),cls(definition.sound_class);
+    // 128085 builds encoding partitions in a 0x1200-byte static bank.
+    // Recreate its order from the live voices so retirement, failed packet
+    // publication and checkpoint restore need no second allocation table.
+    std::array<tu15_voice_priority::Source,0x1200/0x24> slots;
+    std::array<std::uint64_t,slots.size()> ids{};
+    unsigned count=0;
+    for(std::uint8_t category=0;category<3;++category){
+      const auto size=policy.u16(6+2*category);
+      if(size>slots.size()-count)throw FormatError("Invalid source sound voice policy");
+      for(unsigned n=0;n<size;++n)slots[count++].encoding=category;
+    }
+    for(const auto& [id,voice]:voices)if(voice.source_slot){
+      const auto& old=*voice.source_slot;
+      if(unsigned(old.index)>=count || ids[old.index] || slots[old.index].encoding!=old.source.encoding)
+        throw FormatError("Invalid retained source sound slot");
+      auto& current=slots[old.index];
+      current=old.source;
+      current.distance=priority_distance(voice.position,voice.head_relative,old.height);
+      ids[old.index]=id;
+    }
+    SourceAdmission admission;
+    auto& entry=admission.slot;
+    entry.height=height;
+    auto& incoming=entry.source;
+    incoming.sound=sound;incoming.owner=owner;incoming.callback=callback;
+    incoming.start_ms=std::uint32_t(platform.elapsed_frames()/48);
+    incoming.priority=std::bit_cast<std::int16_t>(cls.u16(0xc));
+    incoming.encoding=encoding;incoming.exclusive=(cls.u16(8)&2u)!=0;
+    incoming.location=location;
+    incoming.distance=priority_distance(position,head,entry.height);
+    tu15_voice_priority::Limits limits{std::bit_cast<std::int16_t>(cls.u16(0)),
+        std::bit_cast<std::int16_t>(cls.u16(2)),std::bit_cast<std::int32_t>(cls.u32(4))};
+    if(dlc_stationary_device(definition))limits.owner=2;
+    const auto choice=tu15_voice_priority::choose(incoming,limits,std::span(slots).first(count),incoming.start_ms);
+    entry.index=choice.slot;admission.reason=choice.reason;
+    if(choice.slot>=0){
+      admission.displaced=ids[choice.slot];
+      if(choice.reason==13)incoming.location=slots[choice.slot].location;
+      if(choice.also_release>=0)admission.also_release=ids[choice.also_release];
+    }
+    return admission;
+  }
+  // Publish the replacement successfully before retiring the old PCM.
+  // A silent gain rejection or a throwing packet observer keeps its slot.
+  void release_displaced(const SourceAdmission& admission) {
+    if(admission.also_release && voices.contains(admission.also_release))
+      erase(admission.also_release,{},PlaybackRetirement::Exclusive);
+    if(admission.displaced && voices.contains(admission.displaced))
+      erase(admission.displaced,{},PlaybackRetirement(admission.reason));
   }
   std::array<float,2> distance_bounds(const Voice& voice) const {
     const auto& definition=banks.at({voice.sound,0}).definition;
@@ -985,7 +1116,8 @@ struct MultiplayerAudio::State {
     }
     return accepted;
   }
-  void packet(Voice &voice,bool loop_selection,
+  struct PacketChoice {unsigned permutation;std::uint32_t before,after;};
+  PacketChoice select_packet(Voice &voice,bool loop_selection,
       const MccScriptSoundWorldAccess* first_selection=nullptr,
       std::optional<std::uint32_t> expected_auxiliary_seed={}){
     if(voice.chunks)throw FormatError("Native sound selection still owns unsubmitted chunks");
@@ -1018,6 +1150,14 @@ struct MultiplayerAudio::State {
       if(voice.permutation_seed)voice.permutation_seed=selection.seed;
     }
     voice.permutation_gain_db=std::bit_cast<std::int8_t>(b.definition.permutations.at(p)[4]);
+    selection.stores.clear();
+    return {p,before,after};
+  }
+  void packet(Voice &voice,bool loop_selection,
+      const MccScriptSoundWorldAccess* first_selection=nullptr,
+      std::optional<std::uint32_t> expected_auxiliary_seed={}){
+    const auto [p,before,after]=select_packet(voice,loop_selection,first_selection,expected_auxiliary_seed);
+    auto& b=banks.at({voice.sound,voice.pitch_range});
     parameters(voice,parameters(voice));
     auto& sample=b.pcm.at(p);
     const bool direct=sample.original && (voice.native_pcm_rate ||
@@ -1042,7 +1182,6 @@ struct MultiplayerAudio::State {
     }
     if(observer)observer({voice.kind,voice.sound,voice.owner,voice.view,voice.pitch_range,p,voice.id,
         frames,before,after,voice.source_pitch_bits,voice.position,pcm.sample_rate});
-    selection.stores.clear();
   }
   std::uint64_t play(std::uint32_t sound,float gain_db,MultiplayerAudioKind kind,
       std::uint32_t owner,unsigned view,bool looping=false,std::uint32_t loop_tag=none,unsigned track=0,float ambient_gain=1,
@@ -1054,7 +1193,8 @@ struct MultiplayerAudio::State {
       std::optional<CompanionCompletion> companion={},
       const MultiplayerLoopPacketTu15* loop_packet=nullptr,
       const std::array<std::byte,68>* source_location=nullptr,
-      const PreparedEffect* effect=nullptr,std::optional<Vec3> head_relative={}){
+      const PreparedEffect* effect=nullptr,std::optional<Vec3> head_relative={},
+      SourceAdmission* admission=nullptr){
     script_producer();
     if(closing)throw FormatError("Native audio is being destroyed");
     Phase phase(play_depth);
@@ -1139,6 +1279,16 @@ struct MultiplayerAudio::State {
     v.pitch_range=unsigned(range);
     v.source_pitch_bits=std::bit_cast<std::uint32_t>(packet_pitch);
     v.permutation_seed=voice_seed;
+    if(admission){
+      // Source creation selects the permutation before 12ADE0 attempts
+      // static admission. Rejection must not rewind the caller's RNG.
+      if(admission->slot.index<0){
+        (void)select_packet(v,false);
+        admission->rejected=true;
+        return 0;
+      }
+      v.source_slot=admission->slot;
+    }
     if(effect && (effect->filter || effect->spatial_dsp)){
       v.playback_effect_input=PlaybackEffectInput{effect->filter,effect->spatial_dsp,effect->spatial_override,
           {},{},filter_seed,control,b.channels!=1,{},{}};
@@ -2022,7 +2172,8 @@ void MultiplayerAudio::first_person(unsigned view,const FirstPersonViewBinding &
   impulse(event.tag,1,MultiplayerAudioKind::FirstPerson,binding.hands[0].weapon,view);
 }
 std::optional<MultiplayerAudio::Voice> MultiplayerAudio::source_impulse(std::uint32_t sound,
-    std::span<const std::byte,160> request,MultiplayerAudioKind kind,unsigned view){
+    std::span<const std::byte,160> request,MultiplayerAudioKind kind,unsigned view,bool* priority_rejected){
+  if(priority_rejected)*priority_rejected=false;
   auto state=state_->core;State::Core::Mutation mutation(*state);state->script_producer();
   if(sound==none)return std::nullopt;
   if(!state->classic_sound(sound))return std::nullopt;
@@ -2043,16 +2194,20 @@ std::optional<MultiplayerAudio::Voice> MultiplayerAudio::source_impulse(std::uin
   const auto gain=raw.f32(0x14)+extra;
   if(!std::isfinite(control)||control<0 || !std::isfinite(gain))
     throw FormatError("Source impulse has invalid authored caller gain");
-  const auto location=std::to_integer<unsigned>(request[0xf])&15u;
+  auto location=std::to_integer<unsigned>(request[0xf])&15u;
   std::optional<Vec3> position,relative;
-  if(location==1 || location==2) {
+  const auto locate=[&]{
+    position.reset();relative.reset();
+    if(!location)return;
+    if(location>2)throw FormatError("Source impulse has an unknown location type");
     const Vec3 at{raw.f32(0x18),raw.f32(0x1c),raw.f32(0x20)};
     if(!std::isfinite(at.x)||!std::isfinite(at.y)||!std::isfinite(at.z))
       throw FormatError("Source impulse has invalid position");
     // Type 2 is in its listener's frame, Halo's forward/left/up axes; the
     // SDK's head frame is right/up/forward.
     if(location==1)position=at;else relative=Vec3{-at.y,at.z,at.x};
-  }else if(location)throw FormatError("Source impulse has an unknown location type");
+  };
+  locate();
   const auto owner=flags&8u?raw.u32(0x50):none;
   // 223B20 consumes +0x98 only with an explicit playback reference. The
   // same retained definition owns the parent DSP and its companion loops.
@@ -2061,6 +2216,16 @@ std::optional<MultiplayerAudio::Voice> MultiplayerAudio::source_impulse(std::uin
     if(const auto reference=state->source_effect(raw.u32(0x98)))effect=state->prepare_effect(*reference);
   std::array<std::byte,68> where{};
   std::copy_n(request.begin()+0xc,where.size(),where.begin());
+  if(state->source_admission_depth)throw FormatError("Source impulse reentered static voice admission");
+  State::Core::Phase choosing(state->source_admission_depth);
+  const auto height=where[2]!=std::byte{}?std::optional(Bytes(where).f32(0x30)):std::nullopt;
+  auto admission=state->admit_source(sound,owner,flags&0x20u?raw.u32(0x58):0u,location,height,position,relative);
+  if(admission && admission->slot.source.location!=location){
+    // 12B341 inherits the previous exclusive source's route nibble.
+    location=admission->slot.source.location;
+    where[3]=(where[3]&std::byte{0xf0})|std::byte(location);
+    locate();
+  }
   // The request's location carries its source velocity (+0x28, location+0x1C).
   struct PendingVelocity {std::optional<Vec3>& slot;~PendingVelocity(){slot.reset();}} pending_velocity{state->pending_velocity};
   if(position) {
@@ -2070,7 +2235,9 @@ std::optional<MultiplayerAudio::Voice> MultiplayerAudio::source_impulse(std::uin
     state->pending_velocity=velocity;
   }
   const auto voice=state->play(sound,gain,kind,owner,view,false,none,0,1,{},control,position,
-      {},forced,{},nullptr,{},nullptr,&where,effect?&*effect:nullptr,relative);
+      {},forced,{},nullptr,{},nullptr,&where,effect?&*effect:nullptr,relative,admission?&*admission:nullptr);
+  if(priority_rejected && admission)*priority_rejected=admission->rejected;
+  if(voice && admission)state->release_displaced(*admission);
   // A centered sound with location flag 0x1000 (the request's location is
   // +0xC; its scale, +0x10, is the control) takes 129790's door loss and
   // other-BSP silence every frame, starting with this one's.
@@ -2384,6 +2551,27 @@ void MultiplayerAudio::emitter_impl(Voice id,Vec3 position){auto state=state_->c
   voice.position=position;
   state->refresh_playback_effect_input(voice);
   state->parameters(voice,state->parameters(voice));
+}
+bool MultiplayerAudio::present_world_impulse(std::uint32_t sound,Vec3 at,float control,
+    MultiplayerAudioKind kind,std::uint32_t owner) {
+  auto state=state_->core;State::Core::Mutation mutation(*state);state->script_producer();
+  if(sound==none || !state->classic_sound(sound))return false;
+  if(!std::isfinite(at.x)||!std::isfinite(at.y)||!std::isfinite(at.z)||!std::isfinite(control)||control<0)
+    throw FormatError("Invalid world audio emitter or caller control");
+  if(state->source_admission_depth)throw FormatError("World impulse reentered static voice admission");
+  State::Core::Phase choosing(state->source_admission_depth);
+  auto admission=state->admit_source(sound,owner,0,1,{},at,{});
+  std::optional<Vec3> position=at,relative;
+  if(admission && admission->slot.source.location!=1) {
+    position.reset();
+    if(admission->slot.source.location==2)relative=Vec3{-at.y,at.z,at.x};
+  }
+  // Keep the direct route's authored control and location defaults. There
+  // is no raw effect reference or callback on a presentation-only event.
+  const auto voice=state->play(sound,0,kind,owner,0,false,none,0,1,{},control,position,
+      {},{},{},nullptr,{},nullptr,nullptr,nullptr,relative,admission?&*admission:nullptr);
+  if(voice && admission)state->release_displaced(*admission);
+  return voice || (admission && admission->rejected);
 }
 void MultiplayerAudio::impulse_at(std::uint32_t sound,Vec3 position,float control,
     MultiplayerAudioKind kind,std::uint32_t owner){

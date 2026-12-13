@@ -175,6 +175,49 @@ if(BUILD_TESTING)
         ENVIRONMENT "SDL_AUDIODRIVER=dummy")
     add_executable(vehicle_destruction_pcm_resources_tu15_tests tests/vehicle_destruction_audio_playback_tu15_tests.cpp)
     halo2_link_audio_continuation(vehicle_destruction_pcm_resources_tu15_tests)
+    add_executable(multiplayer_sound_route_tu15_tests tests/multiplayer_sound_route_tu15_tests.cpp)
+    target_link_libraries(multiplayer_sound_route_tu15_tests PRIVATE halo2_cache)
+    add_test(NAME multiplayer_sound_route_tu15 COMMAND multiplayer_sound_route_tu15_tests)
+    add_executable(multiplayer_sound_journal_transport_tests tests/multiplayer_sound_journal_transport_tests.cpp)
+    target_link_libraries(multiplayer_sound_journal_transport_tests PRIVATE halo2_systems nlohmann_json::nlohmann_json)
+    add_test(NAME native_multiplayer_sound_journal_transport COMMAND multiplayer_sound_journal_transport_tests
+        "${PROJECT_SOURCE_DIR}/tests/fixtures/multiplayer_sound_requests_tu15.json")
+    set(HALO2_MCC_WORLD_AUDIO_MAPS "" CACHE PATH "Prepared MCC maps for captured multiplayer world sound playback")
+    if(HALO2_MCC_WORLD_AUDIO_MAPS)
+        add_executable(mcc_classic_sound_references_tu15_tests tests/mcc_classic_sound_references_tu15_tests.cpp)
+        target_link_libraries(mcc_classic_sound_references_tu15_tests PRIVATE halo2_cache)
+        add_test(NAME mcc_classic_sound_references_tu15 COMMAND mcc_classic_sound_references_tu15_tests
+            "${HALO2_MCC_WORLD_AUDIO_MAPS}")
+        set_tests_properties(mcc_classic_sound_references_tu15 PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE)
+        add_executable(multiplayer_world_sound_network_tu15_tests tests/multiplayer_world_sound_network_tu15_tests.cpp)
+        target_link_libraries(multiplayer_world_sound_network_tu15_tests PRIVATE halo2_systems nlohmann_json::nlohmann_json)
+        add_test(NAME multiplayer_world_sound_network_tu15 COMMAND multiplayer_world_sound_network_tu15_tests
+            "${HALO2_MCC_WORLD_AUDIO_MAPS}" "${CMAKE_CURRENT_BINARY_DIR}/joined-world-sounds.json")
+        add_test(NAME multiplayer_world_sound_modes_tu15 COMMAND multiplayer_world_sound_network_tu15_tests
+            "${HALO2_MCC_WORLD_AUDIO_MAPS}" "${CMAKE_CURRENT_BINARY_DIR}/joined-mode-sounds.json"
+            "${PROJECT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json")
+        set(_joined_sound_env "SDL_AUDIODRIVER=dummy;XDG_CACHE_HOME=@HALO2_TEST_SCRATCH@/cache;XDG_CONFIG_HOME=@HALO2_TEST_SCRATCH@/config;XDG_DATA_HOME=@HALO2_TEST_SCRATCH@/data")
+        set_tests_properties(multiplayer_world_sound_network_tu15 multiplayer_world_sound_modes_tu15
+            PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
+            ENVIRONMENT "${_joined_sound_env}")
+        add_executable(multiplayer_destruction_sound_tu15_tests tests/destruction_runtime_tu15_tests.cpp)
+        target_link_libraries(multiplayer_destruction_sound_tu15_tests PRIVATE halo2_authority_codec
+            nlohmann_json::nlohmann_json OpenSSL::Crypto)
+        set(_sound_maps coagulation coagulation foundation colossus lockout)
+        set(_sound_targets warthog ghost fusion_coil gas_container_full power_module)
+        foreach(_map _object IN ZIP_LISTS _sound_maps _sound_targets)
+            add_test(NAME multiplayer_destruction_sound_${_object} COMMAND multiplayer_destruction_sound_tu15_tests
+                "${HALO2_MCC_WORLD_AUDIO_MAPS}/${_map}.map" "${HALO2_MCC_WORLD_AUDIO_MAPS}" "${_object}"
+                "${CMAKE_CURRENT_BINARY_DIR}/joined-sound-${_object}.json")
+            set_tests_properties(multiplayer_destruction_sound_${_object} PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
+                ENVIRONMENT "${_joined_sound_env};HALO2_DESTRUCTION_JOINED_SOUND=1;HALO2_DESTRUCTION_FIXED_CLOCK=1")
+        endforeach()
+        add_test(NAME multiplayer_world_impulse_pcm_tu15 COMMAND vehicle_destruction_pcm_resources_tu15_tests
+            --multiplayer-requests "${PROJECT_SOURCE_DIR}/tests/fixtures/multiplayer_sound_requests_tu15.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/multiplayer-impulses.json" "${HALO2_MCC_WORLD_AUDIO_MAPS}")
+        set_tests_properties(multiplayer_world_impulse_pcm_tu15 PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
+            ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+    endif()
     set(HALO2_DESTRUCTION_PCM_PLAN "" CACHE FILEPATH "Explicit authored destruction sound resource plan")
     set(HALO2_DESTRUCTION_ACTUAL_PCM_PLAN "" CACHE FILEPATH "Pinned captured destruction sound requests for native PCM replay")
     if(HALO2_DESTRUCTION_ACTUAL_PCM_PLAN)

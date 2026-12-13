@@ -54,20 +54,25 @@ bool SourceShadowBitmapFrameOwnerTu15::matches(const SourceShadowMaterial& autho
     return true;
 }
 bool SourceShadowRawPassOwnerTu15::matches(const MenuWorldSourcePass& pass,std::uint32_t address)const {
-    return address==address_ && &pass.cache_owner()==&pass_.cache_owner() &&
-        pass.shader()==pass_.shader() && pass.shader_template()==pass_.shader_template() &&
-        pass.shader_pass()==pass_.shader_pass() && pass.vertex_shader()==pass_.vertex_shader() &&
-        pass.choice()==pass_.choice() && pass.template_pass()==pass_.template_pass() &&
-        pass.template_remap()==pass_.template_remap() &&
-        pass.implementation_address()==pass_.implementation_address() &&
-        pass.pass_postprocess_address()==pass_.pass_postprocess_address() &&
-        pass.lod_address()==pass_.lod_address() && pass.layer_address()==pass_.layer_address() &&
-        pass.template_pass_address()==pass_.template_pass_address() &&
-        pass.template_remap_address()==pass_.template_remap_address() &&
-        pass.lod_record()==pass_.lod_record() && pass.pass_record()==pass_.pass_record() &&
-        pass.remap_record()==pass_.remap_record() &&
-        pass.implementation_record()==pass_.implementation_record() &&
-        pass.metadata_reads()==pass_.metadata_reads();
+    if(!pass_ || address!=address_)return false;
+    // A resident scene resolves the descriptor against its own immutable
+    // pass. Independently owned draws still require the complete comparison.
+    if(&pass==pass_.get())return true;
+    const auto& expected=*pass_;
+    return &pass.cache_owner()==&expected.cache_owner() &&
+        pass.shader()==expected.shader() && pass.shader_template()==expected.shader_template() &&
+        pass.shader_pass()==expected.shader_pass() && pass.vertex_shader()==expected.vertex_shader() &&
+        pass.choice()==expected.choice() && pass.template_pass()==expected.template_pass() &&
+        pass.template_remap()==expected.template_remap() &&
+        pass.implementation_address()==expected.implementation_address() &&
+        pass.pass_postprocess_address()==expected.pass_postprocess_address() &&
+        pass.lod_address()==expected.lod_address() && pass.layer_address()==expected.layer_address() &&
+        pass.template_pass_address()==expected.template_pass_address() &&
+        pass.template_remap_address()==expected.template_remap_address() &&
+        pass.lod_record()==expected.lod_record() && pass.pass_record()==expected.pass_record() &&
+        pass.remap_record()==expected.remap_record() &&
+        pass.implementation_record()==expected.implementation_record() &&
+        pass.metadata_reads()==expected.metadata_reads();
 }
 namespace {
 void material(const SourceShadowMaterial &authored,SourceShadowPhase phase) {
@@ -175,10 +180,13 @@ void validate_source_shadow_raw_material(const SourceShadowMaterial &authored,So
         throw FormatError("raw shadow material phase is outside the original two-phase path");
     material(authored,phase);
 }
-MenuWorldSourceConstants source_shadow_raw_constants(const MenuWorldSourceConstants &previous,
-    const SourceShadowMaterial &authored,const SourceShadowUniforms &uniforms) {
+static void validate_shadow_extent(const SourceShadowUniforms &uniforms) {
     if(uniforms.texture_width!=128 || uniforms.texture_height!=128)
         throw FormatError("raw shadow constants differ from fixed target10 dimensions");
+}
+MenuWorldSourceConstants source_shadow_raw_constants(const MenuWorldSourceConstants &previous,
+    const SourceShadowMaterial &authored,const SourceShadowUniforms &uniforms) {
+    validate_shadow_extent(uniforms);
     auto result=previous;
     std::copy(authored.material.program_constants[1].begin(),
         authored.material.program_constants[1].end(),result.begin()+18);
@@ -221,13 +229,20 @@ void validate_source_shadow_raw_draw(const SourceShadowRawDraw &draw,SourceShado
        (draw.controls.cull!=0 && draw.controls.cull!=0x900 && draw.controls.cull!=0x901) ||
        !draw.controls.depth_clamp || draw.raster.source_stencil_mode!=0 || draw.raster.stencil.enabled)
         throw FormatError("raw shadow authored material/raster binding changed");
-    auto constants=m.program_constants;
-    std::copy_n(uniforms.projection.begin(),3,constants[1].begin()+13);
-    if(std::memcmp(constants.data(),draw.constants.data(),sizeof(constants)))
+    // The last three vertex vectors have already been overwritten by this
+    // root's projection. Compare the two owners directly, including exact
+    // float payloads, without reconstructing the 512-byte upload.
+    if(std::memcmp(draw.constants[0].data(),m.program_constants[0].data(),sizeof(draw.constants[0])) ||
+       std::memcmp(draw.constants[1].data(),m.program_constants[1].data(),13*sizeof(ShaderVector)) ||
+       std::memcmp(draw.constants[1].data()+13,uniforms.projection.data(),3*sizeof(ShaderVector)))
         throw FormatError("raw shadow completed material constants changed");
-    const auto completed=source_shadow_raw_constants(draw.source.constants(),*draw.authored,uniforms);
-    if(std::memcmp(completed.data()+18,draw.source.constants().data()+18,19*sizeof(ShaderVector)) ||
-       std::memcmp(completed.data()+40,draw.source.constants().data()+40,9*sizeof(ShaderVector)))
+    // The projection overwrites the last three material vectors. Check
+    // the final owners directly without rebuilding all 192 vectors.
+    validate_shadow_extent(uniforms);
+    const auto& bank=draw.source.constants();
+    if(std::memcmp(bank.data()+18,m.program_constants[1].data(),13*sizeof(ShaderVector)) ||
+       std::memcmp(bank.data()+31,uniforms.projection.data(),sizeof(uniforms.projection)) ||
+       std::memcmp(bank.data()+40,uniforms.constants.data(),sizeof(uniforms.constants)))
         throw FormatError("raw shadow source constants differ from this root's material/projection bank");
 }
 SourceShadowRawDraw source_shadow_raw_draw(unsigned slot,const SourceShadowMaterial &authored,

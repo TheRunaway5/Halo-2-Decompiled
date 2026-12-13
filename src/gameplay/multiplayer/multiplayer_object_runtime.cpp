@@ -20,6 +20,7 @@
 #include "halo2/source_game_variant.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
 #include "halo2/source_process_heap_platform.hpp"
+#include "halo2/detail/native_crt_image.hpp"
 #include "halo2/physics_world_runtime.hpp"
 #include "halo2/source_runtime_image.hpp"
 #include "halo2/source_damage_runtime.hpp"
@@ -175,6 +176,11 @@ struct MultiplayerObjectRuntime::Impl {
         fp,process,virtual_memory,locks,lock_services());
     if(!abi.gp[0])throw FormatError("Native multiplayer original process heap construction failed");
     put(bank,0x566f08,abi.gp[0]);
+    // Initialize the original CRT records before the arena can use its locks.
+    abi.gp[4]=stack;
+    source_run_death_startup_1_1(bank,0x32cffcu,abi,fp,services());
+    if(abi.gp[0]!=1u || abi.gp[4]!=stack+4u)
+      throw FormatError("MapPack11 native CRT critical-section startup failed");
     startup=std::make_unique<SourceDeathStartupNative>(bank,
         SourceDeathStartupNativeConfiguration{files,0x60110000u,fp,{},0x10000000u},services());
     startup->bind_cache_files({cache.path(),cache.shared_directory()/"mainmenu.map",
@@ -195,6 +201,8 @@ struct MultiplayerObjectRuntime::Impl {
     source_bind_runtime_cache_bsp_1_1(bank,bsp);
     initialize_native_thread_tls();
     call(0x32c7a6); // Complete original CRT thread construction and callback registration.
+    if(call(0x32c8bc)!=0u)
+      throw FormatError("MapPack11 native CRT descriptor startup failed");
     call(0x1479b0); // Complete original shared/local RNG construction, using real clock/CRT owners.
     call(0x3274e4);
     // Actual original CRT table ordering, retaining each registration body.
@@ -305,10 +313,20 @@ struct MultiplayerObjectRuntime::Impl {
     }
     if(source_try_native_process_heap_memory_call(bank,request,a,SourcePhysicsContactImage::MapPack11,virtual_memory))return;
     if(source_try_native_physics_lock_call(m,request,a,SourcePhysicsContactImage::MapPack11,locks,lock_services()))return;
-    if((request.target==0x2da409u || request.target==0x2db3d9u) &&
+    if((request.target==0x2da409u || request.target==0x2db3d9u || request.target==0x2dd1d0u) &&
         source_try_native_mappack11_heap_call(bank,m,request,a,a.floating_point.value_or(fp),
             heap_services(a),virtual_memory,locks,lock_services(),o))return;
     const auto sp=a.gp[4];
+    const bool crt_allocation=native_crt_image::mappack11_table_heap_call(request.instruction,request.target);
+    const bool crt_zeroed_allocation=request.instruction==0x32e841u && request.target==0x2dac5eu;
+    if(crt_allocation || crt_zeroed_allocation) {
+      if(&m!=&bank || request.tail || word(bank,sp)!=request.instruction+5u)
+        throw FormatError("MapPack11 CRT allocation lost its original caller frame");
+      source_run_physics_world_with_native_platform(bank,request.target,a,
+          SourcePhysicsContactImage::MapPack11,a.floating_point.value_or(fp),heap_services(a),
+          locks,lock_services(),o);
+      return;
+    }
     constexpr std::array heap_children{
       std::array{0x2dac68u,0x326b74u,0x2dac6du},
       std::array{0x2db384u,0x2db3c6u,0x2db389u},
@@ -327,21 +345,6 @@ struct MultiplayerObjectRuntime::Impl {
       else
         source_run_physics_world_runtime(bank,request.target,a,SourcePhysicsContactImage::MapPack11,
             control,joined,o);
-      return;
-    }
-    if(request.instruction==0x2dadeeu && request.target==0x2dd1d0u) {
-      if(&m!=&bank || request.tail || word(bank,sp)!=0x2dadf3u)
-        throw FormatError("MapPack11 heap bitmap call lost its native caller frame");
-      const auto observe=services().runtime.instruction;
-      if(observe)observe(0x2dd1d0u);
-      constexpr auto zero_flag=0x40u;
-      if(a.gp[1]) {
-        a.gp[0]=std::countr_zero(a.gp[1]);
-        a.eflags&=~zero_flag;
-      } else a.eflags|=zero_flag;
-      if(observe)observe(0x2dd1d3u);
-      (void)word(bank,a.gp[4]);
-      a.gp[4]+=4;
       return;
     }
     if(request.tail && request.instruction==0x336983u && request.target==0x80000080u) {
@@ -363,19 +366,13 @@ struct MultiplayerObjectRuntime::Impl {
         throw FormatError("Native heap release notification record differs");
       a.gp[4]+=12;return;
     }
-    if(request.instruction==0x32ebd3u && request.target==0x80000123u && !request.tail) {
-      if(word(m,sp)!=0x32ebd9u)throw FormatError("Original CRT lock initializer return differs");
-      locks.initialize(m,word(m,sp+4));a.gp[4]+=8;return;
-    }
     const bool thread_enter=request.instruction==0x2d84f0u && request.target==0x80000115u;
     const bool thread_leave=request.instruction==0x2d8528u && request.target==0x80000126u;
-    const bool crt_enter=(request.instruction==0x32d146u && request.target==0x80000115u)||thread_enter;
-    const bool crt_leave=(request.instruction==0x32d079u && request.target==0x80000126u)||thread_leave;
-    if((crt_enter || crt_leave) && !request.tail) {
-      const auto returned=thread_enter?0x2d84f6u:thread_leave?0x2d852eu:crt_enter?0x32d14cu:0x32d07fu;
-      if(word(m,sp)!=returned || ((thread_enter||thread_leave)&&word(m,sp+4)!=0x468da0u))
+    if((thread_enter || thread_leave) && !request.tail) {
+      const auto returned=thread_enter?0x2d84f6u:0x2d852eu;
+      if(word(m,sp)!=returned || word(m,sp+4)!=0x468da0u)
         throw FormatError("Original CRT lock caller differs");
-      if(crt_enter)locks.enter(m,word(m,sp+4),lock_services());
+      if(thread_enter)locks.enter(m,word(m,sp+4),lock_services());
       else locks.leave(m,word(m,sp+4),lock_services());
       a.gp[4]+=8;return;
     }

@@ -6426,8 +6426,17 @@ OWNERS = {
 }
 
 
-def body(text, name):
-    return re.search(r'static void run_' + name + r'\((\w+) &s\) \{.*?\n\}', text, re.S)
+def body(text, name, *, complete_cfg=False):
+    opening = r'static void run_' + name + r'\((\w+) &s\) \{'
+    if not complete_cfg:
+        return re.search(opening + r'.*?\n\}', text, re.S)
+    start = re.search(opening, text)
+    if start is None:
+        return None
+    following = re.compile(r'^static void run_[0-9a-f]+\(\w+ &s\) \{', re.M).search(text, start.end())
+    end = following.start() if following else len(text)
+    closing = r'\nthrow std::runtime_error\("Original solver fell outside authenticated CFG"\);\n\}'
+    return re.compile(opening + r'.*?' + closing, re.S).match(text, start.start(), end)
 
 
 def digest(found):
@@ -6517,7 +6526,33 @@ SAVE_PROFILE_COMPARE_ORDERED = (
 # payload when both inputs are NaNs. Pin distinct-operand commutative
 # instructions in the retained body and in its verification reference.
 SCALAR_ARITHMETIC_SITES = {
+    '_mm_sub_ss': ('halo2::native_tu15_leaves::ordered_difference_ss', {
+        'e1c10': (('e1d1e', 0), ('e1d2b', 0), ('e1d3a', 0)),
+        '1aef30': (('1aef5c', 5), ('1aef69', 6), ('1aef76', 7), ('1aefb0', 4), ('1aefba', 3), ('1aefc8', 1),
+                   ('1aefd8', 2), ('1aeff2', 0), ('1aeffe', 1), ('1af086', 0), ('1af08f', 3), ('1af0a2', 1),
+                   ('1af0bf', 4), ('1af16d', 3), ('1af176', 2), ('1af17f', 0)),
+        '1af1a0': (('1af1c3', 0), ('1af1cc', 4), ('1af1df', 5), ('1af201', 3), ('1af2ae', 3), ('1af2b7', 2),
+                   ('1af2c0', 1)),
+        '1ad460': (('1ad491', 3), ('1ad495', 0), ('1ad4d1', 0), ('1ad4d5', 1)),
+        '1aea30': (('1aeb22', 0), ('1aeb34', 0), ('1aeb44', 0), ('1aebdb', 0), ('1aebe9', 0), ('1aebf8', 0)),
+        '1aece0': (('1aecfd', 1), ('1aed05', 3), ('1aed0a', 2)),
+    }),
     '_mm_mul_ss': ('halo2::native_tu15_leaves::ordered_mul_ss', {
+        'e1c10': (('e1cae', 1), ('e1cc0', 1), ('e1cd9', 1), ('e1d76', 0), ('e1d94', 1), ('e1da1', 1), ('e1daf', 1)),
+        '1aef30': (('1aef3d', 0), ('1aef42', 5), ('1aef4c', 6), ('1aef54', 7), ('1aef64', 0), ('1aef71', 0),
+                   ('1aef7d', 0), ('1aef84', 1), ('1aef8f', 1), ('1aefcf', 0), ('1aefd4', 2), ('1aefe0', 0),
+                   ('1aefe9', 4), ('1aefed', 1), ('1aeffa', 4), ('1af002', 0), ('1af006', 1), ('1af011', 2),
+                   ('1af03b', 1), ('1af04a', 1), ('1af05e', 1), ('1af0a7', 2), ('1af0ab', 5), ('1af0b6', 5),
+                   ('1af0c7', 2), ('1af0d2', 0), ('1af0e0', 1), ('1af0eb', 3), ('1af0f2', 4), ('1af0fd', 4),
+                   ('1af10e', 5)),
+        '1af1a0': (('1af1e4', 1), ('1af1e8', 2), ('1af1f5', 2), ('1af20a', 2), ('1af217', 1), ('1af21f', 0),
+                   ('1af22a', 3), ('1af231', 4), ('1af23c', 4), ('1af24e', 5)),
+        '1ad460': (('1ad479', 1), ('1ad4a6', 2), ('1ad4b8', 0), ('1ad4c7', 0), ('1ad4dd', 0)),
+        '1ae2b0': (('1ae36d', 5), ('1ae371', 0), ('1ae37c', 5), ('1ae3a9', 5), ('1ae3af', 5), ('1ae3bb', 5),
+                   ('1ae3c2', 0), ('1ae3cd', 1), ('1ae3d4', 0), ('1ae3df', 0), ('1ae3ed', 1), ('1ae3f1', 1)),
+        '1ae7f0': (('1ae9b9', 0),),
+        '1aea30': (('1aec30', 0), ('1aec3a', 1), ('1aec47', 1)),
+        '1aece0': (('1aed0f', 0), ('1aed18', 3), ('1aed21', 2), ('1aee63', 0)),
         '145b70': (('145b96', 0), ('145ba0', 1), ('145bad', 1), ('145bbe', 0), ('145bc8', 1), ('145bd5', 1),
                    ('145be8', 0), ('145bf2', 1), ('145bff', 1)),
         '1ce8d0': (('1ce90d', 1),),
@@ -6646,6 +6681,16 @@ SCALAR_ARITHMETIC_SITES = {
         '21180': (('211d9', 0), ('21299', 0), ('212f2', 0)),
     }),
     '_mm_add_ss': ('halo2::native_world_leaves_detail::ordered_add_ss', {
+        'e1c10': (('e1ca1', 1), ('e1cbb', 1), ('e1cce', 1), ('e1d87', 1)),
+        '1aef30': (('1aef88', 0), ('1aef93', 0), ('1af00a', 0), ('1af015', 0), ('1af03f', 1), ('1af04f', 1),
+                   ('1af062', 1), ('1af0af', 2), ('1af0bb', 2), ('1af0cb', 2), ('1af0d7', 0), ('1af0e4', 1),
+                   ('1af0f6', 3), ('1af101', 3)),
+        '1af1a0': (('1af1ec', 1), ('1af1f9', 1), ('1af20e', 2), ('1af21b', 1), ('1af223', 0), ('1af235', 3),
+                   ('1af240', 3)),
+        '1aea30': (('1aec3f', 0), ('1aec4b', 0)),
+        '1aece0': (('1aed2d', 0), ('1aed31', 0)),
+        '1ae2b0': (('1ae375', 0), ('1ae380', 0), ('1ae397', 5), ('1ae3b7', 5),
+                   ('1ae3c6', 5), ('1ae3d8', 1), ('1ae3e3', 1)),
         '145b70': (('145ba5', 0), ('145bb1', 0), ('145bcc', 0), ('145bda', 0), ('145bf6', 0), ('145c04', 0)),
         '1ee3d0': (('1ee4ac', 0), ('1ee4b7', 0), ('1ee51f', 0), ('1ee53d', 0), ('1ee563', 0)),
         '24ffe0': (('25003c', 1), ('250078', 1)),
@@ -7051,13 +7096,576 @@ def admitted(canonical, name):
     return not any(body(canonical, child) for child in children(name, found, 'dispatched'))
 
 
-# These entries have no intermediate bridge. Keep independent pins for the
-# unmodified generator body and for the compiler's literal-callback input.
+# These entries authenticate the complete generator and prepared bodies.
+# The prepared body can include an earlier conditional leaf binding.
+HOSTILITY_CHILDREN_INCLUDE = '#include "gameplay/multiplayer/native_tu15_hostility_children.hpp"\n'
+CANDIDATE_GEOMETRY_INCLUDE = '#include "gameplay/units/native_tu15_candidate_geometry.hpp"\n'
+WEAPON_EFFECT_DISPATCH_INCLUDE = '#include "halo2/native_weapon_effect_dispatch_tu15.hpp"\n'
+CRT_ANGLE_INCLUDE = '#include "physics/runtime/native_tu15_crt_angle.hpp"\n'
+CRT_THREAD_INCLUDE = '#include "physics/runtime/native_tu15_crt_thread.hpp"\n'
+CRT_EXIT_INCLUDE = '#include "physics/runtime/native_tu15_crt_exit.hpp"\n'
+CRT_DESCRIPTOR_INCLUDE = '#include "physics/runtime/native_tu15_crt_descriptor.hpp"\n'
+CRT_DESCRIPTOR_ALLOCATION_INCLUDE = '#include "physics/runtime/native_tu15_crt_descriptor_allocation.hpp"\n'
+CRT_DESCRIPTOR_WRITE_INCLUDE = '#include "physics/runtime/native_tu15_crt_descriptor_write.hpp"\n'
+CRT_DESCRIPTOR_SEEK_INCLUDE = '#include "physics/runtime/native_tu15_crt_descriptor_seek.hpp"\n'
+CRT_DESCRIPTOR_READ_INCLUDE = '#include "physics/runtime/native_tu15_crt_descriptor_read.hpp"\n'
+CRT_DESCRIPTOR_MODE_INCLUDE = '#include "physics/runtime/native_tu15_crt_descriptor_mode.hpp"\n'
+CRT_DESCRIPTOR_RESIZE_INCLUDE = '#include "physics/runtime/native_tu15_crt_descriptor_resize.hpp"\n'
+CRT_CHARACTER_CONVERSION_INCLUDE = '#include "physics/runtime/native_tu15_crt_character_conversion.hpp"\n'
+CRT_STREAM_BUFFER_INCLUDE = '#include "physics/runtime/native_tu15_crt_stream_buffer.hpp"\n'
+CRT_FORMATTER_OUTPUT_INCLUDE = '#include "physics/runtime/native_tu15_crt_formatter_output.hpp"\n'
+CRT_FORMATTER_FLUSH_INCLUDE = '#include "physics/runtime/native_tu15_crt_formatter_flush.hpp"\n'
+CRT_INTEGER_DIVIDE_INCLUDE = '#include "physics/runtime/native_tu15_crt_divide.hpp"\n'
+CRT_MISSING_FLOAT_INCLUDE = '#include "physics/runtime/native_tu15_crt_missing_float.hpp"\n'
+CRT_BOUNDED_FORMATTER_INCLUDE = '#include "physics/runtime/native_tu15_crt_bounded_formatter.hpp"\n'
+CRT_WIDE_COMPARE_INCLUDE = '#include "physics/runtime/native_tu15_crt_wide_compare.hpp"\n'
+CRT_WIDE_COPY_INCLUDE = '#include "physics/runtime/native_tu15_crt_bounded_utf16.hpp"\n'
+CRT_UTF16_LENGTH_INCLUDE = '#include "physics/runtime/native_tu15_crt_utf16_length.hpp"\n'
+CRT_UTF16_FIND_INCLUDE = '#include "physics/runtime/native_crt_utf16_find.hpp"\n'
+CRT_ASCII_COMPARE_INCLUDE = '#include "physics/runtime/native_crt_ascii_compare.hpp"\n'
+CRT_RANDOM_FRAME_INCLUDE = '#include "physics/runtime/native_tu15_crt_random_frame.hpp"\n'
+CRT_TIME_FRAME_INCLUDE = '#include "physics/runtime/native_crt_time_frame.hpp"\n'
+CRT_CREATE_FILE_INCLUDE = '#include "physics/runtime/native_tu15_crt_create_file.hpp"\n'
+CRT_OPEN_DESCRIPTOR_INCLUDE = '#include "physics/runtime/native_tu15_crt_open_descriptor.hpp"\n'
+CRT_FILE_API_INCLUDE = '#include "physics/runtime/native_tu15_crt_file_api.hpp"\n'
+CRT_EXCEPTION_INCLUDE = '#include "physics/runtime/native_tu15_crt_exception.hpp"\n'
+CRT_EXCEPTION_FLAGS_INCLUDE = '#include "physics/runtime/native_tu15_crt_exception_flags.hpp"\n'
+CRT_EXCEPTION_RECORD_INCLUDE = '#include "physics/runtime/native_tu15_crt_exception_record.hpp"\n'
 COMPLETE_TU15_SOURCE_ENTRIES = {
+    '32a604': {
+        'raw': '2c2f88d594c32033df8fc8f9a2d627431da09da831614abea37c274c656e131a',
+        'prepared': '0df6a3df077ebe9b3b546caf1b3270a94e3764a51ec45f24485bfa14c22b56a6',
+        'include': CRT_ASCII_COMPARE_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32d9e0': {
+        'raw': '5c24a3cdd346483ab5c178e986e9479f2f8a73b4876dc21afc0f9a5c055a9ef4',
+        'prepared': 'a720444baf7dc4cfe3897c98bcdb16be3bc6c04d4c8399650fc11bed60b74b67',
+        'include': CRT_ASCII_COMPARE_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32bbae': {
+        'raw': 'c24d2b9a901984a8aed15491e7f3be332f2b976ee4a5a1d7656d99d657bbeaad',
+        'prepared': '1cc8cc68f78aeb9ab59f57c84063f4d05d1a12ad540603cbbb7811c6832a7850',
+        'include': CRT_TIME_FRAME_INCLUDE,
+        'complete_cfg': True,
+    },
+    '33a4d3': {
+        'raw': '93fa55b93d74e9df8ac0553cb020c64da941f488535d101552237b6cc6b78a0d',
+        'prepared': 'd08319e9045fedcae80a4ae19e4c34e32b94d7807946cbdfd3f79486eea2be94',
+        'include': CRT_TIME_FRAME_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32c075': {
+        'raw': '623832ce3ac7dd133402906f7a9eaee058ee345c4da513da199f5680c10675f4',
+        'prepared': 'd30ece3f2a6910aee9a476ade2388437fd661c105899728889fee2bc00b06422',
+        'include': CRT_RANDOM_FRAME_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32bde4': {
+        'raw': '4ab3fe61d765bbf343a3003b99d2862e054ba8c5afde71638a4ba266be2bb8ec',
+        'prepared': 'c67e7cf7d6dd99ef5da6a073c7c42a5fa153ed67c258b5f516a91d645a352bad',
+        'include': CRT_WIDE_COMPARE_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32a8ed': {
+        'raw': '37d03508a49182793a4be39a9c09b3948874ec60e3c83482b61427e1af464f0f',
+        'prepared': '354beda0032fafa863acfa5812565c528d867622b8f286532abf65a562cc0d2d',
+        'include': CRT_WIDE_COPY_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32a970': {
+        'raw': 'bc4969ce3dd60e417bfbc945a63082b690e1c06220b9572cb0619741b0718bf2',
+        'prepared': '498d00305023e62f6330443edc873bdf37640bb356feedd08973a6ca29dc0814',
+        'include': CRT_UTF16_LENGTH_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32bdc2': {
+        'raw': '5ace2e8f65ca7ea4fe1ebf60cf00cbafcc3451406cc133212eb73e1a241065fc',
+        'prepared': '2c6ed78d430919944162bd9b6118be4cb011e0b5a1865732c6fe2e076549b5ca',
+        'include': CRT_UTF16_FIND_INCLUDE,
+        'complete_cfg': True,
+    },
+    '330389': {
+        'raw': 'ed055cdcc84eab6825afc1b1711bc0474a5f6b36cd4dc712972a48549fcecc9f',
+        'prepared': 'ca4891981b50a0ae3fd0865b50ca6aee413bcb9c6c298c984a0e7691de05ce10',
+        'include': '#include "physics/runtime/native_crt_single_byte_widen.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32b479': {
+        'providers': {
+            'source_run_network_session_startup_tu15': {
+                'raw': '3eda6987d186db19c5600d168c7bc8a289cc318a53c00b639b87cd6f56378349',
+                'prepared': 'bb56727ceca6a78ca7c9df1fc8249086f07cfb16a308aff0a0fdcc4f22b94231',
+            },
+            'source_run_scene_device_constructor_tu15': {
+                'raw': 'b7822d585053b7b3f866f1f1e32180f27c8a5a3c513d583326040c92679bb272',
+                'prepared': 'd69fcfc61b257b0244088a1920eb26a601f311f95b7158a160a7b7145991e710',
+            },
+        },
+        'include': CRT_EXIT_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32ce01': {
+        'raw': 'c2a42f7a66df2ef7ed0c0489e5f3e8dbf06ade7e6f3c8befeafc19ba62d91fc3',
+        'prepared': 'a3507d7e113e157d00ff7ccccce07608b75c5e89824f3654a8277236641c9590',
+        'include': '#include "physics/runtime/native_crt_array_destruction.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32ce49': {
+        'raw': '2d9eae54da672d3026701a3b1114e519b099d61f1668757e9aa20be1884bcc05',
+        'prepared': 'c725278e9cff11abec5874a881ab1973aabbef1e5a876215ef9cb30dda300c97',
+        'include': '#include "physics/runtime/native_crt_array_destruction.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32a4e0': {
+        'raw': ('600597ef82f70f99f45f9a714b73f6aeac897a55393e2c7eb3d3a7211273f971',
+                'fce0132962550111e65bcf194f7309640f1ade805dc21ed3d5ec3a268ecbc149'),
+        'prepared': ('370519935954d50d2b69f1f69ead2f494b8dc9bb04f8a1417c0e3e0247bbdec3',
+                     '0a245ee5d9545f02429753f3d5c1753f74d26d2112b8a64f0ed02a4edddee186'),
+        'include': '#include "physics/runtime/native_tu15_crt_bounded_string.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32b4f0': {
+        'raw': '098c254832596e97954127f7a927969be97a343db88673616a20f92dbaec8b0b',
+        'prepared': '6359155da1a106889d5187596f4557ad4b95c4e6961fea1fa8fb9d3cb396b35b',
+        'include': '#include "physics/runtime/native_crt_short_sort.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32b560': {
+        'include': '#include "physics/runtime/native_crt_quick_sort.hpp"\n',
+        'complete_cfg': True,
+        'providers': {
+            'source_run_combat_action_tu15': {
+                'raw': '8fa6281d54356b883686d53e28bd7fbc33f038aaba5a15535b80a647deef6e7b',
+                'prepared': '487305e82750dd8e97f903715be43e9627b6af2391d5335efe9fde2e4780f7f5',
+            },
+            'source_run_level_handles_new_map_tu15': {
+                'raw': '92fe255564c1fedfbb20cf994906e897e02fa3e87991904194a2e5fb59ba69c5',
+                'prepared': '03d9cd4f698917b8a95caa0e1807c96af153f6988629d3ac181eb04223ac2246',
+                'reference': '9695006260dc81fd36fdcad01870182ebe40555d99b1b56f1abad9466bebc6cf',
+            },
+            'source_run_ai_frame_tu15': {
+                'raw': '32f1614c395238392669779c392d815ff7f121758e76b0299c3a3b3dadd09926',
+                'prepared': '543e9460a6d879c2677d7a84d2cfd9c7c75ae415d18c53cd97266e47b53198bb',
+                'reference': '1944de6ba0ba0f35a7914f926904aadf332a43755b065e76ea9609e31c676965',
+            },
+        },
+    },
+    '32bf34': {
+        'raw': '3e283548ece79826120bbfdf8d5a9c73af84f486377c06bf6dfb2e36473ce020',
+        'prepared': '29a592f2bc7ab4c9b3c0100bdd687d70daf6b899e04ea7b8750c2ca8807b5fbd',
+        'include': '#include "physics/runtime/native_tu15_crt_put_wide_character.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32bff9': {
+        'raw': 'ce3f85c16b63a1c13c1f1c9355276b14446ba9d9a412c0129b61d36c3fcd9200',
+        'prepared': '1b069fb132eb69bd37bd79bfea274749a21e11b0d66ec61b6761b2f1afb2d485',
+        'include': '#include "physics/runtime/native_tu15_crt_bounded_wide_formatter.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32db25': {
+        'raw': 'ab6e416ec2975d36685aaa1839413b4279c7f7b9cbad201d662c2391bcf6a36a',
+        'prepared': '781bffac5e792293605040aa4dc3a68ed08dd17fab90c2666e2b15d499d69a7d',
+        'include': '#include "physics/runtime/native_tu15_crt_wide_formatter_parser.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32da9e': {
+        'raw': '59fc80419608c3a69e489c728e196ec4ab0f6b3bfabdaa4d5818b4b44047c0f3',
+        'prepared': 'e934fd1697792fafb409730517a10f9ad29a2aa781d0ed5b6f030ab7bc5863ac',
+        'include': '#include "physics/runtime/native_tu15_crt_wide_output.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32dac3': {
+        'raw': 'cd3b9ec94be27668978ce51e177e90a2ecdafc3a0b8fb49ac8d47c4f7d550872',
+        'prepared': '3becbae5a186d916c68098e95bb1497ff6575d18e320071aa995147e4ddf792a',
+        'include': '#include "physics/runtime/native_tu15_crt_wide_output.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32dae8': {
+        'raw': '89f5e60b430bf88f15c0bf3d250a05c820be97946154a51b066ad69bfbc3b442',
+        'prepared': '8c24cf0782fab9fa991301d60ada7892452e590cc00e38b5eb5001c9df1d2037',
+        'include': '#include "physics/runtime/native_tu15_crt_wide_output.hpp"\n',
+        'complete_cfg': True,
+    },
+    '330491': {
+        'raw': '728eff98347f6fba3c86ecd39bbe43b178aeee1028d2be526837ee46fb935962',
+        'prepared': 'ed93a5bfe2b941d94c63b3c5fed65cb68fb00c97f523ea2364262f25f4e6a297',
+        'include': '#include "physics/runtime/native_tu15_crt_wide_flush.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32c0a0': {
+        'raw': '03bd9e3cd76465fddcc2d76b9604475d5a70b281d08f036bcd68b7b8e9d95fc6',
+        'prepared': 'b0cdb31219c007370cd710415253013e07f40da0c13454fac0fee2dbe5a4a0e6',
+        'include': '#include "physics/runtime/native_crt_reverse_byte_search.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32ae00': {
+        'raw': '92312deb2c14041ad3189e1984a72184d27022557231acb3d3476697641ec49c',
+        'prepared': 'c7cd320bb82184e2a1ef0754c5b3bbfedcb249dc10923d71fd1c777160dd63dd',
+        'include': CRT_INTEGER_DIVIDE_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32acd0': {
+        'raw': 'c130c9e59d217aab2c4466af0787d61615919d961b82ccca1e8b0b7778dfcb92',
+        'prepared': 'f808de2909f47e34db08f98dceb113f09649924570379c0277265472e2fabfe2',
+        'include': '#include "physics/runtime/native_tu15_crt_multiply.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32ae70': {
+        'raw': '07551e630e1cda71451f086842f4c7d6475e87fbb392f5e4d99e7c6a89c11bf9',
+        'prepared': '89c5abf2a1ba9327061eaab32c4489fdff0a174d86ac3cb34eef28e0470ed223',
+        'include': '#include "physics/runtime/native_tu15_crt_signed_divide.hpp"\n',
+        'complete_cfg': True,
+    },
+    '32a895': {
+        'raw': 'e11f37d88b9cc9d42a75bb528ab918bafc71477825936c6e94af20efcf7d65a0',
+        'prepared': '806ae7f64198ba030359fb124796ecbb4908f98b80facaacc086d926cb5af4b4',
+        'include': CRT_BOUNDED_FORMATTER_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32b8c0': {
+        'raw': '98d82683bbadb1bab4d3cb6a72ba72bf5be7cd4bb745027067bda9365c897e47',
+        'prepared': '70d12b62f3f31ec4061760d4bd447396ab09aea3a7997706cb8afd8cff7f42ea',
+        'include': '#include "physics/runtime/native_crt_substring_search.hpp"\n',
+        'complete_cfg': True,
+    },
+    '3305b9': {
+        'raw': '0d59e24e1b87489092d5651a10dbda277e25e70bfbc8d799ea76afbf84879afd',
+        'prepared': 'a34dd12c19cb7817bb367d19526aef99b3f260a0504fc75f1084387d32bfe11a',
+        'include': CRT_CHARACTER_CONVERSION_INCLUDE,
+        'complete_cfg': True,
+    },
+    '3305e4': {
+        'raw': 'febee3fc15ee33cd5f71ada3990beaba87f0caeecc5fde095890104297eca89a',
+        'prepared': '70248e72846f1c9c34aedc8d483e99a0ba5b87d60155ba24959196a398ef9136',
+        'include': CRT_STREAM_BUFFER_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32d0b1': {
+        'raw': 'f1b2560a896524ebc0a3450046cb7a4ef82387617630883d5c7bbe6a2b7b2eff',
+        'prepared': '1b7d90ea20092cffeb3ab3a5942f5ddb46446aa39eb843538902b3426b1d945c',
+        'include': CRT_FORMATTER_FLUSH_INCLUDE,
+        'complete_cfg': True,
+    },
+    '332274': {
+        'raw': '52d4b80a4f02a0b840bb192fd7bad5f7f7889aa18071e6035cc544a33c729243',
+        'prepared': 'f987c85c435a7c9b0abd9b68275251070a2f3c1625d0be96c80f3362e20eab6d',
+        'include': CRT_FORMATTER_FLUSH_INCLUDE,
+        'complete_cfg': True,
+    },
+    '3322a0': {
+        'raw': '30116e4bc95727122a75f5376ea39283df4fe3d51310497288458ddfda66bf91',
+        'prepared': 'bf8f2fc2a1a3849e8700e3c78ef32a352996ce35d29e8ad29d351f897fc30ebf',
+        'include': CRT_INTEGER_DIVIDE_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32ba80': {
+        'raw': '19f1aaed8c31e8b0d53626ec6cd218c64662adfd9770a9e01346f07e2297ab83',
+        'prepared': '7c5eca7f614a408c34a07bf96b2f56eaea92a5e52d5dd8621ccec669609b1311',
+        'include': CRT_BOUNDED_FORMATTER_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32d1ca': {
+        'raw': '80fd8a3aaa56f4e772e465da76321169e0218cf0b134835e3a308b2737c4b827',
+        'prepared': 'd14d4213f0dd592cd0b5e45bb51c5cff4de0ce23821935a99b9cc0bba7d51e87',
+        'include': CRT_FORMATTER_OUTPUT_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32d1fd': {
+        'raw': 'cc7c7fe3ecf2bf66ea5696f991bd6d8b2a706094b885fae7c82650abac89af39',
+        'prepared': '40cd096e39fac39a616a49089f632848aceb5c6ee917f4ec315eba3e78ff4956',
+        'include': CRT_FORMATTER_OUTPUT_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32d221': {
+        'raw': 'e4d046d456512a2eb8e098c9e443114929948d876dca41ae89c52a7ea05edf0f',
+        'prepared': 'ed8e4d906662dc8a28d46cf695d999ee820d62de8bdc1806515053806867d369',
+        'include': CRT_FORMATTER_OUTPUT_INCLUDE,
+        'complete_cfg': True,
+    },
+    '2dc131': {
+        'raw': 'a7b5cfa155137086c023cdcc40b5cfcd07a477bc51d5a73b4b8b45beb9bf39d8',
+        'prepared': '05a58b568f39223ee331452d5c77a4301de40739ddcd83d343d7e7b2eeac04df',
+        'include': CRT_DESCRIPTOR_READ_INCLUDE,
+    },
+    '2dc378': {
+        'raw': ('b216f9dfae2a3e1092cd0022e4844ca986256bd7acc288250343f7ba23dc6856',
+                '04fff78c7153fb0893722edaf54410a9534ab0a2ff60a62898a9f75413760192'),
+        'prepared': 'c976893fd9e4e83059f0676137740a964f0d701509492ce094ab6beadd2de3ea',
+        'include': CRT_DESCRIPTOR_SEEK_INCLUDE,
+        'complete_cfg': True,
+    },
+    '330ac1': {
+        'raw': 'a5a7a85a9dfd7ee3b0d60ddaabdea87f7963849c03fea31819de77edf1f1e3c1',
+        'prepared': '4bdf366c475986ea39410022385615cd9901618b40b3e7ecf47c2d75adab14c5',
+        'include': CRT_DESCRIPTOR_INCLUDE,
+        'complete_cfg': True,
+    },
+    '331900': {
+        'raw': 'da586dae79fc7bffb44d73bff540e37e1914e5dd39497a5e2d9a187264a84289',
+        'prepared': 'f646ce67d19801cd553347e714d8578c5496d006fd5e1c2b0d2cd9bddaec5da0',
+        'include': CRT_DESCRIPTOR_SEEK_INCLUDE,
+        'complete_cfg': True,
+    },
+    '2dbc2e': {
+        'raw': 'adef4bc7aa783eb1f58e0a22809dce91abe3c3e0001de2849dd74538d4748408',
+        'prepared': 'f8eb50a302df9e3a372d2c76947d5b576198be6cf0709722ecf7f2504619da49',
+        'include': CRT_FILE_API_INCLUDE,
+        'complete_cfg': True,
+    },
+    '2dbc84': {
+        'raw': '9a958426c5d1a1540798a344fc59613f986e74b45aaa1a03f898ce3c4d0ae699',
+        'prepared': '6aa1ea145b9b3429e369b9b0654f497c82fbc3b33d272d2ccf817673ffbaa478',
+        'include': CRT_FILE_API_INCLUDE,
+        'complete_cfg': True,
+    },
+    '2db402': {
+        'raw': '67790e84f8b67ac9e399b97332d6fbe7ebcacfc79c94056d12f2b6eeaf22283a',
+        'prepared': '2d4ed0437a6870176cc39beb48e7b56f30eb095ec3884579de193b4fe9a6e4f7',
+        'include': CRT_EXIT_INCLUDE,
+    },
+    '2dbc56': {
+        'raw': 'e9bb9312c19554a968be7f5e9a6b3ada80d09c72602161b81883415032e49122',
+        'prepared': '8c9f9fa7eead68a0b3532e987e24571604474aa88e6afa564e1ec3c72bbbaaec',
+        'include': CRT_EXIT_INCLUDE,
+    },
+    '32ed91': {
+        'raw': '632a242a4cacc335da1d2618bf6313d423c48943fe38306a1ca995b8e7e67d95',
+        'prepared': 'efd4c6cb4ad716d179c5c2cfda39688108f1d562d955cd3a63cc63ef59cfcd98',
+        'include': CRT_EXIT_INCLUDE,
+        'complete_cfg': True,
+    },
+    '32ede0': {
+        'raw': '90ba198c269753ad40ab96722448e1824d4d07767a7671d6af9663161c5a9d6b',
+        'prepared': 'fbc4cb217fc9656c9c13de7654df6986072e9e266682c0f8e6f1e215c4350241',
+        'include': CRT_EXIT_INCLUDE,
+    },
+    '330c90': {
+        'raw': '72e657419773000c400639cd00cf0257ae884c1848ceee5ca1173a0c728c1cd4',
+        'prepared': '8bd462be5afda159a45fcef612eea27761b632231233ac511da4e992bb8e88a5',
+        'include': CRT_EXIT_INCLUDE,
+    },
+    '32f1e5': {
+        'raw': '3f4fa5c863fbd18d34de528a562bda6a5eb9b34cc6e2a1b672a22dea5b6bd6ca',
+        'prepared': '1077623e8affb72e2a0a94816bbd7907aeda15a108c5b70e551ca8d6abfb1528',
+        'include': CRT_THREAD_INCLUDE,
+    },
+    '330179': {
+        'raw': '1a2ca04305d6290836c39adaefe70a2fdc36af988dbc6556d1a01d8bd3389f35',
+        'prepared': 'ebd4fef69a020ea2808744a9a8b18138db3897c91e5f9ab63130296f92e8410b',
+        'include': CRT_THREAD_INCLUDE,
+        'complete_cfg': True,
+    },
+    '2dc124': {
+        'raw': '1a7aadf5df34017ac5d79e94b71e961904b7beaadabbf167fe8cb6ae97bbfb7d',
+        'prepared': 'a26e7282d02c079e614166909105f7e06debcc10bbdf124a1be493e8d9aaff7c',
+        'include': CRT_THREAD_INCLUDE,
+    },
+    '332383': {
+        'raw': '32c33a9f3e018974cd29428617f4249b14b7ea50f0231a8c593e4c7765a7793f',
+        'prepared': '5ec584f7c85f84a5628c3c2788c2186a9851bfb6ed556492d608745d9e73a0b7',
+        'include': CRT_THREAD_INCLUDE,
+    },
+    '32ed0d': {
+        'raw': '1efe6670348e1beac6d806104341cdc05c7ab4a7455c616de2067d2bb841b30c',
+        'prepared': '32b7d49fbcf8ae397c1395c221c69e175a4052fbeca23039d09eacb631595887',
+        'include': CRT_EXCEPTION_FLAGS_INCLUDE,
+    },
+    '32ec1e': {
+        'raw': '5d6b87c317e71c8f5e9d14224dda1d29dab58ce9e5eb21d9a6b7388ef919ee25',
+        'prepared': '7682485acfa995d83cf20b0dfc3870e292043817165732822513fa57c09e139c',
+        'include': CRT_EXCEPTION_FLAGS_INCLUDE,
+    },
+    '32e7b5': {
+        'raw': 'b6749fbe6a34f499c10ed7b5ccb93cb50a44c34b0defd5525e749664f0f8eef6',
+        'prepared': 'e76088dc24397ec5be693c79466ef054dc07463dd98d5ae2575b8847ad022e2b',
+        'include': CRT_EXCEPTION_FLAGS_INCLUDE,
+    },
+    '32e511': {
+        'raw': '843fc9a20009bd3b8492ff85370cf05a386b8204bd03b2b3c3982f5a6f090af6',
+        'prepared': '53be06f062a66b2820b03ce6095464b9388fe625b89b75820509709a87945a62',
+        'include': CRT_EXCEPTION_RECORD_INCLUDE,
+    },
+    '3334f0': {
+        'raw': 'babb2d25be841aaaa57cfcad20af2212e767b57d7b132fb61e2472a4bb0a8259',
+        'prepared': '7d786a6c662dac30dc19fa53f464a662269f249d37584be136145638a1a7f47f',
+        'include': CRT_EXCEPTION_INCLUDE,
+    },
+    '33d1e8': {
+        'raw': '63320ef90319b15d6f1e1ceaa0fcbf08a8d9ebfa43490689bffd291e49c59cc2',
+        'prepared': '7240304023106218e0aeaed5e167754502ba74abe3627503b3a4e64fc0a22b79',
+        'include': CRT_EXCEPTION_INCLUDE,
+    },
+    '32e9a2': {
+        'raw': '56001e40cfb4ce5464838b7f1921c0486489ed610834595273b5d2b0ccdaec2d',
+        'prepared': '4a81e188b5e7dd09574606e4bfa1b7931033e40baa01635823f8c79a227a1ac7',
+        'include': CRT_EXCEPTION_INCLUDE,
+    },
+    '32ecd2': {
+        'raw': '57939a039af714e24adb60d78129ca4a2a1f40494dc1be272306d2c753b2f53a',
+        'prepared': '84a208def3c5bd053a326d83b480fedc3b4f5a480304ebe62915b9c8d322b923',
+        'include': CRT_EXCEPTION_INCLUDE,
+    },
+    '32ecdd': {
+        'raw': 'c9c0cf469bb5237fa3f7e8e717b155095a1b88fd794d8428fe6e3411336f5670',
+        'prepared': 'e212000e5a8b1502f3fc4ac42535291b7f0ca423e6f07550c434643bdaa1ab73',
+        'include': CRT_EXCEPTION_INCLUDE,
+    },
+    '32eb99': {
+        'raw': 'e77cbef3962abace5cfab98c6c7b382ae03861a0be7cec01b71cce613c779d4a',
+        'prepared': '10cae41012603fc468f03444a1cd9e3e0bfd58e4b5f44ca599d45e3fe8651607',
+        'include': CRT_EXCEPTION_INCLUDE,
+    },
+    '2dbf1e': {
+        'raw': 'b75f29bf8732cb9247d0a867e9d40429e8893b23781baaa794dde994787d42f8',
+        'prepared': 'ae9355af282aac17aa53799a97eafb8d4c0352c42ce215a9dd184d5a09cc1c16',
+        'include': CRT_EXCEPTION_INCLUDE,
+    },
+    '32ccd8': {
+        'raw': ('0d21b928a8a3f7e78f47047fac19e48512e61cae134658623b25015abd2c4abc',
+                '9d13b5b979c28956c9ecb7440447788f3b86dd0a71f3db8267f860e00ddd6036'),
+        'prepared': ('ae4a55da577fdcc302fe8e772d8982f739e34a4cae14d4dc8baed49c51eccc79',
+                     'e9728d9d968d895f7642548b6d03c88d194adb2e37ac7c52ac7c9c0e2ee282be'),
+        'include': CRT_ANGLE_INCLUDE,
+    },
+    '32ccf5': {
+        'raw': ('9f94dc8ee353af10320c4e56fdc8dc5a27ae5becfb36023dba43836bf90d8117',
+                'de67ec4ec28fcb7c2b387501bfe8832e143bdbfcb4d39ad31e90e364904d6ea8'),
+        'prepared': ('71d2b14d53200bdbe7bc8f51fe1edb320032e5cef58fa9c03c657c4bd10364c8',
+                     '1cf5ece4ddf142b6cb82485bdb2d4f4f178595d6a23b4f9d126f6f4fcb791d58'),
+        'include': CRT_ANGLE_INCLUDE,
+    },
+    '332047': {
+        'raw': '00ddeb31c9fe9bf9caf62f78cb92f8f69a39bdf466a2051f579f2dc8be1234e0',
+        'prepared': '09112e366d37253ec79893da16f0b8a7d31cb83383854928519420e2beb6c92f',
+        'include': CRT_ANGLE_INCLUDE,
+    },
+    '332099': {
+        'raw': '630fce709e8a74de4be5efeb03eb49177df8f17e1b51a02b085afe35d371ae71',
+        'prepared': '493e56ff86e414c7a45160392c83cc10bb82eb5e8aa4daacb1a0dcbe0fcf175b',
+        'include': CRT_ANGLE_INCLUDE,
+    },
+    '3320b0': {
+        'raw': 'bf3e35aacd255cf5528515f0a6139083ae5b7127299aecaa36717724bb20f16e',
+        'prepared': 'fedf016613b6cea28003ebd303e9b5f2cf4d59cb3a3ca6deadf48e3f5086b361',
+        'include': CRT_ANGLE_INCLUDE,
+    },
+    '332122': {
+        'raw': 'ded05517a12815c49190ef39c80c527ba48336e921de90fe8defb14618edb884',
+        'prepared': 'f00b8b0045d043f2c548f979cd527f5fbf5f60326c438d1b25a53e0fe9eab4ce',
+        'include': CRT_ANGLE_INCLUDE,
+    },
+    '33212f': {
+        'raw': ('96c51a3f8611ce8c50c32dc5147d5eb7f4aec05d4ccfe91fac2c00a01203f615',
+                '2edd862f9dbeedd33da82d5e5e05b6f6355b2217447719b68c38e668ae8f2eda'),
+        'prepared': ('0f1aca07d3871649901e80d45f75d2108b99067255b83a2b5587b6035ecc014c',
+                     '2b65a16241b3aeac1e18eed66d1e41fd9c7bcc9d1948a27d530967d7eee09439'),
+        'include': CRT_ANGLE_INCLUDE,
+    },
+    'e1b40': {
+        'raw': '187a39cde908358ef3f7b7ee6074a7d28530bfe89b43751005b645fa483e4038',
+        'prepared': 'cb956de71bbdfe411776c47c189d8f622f29a3b7ee3fbc30fda8b6eb171b0e47',
+        'include': '#include "physics/runtime/native_tu15_effect_knockback_query_e1b40.hpp"\n',
+        'complete_cfg': True,
+    },
+    '1dd9a0': {
+        'raw': '104de4a7d8d3e274085fd406e9f4fa6b825cb7d996aecc279c846acbf7d06027',
+        'prepared': '4eda6c4c21caf2a156ab5d280fe0e9dd1f28cfc55a996dc5df7eff0f6212604b',
+        'include': '#include "physics/runtime/native_tu15_vehicle_component_shapes.hpp"\n',
+        'complete_cfg': True,
+    },
+    'b9a70': {
+        'raw': '8951dfee4d01be3210736ff3d5e5c527e7b1f46dc350a8a14fc45b503fc53d0d',
+        'prepared': 'a69c6be5364a3bb3d3d793d008bfe1d05e91e3a08773e69da2689111e26c5fb6',
+        'include': '#include "campaign/native_tu15_scenario_placement_identity.hpp"\n',
+        'complete_cfg': True,
+    },
+    '30bd0': {
+        'raw': 'c02f1edbb513522a68da50976af1a0cfa39426c5c9668f11fdb3c33b8d9d3af0',
+        'prepared': '6c6df2b207e3b2ee183d1889254d5f7a1ce288b89f8aabede77febe1184554c4',
+        'include': '#include "gameplay/weapons/native_tu15_projectile_normalize_vector.hpp"\n',
+    },
+    'bbe00': {
+        'raw': 'e034630989c49ea25badcb7b87243869453fb19741e350c445d8c89c81b2e7f1',
+        'prepared': '44b7aa2cfdc1c64c1286f488111e0720eb6d789a5053417309414da745945681',
+        'include': WEAPON_EFFECT_DISPATCH_INCLUDE,
+        'complete_cfg': True,
+    },
+    'bad60': {
+        'raw': '7c3a685d54eaf886dfbcacdcafa56efd058cc9bbeb575443e4167879d87249a8',
+        'prepared': '317bd97399a6a3db953d672c5789b2bb55f306467f5952f4c3b3b6795ee967f2',
+        'include': WEAPON_EFFECT_DISPATCH_INCLUDE,
+        'complete_cfg': True,
+    },
     '1af3e0': {
         'raw': 'df9960cbabddf37ba8dd05d3f21772a6fa25104509c5189158318539e0655df5',
         'prepared': '53371b65247932faaf5798d75bd65d3efba1ac2dc20fac45c5d1bbc2951031a2',
         'include': '#include "physics/runtime/native_tu15_aim_visibility.hpp"\n',
+    },
+    'c1e90': {
+        'raw': ('41f4be2f70f13e2b73b758bc1322b05bac9468915003f9b3384f224447c6d20f',
+                'f1b544db6d3485e52fc814d89aa17dfdebad44c8b94357cc0c1f444d8f1152d5'),
+        'prepared': 'f55a6353b4d1f936b3e162fc4f29747fcffc3b2d0244a77e54583c0f225696f7',
+        'include': HOSTILITY_CHILDREN_INCLUDE,
+    },
+    '160a60': {
+        'raw': 'ea51902fc0a7d145ce5b5a8d5cb48969802b7bce60ad33a5f554e413de5bf642',
+        'prepared': '3bfb0f2f7d91c43125222db124d7843bb40737dbae4e0ce45757472a34f9c0e9',
+        'include': HOSTILITY_CHILDREN_INCLUDE,
+    },
+    '198680': {
+        'raw': '321c8e9df1003c9c27eba24f2e9323ad317e9f5ad55058f8a74dd74b3076bcdf',
+        'prepared': 'e16253a16aad8529cf0815a54d15f9ac792d4b1ebd67e85e3551882693fe7255',
+        'include': HOSTILITY_CHILDREN_INCLUDE,
+    },
+    '1aea30': {
+        'raw': 'c918c49ae4974bc40728f52de8613e3949849ad05a7ff30c77b7d30c17322fa7',
+        'prepared': 'f9156a2a52ad1a7f757605773733691824209338a2abe6b432040ad8e80f6152',
+        'include': '#include "gameplay/units/native_tu15_candidate_fill_score.hpp"\n',
+    },
+    '1aeed0': {
+        'raw': '8b6b7196a8d2bb95b3538f2b96a417da0e20d0459e928e9463b00172865a76a0',
+        'prepared': '00f6eb911124b7703885d9cff5717d161ef920cdbf4728b7b10def984f5afb10',
+        'include': CANDIDATE_GEOMETRY_INCLUDE,
+    },
+    'e1c10': {
+        'raw': '8d194586d761072a4fbb6b7ce7d1e2784c083674d098a78782934498e107ba55',
+        'prepared': '9d82edb9e4110d0500bb0bd54e23e9549af3a6b4077a3d11b697e1b25daad970',
+        'include': CANDIDATE_GEOMETRY_INCLUDE,
+    },
+    '1aef30': {
+        'raw': 'e612bdde7495fb7e454183aa7718332942c3f0a7152c7318804c7a04a3c8da78',
+        'prepared': 'd18503bbeff25a7e363273f4a942de1f4799046e33068429cfa21f7de32d177e',
+        'include': CANDIDATE_GEOMETRY_INCLUDE,
+    },
+    '33b590': {
+        'prepared': '2be8346507ba38d746cd50935a013961edc2304a26787c1356d1cdbc262923c3',
+        'include': '#include "platform/native_tu15_millisecond_clock_entry.hpp"\n',
+        'complete_cfg': True,
+        'providers': {
+            'source_run_combat_action_tu15': {
+                'raw': '755a9038df793274eb71d6e5959056b2cf32a980930f6d313c008dc106ab8efc',
+            },
+            'source_run_physics_live_support_tu15': {
+                'raw': '9f2b6ecda000835ab2eb9499409955c598d17935218bf7f71d4c0b2505065527',
+            },
+        },
+    },
+    '1af1a0': {
+        'raw': 'db137069f57d1b5056406518a5be19b55ddddcf9ef05d526defbddd884ef3dff',
+        'prepared': 'f6b4020c28e20073e01e71ff6b5dd7b1cd4f1da0a0c12d30ae324c670dfe12ce',
+        'include': CANDIDATE_GEOMETRY_INCLUDE,
+    },
+    '1ad460': {
+        'raw': 'a0ff2db3b76475a3e61975a025707c395a0781f431f38f1754d18e6fb85af065',
+        'prepared': '75d8e15bbeb214f317f90aa3259aa9e16bbb5cc7657481066e9744c73259de44',
+        'include': CANDIDATE_GEOMETRY_INCLUDE,
+    },
+    '1aece0': {
+        'raw': 'af90a8d19c3f91b502d927bcb6b47635f58eacc4a1590fcfde2f47944a3d509e',
+        'prepared': 'b638ef6823df35a05935ac16774253232281db6eaf1dec1f2227b51220c288b4',
+        'include': '#include "gameplay/units/native_tu15_candidate_fill_score.hpp"\n',
     },
 }
 
@@ -7070,10 +7678,21 @@ def install_complete_tu15_entries(canonical, output, public_entry, replacements,
 
     installed = {}
     for name, replacement in replacements.items():
-        original = body(canonical, name)
         source_only = COMPLETE_TU15_SOURCE_ENTRIES.get(name)
+        if source_only and 'providers' in source_only:
+            if public_entry not in source_only['providers']:
+                raise ValueError(f'{public_entry} has no authenticated {name} body')
+            source_only = {**source_only, **source_only['providers'][public_entry]}
+        complete_cfg = source_only is not None and source_only.get('complete_cfg', False)
+        original = body(canonical, name, complete_cfg=complete_cfg)
+        if name == '33b590':
+            # The original retained clock used the complete resolver pin,
+            # including its image check, for the selected pointer operand.
+            from native_millisecond_clock_replacements import RESOLVER_PINS, require_selected_identity
+            if original is not None:
+                require_selected_identity(canonical, original[0], RESOLVER_PINS)
         if source_only:
-            if original is None or digest(original) != source_only['raw']:
+            if original is None or digest(original) not in alternatives(source_only['raw']):
                 raise ValueError(f'The original {public_entry} body {name} drifted')
         elif not admitted(canonical, name):
             raise ValueError(f'The original {public_entry} body {name} drifted')
@@ -7081,12 +7700,12 @@ def install_complete_tu15_entries(canonical, output, public_entry, replacements,
         if any(resolver[0].count(f'case {value}:return {value};') != 1 for value in operands):
             raise ValueError(f'{public_entry} entry {name} must retain its authenticated TU1.5 operands')
 
-        current = body(output, name)
+        current = body(output, name, complete_cfg=complete_cfg)
         if current is None:
             raise ValueError(f'The compiler input for {public_entry} lost {name}')
         if literal:
             if source_only:
-                prepared_matches = digest(current) == source_only['prepared']
+                prepared_matches = digest(current) in alternatives(source_only['prepared'])
             else:
                 prepared_matches = prefix(name, original) in current[0]
             if not prepared_matches:
@@ -7110,6 +7729,41 @@ def install_complete_tu15_entries(canonical, output, public_entry, replacements,
         installed[name] = dict(entry=name, image='TitleUpdate15', original_body_sha256=digest(original),
                                observation_sites=len(sites), literal_callbacks=literal)
     return output, installed
+
+
+def fixed_millisecond_clock_wrapper(literal):
+    tag = 'true' if literal else 'false'
+    return ('static void run_33b590(WorldState &s) {\n'
+            f'    halo2::native_millisecond_clock_detail::run_fixed_tu15<{tag}>(s);\n'
+            + PARTITIONED_NATIVE_OWNER_END)
+
+
+def install_crt_quick_sort(canonical, output, public, *, literal):
+    entry = '32b560'
+    owner = COMPLETE_TU15_SOURCE_ENTRIES[entry]['providers'][public]
+    dispatcher = re.search(r'^static void dispatch\(WorldState &s,[^\n]+', output, re.M)
+    public_entry = re.search(rf'^void {public}\(.*?^}}', output, re.M | re.S)
+    if not dispatcher or not public_entry or dispatcher[0].count('run_32b560(s);return;') != 1 or \
+            public_entry[0].count('case 0x32b560u:run_32b560(s);break;') != 1:
+        raise ValueError(f'The configured {public} quicksort routes changed')
+    short_sort = 'run_32b4f0'
+    if 'reference' in owner:
+        short_sort = ('[](WorldState &state) { dispatch(state, 0x32b4f0u, 0x32b5bfu, false); }')
+        if literal:
+            begin, end, _, _ = markers(entry)
+            reference = re.compile(re.escape(begin) + r'.*?' + re.escape(end), re.S)
+            ranges = reference.findall(output)
+            if len(ranges) != 1 or hashlib.sha256(ranges[0].encode()).hexdigest() != owner['reference']:
+                raise ValueError(f'The verified {public} quicksort reference changed')
+            output = reference.sub('', output, count=1)
+    tag = 'true' if literal else 'false'
+    wrapper = f'''static void run_32b560(WorldState &s) {{
+    halo2::native_crt_quick_sort::run<{tag}>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }}, {short_sort});
+}}'''
+    return install_complete_tu15_entries(canonical, output, public, {entry: wrapper}, literal=literal)
 
 
 def install_combat_native_entries(canonical, output, *, literal):
@@ -7166,20 +7820,931 @@ def install_combat_native_entries(canonical, output, *, literal):
     cluster_objects = f'''static void run_bd460(WorldState &s) {{
     halo2::native_cluster_objects_detail::run_native<{tag}>(s);
 }}'''
+    aim_targets = f'''static void run_1ae2b0(WorldState &s) {{
+    halo2::native_aim_targets_detail::run_native<{tag}>(s, run_1ae500, run_1ae7f0, run_1ae2b0);
+}}'''
+    target_admission = f'''static void run_1ae500(WorldState &s) {{
+    halo2::native_action_target_check_detail::run_native<{tag}>(s, run_1ae5e0,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
+    target_append = f'''static void run_1ae7f0(WorldState &s) {{
+    halo2::native_action_candidates_detail::run_native<{tag}>(s, run_1aea30, run_1aece0,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
+    deferred_target = f'''static void run_1ae5e0(WorldState &s) {{
+    halo2::native_action_target_defer_detail::run_native<{tag}>(s, run_1ae500, run_1ae6f0);
+}}'''
+    rider_check = f'''static void run_1ae6f0(WorldState &s) {{
+    halo2::native_rider_check_detail::run_native<{tag}>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
+    candidate_fill = f'''static void run_1aea30(WorldState &s) {{
+    halo2::native_candidate_fill_score::fill<{tag}>(s, run_1aeed0, run_1aef30, run_1af1a0,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }}, native_single_spill);
+}}'''
+    candidate_score = f'''static void run_1aece0(WorldState &s) {{
+    halo2::native_candidate_fill_score::score<{tag}>(s, run_1ad460,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
+    unit_geometry = f'''static void run_1aeed0(WorldState &s) {{
+    halo2::native_candidate_geometry::unit<{tag}>(s, run_e1c10, run_1aef30);
+}}'''
+    unit_base = f'''static void run_e1c10(WorldState &s) {{
+    halo2::native_candidate_geometry::lookup_unit_base<{tag}>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
+    marker_geometry = f'''static void run_1aef30(WorldState &s) {{
+    halo2::native_candidate_geometry::marker<{tag}>(s, native_single_spill);
+}}'''
+    default_marker_geometry = f'''static void run_1af1a0(WorldState &s) {{
+    halo2::native_candidate_geometry::default_marker<{tag}>(s, native_single_spill);
+}}'''
+    candidate_weight = f'''static void run_1ad460(WorldState &s) {{
+    halo2::native_candidate_geometry::weight<{tag}>(s);
+}}'''
+    widen_byte = f'''static void run_330389(WorldState &s) {{
+    halo2::native_crt_single_byte_widen::convert<{tag}>(s);
+}}'''
+    comparator_target = '0x1af2e0u' if literal else 'selected(0x1af2e0u,s.image)'
+    qsort_target = '0x32b4f0u' if literal else 'selected(0x32b4f0u,s.image)'
+    qsort = body(output, '32b560', complete_cfg=True)
+    if (qsort is None or qsort[0].count('run_32b4f0(s);') != 1 or
+            dispatcher[0].count(f'if(target=={qsort_target}){{run_32b4f0(s);return;}}') != 1 or
+            dispatcher[0].count(f'if(target=={comparator_target}){{run_1af2e0(s);return;}}') != 1 or
+            output.count('case 0x32b4f0u:run_32b4f0(s);break;') != 1):
+        raise ValueError('CombatAction short sort must preserve its qsort and comparator owners')
+    short_sort = f'''static void run_32b4f0(WorldState &s) {{
+    halo2::native_crt_short_sort::run<{tag}>(s, [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+        dispatch(state, target, site, false);
+    }});
+}}'''
+    wide_entry = '0x32bff9u' if literal else 'selected(0x32bff9u,s.image)'
+    wide_parser = body(output, '32db25', complete_cfg=True)
+    parser_entry = '0x32db25u' if literal else 'selected(0x32db25u,s.image)'
+    if (wide_parser is None or
+            dispatcher[0].count(f'if(target=={wide_entry}){{run_32bff9(s);return;}}') != 1 or
+            dispatcher[0].count(f'if(target=={parser_entry}){{run_32db25(s);return;}}') != 1 or
+            output.count('case 0x32bff9u:run_32bff9(s);break;') != 1 or
+            output.count('case 0x32db25u:run_32db25(s);break;') != 1 or
+            any(wide_parser[0].count(f'run_{child}(s);') == 0
+                for child in ('32da9e', '32dac3', '32dae8', '330389'))):
+        raise ValueError('CombatAction bounded wide formatter lost its parser or entry routing')
+    for external in ('32ed91', '3322a0', '32cf16'):
+        external_operand = f'0x{external}u' if literal else f'selected(0x{external}u,s.image)'
+        if body(output, external, complete_cfg=True) is not None or external_operand not in wide_parser[0]:
+            raise ValueError(f'CombatAction wide formatter lost external owner {external}')
+    wide_parser_wrapper = f'''static void run_32db25(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::run_wide_formatter_parser<{tag}>(
+        s, run_32da9e, run_32dac3, run_32dae8, run_330389,
+        [](WorldState &state) {{ dispatch(state, 0x32ed91u, 0x32e2a8u, false); }},
+        [](WorldState &state) {{ dispatch(state, 0x3322a0u, 0x32e15eu, false); }},
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
+    wide_children = {'32da9e': ('emit_character', '32bf34'),
+                     '32dac3': ('emit_repeat', '32da9e'),
+                     '32dae8': ('emit_span', '32da9e')}
+    native_wide_children = {}
+    wide_writer_input = body(output, '32bf34', complete_cfg=True)
+    if (wide_writer_input is None or wide_writer_input[0].count('run_330491(s);') != 1 or
+            output.count('case 0x32bf34u:run_32bf34(s);break;') != 1 or
+            output.count('case 0x330491u:run_330491(s);break;') != 1):
+        raise ValueError('CombatAction wide character writer lost its entry or wide flush')
+    for symbol, (function, child) in wide_children.items():
+        if f'run_{symbol}(s);' not in wide_parser[0] or f'case 0x{symbol}u:run_{symbol}(s);break;' not in output:
+            raise ValueError(f'CombatAction wide formatter lost entry {symbol}')
+        native_wide_children[symbol] = f'''static void run_{symbol}(WorldState &s) {{
+    halo2::native_tu15_crt_wide_output::{function}<{tag}>(s, run_{child});
+}}'''
+    wide_formatter = f'''static void run_32bff9(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::format_bounded_wide_buffer<{tag}, SourcePhysicsContactImage::TitleUpdate15>(
+        s, run_32db25, [](WorldState &state, std::uint32_t site) {{
+            dispatch(state, 0x32d0b1u, site, false);
+        }});
+}}'''
+    wide_writer = f'''static void run_32bf34(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::put_wide_character<{tag}, SourcePhysicsContactImage::TitleUpdate15>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }}, run_330491);
+}}'''
+    wide_flush = f'''static void run_330491(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::flush_wide_character<{tag}, SourcePhysicsContactImage::TitleUpdate15>(
+        s, [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
     return install_complete_tu15_entries(canonical, output, 'source_run_combat_action_tu15',
                                          {'1adf60': aim_choice, '1062a0': entry_kind, '1adc90': weapon_ranges,
                                           '106160': weapon_magnification, '1af3e0': aim_visibility,
-                                          '1ae090': aim_search, '14d200': aim_clusters, 'bd460': cluster_objects},
+                                          '33b590': fixed_millisecond_clock_wrapper(literal),
+                                          '1ae090': aim_search, '14d200': aim_clusters, 'bd460': cluster_objects,
+                                          '1ae2b0': aim_targets, '1ae500': target_admission, '1ae7f0': target_append,
+                                          '1ae5e0': deferred_target, '1ae6f0': rider_check,
+                                          '1aea30': candidate_fill, '1aece0': candidate_score,
+                                          '1aeed0': unit_geometry, '1aef30': marker_geometry,
+                                          '1af1a0': default_marker_geometry, '1ad460': candidate_weight,
+                                          'e1c10': unit_base, '330389': widen_byte, '32b4f0': short_sort,
+                                          '32bff9': wide_formatter, '32bf34': wide_writer, '330491': wide_flush,
+                                          '32db25': wide_parser_wrapper,
+                                          **native_wide_children,
+                                          **wide_map_string_wrappers(literal)},
                                          literal=literal)
 
 
-def install_live_support_slot_kinds(canonical, output, *, literal):
+def team_hostility_wrapper(literal, decide):
     tag = 'true' if literal else 'false'
-    wrapper = f'''static void run_106230(WorldState &s) {{
+    return f'''static void run_1e7810(WorldState &s) {{
+    halo2::native_team_hostility_detail::run_native<{tag}>(s, run_c1e90, {decide});
+}}'''
+
+
+def hostility_child_wrapper(entry, function, literal):
+    tag = 'true' if literal else 'false'
+    return f'''static void run_{entry}(WorldState &s) {{
+    halo2::native_hostility_children::{function}<{tag}>(s);
+}}'''
+
+
+def crt_angle_entries(*, literal, ai):
+    tag = 'true' if literal else 'false'
+    track_status = 'true' if ai else 'false'
+    spill = 'native_double_spill(state.fp.st(0), state.fp.status)' if ai else 'native_double_spill(state.fp.st(0))'
+    route = '''[](WorldState &state, std::uint32_t target, std::uint32_t site, bool tail) {
+            if (target == 0x33212fu) run_33212f(state);
+            else dispatch(state, target, site, tail);
+        }''' if ai else 'dispatch'
+    entries = {
+        '32ccd8': f'''static void run_32ccd8(WorldState &s) {{
+    halo2::native_tu15_crt_angle::angle<{tag}>(s, run_33210c, run_32ccf5,
+        [](WorldState &state) {{ return {spill}; }});
+}}''',
+        '32ccf5': f'''static void run_32ccf5(WorldState &s) {{
+    halo2::native_tu15_crt_angle::evaluate<{tag}, {track_status}>(s,
+        {route}, native_control_word, native_fldpi, native_extended_load);
+}}''',
+        '33210c': f'''static void run_33210c(WorldState &s) {{
+    halo2::native_double_exponent_detail::run_native<{tag}>(s);
+}}''',
+        '33212f': f'''static void run_33212f(WorldState &s) {{
+    halo2::native_tu15_crt_angle::check_precision<{tag}>(s, native_load_control_word, dispatch);
+}}''',
+    }
+    if not ai:
+        entries.update({
+            '332047': f'''static void run_332047(WorldState &s) {{
+    halo2::native_tu15_crt_angle::report_exception<{tag}>(s, native_double_spill, native_read64,
+        native_load_control_word, dispatch);
+}}''',
+            '332099': f'''static void run_332099(WorldState &s) {{
+    halo2::native_tu15_crt_angle::mask_control<{tag}>(s, native_load_control_word);
+}}''',
+            '3320b0': f'''static void run_3320b0(WorldState &s) {{
+    halo2::native_tu15_crt_angle::quiet_nan<{tag}>(s, native_read64);
+}}''',
+            '332122': f'''static void run_332122(WorldState &s) {{
+    halo2::native_tu15_crt_angle::restore_control<{tag}>(s, native_load_control_word);
+}}''',
+        })
+    return entries
+
+
+def add_crt_exit_entries(output, tag, route, entries):
+    roots = {
+        '3334e7': (f'missing_float_support<{tag}>(s, run_32ed75)', 4,
+                   'c8157eccbdb2c51bdf5f19f39f8192ec2a9726d0e5663be0cb76def22112ab52'),
+        '32ed75': (f'fatal_error<{tag}>(s, {route})', 8,
+                   '411b1803f0155e5c15afa8bdcbcf23416e0fdc9b9a967fd5eb49b775f05fd122'),
+        '330bde': (f'release_lock<{tag}>(s, {route})', 4,
+                   '3157b0395b0688a3498d01156ea37b840b303a859709df221af0c6a0380a9b0d'),
+        '332256': (f'install_exception_filter<{tag}>(s)', 5,
+                   '7b5a47fb59a3586ac613c5b4b3553150f5d305918709ed798251d2f14e7dd8c8'),
+        '332268': (f'restore_exception_filter<{tag}>(s)', 3,
+                   '99619882fd4e952c1858ab1f280f4fd6c77fe485ff6a1290fbabe6d3ce8bdd2b'),
+        '2dbf87': (f'exchange_exception_filter<{tag}>(s)', 4,
+                   '3518fcb61f814665d832384ec9772d5ac60ac941f0d399fe46b6fe59e1c3d3b9'),
+        '330b6c': (f'initialize_static_locks<{tag}>(s, {route})', 27,
+                   'c94abf5e14e1f554f4ee6959465df5c0853de54b799202f61b87ebd9e9c6cebd'),
+        '330bf0': (f'initialize_lazy_lock<{tag}>(s, {route})', 52,
+                   '1d6e951b21f25b6c4034218ade0a907f4524e3be11af225715debba18a3d3373'),
+        '330c87': (f'release_initialization_lock<{tag}>(s, {route})', 4,
+                   '27aa367300a1575f3cd353fa65fb439a8e62b7cfc6ac73e1b8dc815afd38b951'),
+        '33274f': (f'initialize_lock_record<{tag}>(s, {route})', 15,
+                   '867222050d779d4203639e34ba2f63b42df04df36ba8bb37d3379d94b627a5c8'),
+        '33273f': (f'initialize_critical_section<{tag}>(s, {route})', 5,
+                   'c7ded69f242c827a88096f8a5d26e64a3718ef802124548d5bdc361dfd246f43'),
+        '32ad24': (f'unwind::unwind_handler<{tag}>(s)', 9,
+                   '317f0d9b53dfdc0872f82123d15aaef4d54d2f29316eb886f31bc3c4507ae344'),
+        '32ad46': (f'unwind::unwind_local_frame<{tag}>(s, {route})', 33,
+                   'a0e5549e9ed4205671197fa2f84784ad56731b28fe634ab4b8ab352bd34c637d'),
+        '32adda': (f'unwind::record_finalizer<{tag}>(s)', 10,
+                   '45b6509668d5d960a7995bd466791cb043194fcc2b5cc838c6482776aea275c1'),
+        '332783': (f'capture_lock_exception<{tag}>(s)', 7,
+                   '59e7dd809760c4a764b81c86d7dbc18587e13ee9e1b5e0de1f1a09b76137df03'),
+        '332791': (f'finish_failed_lock_initialization<{tag}>(s, {route})', 9,
+                   '2160ab92b15abbc0b82a31152b1e62c165b899ca5f5a822e8748ef8037ceb9ef'),
+    }
+    stdio_roots = {
+        '32ee92': (f'finalize_streams<{tag}>(s, {route})', 5,
+                   '4cd733f22e94b955238721171368da446dfb2663cab6bfb3763a8241ea9ef36b'),
+        '32cbb7': (f'flush_all_streams<{tag}>(s, {route})', 4,
+                   'd464d602271eea6249764b9f6e3d5698bff4b35b42e22a09f15ba18a27d2e028'),
+        '32ca92': (f'flush_streams<{tag}>(s, {route})', 64,
+                   'bd9897c4c3f3a57c9bc6b759d6c96a60f57a1e0a2c7ab4835822c8253592ab5a'),
+        '32cb2d': (f'release_flushed_stream<{tag}, true>(s, {route})', 9,
+                   '43a441944798734920c75ff672b2f6020452946599ee9d5f2e65b23961b6f156'),
+        '32cb32': (f'release_flushed_stream<{tag}, false>(s, {route})', 7,
+                   'a0c0e40bdb08c66cec69956991d9cd1cdeddde661624b0854fe29597527fc61d'),
+        '32cb5e': (f'release_stream_table<{tag}, 0x32cb5eu>(s, {route})', 4,
+                   '70eabdeccc6602345903c533531569142cfda7ffb74b74b2fde5776777f3ca05'),
+        '3323d0': (f'close_nonstandard_streams<{tag}>(s, {route})', 41,
+                   '094fbf618eca975e1d89ca97d5bce57af3f9ce73a705df37bf0bb0a365170f2f'),
+        '33244b': (f'release_stream_table<{tag}, 0x33244bu>(s, {route})', 4,
+                   'e62e34991e95d87217b0c9fca321d0cead4586919f428d0e16d1781556fd1b89'),
+        '32eed5': (f'stream_lock_by_index<{tag}, false>(s, {route})', 13,
+                   'ccc8ac9cdf54869bab10fd9376c453bc2a135b9d69f5ec0e0a714b662e340bd6'),
+        '32ef27': (f'stream_lock_by_index<{tag}, true>(s, {route})', 13,
+                   'c40824e062451f443e16c8c4b9fc9004ad61d366cde573d8be9eae32cb2a6131'),
+        '32ca64': (f'flush_stream<{tag}>(s, {route})', 22,
+                   '2c15a3298b95e47f93b788ebb4010d91c87c51a4df959194d218bf373a33ed4f'),
+        '32ca07': (f'flush_buffer<{tag}>(s, {route})', 40,
+                   'd104ec74407dd9b95b0fecd7f11bc21faa22ba358a3c1e3ff6efef610adcbe18'),
+        '32bd71': (f'close_stream<{tag}>(s, {route})', 22,
+                   'e9daaf97e810fe7cb97460db6d4b79dcf406cc7bd7c366f2eca344cf1e79dae8'),
+        '32bd25': (f'close_unlocked_stream<{tag}>(s, {route})', 30,
+                   'a8432b35c1874230fdf20fe63223105b583e55e11508ca441465eb39142e794a'),
+        '32eea6': (f'stream_lock_by_pointer<{tag}, false>(s, {route})', 17,
+                   'da9c651d90c386ab23ec723678ca9691c0d069027d04113833d2e966121e1c21'),
+        '32eef8': (f'stream_lock_by_pointer<{tag}, true>(s, {route})', 17,
+                   '90778c41c88a1d0887a2bc673eee76919eda73353de22f91d04eb2f70cb1513f'),
+        '32bdba': (f'release_closing_stream<{tag}, false>(s, {route})', 4,
+                   '71274b1b0925fe03350b58b059b2d99fe7f49e84a56a3e0f0ba0cac6e070a9e6'),
+        '32bdb7': (f'release_closing_stream<{tag}, true>(s, {route})', 5,
+                   'af0f76a4916c50f00429d4057131207587b02ef2c5f7820691e5ab5ea400cae0'),
+        '33014e': (f'release_stream_buffer<{tag}>(s, {route})', 17,
+                   '23ddced404f2720d55691e96f734a8acf2c987d2e8de25dd6316072b167189be'),
+    }
+    descriptor_roots = {
+        '33160c': (f'read_unlocked_descriptor<{tag}, SourcePhysicsContactImage::TitleUpdate15>(s, {route})', 167,
+                   'c7dc0539d4f39ca78df6e7dd5e4dd4ba650baedff98a46c92c0fabc9b1a83322'),
+        '2dc131': (f'read_file_handle<{tag}, SourcePhysicsContactImage::TitleUpdate15>(s, {route})', 100,
+                   '24c84cd0fe8f3731c2356557452b7461da21c2f9c9bdae376c29d4899f5231f6'),
+        '3335cd': (f'resize_descriptor<{tag}>(s, {route})', 103,
+                   '19ae9ad0b863314d196e725b64c472dda689f737f0732346f4b4e1f1be5f66e8'),
+        '2dc2f4': (f'set_end_of_file<{tag}>(s, {route})', 56,
+                   'd946a4be49eca02a5ba1dee6e16b2a8fd890ce4b4dd9f76680840216d18d30b5'),
+        '333da7': (f'set_descriptor_mode<{tag}>(s, {route})', 34,
+                   '89d6e6ecbf41179ddfb58ab01f4d905b3294bd7526843278e05a4553ac30d80f'),
+        '330628': (f'publish_descriptor_handle<{tag}>(s, {route})', 21,
+                   'd63edba6160941c509181febe204c2e16f6c9409a43cc4860ba3b26866700c26'),
+        '330936': (f'write_unlocked_descriptor<{tag}>(s, {route})', 140,
+                   'f69ad179262e167435627657d55acde24a802e9b5f24b9887b0cb9e6ac93e047'),
+        '2dc21e': (f'write_file_handle<{tag}>(s, {route})', 90,
+                   '8020170ad6ef6f1acf8630d0422d1ad78946897979d0d434aa88fe29e21c51fb'),
+        '332a86': (f'seek_descriptor<{tag}>(s, {route})', 51,
+                   'c2e32ad9d3c46f9e2b0f5a76ac53a1926428f03cb645206f16df4572428fda2a'),
+        '33188e': (f'seek_unlocked_descriptor_32<{tag}>(s, {route})', 43,
+                   '493136c071b7146e63113aa22df6688d8df0e23f9f4f5ad723f9ba5523da7995'),
+        '331984': (f'release_descriptor_finalizer<{tag}, 0x331987u, true>(s, {route})', 5,
+                   'b9c8f60e44e12235a83b56e1aeea123b283fa50c4f6d9d767cd79ee9626a0654'),
+        '331987': (f'release_descriptor_finalizer<{tag}, 0x331987u, false>(s, {route})', 4,
+                   'e959cee145abbd06a50a91d56992b73ee12e87aa9eb1f690db267ffa5710ae1c'),
+        '2dc640': (f'create_file<{tag}>(s, {route})', 136,
+                   '9b95934acee0fc9391fe7e8d49cc56daa0bed79dd75734fc54cbabfc7f7e58c9'),
+        '332454': (f'open_descriptor_worker<{tag}>(s, {route})', 224,
+                   '91f4d7ba662b0d2aecbec4cc042c988bb2a19e13e4c6a2c10a597ef3da072ce1'),
+        '3326ea': (f'open_descriptor<{tag}>(s, {route})', 21,
+                   '3a20d967b14cbcd9b35a135e60045405dfb98889887767e3101c79b9d3d16469'),
+        '33272f': (f'release_open_descriptor<{tag}>(s, {route})', 6,
+                   'cfd7b060682b7f37aea1acb3022dbfd1c33b874e547382c3edf1d46570261a76'),
+        '2dc378': (f'seek_file_handle<{tag}>(s, {route})', 104,
+                   '8b3678e28b070c7f5a3e377d5d3f160a39cbee73abc86f8cea5d21d1c9fc58e1'),
+        '33042c': (f'initialize_descriptor_table<{tag}>(s, {route})', 29,
+                   '64fe60774e6050dd712e4fbb65e035e1c733814791f84bdd02c28e6dc1993921'),
+        '3307ba': (f'allocate_descriptor<{tag}>(s, {route})', 113,
+                   '92077fec7e89fa8b94e9d50cda2fa61a50d429fd170025afa6ec48f375749fd6'),
+        '33088d': (f'release_descriptor_allocation_guard<{tag}, true>(s, {route})', 6,
+                   'ea353bff18f5a7a2fe0aedc24192c60dd86d09893621f2065da46855374ea4ad'),
+        '330893': (f'release_descriptor_allocation_guard<{tag}, false>(s, {route})', 4,
+                   '1cf89cb7e39a596f0669e50ca11e05a0fc8ded207ae4a72dbf6a539f0b36564a'),
+        '33092d': (f'release_descriptor_allocation_table<{tag}>(s, {route})', 4,
+                   '7e1bd6b0a14249e7bb315ebb898b55201de6752f9f93d980158a520215bf5c82'),
+        '3319ab': (f'commit_descriptor<{tag}>(s, {route})', 51,
+                   'c5588bc05e686386dfc9300b19e2da5d7d5e086afe673964fc35096425420e62'),
+        '3300b3': (f'close_descriptor<{tag}>(s, {route})', 42,
+                   '6a799981facc1ee7b04c51f571c3ec62e8fcb2a3d32b4ae53fa036b5a3260c2b'),
+        '330032': (f'close_unlocked_descriptor<{tag}>(s, {route})', 52,
+                   '8f2234f7db241cf6935ae18c553e4d3d80817b65ef530def67279cff4ffd8b63'),
+        '3306f8': (f'acquire_descriptor_lock<{tag}>(s, {route})', 51,
+                   '691752be53734f332bdb03ff67f26688185f68d080658fe92d1d240fa0ec55a4'),
+        '330798': (f'release_descriptor_lock<{tag}>(s, {route})', 10,
+                   'b9498977f9bc8fac1031d124b37c85fb3278dad9ce3f17ae64ca0f590c94ff12'),
+        '3306b7': (f'descriptor_handle<{tag}, false>(s, {route})', 19,
+                   '3e14a8a6853dd1fb090f7186d276005958f1dcd6c5cb256131fa60b86df9147b'),
+        '33066e': (f'descriptor_handle<{tag}, true>(s, {route})', 22,
+                   '07f4a7aa8586bf0ff268e5702eb53e8838ad9bddada891a664d13dde9b53c1aa'),
+        '330b45': (f'release_descriptor_finalizer<{tag}, 0x330b48u, true>(s, {route})', 5,
+                   '9871e07af6a2f36fbab2599e5618329216367eb08bb4d656cfceb640d8d86ab6'),
+        '330b48': (f'release_descriptor_finalizer<{tag}, 0x330b48u, false>(s, {route})', 4,
+                   '6a32214228e0011c1e67f8a436bf278bd214b88cf96658276e5dfe83c97de5cb'),
+        '331a46': (f'release_descriptor_finalizer<{tag}, 0x331a49u, true>(s, {route})', 5,
+                   '802279d324df713595fe3819e4b0584300729854b4f1cd60eefd99d09cbcab45'),
+        '331a49': (f'release_descriptor_finalizer<{tag}, 0x331a49u, false>(s, {route})', 4,
+                   'd831d02faf0adeb91139b2a5ec87d43fe0cb0c5403dfbcc258b251b49520d2df'),
+        '330127': (f'release_descriptor_finalizer<{tag}, 0x33012au, true>(s, {route})', 5,
+                   '020865cf7480aa81897fa81f35a867dc1669cad4eb853d75475f2e08e7daede4'),
+        '33012a': (f'release_descriptor_finalizer<{tag}, 0x33012au, false>(s, {route})', 4,
+                   '47671346d9f27ad28a0b6795a9dd4a60c9982816a52d31c1fea78e8b599c8730'),
+        '33078c': (f'release_descriptor_initialization_lock<{tag}, true>(s, {route})', 5,
+                   '60c71e8720c5304f0352a60cbca5854902834bf2fc9284311e1cc0925cdf0f28'),
+        '33078f': (f'release_descriptor_initialization_lock<{tag}, false>(s, {route})', 4,
+                   '77b4d6b353a1614e316ef4ff2a436031a3d86368e0e584399f277720b31963da'),
+        '2dc5a0': (f'commit_file_handle<{tag}>(s, {route})', 18,
+                   '0c2f2d376e061a4da833d6fcc3feb0b61875a2639442b440b605b0bde645fb30'),
+        '2dbe2a': (f'close_file_handle<{tag}>(s, {route})', 11,
+                   'c7a1c8f1a4b821ec2cac15dc06c287878a3841bcc52380ef6aa101af335bd5cd'),
+        '32f1ee': (f'dos_errno_address<{tag}>(s, {route})', 3,
+                   'bb96236839238093a661b534582ff7362cea4046233b4529231fe2722eba1ee3'),
+        '32f1f7': (f'map_dos_error<{tag}>(s, {route})', 35,
+                   'c1b410bdd421fc5691a81b7cc764b47ae9b2ae251b257e05d0df46407cb69ccf'),
+    }
+    all_roots = roots | stdio_roots | descriptor_roots
+    if output.count(CRT_EXIT_INCLUDE) != 1:
+        raise ValueError('TU1.5 CRT exit include changed')
+    output = output.replace(CRT_EXIT_INCLUDE, CRT_EXIT_INCLUDE +
+                            '#include "physics/runtime/native_tu15_crt_stdio.hpp"\n'
+                            '#include "physics/runtime/native_tu15_crt_stream_io.hpp"\n', 1)
+    for header in (CRT_DESCRIPTOR_INCLUDE, CRT_DESCRIPTOR_ALLOCATION_INCLUDE,
+                   CRT_DESCRIPTOR_WRITE_INCLUDE, CRT_DESCRIPTOR_SEEK_INCLUDE, CRT_FILE_API_INCLUDE,
+                   CRT_CREATE_FILE_INCLUDE, CRT_OPEN_DESCRIPTOR_INCLUDE,
+                   CRT_DESCRIPTOR_READ_INCLUDE, CRT_DESCRIPTOR_MODE_INCLUDE,
+                   CRT_DESCRIPTOR_RESIZE_INCLUDE, CRT_MISSING_FLOAT_INCLUDE):
+        if header not in output:
+            output = header + output
+    anchor = '32ede0'
+    dispatch = 'static void dispatch(WorldState &s,std::uint32_t target,std::uint32_t site,bool tail){'
+    nested_only = {'2dc131': ('331686', '331757'), '2dc2f4': ('3336aa',)}
+    public_roots = [entry for entry in all_roots if entry not in nested_only]
+    declared = ''.join(f'static void run_{entry}(WorldState &);\n' for entry in all_roots)
+    cases = ''.join(f'case 0x{entry}u:run_{entry}(s);return;' for entry in public_roots)
+    scoped = ''.join(f'if(target==0x{entry}u&&!tail&&(' +
+                     '||'.join(f'site==0x{site}u' for site in sites) + f')){{run_{entry}(s);return;}}'
+                     for entry, sites in nested_only.items())
+    public_cases = ''.join(f'case 0x{entry}u:run_{entry}(s);break;\n' for entry in public_roots)
+    ownership = ''.join(f'case 0x{entry}u:' for entry in public_roots)
+    patterns = {
+        f'static void run_{anchor}(WorldState &);': declared + f'static void run_{anchor}(WorldState &);',
+        dispatch + 'switch(target){': dispatch + scoped + 'switch(target){' + cases,
+        f'case 0x{anchor}u:run_{anchor}(s);break;': public_cases + f'case 0x{anchor}u:run_{anchor}(s);break;',
+        f'case 0x{anchor}u:case 0x32f1e5u:': ownership + f'case 0x{anchor}u:case 0x32f1e5u:',
+    }
+    if any(body(output, entry) for entry in all_roots) or any(output.count(marker) != 1 for marker in patterns):
+        raise ValueError('TU1.5 CRT exit routing changed')
+    for old, new in patterns.items():
+        output = output.replace(old, new, 1)
+    definition = body(output, anchor)
+    if definition is None:
+        raise ValueError('The native CRT exit definitions lost their insertion point')
+    native = []
+    for entry, (call, sites, sha256) in all_roots.items():
+        if entry in descriptor_roots:
+            namespace = 'native_tu15_crt_descriptor'
+        elif entry in stdio_roots:
+            namespace = 'native_tu15_crt_stdio'
+        else:
+            namespace = 'native_tu15_crt_exit'
+        native.append(f'static void run_{entry}(WorldState &s) {{\n'
+                      f'    halo2::{namespace}::{call};\n}}\n\n')
+        entries[entry] = dict(entry=entry, image='TitleUpdate15', literal_callbacks=tag=='true',
+                              observation_sites=sites, original_listing_sha256=sha256)
+        if entry in nested_only:
+            entries[entry]['caller_sites'] = nested_only[entry]
+    return output[:definition.start()] + ''.join(native) + output[definition.start():]
+
+
+def install_live_support_native_entries(canonical, output, *, literal):
+    tag = 'true' if literal else 'false'
+    dimensions = f'''static void run_e1b40(WorldState &s) {{
+    halo2::native_tu15_effect_knockback_query_e1b40::run_native<{tag}>(s, run_bbe00);
+}}'''
+    vehicle_shapes = f'''static void run_1dd9a0(WorldState &s) {{
+    halo2::native_tu15_vehicle_component_shapes::run<{tag}>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            switch (site) {{
+                case 0x1dd9f7u: run_1ddbf0(state); return;
+                case 0x1dda63u: run_315700(state); return;
+                case 0x1dda6du: run_1dc610(state); return;
+                case 0x1dda8fu: run_184e20(state); return;
+                case 0x1ddab3u: run_315ba0(state); return;
+                default: dispatch(state, target, site, false); return;
+            }}
+        }});
+}}'''
+    normalization = f'''static void run_30bd0(WorldState &s) {{
+    halo2::native_tu15_projectile_normalize_vector::normalize<{tag}>(s);
+}}'''
+    def weapon_effect(entry):
+        return f'''static void run_{entry}(WorldState &s) {{
+    halo2::native_weapon_effect_dispatch_tu15_state(s, 0x{entry}u);
+}}'''
+
+    slot_kinds = f'''static void run_106230(WorldState &s) {{
     halo2::native_slot_kinds_detail::run_native<{tag}>(s);
 }}'''
-    return install_complete_tu15_entries(canonical, output, 'source_run_physics_live_support_tu15',
-                                         {'106230': wrapper}, literal=literal)
+    unit_chain = f'''static void run_d2b00(WorldState &s) {{
+    halo2::native_unit_chain_detail::run_native<{tag}>(s);
+}}'''
+    engine_dispatch = f'''static void run_160a60(WorldState &s) {{
+    halo2::native_hostility_children::engine_dispatch<{tag}>(s,
+        [](WorldState &state, std::uint32_t target) {{
+            dispatch(state, target, 0x160a7bu, true);
+        }});
+}}'''
+    crt_route = '''[](WorldState &state, std::uint32_t target, std::uint32_t site) {
+            dispatch(state, target, site, false);
+        }'''
+    crt_thread = {
+        '32f1e5': f'errno_address<{tag}>(s, run_330179)',
+        '330179': f'thread_context<{tag}>(s, run_332383, run_2dc124, {crt_route})',
+        '2dc124': f'thread_token<{tag}>(s)',
+        '332383': f'allocate_zeroed<{tag}>(s, {crt_route})',
+    }
+    formatter_entries = {
+        entry: f'''static void run_{entry}(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::{operation}<{tag}>(s, run_{child});
+}}'''
+        for entry, operation, child in (
+            ('32d1ca', 'emit_character', '32d0b1'),
+            ('32d1fd', 'emit_repeat', '32d1ca'),
+            ('32d221', 'emit_span', '32d1ca'),
+        )
+    }
+    crt_thread_wrappers = {
+        entry: f'static void run_{entry}(WorldState &s) {{\n'
+               f'    halo2::native_tu15_crt_thread::{call};\n}}'
+        for entry, call in crt_thread.items()
+    }
+    crt_time = {
+        '32bbae': f'''static void run_32bbae(WorldState &s) {{
+    halo2::native_crt_time_frame::run<{tag}>(s, run_33a4d3, run_32ae00);
+}}''',
+        '33a4d3': f'''static void run_33a4d3(WorldState &s) {{
+    halo2::native_crt_time_frame::tail<{tag}>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site, bool tail) {{
+            dispatch(state, target, site, tail);
+        }});
+}}''',
+    }
+    crt_exit_calls = {
+        '330c90': f'acquire_lock<{tag}>(s, {crt_route})',
+        '32ed91': f'free_crt_block<{tag}>(s, {crt_route})',
+        '32ede0': f'release_heap_lock<{tag}>(s, {crt_route})',
+        '2db402': f'free_heap_allocation<{tag}>(s, {crt_route})',
+        '2dbc56': f'set_thread_last_error<{tag}>(s)',
+    }
+    crt_exit = {
+        entry: f'static void run_{entry}(WorldState &s) {{\n'
+               f'    halo2::native_tu15_crt_exit::{call};\n}}'
+        for entry, call in crt_exit_calls.items()
+    }
+    descriptor_calls = {
+        '330ac1': f'write_descriptor<{tag}>(s, {crt_route})',
+        '331900': f'seek_locked_descriptor_32<{tag}>(s, {crt_route})',
+        '2dbc2e': f'get_thread_last_error<{tag}>(s)',
+        '2dbc84': f'set_thread_last_status<{tag}>(s, {crt_route})',
+    }
+    descriptor_wrappers = {
+        entry: f'static void run_{entry}(WorldState &s) {{\n'
+               f'    halo2::native_tu15_crt_descriptor::{call};\n}}'
+        for entry, call in descriptor_calls.items()
+    }
+    replaced, entries = install_complete_tu15_entries(canonical, output, 'source_run_physics_live_support_tu15',
+                                         {'106230': slot_kinds, 'd2b00': unit_chain,
+                                          '1e7810': team_hostility_wrapper(literal, 'run_160a60'),
+                                          'c1e90': hostility_child_wrapper('c1e90', 'alliance_bit', literal),
+                                          '160a60': engine_dispatch, 'e1b40': dimensions,
+                                          '1dd9a0': vehicle_shapes,
+                                          '33b590': fixed_millisecond_clock_wrapper(literal),
+                                          '30bd0': normalization, 'bbe00': weapon_effect('bbe00'),
+                                          'bad60': weapon_effect('bad60'),
+                                          **crt_exit, **crt_angle_entries(literal=literal, ai=False),
+                                          '3305b9': f'''static void run_3305b9(WorldState &s) {{
+    halo2::native_tu15_crt_character_conversion::to_byte<{tag}>(s, {crt_route});
+}}''',
+                                          '3305e4': f'''static void run_3305e4(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::allocate_stream_buffer<{tag}>(s, {crt_route});
+}}''',
+                                          '32d0b1': f'''static void run_32d0b1(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::flush_character<{tag}>(s, run_332274, run_3305e4, run_330ac1, run_331900);
+}}''',
+                                          '332274': f'''static void run_332274(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::descriptor_device_flag<{tag}>(s);
+}}''',
+                                          '3322a0': f'''static void run_3322a0(WorldState &s) {{
+    halo2::native_tu15_crt_integer::divide_unsigned_64<{tag}>(s);
+}}''',
+                                          '32ae00': f'''static void run_32ae00(WorldState &s) {{
+    halo2::native_tu15_crt_integer::quotient_unsigned_64<{tag}>(s);
+}}''',
+                                          '32bde4': f'''static void run_32bde4(WorldState &s) {{
+    halo2::native_tu15_crt_string::compare_bounded_utf16<{tag}>(s);
+}}''',
+                                          '32c075': f'''static void run_32c075(WorldState &s) {{
+    halo2::native_crt_random_frame::run<{tag}>(s, run_330179);
+}}''',
+                                          '32ba80': f'''static void run_32ba80(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::format_bounded_buffer<{tag}>(s, run_32d258, run_32d0b1);
+}}''',
+                                          **formatter_entries, **crt_thread_wrappers, **descriptor_wrappers,
+                                          **crt_time},
+                                         literal=literal)
+    return add_crt_exit_entries(replaced, tag, crt_route, entries), entries
+
+
+def install_ai_frame_native_entries(canonical, output, *, literal):
+    tag = 'true' if literal else 'false'
+    decide = '''[](WorldState &state) {
+        dispatch(state, 0x160a60u, 0x1e786du, false);
+    }'''
+    return install_complete_tu15_entries(canonical, output, 'source_run_ai_frame_tu15',
+                                         {'1e7810': team_hostility_wrapper(literal, decide),
+                                          'c1e90': hostility_child_wrapper('c1e90', 'alliance_bit', literal),
+                                          '32a604': f'''static void run_32a604(WorldState &s) {{
+    halo2::native_crt_ascii_compare::compare_current_locale<{tag}>(s, run_32d9e0,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}''',
+                                          '32d9e0': f'''static void run_32d9e0(WorldState &s) {{
+    halo2::native_crt_ascii_compare::compare_bounded<{tag}>(s);
+}}''',
+                                          **crt_angle_entries(literal=literal, ai=True)},
+                                         literal=literal)
+
+
+def install_actor_behavior_crt_entries(canonical, output, *, literal):
+    tag = 'true' if literal else 'false'
+    route = '''[](WorldState &state, std::uint32_t target, std::uint32_t site) {
+            dispatch(state, target, site, false);
+        }'''
+    calls = {
+        '3334f0': f'report<{tag}>(s, {route}, native_read64, native_double_spill)',
+        '33d1e8': f'default_matherr<{tag}>(s)',
+        '32e9a2': f'math_errno<{tag}>(s, {route})',
+        '32ecd2': f'x87_status<{tag}, false>(s)',
+        '32ecdd': f'x87_status<{tag}, true>(s)',
+        '32eb99': f'scale_exponent<{tag}>(s, native_read64, native_double_spill)',
+        '2dbf1e': f'raise_exception<{tag}>(s, {route})',
+        '32ed0d': (f'generate_status<{tag}>(s, native_extended_load, native_fldpi,\n'
+                   '        native_double_spill, [](long double value, std::uint16_t &status) {\n'
+                   '            return integer_spill(value, status);\n'
+                   '        })'),
+        '32ec1e': f'decompose<{tag}>(s, native_read64, native_double_spill, run_32eb99)',
+        '32e7b5': (f'mask_exceptions<{tag}>(s, native_read64, native_double_spill,\n'
+                   '        run_32ed0d, run_32ec1e)'),
+        '32e511': (f'exception_record<{tag}>(s, native_read64, native_double_spill,\n'
+                   '        run_32ecd2, run_32ecdd, run_2dbf1e)'),
+    }
+    replacements = {
+        entry: f'static void run_{entry}(WorldState &s) {{\n'
+               f'    halo2::native_tu15_crt_exception::{call};\n}}'
+        for entry, call in calls.items()
+    }
+    return install_complete_tu15_entries(canonical, output, 'source_run_campaign_ai_actor_behavior_body_tu15',
+                                         replacements, literal=literal)
+
+
+def install_stock_hostility_children(canonical, output, *, literal):
+    if 'void source_run_lens_query_tu15(' in canonical:
+        return install_complete_tu15_entries(canonical, output, 'source_run_lens_query_tu15',
+                                             {'c1e90': hostility_child_wrapper('c1e90', 'alliance_bit', literal)},
+                                             literal=literal)
+    return install_complete_tu15_entries(canonical, output, 'source_run_multiplayer_engines_tu15',
+                                         {'25bc70': hostility_child_wrapper('25bc70', 'default_relationship', literal),
+                                          '198680': hostility_child_wrapper('198680', 'juggernaut_relationship', literal)},
+                                         literal=literal)
+
+
+def install_multiplayer_crt(canonical, output, *, literal):
+    public = 'source_run_multiplayer_engines_tu15'
+    formatter = '32a895'
+    leaves = {
+        '32acd0': ('22a5c0', 'native_tu15_crt_integer::multiply_low_64'),
+        '32ae70': ('22a5c0', 'native_tu15_crt_integer::quotient_signed_64'),
+        '32b8c0': ('228390', 'native_crt_substring_search::run'),
+        formatter: ('1562d0', 'native_tu15_crt_stdio::format_variadic_buffer'),
+    }
+    for source in (canonical, output):
+        dispatcher = re.search(r'^static void dispatch\(WorldState &s,[^\n]+', source, re.M)
+        public_entry = re.search(rf'^void {public}\(.*?^}}', source, re.M | re.S)
+        for entry, (caller, _) in leaves.items():
+            parent = body(source, caller, complete_cfg=True)
+            if (not dispatcher or not public_entry or not parent or
+                    dispatcher[0].count(f'case 0x{entry}u:run_{entry}(s);return;') != 1 or
+                    public_entry[0].count(f'case 0x{entry}u:run_{entry}(s);break;') != 1 or
+                    parent[0].count(f'run_{entry}(s);') != 1):
+                raise ValueError(f'The MultiplayerEngines CRT entry {entry} lost its configured routes')
+        if ('constexpr auto image=SourcePhysicsContactImage::TitleUpdate15;' not in public_entry[0] or
+                any(f'case 0x{child}u:' in dispatcher[0] for child in ('32d258', '32d0b1'))):
+            raise ValueError('The MultiplayerEngines variadic formatter lost its required TU1.5 child routes')
+    tag = 'true' if literal else 'false'
+    wrappers = {
+        entry: f'''static void run_{entry}(WorldState &s) {{
+    halo2::{kernel}<{tag}>(s);
+}}'''
+        for entry, (_, kernel) in leaves.items()
+    }
+    wrappers[formatter] = f'''static void run_32a895(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::format_variadic_buffer<{tag}>(s,
+        [](auto &v) {{ dispatch(v, 0x32d258u, 0x32a8bfu, false); }},
+        [](auto &v) {{ dispatch(v, 0x32d0b1u, 0x32a8e0u, false); }});
+}}'''
+    return install_complete_tu15_entries(canonical, output, public, wrappers, literal=literal)
+
+
+def install_arena_crc32_table(canonical, output, *, literal):
+    entry = '165700'
+    update = '1656a0'
+    original = body(canonical, entry, complete_cfg=True)
+    current = body(output, entry, complete_cfg=True)
+    raw = '986279c710acc72e495598210c0ce8540c80f9a0da02bac07ba78fff543ad3f4'
+    prepared = 'b3d27209920178a466f4a9e6ff9b975104ffd10336807c97c451e6b6d74efcc0'
+    if not original or not current or digest(original) != raw or digest(current) != (prepared if literal else raw):
+        raise ValueError('The Arena canonical CRC table body changed')
+    update_raw = 'e02c9e77fda765e302ad774d1264cc9d19055b2e2858889d0be2345f3ba37281'
+    update_prepared = 'c3356e5db1a8d5a97723bc2809a29fc531009f288f52b01b65f68ca8efa307c4'
+    update_current = body(output, update, complete_cfg=True)
+    for source, expected in ((canonical, update_raw), (output, update_prepared if literal else update_raw)):
+        parent = body(source, update, complete_cfg=True)
+        dispatcher = re.search(r'^static void dispatch\(WorldState &s,[^\n]+', source, re.M)
+        public = re.search(r'^void source_run_physics_game_arena_runtime\(.*?^}', source, re.M | re.S)
+        if (not parent or digest(parent) != expected or not dispatcher or not public or
+                parent[0].count('run_165700(s);') != 1 or
+                dispatcher[0].count('run_165700(s);return;') != 1 or
+                dispatcher[0].count('run_1656a0(s);return;') != 1 or
+                public[0].count('case 0x165700u:run_165700(s);break;') != 1 or
+                public[0].count('case 0x1656a0u:run_1656a0(s);break;') != 1 or
+                source.count('case 0x165700u:return 0x166ae0u;') != 1 or
+                source.count('case 0x1656a0u:return 0x166a80u;') != 1 or
+                'if(image!=SourcePhysicsContactImage::MapPack11&&image!=SourcePhysicsContactImage::TitleUpdate15)' not in public[0]):
+            raise ValueError('The Arena CRC image or caller route changed')
+    tag = 'true' if literal else 'false'
+    wrapper = f'''static void run_165700(WorldState &s) {{
+    halo2::native_arena_crc32_table::run<{tag}>(s);
+}}'''
+    update_wrapper = f'''static void run_1656a0(WorldState &s) {{
+    halo2::native_arena_crc32_update::run<{tag}>(s, run_165700);
+}}'''
+    include = ('#include "physics/runtime/native_tu15_arena_crc32_table.hpp"\n'
+               '#include "physics/runtime/native_tu15_arena_crc32_update.hpp"\n')
+    output = output[:current.start()] + wrapper + output[current.end():]
+    output = include + output[:update_current.start()] + update_wrapper + output[update_current.end():]
+    return output, {
+        entry: dict(image='MapPack11/TitleUpdate15', original_body_sha256=raw,
+                    observation_sites=23, literal_callbacks=literal),
+        update: dict(image='MapPack11/TitleUpdate15', original_body_sha256=update_raw,
+                     observation_sites=29, literal_callbacks=literal),
+    }
+
+
+def wide_copy_wrapper(literal):
+    tag = 'true' if literal else 'false'
+    return f'''static void run_32a8ed(WorldState &s) {{
+    halo2::native_tu15_crt_stdio::copy_bounded_utf16<{tag}>(s);
+}}'''
+
+
+def wide_map_string_wrappers(literal):
+    tag = 'true' if literal else 'false'
+    calls = {
+        '32a970': f'halo2::native_tu15_crt_string::length_utf16<{tag}>(s);',
+        '32bdc2': f'halo2::native_crt_utf16_find::run<{tag}>(s);',
+    }
+    return {'32a8ed': wide_copy_wrapper(literal), **{
+        entry: f'static void run_{entry}(WorldState &s) {{\n    {call}\n}}'
+        for entry, call in calls.items()
+    }}
+
+
+def install_map_world_crt(canonical, output, *, literal):
+    return install_complete_tu15_entries(canonical, output, 'source_run_map_world_support_tu15',
+                                         wide_map_string_wrappers(literal), literal=literal)
+
+
+BOUNDED_BYTE_PROVIDERS = (
+    'source_run_startup_sound_storage_tu15', 'source_run_recorded_animation_tu15',
+    'source_run_level_handles_new_map_tu15', 'source_run_physics_live_support_tu15',
+    'source_run_final_startup_storage_tu15', 'source_run_render_object_startup_tu15',
+    'source_run_renderer_debug_storage_tu15', 'source_run_renderer_transparent_storage_tu15',
+    'source_run_ui_script_startup_tu15',
+)
+
+
+def install_bounded_bytes(canonical, output, *, literal):
+    entry = '32a4e0'
+    public = next((name for name in BOUNDED_BYTE_PROVIDERS if f'void {name}(' in canonical), None)
+    if not public or not admitted(canonical, entry):
+        raise ValueError('Bounded byte copy requires an authenticated TU1.5 provider')
+    if literal:
+        begin, end, _, _ = markers(entry)
+        reference = re.compile(re.escape(begin) + r'.*?' + re.escape(end), re.S)
+        ranges = reference.findall(output)
+        if len(ranges) != 1 or hashlib.sha256(ranges[0].encode()).hexdigest() not in {
+                '7d1a4f0fa038fb2970f82b077a391351cd8cc21202ca5c994db07288160a521d',
+                '668f7a2bcd0671a90ac088be177f5b12604f0b6d204b8946ab7412393c62af2c'}:
+            raise ValueError(f'{public} retained byte-copy reference changed')
+        output = reference.sub('', output, count=1)
+    tag = 'true' if literal else 'false'
+    wrapper = f'''static void run_32a4e0(WorldState &s) {{
+    halo2::native_tu15_crt_string::copy_bounded_bytes<{tag}>(s);
+}}'''
+    return install_complete_tu15_entries(canonical, output, public, {entry: wrapper}, literal=literal)
+
+
+def install_reverse_byte_search(canonical, output, *, literal):
+    entry = '32c0a0'
+    public = 'source_run_campaign_completion_tu15'
+    route = 'case 0x32c0a0u:run_32c0a0(s);'
+    for source in (canonical, output):
+        dispatcher = re.search(r'^static void dispatch\(WorldState &s,[^\n]+', source, re.M)
+        public_entry = re.search(rf'^void {public}\(.*?^}}', source, re.M | re.S)
+        if not dispatcher or not public_entry or any(m[0].count(route) != 1 for m in (dispatcher, public_entry)):
+            raise ValueError('The CampaignCompletion reverse-byte-search routes changed')
+    if literal:
+        begin, end, _, _ = markers(entry)
+        reference = re.compile(re.escape(begin) + r'.*?' + re.escape(end), re.S)
+        ranges = reference.findall(output)
+        if len(ranges) != 1 or hashlib.sha256(ranges[0].encode()).hexdigest() != \
+                '0d9886e661e51e9e14f39c5d952c7edf6297bd941bfb4b4cd7e21002657dda1f':
+            raise ValueError('The verified reverse-byte-search reference changed')
+        output = reference.sub('', output, count=1)
+    tag = 'true' if literal else 'false'
+    native = f'''static void run_32c0a0(WorldState &s) {{
+    halo2::native_crt_reverse_byte_search::run<{tag}>(s);
+}}'''
+    return install_complete_tu15_entries(canonical, output, public, {entry: native}, literal=literal)
+
+
+def install_scene_placement_identity(canonical, output, *, literal):
+    public = 'source_run_scene_device_constructor_tu15'
+    entry = 'b9a70'
+    caller_sites = {'29fb70': ('29fbbb', '29fcca'), '29fdf0': ('29fe48', '29feb3')}
+    for source, prepared_literals in ((canonical, False), (output, literal)):
+        target = f'0x{entry}u'
+        internal_target = target if prepared_literals else f'selected({target},s.image)'
+        if (source.count(f'case {target}:run_{entry}(s);break;') != 1 or
+                source.count(f'if(target=={internal_target}){{run_{entry}(s);return;}}') != 1):
+            raise ValueError('Scene placement identity lost its public or internal route')
+        for caller, calls in caller_sites.items():
+            original_caller = body(source, caller, complete_cfg=True)
+            if original_caller is None or original_caller[0].count(f'run_{entry}(s);') != len(calls):
+                raise ValueError(f'Scene placement identity owner changed in caller {caller}')
+            for site in calls:
+                address = f'0x{site}u'
+                next_site = f'0x{int(site, 16) + 5:x}u'
+                callback = f's.instruction_literal({address});' if prepared_literals else \
+                    f'if(s.services.instruction){{s.services.instruction({address});}}'
+                continuation = next_site if prepared_literals else f'selected({next_site},s.image)'
+                if original_caller[0].count(f'{callback} s.push({address},{continuation});run_{entry}(s);') != 1:
+                    raise ValueError(f'Scene placement identity direct call changed at {site}')
+    tag = 'true' if literal else 'false'
+    wrapper = f'''static void run_{entry}(WorldState &s) {{
+    halo2::native_tu15_scenario_placement_identity::find<{tag}, SourcePhysicsContactImage::TitleUpdate15>(s);
+}}'''
+    result, receipt = install_complete_tu15_entries(canonical, output, public, {entry: wrapper}, literal=literal)
+    receipt[entry].update(direct_call_sites=[site for calls in caller_sites.values() for site in calls],
+                          reference_body_retained=False)
+    return result, receipt
+
+
+def install_scene_crt_free(canonical, output, *, literal):
+    tag = 'true' if literal else 'false'
+    wrapper = f'''static void run_32b479(WorldState &s) {{
+    halo2::native_tu15_crt_exit::tail_free_crt_block<{tag}>(s,
+        [](WorldState &state, std::uint32_t, std::uint32_t, bool) {{
+            halo2::native_tu15_crt_exit::free_crt_block<{tag}, SourcePhysicsContactImage::TitleUpdate15, true>(state,
+                [](WorldState &child, std::uint32_t target, std::uint32_t site) {{
+                    dispatch(child, target, site, false);
+                }});
+        }});
+}}'''
+    return install_complete_tu15_entries(canonical, output, 'source_run_scene_device_constructor_tu15',
+                                         {'32b479': wrapper}, literal=literal)
+
+
+def install_scene_crt_array_destruction(canonical, output, *, literal):
+    public = 'source_run_scene_device_constructor_tu15'
+    for source, specialized in ((canonical, False), (output, literal)):
+        dispatcher = re.search(r'^static void dispatch\(WorldState &s,[^\n]+', source, re.M)
+        caller = body(source, '2eeff0', complete_cfg=True)
+        parent = body(source, '32ce01', complete_cfg=True)
+        if (dispatcher is None or caller is None or parent is None or
+                caller[0].count('run_32ce01(s);') != 1 or parent[0].count('run_32ce49(s);') != 1 or
+                any(source.count(f'case 0x{entry}u:run_{entry}(s);break;') != 1
+                    for entry in ('32ce01', '32ce49'))):
+            raise ValueError('The SceneDeviceConstructor array destructor lost its public or direct route')
+        for entry in ('32ce01', '32ce49', '2e15c0'):
+            operand = f'0x{entry}u' if specialized else f'selected(0x{entry}u,s.image)'
+            if dispatcher[0].count(f'if(target=={operand}){{run_{entry}(s);return;}}') != 1:
+                raise ValueError(f'The SceneDeviceConstructor array destructor lost {entry} dispatch')
+    tag = 'true' if literal else 'false'
+    route = '''[](auto &state, std::uint32_t target, std::uint32_t site) {
+        dispatch(state, target, site, false);
+    }'''
+    wrappers = {
+        '32ce01': f'''static void run_32ce01(WorldState &s) {{
+    halo2::native_crt_array_destruction::destroy<{tag}>(s, {route}, run_32ce49);
+}}''',
+        '32ce49': f'''static void run_32ce49(WorldState &s) {{
+    halo2::native_crt_array_destruction::finish<{tag}>(s, {route});
+}}''',
+    }
+    return install_complete_tu15_entries(canonical, output, public, wrappers, literal=literal)
+
+
+def install_file_seek(canonical, output, *, literal):
+    public = next((entry for entry in ('source_run_network_session_startup_tu15',
+                                       'source_run_multiplayer_engines_tu15')
+                   if f'void {entry}(' in canonical), None)
+    if public is None:
+        raise ValueError('The native file seek must retain its TU1.5 provider')
+    tag = 'true' if literal else 'false'
+    wrapper = f'''static void run_2dc378(WorldState &s) {{
+    halo2::native_tu15_crt_descriptor::seek_file_handle<{tag}>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
+    replacements = {'2dc378': wrapper}
+    if public == 'source_run_network_session_startup_tu15':
+        replacements['32b479'] = f'''static void run_32b479(WorldState &s) {{
+    halo2::native_tu15_crt_exit::tail_free_crt_block<{tag}>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site, bool tail) {{
+            dispatch(state, target, site, tail);
+        }});
+}}'''
+        replacements['32a8ed'] = wide_copy_wrapper(literal)
+        replacements['2dc131'] = f'''static void run_2dc131(WorldState &s) {{
+    halo2::native_tu15_crt_descriptor::read_file_handle<{tag}, SourcePhysicsContactImage::TitleUpdate15>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site) {{
+            dispatch(state, target, site, false);
+        }});
+}}'''
+    return install_complete_tu15_entries(canonical, output, public, replacements, literal=literal)
+
+
+def install_cache_language(canonical, output, *, literal):
+    public = 'source_run_cache_startup_tu15'
+    pins = {
+        '33a4a6': ('ac67e60811de53bb7a77565cddc002272775d91248c4e9228b56266396d91d07',
+                   'd1f6b01b5c78d6baa0b6c846019cfc8d3503a8e0086af7bca0e2b3cf7b7682b6'),
+        '2e101c': ('95e8f052cd2da8a6c5e569405301f5d6cd5116f97d8f2e1ee7839ce57f3b4a12',
+                   'aa851319fcb794ae047bc3d366240e1d11b60d749960b395ccd3559857e61d87'),
+    }
+    for source, selected in ((canonical, False), (output, literal)):
+        dispatcher = re.search(r'^static void dispatch\(WorldState &s,[^\n]+', source, re.M)
+        caller = body(source, '21c0a0', complete_cfg=True)
+        if (dispatcher is None or not dispatcher[0].endswith('s.required(site,target,tail);}') or
+                caller is None or 'run_33a4a6(' not in caller[0]):
+            raise ValueError('CacheStartup language caller or dispatcher changed')
+        for entry, (prepared, reference) in pins.items():
+            operand = f'0x{entry}u' if selected else f'selected(0x{entry}u,s.image)'
+            if (dispatcher[0].count(f'if(target=={operand}){{run_{entry}(s);return;}}') != 1 or
+                    source.count(f'case 0x{entry}u:run_{entry}(s);break;') != 1):
+                raise ValueError(f'CacheStartup language entry {entry} lost its route')
+            if selected:
+                found = body(source, entry, complete_cfg=True)
+                start, end, _, _ = markers(entry)
+                blocks = re.findall(re.escape(start) + r'.*?' + re.escape(end), source, re.S)
+                if found is None or digest(found) != prepared or len(blocks) != 1 or \
+                        hashlib.sha256(blocks[0].encode()).hexdigest() != reference:
+                    raise ValueError(f'CacheStartup prepared language references for {entry} changed')
+    tag = 'true' if literal else 'false'
+    replacements = {
+        '33a4a6': f'''static void run_33a4a6(WorldState &s) {{
+    halo2::native_xbox_get_language_detail::run<{tag}>(s, run_2e101c);
+}}''',
+        '2e101c': f'''static void run_2e101c(WorldState &s) {{
+    halo2::native_nv_setting_thunk_detail::run<{tag}>(s,
+        [](WorldState &state, std::uint32_t target, std::uint32_t site, bool tail) {{
+            dispatch(state, target, site, tail);
+        }});
+}}''',
+    }
+    return install_complete_tu15_entries(canonical, output, public, replacements, literal=literal)
 
 
 def install_vehicle_magnification(canonical, output, *, literal):
@@ -7517,6 +9082,64 @@ PARTITIONED_NATIVE_OWNER_END = (
     '    return;\n'
     'throw std::runtime_error("Original solver fell outside authenticated CFG");\n'
     '}')
+
+
+FTOL2_INCLUDE = '#include "physics/runtime/native_crt_ftol2.hpp"\n'
+FTOL2_PROVIDERS = {
+    'ai_frame': 'tracked_explicit',
+    'combat_action': 'tracked',
+    'lens_flare': 'tracked',
+    'lens_query': 'tracked',
+    'physics_live_support': 'untracked',
+    'shadow_frame': 'tracked_explicit',
+}
+FTOL2_PINS = {
+    'tracked': (
+        'a986de85270b3abd08af1de2d4263b7c734a2cfc7d474e75e05955c08b7778ac',
+        '55f7f2f055ade9841a03bb2e4921c464476b63115515f2154238320c5659c918',
+        'StoreRounding',
+    ),
+    'tracked_explicit': (
+        '27ecb2521416216d1c5774536ebfec6cce41d13d2fde473aeba92b3e80b7e265',
+        'ef7a3e9f2e7ad040f3327b8090c85e0dbfabd44115890248ff01a05a949dff17',
+        'StoreRounding',
+    ),
+    'untracked': (
+        'f2d0eed9f8a02e38dfc7e0c94fb57c9dac1dfe681e383a58f55f4c6ea49e7c8d',
+        '5cd177be5af8c0dbd7fc4873d35e8d103cde012225670242b840d10cc9bed5f9',
+        'UntrackedStores',
+    ),
+}
+
+
+def install_ftol2(canonical, output, *, literal):
+    from native_live_support_leaves_replacements import identity_operands
+
+    providers = [name for name in FTOL2_PROVIDERS if f'\nvoid source_run_{name}_tu15(' in canonical]
+    if not providers:
+        return output, {}
+    if len(providers) != 1:
+        raise ValueError('Expected one TU1.5 CRT float-to-int64 provider')
+    provider = providers[0]
+    public = re.search(r'^void source_run_' + provider + r'_tu15\(.*?^}', canonical, re.M | re.S)
+    original = body(canonical, '32cc0c', complete_cfg=True)
+    prepared = body(output, '32cc0c', complete_cfg=True)
+    raw, folded, policy = FTOL2_PINS[FTOL2_PROVIDERS[provider]]
+    if (public is None or 'constexpr auto image=SourcePhysicsContactImage::TitleUpdate15;' not in public[0] or
+            public[0].count('case 0x32cc0cu:run_32cc0c(s);break;') != 1 or
+            original is None or digest(original) != raw or not identity_operands(canonical, original) or
+            prepared is None or digest(prepared) != (folded if literal else raw)):
+        raise ValueError(f'The {provider} CRT float-to-int64 body or route drifted')
+
+    tag = 'true' if literal else 'false'
+    native = (f'static void run_32cc0c({prepared[1]} &s) {{\n'
+              f'    halo2::native_crt_ftol2::run<{tag}, halo2::native_crt_ftol2::X87Status::{policy}>(s);\n'
+              + PARTITIONED_NATIVE_OWNER_END)
+    output = output[:prepared.start()] + native + output[prepared.end():]
+    if FTOL2_INCLUDE not in output:
+        output = FTOL2_INCLUDE + output
+    return output, {'32cc0c': dict(entry='32cc0c', image='TitleUpdate15', original_body_sha256=raw,
+                                   observation_sites=37, literal_callbacks=literal, x87_status=policy)}
 
 
 def install_peer_identity_lookup(canonical, output):

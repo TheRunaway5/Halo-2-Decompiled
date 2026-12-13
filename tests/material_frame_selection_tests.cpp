@@ -1,10 +1,32 @@
 #include "rendering/renderer/material_frame_selection.hpp"
 #include "rendering/renderer/material_frame_oracle.hpp"
+#include "gameplay/multiplayer/material_bindings.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace halo2;
 void require(bool value) {if(!value)throw std::runtime_error("active material dependency closure differs");}
 int main() {
+ {
+  MultiplayerMaterialBindings bindings(8);
+  bindings.bind(2,3,{17,1,true,true});bindings.bind(4,2,{23,2,false,false});
+  const auto owners=[&](unsigned slot) {
+   std::vector<unsigned> found;
+   bindings.visit(slot,[&](const auto& owner) {
+     require(owner.definition==17?(owner.secondary && owner.foreground && owner.slot==1):
+         (!owner.secondary && !owner.foreground && owner.slot==2));
+     found.push_back(owner.definition);
+   });
+   return found;
+  };
+  require(owners(0).empty() && owners(2)==std::vector<unsigned>{17});
+  require(owners(4)==std::vector<unsigned>({17,23}) && owners(5)==std::vector<unsigned>{23});
+  bindings.camouflage(1,5,.5f);bindings.camouflage(4,2,0.f);
+  require(!bindings.camouflage(0) && bindings.camouflage(3)==.5f && bindings.camouflage(4)==0.f);
+  bindings.begin_frame();require(!bindings.camouflage(3) && !bindings.camouflage(4));
+  require(owners(4)==std::vector<unsigned>({17,23}));
+  bool rejected=false;try{bindings.camouflage(7,2,.5f);}catch(const FormatError&){rejected=true;}
+  require(rejected && !bindings.camouflage(7));
+ }
  std::vector<Material> materials(8);
  auto shared=std::make_shared<Material>();auto nested=std::make_shared<Material>();
  shared->world_overlays_after.push_back(nested);
@@ -18,6 +40,39 @@ int main() {
  {MaterialFrameSelection selection(materials);std::vector<Vertex> v(9);for(unsigned i=0;i<v.size();++i)v[i].material=i/3;
   selection.add(v);require(selection.roots()==std::vector<unsigned>({0,1,2,4,6}));
   bool rejected=false;try{selection.add(8);}catch(const FormatError&){rejected=true;}require(rejected);}
+ {
+  MaterialFrameSelection selection(materials);
+  ModelMaterialRuns retained;
+  std::vector<Vertex> vertices;
+  for(unsigned material:{7u,7u,0u,0u,7u,2u}) {
+   vertices.emplace_back().material=material;
+   retained.append(material);
+  }
+  retained.publish(vertices);
+  require(std::ranges::equal(retained.for_vertices(vertices),std::array{7u,0u,7u,2u}));
+  const auto check=[&](std::span<const Vertex> current,const ModelMaterialRuns* runs) {
+   selection.begin_frame(materials);selection.add(current);
+   const auto wanted=selection.roots();
+   selection.begin_frame(materials);selection.add(current,runs);
+   require(selection.roots()==wanted);
+  };
+  check(vertices,&retained);
+  check(vertices,nullptr);
+  auto replacement=vertices;
+  for(auto& vertex:replacement)vertex.material=1;
+  require(retained.for_vertices(replacement).empty());
+  check(replacement,&retained);
+  check(std::span(vertices).first(2),&retained);
+  check(std::span(vertices).last(2),&retained);
+  check({},&retained);
+  ModelMaterialRuns invalid;
+  replacement.front().material=8;
+  for(const auto& vertex:replacement)invalid.append(vertex.material);
+  invalid.publish(replacement);
+  bool rejected=false;
+  try{selection.add(replacement,&invalid);}catch(const FormatError&){rejected=true;}
+  require(rejected);
+ }
  // A retained selection must refresh after any live topology change.
  materials[4].world_bloom_passes.clear();MaterialFrameSelection selection(materials);selection.add(0);
  require(selection.roots()==std::vector<unsigned>({0,6}));

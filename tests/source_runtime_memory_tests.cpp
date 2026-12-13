@@ -76,6 +76,36 @@ void small_region_index() {
         restored.view(0x21000,1)[0]==std::byte{0x88},"restore rebuilds the small index");
   fails([&]{(void)restored.view(0x20010,1);});
 }
+void short_partial_reads() {
+  // Exercise sparse pages and short windows of a tiled page. Check all
+  // widths on either side of a gap and at the last representable byte.
+  constexpr auto page=0xfffff000u;
+  for(unsigned owners:{1u,2u,3u,4u,5u,8u,12u,17u}) {
+    SourceRuntimeMemory bank;
+    std::array<std::optional<std::byte>,4096> expected{};
+    for(unsigned i=0;i<owners;++i) {
+      const auto at=4096u-(i+1u)*14u;
+      const auto size=i?11u:14u;
+      const auto v=std::byte(i+1);
+      bank.mount(page+at,std::vector<std::byte>(size,v),SourceRuntimeMemory::Access::ReadOnly,"short partial");
+      std::fill_n(expected.begin()+at,size,v);
+    }
+    for(unsigned i=4096u-owners*14u-2u;i<4096u;++i)for(unsigned width=1;width<=9;++width) {
+      std::array<std::byte,9> bytes{};
+      auto dst=std::span(bytes).first(width);
+      if(i+width<=4096u && expected[i] && expected[i+width-1]==expected[i]) {
+        bank.read(page+i,dst);
+        const auto view=bank.view(page+i,width);
+        check(std::all_of(dst.begin(),dst.end(),[&](auto b){return b==*expected[i];}) &&
+            std::equal(dst.begin(),dst.end(),view.begin()),"Partial read resolved a different owner");
+      } else {
+        fails([&]{bank.read(page+i,dst);});
+        fails([&]{(void)bank.view(page+i,width);});
+        check(bytes==std::array<std::byte,9>{},"Rejected partial read published a prefix");
+      }
+    }
+  }
+}
 void dense_small_region_index() {
   using A = SourceRuntimeMemory::Access;
   constexpr std::uint32_t page=0xfffff000u;
@@ -452,6 +482,7 @@ int main() {
     const auto sparse_cost=SourceRuntimeMemory::restore_storage_overhead(sparse);
     check(sparse_cost>dense_cost+1024*1024,"Sparse restore topology escaped derived index accounting");
     small_region_index();
+    short_partial_reads();
     dense_small_region_index();
     gap_query_matches_full_walk();
     topology_gap_queries();

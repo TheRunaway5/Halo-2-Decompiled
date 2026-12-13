@@ -55,7 +55,7 @@ struct SourceLiveShadowRootTu15 {
     float query_radius{};
 };
 // Original root eligibility/lighting/hierarchy owners feed the projection tail.
-// Every selected root retains its route; local-light rendering is separate.
+// Local-light rendering is separate.
 // Consume each completed projected root synchronously, before another root
 // or light query can reuse its live model contexts/palette arena. Copy any
 // needed data during this call; references into root/world cannot be retained.
@@ -64,9 +64,13 @@ using SourceShadowRootCompletedTu15=std::function<void(PhysicsLiveWorldTu15&,
 // Runs one root's whole40E80 around the given translated call; the ABI
 // retains its input GP fields and receives final FP. Empty uses the literal parent.
 using SourceShadowCommandsTu15=std::function<void(SourcePhysicsWorldRuntimeAbi&,const std::function<void()>&)>;
+// Full retains every route and queue for observers. Synchronous drawing consumes
+// one root at a time, omits secondary queue snapshots and returns an empty vector.
+enum class SourceShadowRootRetentionTu15 { full, synchronous_draw };
 std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
     PhysicsLiveWorldTu15&,std::span<const SourceShadowCandidate>,const SourceShadowAdmissionObserverTu15& = {},
-    const SourceShadowRootCompletedTu15& = {},const SourceShadowCommandsTu15& = {});
+    const SourceShadowRootCompletedTu15& = {},const SourceShadowCommandsTu15& = {},
+    SourceShadowRootRetentionTu15 = SourceShadowRootRetentionTu15::full);
 // Publish the actual completed ordinary queues before main44710/40E80.
 // Selection subsequently validates those columns without republishing them.
 void source_live_shadow_main_queues_tu15(PhysicsLiveWorldTu15&,

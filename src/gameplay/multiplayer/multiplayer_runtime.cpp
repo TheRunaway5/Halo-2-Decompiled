@@ -5,11 +5,16 @@
 #include "halo2/held_pose_shading_reference.hpp"
 #endif
 #include "rendering/renderer/material_frame_selection.hpp"
+#include "gameplay/multiplayer/material_bindings.hpp"
+#include "gameplay/multiplayer/frame_object_index.hpp"
+#include "gameplay/multiplayer/theater_checkpoint.hpp"
 #ifdef HALO2_VEHICLE_SHADING_REFERENCE
 #include "halo2/vehicle_shading_reference.hpp"
 #endif
 #include "rendering/models/model_world_pose_cache.hpp"
 #include "rendering/models/model_frame_pose_cache.hpp"
+#include "rendering/models/retained_model_draws.hpp"
+#include "halo2/source_execution_inputs.hpp"
 #include "rendering/models/model_skin_vertices.hpp"
 #include "gameplay/objects/source_object_geometry.hpp"
 #ifdef HALO2_PROFILE_MATERIAL_FRAME_ORACLE
@@ -38,7 +43,7 @@
 #include <cerrno>
 #include "halo2/source_model_regions.hpp"
 #include "halo2/multiplayer_audio.hpp"
-#include "halo2/native_weapon_audio_route_tu15.hpp"
+#include "halo2/multiplayer_sound_route_tu15.hpp"
 #include "halo2/mcc_sound_metadata_publication.hpp"
 #include "halo2/source_object_loop_emitter_tu15.hpp"
 #include "halo2/native_vista_announcer.hpp"
@@ -125,6 +130,7 @@
 #include "halo2/source_live_shadow_phase_inputs_tu15.hpp"
 #include "halo2/source_world_depth_input.hpp"
 #include "halo2/source_model_depth_input.hpp"
+#include "rendering/world/model_depth_apply_index.hpp"
 #include "halo2/source_machine_scene.hpp"
 #include "halo2/native_player_profile.hpp"
 #include "halo2/source_prop_scene.hpp"
@@ -179,6 +185,8 @@
 #include "halo2/animation_presentation.hpp"
 #include "halo2/renderer.hpp"
 #include "halo2/game_pause_menu.hpp"
+#include "halo2/theater.hpp"
+#include "halo2/vista_player_birth.hpp"
 #include "halo2/sky.hpp"
 #include "halo2/transform.hpp"
 #include "halo2/water.hpp"
@@ -333,9 +341,10 @@ void append(std::vector<Vertex> &out, std::vector<Vertex> vertices,
   place_vertices(vertices,material,transform);
   out.insert(out.end(), vertices.begin(), vertices.end());
 }
-void append_world(std::vector<Vertex> &out,std::vector<Vertex> vertices,unsigned material) {
-  for(auto &vertex:vertices)vertex.material+=material;
+void append_world(std::vector<Vertex> &out,std::span<const Vertex> vertices,unsigned material) {
+  const auto first=out.size();
   out.insert(out.end(),vertices.begin(),vertices.end());
+  for(auto &vertex:std::span(out).subspan(first))vertex.material+=material;
 }
 Camera player_camera(const MultiplayerState::Player &p,
                      const BipedDefinition &d,float horizontal_fov,Vec2 screen_offset={},float aim_scale=1.f) {
@@ -362,6 +371,27 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                                MultiplayerRuntimeOutcome *outcome,
                                std::shared_ptr<const SourceAuthorityRetainedWorld> *recovery=nullptr) {
   auto options=request;
+  const auto theater=options.theater;
+  if(theater && (options.online_match || options.system_link_session || options.host_port ||
+      !options.join.empty() || options.dedicated || options.prepared_world || options.replay ||
+      options.ticks || options.capture_tick || options.campaign_difficulty || theater->film().campaign ||
+      options.local_players!=theater->film().players || options.map.filename()!=theater->film().map))
+    throw FormatError("Theater requires a fresh local world for the recorded map and roster");
+  if(theater && theater->film().deferred_spawn) {
+    // Vista local games activate their already verified local roster on the
+    // first pre-player update. An eager world would run an extra blank step.
+    options.defer_initial_player_spawn=true;
+    options.player_birth_owner=[](MultiplayerPlayer &player,unsigned) {
+      player.source_flags=native_player_birth_flags(1,0);
+    };
+    options.pre_player_update_owner=[players=options.local_players](MultiplayerMatch &match) {
+      for(unsigned i=0;i<players;++i) {
+        const auto &player=match.player(i);
+        if(!(player.source_flags&3u))
+          match.apply_source_player_activation(player.source_datum,player.source_flags,player.source_flags|1u);
+      }
+    };
+  }
   select_multiplayer_mode_authority(options);
   std::optional<std::uint64_t> advertised_fingerprint;
   if((options.session_world_update || options.session_world_loaded || options.session_view_black ||
@@ -826,7 +856,20 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   const auto atmosphere = cache.load_bsp_atmosphere(options.bsp);
   const auto source_portals=cache.load_source_portal_bsp(options.bsp);
   SourceWeatherWorld weather_world(cache,options.bsp);
-  auto &auxiliary_random=platform.desktop->auxiliary_random();
+  auto film_random=theater ? theater->film().presentation_seed : 0u;
+  auto &auxiliary_random=theater ? film_random : platform.desktop->auxiliary_random();
+  std::optional<TheaterFilm> recording;
+  if(!theater && !options.theater_directory.empty() && cache.is_mcc() && !options.online_match &&
+     !options.system_link_session && !options.host_port && options.join.empty() && !options.dedicated &&
+     !options.frames && !options.capture_tick && !options.replay && !options.campaign_difficulty &&
+     options.input_script.empty() && options.map.parent_path()==cache.shared_directory()) {
+    auto &film=recording.emplace();
+    film.map=options.map.filename().string();film.bsp=unsigned(options.bsp);
+    film.players=options.local_players;film.variant=variant;film.seed=rules.random_seed;
+    film.teams=options.selected_teams;film.profiles=options.selected_profiles;
+    film.deferred_spawn=world->deferred_spawn;
+    film.auxiliary_seed=world->initial_auxiliary_seed;film.presentation_seed=auxiliary_random;
+  }
   if(options.reference_auxiliary_seed)auxiliary_random=*options.reference_auxiliary_seed;
   const auto capture_auxiliary_start=auxiliary_random;
   {
@@ -1981,7 +2024,9 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   std::unique_ptr<GamePauseMenu> pause_menu;
   bool end_match_requested{};
   const bool trace_game_pause=std::getenv("HALO2_TRACE_GAME_PAUSE")!=nullptr;
-  if(cache.is_mcc() || !options.ui_assets.empty()) {
+  std::optional<TheaterOverlay> theater_overlay;
+  if(theater)theater_overlay.emplace(cache,mesh);
+  else if(cache.is_mcc() || !options.ui_assets.empty()) {
     std::unique_ptr<char,decltype(&SDL_free)> pref(SDL_GetPrefPath("Halo2Native","Halo2"),SDL_free);
     pause_menu=std::make_unique<GamePauseMenu>(cache.shared_directory(),options.ui_assets,mesh,false,
         pref?std::filesystem::path(pref.get())/"menu.cfg":std::filesystem::path{},options.menu_ui_assets,cache.path());
@@ -2185,15 +2230,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   std::cout << "Multiplayer GPU: " << renderer.device_name()
             << " split_views=" << options.local_players << std::endl;
   std::unique_ptr<MultiplayerAudio> audio;
-  struct SourceWeaponAudio {
-    struct Request {std::uint32_t sound;std::array<std::byte,160> raw;std::optional<std::uint32_t> zoom_unit;};
+  struct SourceAudio {
     MultiplayerObjectRuntime *world{};
     PhysicsLiveWorldTu15 *native{};
-    std::vector<Request> pending;
+    std::vector<MultiplayerSoundRequestTu15> pending;
+    MultiplayerSoundPairsTu15 pairs;
     std::vector<SourceLoopSoundRequestTu15> loops;
-    ~SourceWeaponAudio(){if(native){native->observe_sound_requests_with_context({});native->observe_loop_sound_requests({});
+    ~SourceAudio(){if(native){native->observe_sound_requests_with_context({});native->observe_loop_sound_requests({});
         native->answer_finished_loop_sounds({});}}
-  } source_weapon_audio;
+  } source_audio;
   const auto audio_bsp=cache.load_multiplayer_audio_bsp(options.bsp);
   bool ambient_unavailable_reported{};
   // Loop sounds the native loop lane rejected (a controller it lacks). BSP
@@ -2246,30 +2291,28 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     }
   if(audio && !live_client() && live_world()->source_objects &&
       live_world()->source_objects->owns_physics()) {
-    source_weapon_audio.world=live_world()->source_objects.get();
-    source_weapon_audio.native=&source_weapon_audio.world->tu15_world();
-    source_weapon_audio.world->tu15_world().observe_loop_sound_requests([&](const auto& request) {
-      source_weapon_audio.loops.push_back(request);
+    source_audio.world=live_world()->source_objects.get();
+    source_audio.native=&source_audio.world->tu15_world();
+    source_audio.world->tu15_world().observe_loop_sound_requests([&](const auto& request) {
+      source_audio.loops.push_back(request);
     });
     // A finished one-shot frees its loop row, as 21A250/18D5A0 do.
-    source_weapon_audio.native->answer_finished_loop_sounds([&](const auto& request) {
+    source_audio.native->answer_finished_loop_sounds([&](const auto& request) {
       return audio->object_loop_finished(request);
     });
-    source_weapon_audio.native->observe_sound_requests_with_context([&](std::uint32_t sound,
+    source_audio.native->observe_sound_requests_with_context([&](std::uint32_t sound,
         std::span<const std::byte,160> raw,std::optional<std::uint32_t> zoom_unit) {
-      const Bytes request(raw);
-      // Original caller has already selected the sound, owner, control and
-      // local audibility. Retain that intent once; never rerun its clock or
-      // substitute an original admission/voice result. Controllers retain
-      // their separate source loop/stop owner.
-      // Zoom has one source journal for every authority/recipient role.
-      if(zoom_unit || !(request.u32(0)&8u) || (request.u32(0)&0x10u) ||
-          (std::to_integer<unsigned>(raw[0xf])&15u)>1u)return;
-      SourceWeaponAudio::Request event{sound,{},zoom_unit};
-      std::copy(raw.begin(),raw.end(),event.raw.begin());
-      source_weapon_audio.pending.push_back(std::move(event));
+      // The World is read-only in this callback. Defer playback until its
+      // step completes and the listener positions have been published.
+      if(auto request=MultiplayerSoundRequestTu15::capture(sound,raw,zoom_unit))
+        source_audio.pending.push_back(*request);
     });
   }
+  const auto present_attached_sound=[&](std::uint32_t sound,std::uint32_t owner,float gain,bool deferred=false) {
+    if(!source_audio.native && !live_client())return audio->impulse(sound,gain,MultiplayerAudioKind::Impulse,owner);
+    source_audio.pairs.play(MultiplayerSoundPairsTu15::Producer::Presentation,sound,owner,std::nullopt,
+        [&]{return audio->play_impulse(sound,gain,MultiplayerAudioKind::Impulse,owner);},deferred);
+  };
   const auto device_event_audio=[&](std::span<const SourceDeviceWorldEvent> bank){
     for(const auto &event:device_event_cursor.observe(bank)){
       const auto tag=cache.query_tag({.handle=TagHandle{event.tag}});
@@ -2280,7 +2323,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         // Original107980 requests189060 with this device, markerNONE and
         // control1. Native PCM uses the authored bank and actual full owner.
         // Xbox attached spatial admission/occlusion remains a separate owner.
-        if(audio)try{audio->impulse(event.tag,1,MultiplayerAudioKind::Impulse,event.handle);}
+        if(audio)try{present_attached_sound(event.tag,event.handle,1);}
           catch(const std::exception &error){std::cerr<<"Device event sound: "<<error.what()<<'\n';}
         break;
       case SourceDeviceEventKind::Effect:
@@ -2297,6 +2340,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   client_state_bound=live_client() && live_client()->ready();
   MultiplayerState current = client_state_bound ? live_client()->state() : live_match().state(), previous = current;
   const auto baseline_weapon_presentation=[&] {
+    if(live_client() && !receipt_values.source_sound_cursor.baselined)
+      receipt_values.source_sound_cursor.consume(current.source_sound_events);
     if(!receipt_values.weapon_zoom_audio_cursor.baselined)
       collect_native_weapon_zoom_audio_tu15(current,ids,receipt_values.weapon_zoom_audio_cursor,
           receipt_values.weapon_zoom_audio_pending,false);
@@ -2317,7 +2362,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     gameplay_fade.consume(*state.source_gameplay_fade,std::span(players).first(slots.size()));
   };
   const auto local_vehicle_sound_view=[&](std::uint32_t owner,bool source_owner)->std::optional<unsigned> {
-    if(owner==null_datum || !source_weapon_audio.world)return {};
+    if(owner==null_datum || !source_audio.world)return {};
     for(unsigned view=0;view<ids.size();++view) {
       const auto &p=current.players[ids[view]];const auto &hud=p.source_vehicle_hud;
       const auto weapon=hud.ownership.vehicle_weapon;
@@ -2332,7 +2377,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       for(unsigned depth=0;depth<0x800 && object!=null_datum;++depth) {
         matched|=object==owner;
         if(object==p.source_parent){if(matched)return view;break;}
-        object=source_weapon_audio.world->object_parent(object);
+        object=source_audio.world->object_parent(object);
       }
     }
     return {};
@@ -2345,25 +2390,35 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     const auto found=content.weapons.find(hud.definition);
     return found==content.weapons.end()?nullptr:&found->second;
   };
-  const auto deliver_source_weapon_audio=[&]{
+  const auto deliver_source_audio=[&]{
+    if(source_audio.pending.empty())return;
     std::vector<NativeWeaponAudioViewTu15> views;
     for(const auto id:ids) {
       const auto &p=current.players[id];
       views.push_back(p.connected?NativeWeaponAudioViewTu15{p.source_unit,p.source_weapon,p.secondary_weapon.datum}:
           NativeWeaponAudioViewTu15{});
     }
-    for(const auto &event:source_weapon_audio.pending) {
-      const auto owner=event.zoom_unit.value_or(Bytes(event.raw).u32(0x50));
-      if(owner==null_datum)continue;
-      const auto local=native_weapon_audio_view_tu15(owner,views,event.zoom_unit.has_value());
-      const auto view=local?local:local_vehicle_sound_view(owner,true);
-      if(!view)continue;
-      const auto kind=(std::to_integer<unsigned>(event.raw[0xf])&15u)==1u?
-          MultiplayerAudioKind::Impulse:MultiplayerAudioKind::FirstPerson;
-      try{audio->source_impulse(event.sound,event.raw,kind,*view);}
-      catch(const std::exception &error){std::cerr<<"Source weapon audio: "<<error.what()<<'\n';}
+    for(const auto &event:source_audio.pending) {
+      try {
+        // Gait owns player steps. Only the biped's actual pain/death sounds
+        // belong to damage priority and cooldowns.
+        source_audio.pairs.deliver(event,cache,*audio,views,
+            [&](auto owner){return local_vehicle_sound_view(owner,true);},
+            [&](auto owner,unsigned sound_class) {
+              return std::ranges::any_of(current.players,[&](const auto &p){
+                return p.connected && (p.source_unit==owner || p.source_previous_unit==owner) &&
+                    (sound_class==18 || damage_audio->owns_damage_sound(biped_for(p),event.sound));
+              });
+            },bool(live_client()));
+      }catch(const std::exception &error){std::cerr<<"Source sound "<<event.sound<<": "<<error.what()<<'\n';}
     }
-    source_weapon_audio.pending.clear();
+    source_audio.pending.clear();
+  };
+  const auto present_sound=[&](std::uint32_t sound,Vec3 position,float gain,MultiplayerAudioKind kind,
+                               std::uint32_t owner,bool deferred=false) {
+    if(!source_audio.native && !live_client())return audio->impulse_at(sound,position,gain,kind,owner);
+    source_audio.pairs.play(MultiplayerSoundPairsTu15::Producer::Presentation,sound,owner,position,
+        [&]{return audio->present_world_impulse(sound,position,gain,kind,owner);},deferred);
   };
   MultiplayerSnapshotOrigin current_receipt=live_client()?live_client()->state_origin():MultiplayerSnapshotOrigin{};
   const bool terminal_certified_playout=options.online_match&&options.online_match->terminal_recovery_enabled()&&live_client();
@@ -2411,19 +2466,20 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     return SourcePropQueryState{{pose->sphere.center,pose->sphere.radius},root->velocity,
         root->runtime_flags,root->frozen};
   };
+  std::vector<Vec3> listener_positions;
   const auto update_audio_listeners=[&]{
     if(!audio)return;
-    std::vector<Vec3> positions;
+    listener_positions.clear();
     // Each camera's head frame places that player's 3D voices (HRTF).
     std::vector<SourceObjectAudioViewTu15::Orientation> frames;
     for(const auto id:ids)if(current.players[id].connected){
       const auto &p=current.players[id];const auto &biped=biped_for(p);
       const auto camera=player_camera(p,biped,biped.camera_field_of_view,content.player_screen_offset);
-      positions.push_back(camera.position);
+      listener_positions.push_back(camera.position);
       frames.push_back({camera.oriented?camera.forward:direction(camera.yaw,camera.pitch),
           camera.oriented?camera.up:Vec3{0,0,1}});
     }
-    audio->listeners(positions,frames);
+    audio->listeners(listener_positions,frames);
   };
   update_audio_listeners();
   const auto consume_journal_weapon_effects=[&]{
@@ -2699,14 +2755,10 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             const auto root=source_object_transform(p.position,basis.forward,basis.up,1,false);
             const auto nodes=pose_model_nodes_world_frame(player.model,root,native_frame.clip,event.frame);
             const auto position=authored_footstep_position(foot_markers,nodes,event.marker,p.position);
-            const auto listener=player_camera(current.players[ids.front()],biped_for(current.players[ids.front()]),
-                biped_for(current.players[ids.front()]).camera_field_of_view,content.player_screen_offset).position;
-            // Native audible-distance adaptation of the original10-unit
-            // foot-kind cull; Xbox PVS/listener pooling remains separate.
-            if(dot(position-listener,position-listener)>100.f)return;
+            if(!multiplayer_footstep_audible(position,listener_positions))return;
             for(const auto sound:authored_footstep_sounds(cache,v.foot_effects,
                 std::bit_cast<std::int16_t>(p.native_support_material),event.kind,v.foot_variant))
-              if(sound!=null_datum)audio->impulse_at(sound,position,1,MultiplayerAudioKind::Footstep,p.source_unit);
+              if(sound!=null_datum)present_sound(sound,position,1,MultiplayerAudioKind::Footstep,p.source_unit);
           },&p.landing,&p.yaw);
       NativeLocomotionFrame composed;
       const auto locals=compose_native_body(id,p,gait[id]->frame(),double(current.tick),std::remainder(p.yaw-gait[id]->facing(),6.283185307179586f),&composed);
@@ -2774,13 +2826,13 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   std::uint64_t shared_effect_catchup_ticks{},shared_effect_catchup_receipts{},shared_effect_catchup_requests{};
   const auto deliver_muzzle_sounds=[&] {
     for(const auto &sound:muzzle_effects.take_sounds())if(audio && !local_vehicle_sound_view(sound.owner,false))try {
-      if(sound.position)audio->impulse_at(sound.cue.sound,*sound.position,sound.cue.gain,MultiplayerAudioKind::Impulse,sound.owner);
-      else audio->impulse(sound.cue.sound,sound.cue.gain,MultiplayerAudioKind::Impulse,sound.owner);
+      if(sound.position)present_sound(sound.cue.sound,*sound.position,sound.cue.gain,MultiplayerAudioKind::Impulse,sound.owner);
+      else present_attached_sound(sound.cue.sound,sound.owner,sound.cue.gain);
     }catch(const std::exception &e){std::cerr<<"Ready effect sound: "<<e.what()<<'\n';}
   };
   const auto deliver_world_effect_sounds=[&](NativeWorldEffects &world_effects,bool rendering_native) {
     for(const auto &sound:world_effects.take_sounds())
-      if(!rendering_native && audio && !local_vehicle_sound_view(sound.owner,false))try{audio->impulse_at(sound.sound,sound.position,sound.gain,
+      if(!rendering_native && audio && !local_vehicle_sound_view(sound.owner,false))try{present_sound(sound.sound,sound.position,sound.gain,
           MultiplayerAudioKind::Impulse,sound.owner);}
       catch(const FormatError &error){
         if(reported_world_effect_gaps.insert(error.what()).second)
@@ -3687,6 +3739,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   joined=!live_client() || live_client()->ready();
   auto exit_reason = MultiplayerExitReason::frame_limit;
   MaterialFrameSelection material_frame(mesh.materials);
+  MultiplayerMaterialBindings material_bindings(mesh.materials.size());
+  for(const auto& [key,body]:species)
+    for(unsigned n=0;n<body.guns.size();++n) {
+      const auto& gun=body.guns[n];
+      material_bindings.bind(gun.material,gun.model.mesh.materials.size(),{key.second,n/2,bool(n&1),true});
+    }
+  for(const auto& [datum,body]:body_guns)
+    for(unsigned n=0;n<object_slots*2;++n)
+      material_bindings.bind(body.materials[n],body.gun.model.mesh.materials.size(),{datum,n/2,bool(n&1),false});
   std::vector<int> player_armor_owners(mesh.materials.size(),-1);
   std::vector<int> player_damage_owners(mesh.materials.size(),-1);
   std::map<std::uint32_t,std::vector<ObjectFunction>> player_damage_functions;
@@ -3784,6 +3845,16 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       foregrounds(options.local_players),backgrounds(options.local_players),
       reflection_backgrounds(options.local_players);
   std::vector<std::size_t> posing_lane_world_capacity(options.local_players);
+  // The same salted unit can teleport or change seats without being recreated.
+  // Track the actual presented WORLD timeline, which can lag local simulation.
+  struct MotionPlayer {
+    std::uint32_t player{},unit{},parent{},teleport{};
+    std::int16_t seat{};
+    Vec3 position{};
+    std::uint64_t epoch{};
+  };
+  std::array<MotionPlayer,multiplayer_capacity> motion_players{};
+  std::uint64_t next_motion_epoch{};
   std::vector<std::vector<SourceWeatherPointDraw>> weather_points(options.local_players);
   std::vector<std::vector<SourceWeatherLineDraw>> weather_lines(options.local_players);
   std::vector<std::vector<SourceWeatherPlateDraw>> weather_plates(options.local_players);
@@ -3847,8 +3918,30 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     const auto view=pause_view(instance);if(!view)return std::string("This controller has no player in this match.");
     if(live_client())return live_client()->request_team_change(*view,team);
     const auto error=live_match().change_team(ids[*view],team);
-    if(error.empty())current=live_match().state();return error;
+    if(error.empty()) {
+      current=live_match().state();
+      if(recording) {
+        if(recording->team_changes.size()==TheaterFilm::max_team_changes) {
+          publish_recent_film(options.theater_directory,*recording);
+          recording.reset();
+        } else recording->team_changes.push_back({recording->ticks(),*view,team});
+      }
+    }
+    return error;
   });
+  // Reproduce the menu operation after the same number of completed commands,
+  // including changes made just before leaving the match.
+  std::size_t next_team_change=0;
+  const auto replay_team_changes=[&] {
+    const auto &changes=theater->film().team_changes;
+    while(next_team_change<changes.size() && changes[next_team_change].tick==theater->position()) {
+      const auto &change=changes[next_team_change++];
+      const auto error=live_match().change_team(ids.at(change.player),change.team);
+      if(!error.empty())throw FormatError("Film team change failed: "+error);
+      current=live_match().state();
+    }
+  };
+  if(theater)replay_team_changes();
   std::array<RumblePlayer,4> rumble;
   std::array<PlayerScreenFlashPlayer,4> screen_flashes;
   std::uint64_t screen_flash_tick=current.tick;
@@ -3891,6 +3984,9 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   std::string voice_error;
   bool postgame_published{};
   std::map<std::uint32_t,ModelWorldPoseCache> retained_world_weapon_poses;
+  ModelFramePoseCache retained_vehicle_poses;
+  ModelFramePoseCache retained_unit_poses;
+  ModelFramePoseCache retained_player_fallbacks;
   bool handoff_paused{};
   std::optional<Uint32> handoff_input_paused_at;
   std::array<SDL_JoystickID,4> handoff_pad_instances{-1,-1,-1,-1};
@@ -4469,7 +4565,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   // session (its frame recording would publish before the draw), and not
   // HALO2_REFERENCE_SYNC_RENDER. The choice is constant for the run.
   static const bool reference_sync_render=[]{const auto *p=std::getenv("HALO2_REFERENCE_SYNC_RENDER");return p && *p;}();
-  const bool overlap_allowed=!reference_sync_render && !options.online_match && !live_client() && !options.animation_observer && !options.audio_observer && !options.bsp_selection_observer && !options.bsp_submission_observer && !options.camouflage_layer_observer && !options.completed_bsp_draw_observer && !options.completed_material_upload_observer && !options.dynamic_draw_observer && !options.effect_history_observer && !options.effect_light_command_observer && !options.effect_observer && !options.frame_observer && !options.frame_capture && !options.grenade_draw_observer && !options.input_observer && !options.node_observer && !options.model_skin_gpu_owner_observer && !options.model_depth_vertices_observer && !options.objective_audio_observer && !options.objective_goal_draw_observer && !options.objective_waypoint_draw_observer && !options.objective_waypoint_quad_observer && !options.player_armor_observer && !options.player_screen_flash_observer && !options.prop_draw_observer && !options.prop_source_draw_observer && !options.reference_live_shadow_gpu_observer && !options.replica_observer && !options.scoreboard_observer && !options.shadow_admission_observer && !options.shadow_root_frame_observer && !options.shadow_selection_observer && !options.shadow_synchronization_observer && !options.shield_layer_observer && !options.source_dynamic_observer && !options.source_particle_phase_observer && !options.source_scene_observer && !options.unit_source_draw_observer && !options.vehicle_draw_observer && !options.vehicle_projection_observer && !options.view_observer && !options.view_rectangle_observer && !options.view_state_observer && !options.weapon_contrail_observer && !options.weapon_light_volume_observer && !options.weapon_material_observer && !options.weapon_projectile_draw_observer && !options.world_portal_observer && !options.world_weapon_shader_input_observer && !options.world_weapon_source_draw_observer;
+  const bool overlap_allowed=!theater && !reference_sync_render && !options.online_match && !live_client() && !options.animation_observer && !options.audio_observer && !options.bsp_selection_observer && !options.bsp_submission_observer && !options.camouflage_layer_observer && !options.completed_bsp_draw_observer && !options.completed_material_upload_observer && !options.dynamic_draw_observer && !options.effect_history_observer && !options.effect_light_command_observer && !options.effect_observer && !options.frame_observer && !options.frame_capture && !options.grenade_draw_observer && !options.input_observer && !options.node_observer && !options.model_skin_gpu_owner_observer && !options.model_depth_vertices_observer && !options.objective_audio_observer && !options.objective_goal_draw_observer && !options.objective_waypoint_draw_observer && !options.objective_waypoint_quad_observer && !options.player_armor_observer && !options.player_screen_flash_observer && !options.prop_draw_observer && !options.prop_source_draw_observer && !options.reference_live_shadow_gpu_observer && !options.replica_observer && !options.scoreboard_observer && !options.shadow_admission_observer && !options.shadow_root_frame_observer && !options.shadow_selection_observer && !options.shadow_synchronization_observer && !options.shield_layer_observer && !options.source_dynamic_observer && !options.source_particle_phase_observer && !options.source_scene_observer && !options.unit_source_draw_observer && !options.vehicle_draw_observer && !options.vehicle_projection_observer && !options.view_observer && !options.view_rectangle_observer && !options.view_state_observer && !options.weapon_contrail_observer && !options.weapon_light_volume_observer && !options.weapon_material_observer && !options.weapon_projectile_draw_observer && !options.world_portal_observer && !options.world_weapon_shader_input_observer && !options.world_weapon_source_draw_observer;
   std::cerr<<"Render overlap: "<<(overlap_allowed?"enabled":"disabled");
   if(!overlap_allowed) {
     // Name the first few conditions that hold, so a disabled run explains itself.
@@ -4498,6 +4594,139 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
   const bool posing_lane_allowed=overlap_allowed && !reference_serial_posing && native_parallel_workers()>0;
   std::cerr<<"Posing lane: "<<(posing_lane_allowed?"enabled":"disabled")<<'\n';
   bool posing_lane_skip_reported=false;
+  // The checkpoints refer to resident local resources. Retire them before
+  // this world, its renderer or its presentation owners are destroyed.
+  struct FilmWorldLifetime {
+    TheaterPlayback *playback;
+    ~FilmWorldLifetime(){if(playback)playback->clear_checkpoints();}
+  } film_world_lifetime{theater.get()};
+  std::vector<MultiplayerHud*> film_huds;
+  if(theater) {
+    // Rendering normally resolves these on first draw. Checkpoint zero
+    // precedes that draw, and a HUD restore checks the current bindings.
+    for(const auto &[representation,hud]:unit_huds)
+      for(unsigned view=0;view<options.local_players;++view) {
+        hud->prompt_boarding_buttons(view,platform.desktop->keyboard_settings,platform.desktop->controller_settings);
+        hud->prompt_gamepad_buttons(view,native_action_prompt_controller_buttons(platform.desktop->controller_settings));
+        hud->prompt_keyboard_buttons(view,native_action_prompt_keyboard_buttons(platform.desktop->keyboard_settings));
+      }
+    const auto collect=[&](const auto &bank) {
+      for(const auto &[key,hud]:bank)film_huds.push_back(hud.get());
+    };
+    collect(huds);collect(offhand_huds);collect(vehicle_huds);collect(unit_huds);collect(parent_huds);
+  }
+  bool reported_checkpoint_error=false;
+  const auto capture_film_checkpoint=[&] {
+    if(!theater || !theater->checkpoint_due())return;
+    const auto began=Clock::now();
+    try {
+      if(!initial_vehicle_camera || !live_world()->source_objects)
+        throw FormatError("This local world has no native multiplayer checkpoint owner");
+      SourceMatchAuthority owner(live_match(),*live_world()->source_objects);
+      auto saved=std::make_shared<TheaterMatchCheckpoint>();
+      saved->command=theater->position();
+      const auto binding=theater->checkpoint_binding(saved->command);
+      saved->native=owner.checkpoint(binding);
+      saved->camera=initial_vehicle_camera->checkpoint(binding);
+      saved->camera_tick=local_camera_tick;
+      saved->next_team_change=next_team_change;
+      saved->current=current;saved->previous=previous;
+      saved->receipt=receipt_values;saved->pose=pose_values;saved->scene=scene_runtime_values;
+      saved->scenery=source_scenery.checkpoint();
+      saved->gait_units=gait_units;saved->gait_weapons=gait_weapons;
+      saved->gait_dual=gait_dual;saved->gait_unavailable=gait_unavailable;
+      for(unsigned i=0;i<gait.size();++i)if(gait[i])saved->gait[i]=gait[i]->checkpoint();
+      saved->world=world_effects.checkpoint();saved->muzzle=muzzle_effects.checkpoint();
+      saved->map=map_effects.checkpoint();saved->combat=combat_attachments.checkpoint();
+      saved->sounds=effect_sounds.checkpoint();saved->lights=pstencil_point_lights.checkpoint();
+      saved->fade=gameplay_fade;saved->fade_available=gameplay_fade_available;
+      saved->rumble=rumble;saved->flashes=screen_flashes;saved->flash_tick=screen_flash_tick;
+      for(const auto *hud:film_huds)saved->hud.push_back(hud->checkpoint());
+      if(scoreboard)saved->scoreboard=scoreboard->checkpoint();
+      saved->weather_time=weather_realtime;saved->capture_weather(weather_world);
+      const auto bytes=saved->bytes();
+      theater->save_checkpoint<TheaterMatchCheckpoint>(saved,bytes);
+      std::cout<<"Theater multiplayer checkpoint command="<<saved->command
+          <<" bytes="<<bytes<<" capture_ms="
+          <<std::chrono::duration<double,std::milli>(Clock::now()-began).count()<<'\n';
+    } catch(const std::exception &error) {
+      theater->skip_checkpoint();
+      if(!reported_checkpoint_error)std::cerr<<"Theater multiplayer checkpoint unavailable: "<<error.what()<<'\n';
+      reported_checkpoint_error=true;
+    }
+    // Exclude only the capture work, retaining the rest of the frame.
+    last+=Clock::now()-began;
+  };
+  const auto restore_film_checkpoint=[&](const TheaterMatchCheckpoint &saved) {
+    const auto began=Clock::now();
+    auto &objects=*live_world()->source_objects;
+    SourceMatchAuthority owner(live_match(),objects);
+    const auto binding=theater->checkpoint_binding(saved.command);
+    // Stop outgoing device voices while the old timing provider still owns
+    // the native bank. A successful swap invalidates that provider.
+    objective_announcer.reset();damage_audio.reset();
+    if(audio)audio->stop();
+    {
+      auto staged=owner.prepare(saved.native,binding);
+      if(!owner.commit(std::move(staged)))throw FormatError("Theater multiplayer world restore failed");
+    }
+    // Keep the same map, device and resident draws. The outgoing GPU query
+    // results must never be paired with the restored CPU query slots.
+    if(source_lens_queries) {
+      objects.retire_lens_queries();
+      source_lens_queries.reset();
+      source_lens_queries=std::make_unique<SourceLensQueryFrameTu15>(renderer);
+    }
+    auto camera=initial_vehicle_camera->prepare(saved.camera,binding);
+    if(!initial_vehicle_camera->commit(std::move(camera)))throw FormatError("Theater camera restore failed");
+    local_camera_tick=saved.camera_tick;
+    local_camera_owner=local_camera_tick?&*initial_vehicle_camera:nullptr;
+    pending_camera_cycle={};death_cycle_pressed={};
+    current=saved.current;previous=saved.previous;
+    receipt_values=saved.receipt;pose_values=saved.pose;scene_runtime_values=saved.scene;
+    next_team_change=saved.next_team_change;steps=saved.command;end_match_requested=false;
+    for(unsigned i=0;i<ids.size();++i) {
+      yaw[i]=current.players[ids[i]].yaw;pitch[i]=current.players[ids[i]].pitch;
+    }
+    saved.restore_gait(gait);
+    gait_dual=saved.gait_dual;gait_unavailable=saved.gait_unavailable;
+    gait_units=saved.gait_units;gait_weapons=saved.gait_weapons;
+    saved.restore_effects(muzzle_effects,world_effects,map_effects,combat_attachments,
+        effect_sounds,pstencil_point_lights,effect_random,
+        [&](auto flags,Vec3 origin,Vec3 delta) {
+          return live_world()->source_objects->particle_collision(flags,origin,delta);
+        });
+    // The constructor callbacks and the scene must agree about which
+    // scenery lifetimes are already present at this exact command.
+    auto scenery=source_scenery.prepare_restore(saved.scenery);
+    if(!source_scenery.commit_restore(scenery))throw FormatError("Theater scenery restore failed");
+    machines.reset_lifetimes();props.reset_lifetimes();
+    dynamic_objects.reset_lifetimes();weapon_projectile_scene.reset_lifetimes();
+    if(grenade_scene)grenade_scene->reset_lifetimes();
+    retained_unit_poses.clear();
+    gameplay_fade=saved.fade;gameplay_fade_available=saved.fade_available;
+    rumble=saved.rumble;screen_flashes=saved.flashes;screen_flash_tick=saved.flash_tick;
+    for(unsigned i=0;i<film_huds.size();++i) {
+      auto restored=film_huds[i]->prepare_restore(saved.hud.at(i));
+      if(!film_huds[i]->commit_restore(restored))throw FormatError("Theater HUD restore failed");
+    }
+    uploaded_sensor_tick.fill(~0u);
+    if(scoreboard) {
+      auto board=scoreboard->prepare_restore(saved.scoreboard.value());
+      if(!scoreboard->commit_restore(board))throw FormatError("Theater scoreboard restore failed");
+    }
+    weather_realtime=saved.weather_time;saved.restore_weather(weather_world);
+    source_audio.pending.clear();source_audio.loops.clear();source_audio.pairs={};
+    rejected_object_loops.clear();object_audio_tick=0xffffffffu;object_audio_elapsed=0;
+    if(audio) {
+      audio->bind_native_sound_metadata(objects.tu15_world().sound_variation_provider(cache));
+      damage_audio=std::make_unique<NativeUnitDamageAudio>(cache,*audio,auxiliary_random);
+      update_audio_listeners();
+    }
+    accumulator=0;last=snapshot_time=Clock::now();
+    std::cout<<"Theater multiplayer restored command="<<steps<<" restore_ms="
+        <<std::chrono::duration<double,std::milli>(last-began).count()<<'\n';
+  };
   while (running && (!options.frames || frames < options.frames)) {
     MultiplayerFrameTiming timing;
     // The tick block. With render overlap it also runs for the next frame
@@ -4507,6 +4736,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     // The previous iteration's authority frame ended at the iteration
     // boundary before; keep that order ahead of publication service.
     source_frame.reset();
+    capture_film_checkpoint();
     timing=MultiplayerFrameTiming{};timing.frame=frames;timing.views=options.local_players;
     host_tick_begin=current.tick;
     if(options.frame_observer){timing.schedule.measured=true;timing.schedule.loop=++observed_loops;
@@ -4624,13 +4854,14 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       }
     }
     if(options.frame_observer)timing.schedule.terminal_drain=terminal_replica_drain;
-    for(unsigned view=0;view<options.local_players;++view)if(auto *pad=selected_pad_for(view)) {
+    if(!theater)for(unsigned view=0;view<options.local_players;++view)if(auto *pad=selected_pad_for(view)) {
       const auto motors=rumble[view].evaluate(*rumble_tables);
       send_controller_rumble(pad,motors,platform.desktop->controller_settings.vibration,pause_menu && pause_menu->visible(),
           !handoff_input_paused_at && (SDL_GetWindowFlags(platform.window)&SDL_WINDOW_INPUT_FOCUS));
     }
     std::vector<SoundEvent> events;
     events.swap(receipt_values.sounds);
+    source_audio.pairs.begin_frame();
     now = Clock::now();
     if(options.frame_observer)timing.schedule.timed_start=observed_schedule_stamp(now);
     measured_at=now;
@@ -4638,13 +4869,18 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         std::chrono::duration<float>(now-last).count();
     elapsed=std::min(.1f,audio_elapsed);
     last = now;
-    if(options.reference_tick_cadence)accumulator=tick_seconds;
-    else accumulator += elapsed;
-    weather_realtime+=double(elapsed);
+    if(options.reference_tick_cadence && !theater)accumulator=tick_seconds;
+    else if(!theater)accumulator += elapsed;
 
     weather_world.begin_frame();
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+      if(theater && e.type!=SDL_QUIT && e.type!=SDL_CONTROLLERDEVICEADDED &&
+          e.type!=SDL_CONTROLLERDEVICEREMOVED) {
+        if(e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED)renderer.resized();
+        if(e.type==SDL_MOUSEBUTTONDOWN)mouse_capture.capture();
+        theater->event(e);continue;
+      }
       // Keep each viewport's labels on its most recently used input device.
       // Stick drift inside the gameplay dead zone must not steal KBM labels.
       prompt_devices.event(e,SDL_GetWindowID(platform.window),keyboard_view);
@@ -4717,6 +4953,27 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         }
       }
     }
+    if(theater) {
+      if(!running)return Advance::stop;
+      if(!theater->leaving() && theater->restore_pending()) {
+        source_frame.reset();
+        if(theater->restore_checkpoint<TheaterMatchCheckpoint>(restore_film_checkpoint)) {
+          events.clear();events.swap(receipt_values.sounds);
+          source_audio.pairs.begin_frame();
+          host_tick_begin=current.tick;elapsed=audio_elapsed=0;
+          source_frame=authority.begin_frame();
+          if(!source_frame)return Advance::skip;
+        }
+      }
+      if(theater->leaving() || theater->needs_restart()) {
+        exit_reason=MultiplayerExitReason::escape;return Advance::stop;
+      }
+      theater->update_camera(elapsed,platform.pads.empty()?nullptr:platform.pads.front());
+      audio_elapsed=elapsed=theater->interval(elapsed);
+      accumulator+=elapsed;
+      if(audio)audio->paused(theater->paused() || theater->seeking());
+    }
+    weather_realtime+=double(elapsed);
     if(live_client())for(const auto &result:live_client()->take_team_change_results())
       if(!result.error.empty() && pause_menu)pause_menu->team_change_error(result.error);
     if(pause_menu && pause_menu->desktop_exit_requested()) {
@@ -4803,6 +5060,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       pad_scoreboard_held[i]=false;
       pad_scoreboard_scroll[i]=0;
       death_cycle_pressed[i]=false;
+      if(theater)continue;
       if(handoff_input_paused_at)return Advance::skip;
       if (i == keyboard_view) {
         local[i] = keyboard.snapshot(yaw[i], pitch[i]).controls;
@@ -4974,7 +5232,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           for(unsigned id=0;id<multiplayer_capacity;++id)
             new_players[id]=received.players[id].connected && (!current.players[id].connected ||
                 current.players[id].source_player!=received.players[id].source_player);
-          device_event_audio(received.device_events);rumble_events(received);
+          rumble_events(received);
           // Retain the previous completed-tick endpoint on a same-tick refresh.
           // Discrete ownership comes from the latest body; time does not move.
           if(!same_tick){previous = current;previous_receipt=current_receipt;}
@@ -4998,6 +5256,16 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             else scene_interpolation.capture(current.tick,live_match().simulation().scene().objects());
           }
           update_audio_listeners();
+          // Process each accepted receipt after installing its own listeners.
+          // An overlapping history can include more impulses at the same tick.
+          // Advance the cursor even when muted, as for the zoom journal.
+          if(!same_tick)source_audio.pairs.begin_tick();
+          const auto fresh=receipt_values.source_sound_cursor.consume(current.source_sound_events);
+          if(audio) {
+            for(const auto &e:fresh)source_audio.pending.push_back({e.sound,e.raw});
+            deliver_source_audio();
+          }
+          device_event_audio(current.device_events);
           update_sensors();
           // A frame may drain several genuinely accepted host ticks. Consume
           // each changed shot owner once before publishing the newest state;
@@ -5192,15 +5460,19 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     if(options.frame_observer)timing.schedule.has_pending=bool(pending_replica_batch);
     // Adaptive playout: inputs report this frame's presented time.
     if(replica_playout_active)blend=replica_playout_blend();
+    // A previous fractional tick or rounded duration must never cross a
+    // checkpoint or the exact target of a seek in this command batch.
+    const auto film_boundary=theater?theater->position()+theater->commands_until_boundary():0u;
     while (accumulator >= tick_seconds && !terminal_replica_drain) {
       if (options.capture_tick && current.tick >= options.capture_tick) break;
+      if(theater && (theater->position()>=film_boundary || theater->paused())) { accumulator=0;break; }
       const bool carried_input=authority.continue_local_input(controls);
       if(carried_input)for(unsigned view=0;view<ids.size();++view){
         local[view]=controls[ids[view]];yaw[view]=local[view].yaw;pitch[view]=local[view].pitch;
         view_zoom[view]=local[view].zoom;view_zoom_reset[view]=local[view].zoom_reset_serial;
       }
       bool scoreboard_requested=false;
-      if (!carried_input && !options.replay && options.input_script.empty() && options.local_players) {
+      if (!theater && !carried_input && !options.replay && options.input_script.empty() && options.local_players) {
         // Consume taps only when delivering a simulation command. An idle
         // attached pad must not clear keyboard/mouse actions or movement.
         const auto input = keyboard.consume(keyboard_view<options.local_players?yaw[keyboard_view]:0.f,
@@ -5287,6 +5559,14 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         if(target.action==0 || (target.action>=4 && target.action<=6))
           local[view].vehicle_interaction_target=target.action?target:SourcePlayerActionTarget{};
       }
+      if(theater) {
+        const auto row=theater->commands();
+        for(unsigned view=0;view<row.size();++view) {
+          local[view]=row[view];yaw[view]=row[view].yaw;pitch[view]=row[view].pitch;
+          view_zoom[view]=row[view].zoom;view_zoom_reset[view]=row[view].zoom_reset_serial;
+        }
+        end_match_requested=theater->film().end_match_tick==theater->position();
+      }
       if (live_client()) {
         // Lag-compensated hosts rewind hitscan targets to the displayed time.
         live_client()->set_view(previous.tick,current.tick,blend);
@@ -5328,6 +5608,13 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         previous = current;
         const auto step_begin=host_stamp();
         live_match().step(controls);
+        if(theater)theater->delivered();
+        if(recording) {
+          if(!recording->append(std::span(local).first(options.local_players))) {
+            publish_recent_film(options.theater_directory,*recording);
+            recording.reset();
+          } else if(end_match_requested)recording->end_match_tick=recording->ticks()-1;
+        }
         // The first tick must initialize the engine and local players before
         // an early pause-menu command can begin its ordinary ending.
         if(end_match_requested) {
@@ -5345,11 +5632,12 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         current = live_match().state();
         host_returned(projection_begin,timing.state_projection);
         const auto post_step_begin=host_stamp();
-        deliver_source_weapon_audio();
+        source_audio.pairs.begin_tick();
         complete_local_vehicle_cameras();
         consume_journal_weapon_effects();
         consume_engine_events(current);
         update_audio_listeners();
+        deliver_source_audio();
         device_event_audio(current.device_events);rumble_events(current);
         scene_interpolation.capture(current.tick,live_match().simulation().scene().objects());
         capture_source_body_poses();
@@ -5382,6 +5670,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       if(options.frame_observer){const auto stamp=observed_schedule_stamp(Clock::now());
         if(!timing.schedule.command_tails)timing.schedule.first_command_tail=stamp;
         timing.schedule.last_command_tail=stamp;++timing.schedule.command_tails;}
+      if(theater)replay_team_changes();
       if (options.input_observer) {
         if(options.frame_observer){const auto ordinal=++observed_input_callbacks;
           if(!timing.schedule.input_observer_calls)timing.schedule.first_observer=ordinal;
@@ -5423,6 +5712,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       // catch-up step in this frame turn the frozen device ledger into input.
       if(carried_input&&!authority.local_input_pending())break;
     }
+    if(theater && audio)audio->paused(theater->paused() || theater->seeking());
     if(!running)return Advance::stop; // The session owner has already requested world close.
     if(!source_frame)return Advance::skip; // A replacement generation fenced this frame.
     if(live_client() && joined) {
@@ -5472,19 +5762,19 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       for (const auto &sound : events)
         try {
           if(sound.action==SoundEvent::Reset)audio->stop();
-          else if(sound.action==SoundEvent::Impulse)audio->impulse_at(sound.datum,sound.position,sound.gain);
+          else if(sound.action==SoundEvent::Impulse)present_sound(sound.datum,sound.position,sound.gain,MultiplayerAudioKind::Impulse,null_datum,true);
           else if(sound.action==SoundEvent::NonSpatialImpulse)audio->impulse(sound.datum,sound.gain);
         } catch (const std::exception &e) {
           std::cerr << "Multiplayer sound: " << e.what() << '\n';
         }
     if(audio)for(const auto &[datum,owner]:weapon_effect_sounds)try {
       if(local_vehicle_sound_view(owner,false))continue;
-      audio->impulse(datum,1,MultiplayerAudioKind::Impulse,owner);
+      present_attached_sound(datum,owner,1,true);
     }catch(const std::exception &e){std::cerr<<"Weapon event sound: "<<e.what()<<'\n';}
     weapon_effect_sounds.clear();
     effect_sounds.advance(audio_elapsed,[&](const EffectSoundCue &cue,std::uint32_t owner,Vec3 position){
       if(local_vehicle_sound_view(owner,false))return;
-      if(audio)try{audio->impulse_at(cue.sound,position,cue.gain,MultiplayerAudioKind::Impulse,owner);}
+      if(audio)try{present_sound(cue.sound,position,cue.gain,MultiplayerAudioKind::Impulse,owner,true);}
       catch(const std::exception &error){std::cerr<<"Prop effect sound: "<<error.what()<<'\n';}
     });
     if(audio) {
@@ -5509,6 +5799,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       std::cout << "LAN capture participants=" << present_players << std::endl;
     }
     auto reference_render_fraction=options.reference_render_fraction;
+    if(theater && theater->paused())reference_render_fraction=1.f;
     if(body_fraction_sweep && current.tick==options.capture_tick)
       reference_render_fraction=body_fraction_sweep_points.at(body_fraction_sweep_sample);
     blend =
@@ -5634,10 +5925,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       scenery_query_lifetimes.clear();scenery_initial_state={};
       prop_query_handles.clear();prop_initial_state={};actual_prop_regions.reset();
       source_scenery.reset_lifetimes();machines.reset_lifetimes();props.reset_lifetimes();
+      retained_unit_poses.clear();
       source_render_interpolation.clear();native_graphics_world_epoch=graphics_epoch;
       graphics_authority_world=frame_source_model_world;
       reset_native_world_effects();
     }
+    const FrameObjectIndex frame_body_poses(world_current.source_body_poses);
+    const FrameObjectIndex frame_scene_roots(world_current.source_scene_roots);
+    const FrameObjectIndex frame_dynamic_objects(world_current.source_dynamic_objects);
+    const FrameObjectIndex frame_weapons(world_current.world_weapons,&WorldWeaponPresentation::handle);
     const SourceWorldInterpolation::ModelProvider source_world_model=[&](std::uint32_t owner)->const RenderModel* {
       std::uint32_t definition=null_datum;
       const auto admit=[&](std::uint32_t object,std::uint32_t value) {
@@ -5652,13 +5948,13 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         admit(player.secondary_weapon.datum,player.secondary_weapon.definition);
       }
       for(const auto &corpse:world_current.corpses)admit(corpse.object,corpse.definition);
-      for(const auto &weapon:world_current.world_weapons)admit(weapon.handle,weapon.definition);
+      for(const auto *weapon:frame_weapons.matches(owner))admit(owner,weapon->definition);
       for(const auto &vehicle:world_current.world_vehicles) {
         if(vehicle.placement>=content.objects.size())throw FormatError("Native WORLD vehicle lost its authored definition");
         admit(vehicle.handle,content.objects[vehicle.placement].definition);
       }
-      for(const auto &root:world_current.source_scene_roots)admit(root.object,root.definition);
-      for(const auto &object:world_current.source_dynamic_objects)admit(object.object,object.definition);
+      for(const auto *root:frame_scene_roots.matches(owner))admit(owner,root->definition);
+      for(const auto *object:frame_dynamic_objects.matches(owner))admit(owner,object->definition);
       if(definition==null_datum)return nullptr;
       const auto render_model=source_world_definition(definition).render_model;
       if(render_model==null_datum)return nullptr;
@@ -5668,12 +5964,10 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           definition,cache.load_model_hierarchy(render_model)).first;
       return &found->second;
     };
-    const auto replica_world_nodes=[&](std::uint32_t owner) {
-      return world_nodes.sample(owner,world_blend,source_world_model);
-    };
-    std::vector<SourcePresentedModelPoseTu15> presented_model_inputs;
+    std::shared_ptr<const SourcePresentedModelFrameTu15> presented_frame;
     std::unique_ptr<SourcePresentedModelPoseScopeTu15> presented_model_scope;
     if(source_render_world&&world_current.source_body_poses_authoritative) {
+      std::vector<SourcePresentedModelPoseTu15> presented_model_inputs;
       presented_model_inputs.reserve(world_current.source_body_poses.size());
       for(const auto &pose:world_current.source_body_poses) {
         if(pose.nodes.empty())continue;
@@ -5684,7 +5978,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         // Native objects without an authored model still publish a root
         // WORLD bank. It does not supply a render hierarchy or palette.
         if(render_model==null_datum)continue;
-        auto nodes=replica_world_nodes(pose.object);
+        auto nodes=world_nodes.sample(pose.object,world_blend,source_world_model);
         if(nodes.empty())throw FormatError("Native shadow model lost its submitted WORLD interpolation owner");
         const auto motion=compose_transform(nodes.front(),inverse_transform(pose.nodes.front()));
         auto root=compose_transform(motion,source_render_world->object_transform(pose.object));
@@ -5700,10 +5994,23 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         }
         presented_model_inputs.push_back({pose.object,definition,render_model,root,sphere,std::move(nodes)});
       }
-      if(!presented_model_inputs.empty())
+      if(!presented_model_inputs.empty()) {
+        presented_frame=std::make_shared<const SourcePresentedModelFrameTu15>(std::move(presented_model_inputs));
         presented_model_scope=std::make_unique<SourcePresentedModelPoseScopeTu15>(
-            source_render_world->tu15_world(),presented_model_inputs);
+            source_render_world->tu15_world(),presented_frame);
+      }
     }
+    // Both posing lanes may read the indexed rows until the end of this
+    // frame, even when the temporary WORLD publications are restored early.
+    const auto presented_pose=[&](std::uint32_t owner) {
+      return presented_frame?presented_frame->find(owner):nullptr;
+    };
+    const auto replica_world_nodes=[&](std::uint32_t owner) {
+      // The exact same history, fraction, prediction and parent frame were
+      // used for adoption above. Each caller can still modify its own copy.
+      if(const auto *shown=presented_pose(owner))return shown->nodes;
+      return world_nodes.sample(owner,world_blend,source_world_model);
+    };
     const auto effect_generation=native_render_frame?
         std::optional<std::uint64_t>{native_render_frame->generation()}:std::nullopt;
     if(effect_generation!=native_effect_generation) {
@@ -5815,6 +6122,21 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     const bool native_shadow_frame=native_fixed_shadows_enabled && source_render_world && source_shadow_scene &&
         platform.desktop->display_settings.graphics_mode!=pstencil::GraphicsMode::PathTracing &&
         (!options.reference_live_shadow_gpu_tick || reference_shadow_frame);
+    const bool collect_object_motion=renderer.display_settings().object_motion_blur ||
+        Renderer::object_motion_blur_requested();
+    std::vector<std::vector<ModelObjectDraw>> motion_owners(collect_object_motion?options.local_players:0);
+    std::vector<std::vector<ModelSkinSubmission>> motion_skins(motion_owners.size());
+    if(collect_object_motion)for(unsigned j=0;j<multiplayer_capacity;++j) {
+      const auto &player=world_shown.players[j];
+      auto &prior=motion_players[j];
+      if(!player.connected || player.dead) {prior={};continue;}
+      MotionPlayer sample{player.source_player,player.source_unit,player.source_parent,
+          player.source_teleport_serial,player.source_seat,player.position,prior.epoch};
+      if(!prior.epoch || prior.player!=sample.player || prior.unit!=sample.unit || prior.parent!=sample.parent ||
+         prior.teleport!=sample.teleport || prior.seat!=sample.seat || length(prior.position-sample.position)>=5.f)
+        sample.epoch=++next_motion_epoch;
+      prior=sample;
+    }
     //These owners outlive every span/pointer in ModelView through draw().
     //Each Scene root copies world_current palettes before secondary query reuse.
     std::optional<RendererTargets::Use> reference_shadow_targets;
@@ -5829,8 +6151,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     std::vector<std::map<std::uint32_t,std::vector<SourceLiveModelBaseDrawTu15>>> live_machine_base(options.local_players);
     std::vector<std::map<std::uint32_t,std::vector<SourceLiveModelBaseDrawTu15>>> live_scenery_base(options.local_players);
     std::vector<std::map<std::uint32_t,std::vector<SourceLiveModelBaseDrawTu15>>> live_unit_base(options.local_players);
-    std::vector<std::map<std::uint32_t,std::vector<Vertex>>> live_unit_vertices(options.local_players);
-    std::vector<std::map<std::uint32_t,std::vector<std::uint32_t>>> live_unit_ordinals(options.local_players);
+    std::vector<std::map<std::uint32_t,std::shared_ptr<const ModelBaseVertices>>> live_unit_vertices(options.local_players);
     std::vector<std::map<std::uint32_t,SourceModelDepthSelection>> live_unit_depth(options.local_players);
     std::vector<std::vector<SourceModelDepthSelection>> model_depth_selections(options.local_players);
     std::vector<std::deque<std::vector<std::uint32_t>>> model_depth_ordinals(options.local_players);
@@ -5839,6 +6160,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     std::vector<std::map<std::uint32_t,std::shared_ptr<const ModelSkinGeometry>>> live_unit_gpu(options.local_players);
     std::vector<std::vector<ModelSkinSubmission>> unit_skin_submissions(options.local_players);
     std::vector<std::vector<ModelSkinSubmission>> foreground_skin_submissions(options.local_players);
+    // Keep each view's two arm/item pairs alive through renderer submission.
+    std::array<std::array<ForegroundMotionRange,4>,4> foreground_motion_ranges;
 
     std::vector<std::set<std::uint32_t>> submitted_unit_base(options.local_players);
     std::vector<std::map<std::uint32_t,std::vector<Transform>>> live_vehicle_nodes(options.local_players);
@@ -5898,6 +6221,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       if(source_particle_world)
         source_particle_world->render_model_view([&](auto &source){source_particle_draws.prepare_storage(source);});
       live_world()->source_objects->advance_effect_frame(elapsed,options.source_particle_phase_observer);
+      deliver_source_audio();
       if(source_particle_world)
         source_particle_world->render_model_view([&](auto &source) {
           // Admit actual completed effect/system records, including impacts,
@@ -6017,9 +6341,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       return player.dead?player.source_previous_unit:player.source_unit;
     };
     const auto source_body_pose=[&](const MultiplayerState::Player &player)->const SourceWorldPose * {
-      const auto at=std::find_if(world_current.source_body_poses.begin(),world_current.source_body_poses.end(),
-          [&](const auto &pose){return pose.object==body_handle(player);});
-      return at==world_current.source_body_poses.end()?nullptr:&*at;
+      return frame_body_poses.find(body_handle(player));
     };
     const auto body_present=[&](const MultiplayerState::Player &player) {
       if(!player.connected || player.dead)return false; // Detached bodies have their own lifetime below.
@@ -6050,9 +6372,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         continue;
       }
       if(world_current.source_body_poses_authoritative) {
-        const auto presented=std::find_if(presented_model_inputs.begin(),presented_model_inputs.end(),
-            [&](const auto& input){return input.object==body_handle(root);});
-        object_owner_spheres[j]=presented==presented_model_inputs.end()?
+        const auto *presented=presented_pose(body_handle(root));
+        object_owner_spheres[j]=!presented?
             predicted_body_sphere(predicted_bodies,body_handle(root),source_body_pose(root)->sphere):presented->sphere;
         continue;
       }
@@ -6089,11 +6410,9 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     // Native equipped world/FP banks belong to the world_current biped. Scalar37
     // stops at that first biped even when the biped itself has a parent;
     // object lighting's ultimate-root lookup cannot supply this input.
-    std::vector<std::optional<float>> material_camouflage(mesh.materials.size());
+    material_bindings.begin_frame();
     const auto camouflage_range=[&](unsigned first,unsigned count,float value) {
-      if(first>material_camouflage.size() || count>material_camouflage.size()-first)
-        throw FormatError("Camouflage owner material range outside native bank");
-      for(unsigned m=first;m<first+count;++m)material_camouflage[m]=value;
+      material_bindings.camouflage(first,count,value);
     };
     if(!reference_player)for(unsigned j=0;j<object_slots;++j) {
       const auto &owner=world_current.players[j];
@@ -6165,15 +6484,40 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     // Single-view draws retain their direct path without an extra cache copy.
     std::array<std::optional<BodyFramePose>,multiplayer_capacity> body_frame_poses;
     std::map<std::uint32_t,std::vector<Transform>> completed_render_nodes;
-    ModelFramePoseCache vehicle_frame_poses;
-    ModelFramePoseCache unit_frame_poses;
     const auto *repeat_unit_skins=std::getenv("HALO2_REFERENCE_REPEAT_UNIT_SKINS");
+    const auto *repeat_selected_skins=std::getenv("HALO2_REFERENCE_REPEAT_SELECTED_SKINS");
+    // Fixed shadows require CPU vertices. The species and weapon visuals own
+    // immutable WORLD LOD banks for the scene. On first use in the next frame
+    // the cache checks the salted owner, LOD, model, exact WORLD nodes and
+    // arithmetic effects. Selected sections, shaders and ordinals stay local.
+#ifdef HALO2_HELD_POSE_SHADING_REFERENCE
+    constexpr bool retain_unit_poses=false;
+#else
+    const auto unit_pose_control=[](const char* name){const auto* p=std::getenv(name);return p && *p;};
+    const bool retain_unit_poses=native_shadow_frame && !reference_shadow_frame &&
+        !reference_player && !bsp_reference_scene &&
+        !(repeat_unit_skins && *repeat_unit_skins) && !(repeat_selected_skins && *repeat_selected_skins) &&
+        !unit_pose_control("HALO2_REFERENCE_FRESH_UNIT_POSES") &&
+        !unit_pose_control("HALO2_REFERENCE_SCALAR_SKINNING") && !unit_pose_control("HALO2_VERIFY_SIMD_SKINNING") &&
+        !unit_pose_control("HALO2_REFERENCE_CPU_SKINNING") && !unit_pose_control("HALO2_REFERENCE_SHADOW_COLLECTION");
+#endif
+    const bool retain_unit_draws=retain_unit_poses && !std::getenv("HALO2_REFERENCE_COPY_MODEL_SECTIONS") &&
+        !std::getenv("HALO2_VERIFY_SECTION_INDEX") && !std::getenv("HALO2_REFERENCE_FRESH_UNIT_DRAWS");
+    // The resident player/held preview bank is distinct from the six WORLD
+    // LODs. Keep its exact-effect cache separate even when both say LOD 0.
+    const bool retain_player_fallbacks=retain_unit_draws && options.local_players==1 &&
+        !std::getenv("HALO2_REFERENCE_COPY_BODY_VERTICES");
+    if(retain_player_fallbacks)retained_player_fallbacks.begin_cpu_frame();
+    else retained_player_fallbacks.clear();
+    if(retain_unit_poses)retained_unit_poses.begin_cpu_frame();
+    else retained_unit_poses.clear();
+    ModelFramePoseCache transient_unit_poses;
+    auto& unit_frame_poses=retain_unit_poses?retained_unit_poses:transient_unit_poses;
     SourceLiveModelPoseProviderTu15 unit_pose_provider;
     if(!(repeat_unit_skins && *repeat_unit_skins))
       unit_pose_provider=[&](std::uint32_t owner,unsigned lod,const RenderModel &model,
           std::span<const Transform> nodes){return unit_frame_poses.update(owner,lod,model,nodes);};
     SourceLiveModelPoseProviderTu15 selected_unit_pose_provider;
-    const auto *repeat_selected_skins=std::getenv("HALO2_REFERENCE_REPEAT_SELECTED_SKINS");
     if(!(repeat_unit_skins && *repeat_unit_skins) && !(repeat_selected_skins && *repeat_selected_skins))
       selected_unit_pose_provider=[&](std::uint32_t owner,unsigned lod,const RenderModel &model,
           std::span<const Transform> nodes){return unit_frame_poses.update_preserving_effects(owner,lod,model,nodes);};
@@ -6200,6 +6544,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         !options.bsp_submission_observer &&
         platform.desktop->display_settings.graphics_mode!=pstencil::GraphicsMode::pStencil &&
         platform.desktop->display_settings.upscaler==Upscaler::Off;
+    // Vehicle models are stable for the scene. Only carry CPU skins across
+    // adjacent frames. Deferred palettes and selected draw outputs remain
+    // frame-local, including on transitions into or out of the GPU path.
+    const auto *fresh_vehicle_poses=std::getenv("HALO2_REFERENCE_FRESH_VEHICLE_POSES");
+    const bool retain_vehicle_poses=!vehicle_gpu_skins && reuse_vehicle_skins && !(fresh_vehicle_poses && *fresh_vehicle_poses);
+    if(retain_vehicle_poses)retained_vehicle_poses.begin_cpu_frame();
+    else retained_vehicle_poses.clear();
+    ModelFramePoseCache transient_vehicle_poses;
+    auto& vehicle_frame_poses=retain_vehicle_poses?retained_vehicle_poses:transient_vehicle_poses;
     // select() reads only the LOD it chooses; the default poses that bank
     // alone. This switch poses all six resident LOD banks as before.
     const auto *object_lod_skins=std::getenv("HALO2_REFERENCE_OBJECT_LOD_SKINS");
@@ -6221,19 +6574,21 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     };
     std::array<std::map<std::uint32_t,CompletedSecondaryGeometry>,4> completed_secondary_geometry;
     const auto selected_world_vertices=[&](const Visual& visual,std::uint32_t owner,unsigned view,
-                                          std::span<const Transform> nodes,std::string_view caller)
+                                          std::span<const Transform> nodes,std::string_view caller,
+                                          bool validation_only=false)
         ->std::optional<std::vector<Vertex>> {
-      const auto found=completed_world_geometry.at(view).find(owner);
-      CompletedWorldGeometry selected;
+      const auto& geometry=completed_world_geometry.at(view);
+      const auto found=geometry.find(owner);
+      const CompletedWorldGeometry* completed=found==geometry.end()?nullptr:&found->second;
 #ifdef HALO2_HELD_POSE_SHADING_REFERENCE
-      if(const auto* reference=held_pose_shading_reference(visual.definition))
-        selected={reference->render_model,reference->lod,reference->sections};
-      else
-#endif
-      {
-        if(found==completed_world_geometry.at(view).end())return std::nullopt;
-        selected=found->second;
+      CompletedWorldGeometry captured;
+      if(const auto* reference=held_pose_shading_reference(visual.definition)) {
+        captured={reference->render_model,reference->lod,reference->sections};
+        completed=&captured;
       }
+#endif
+      if(!completed)return std::nullopt;
+      const auto& selected=*completed;
       if(!visual.world_lods || visual.render_model!=selected.model || selected.lod>=6) {
         std::ostringstream diagnostic;
         diagnostic<<"Third-person draw lost the original selected model/LOD"
@@ -6249,9 +6604,11 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       // The collector retains region order and can repeat a section. Its NONE
       // entries were omitted while copying; no preview LOD supplies geometry.
       const auto reused=unit_frame_poses.reuses();
-      auto vertices=source_live_model_selected_vertices_tu15(owner,selected.lod,
-          visual.world_lods->at(selected.lod),nodes,selected.sections,
-          live_unit_gpu.at(view).contains(owner)?deferred_selected_pose_provider:selected_unit_pose_provider);
+      const auto& model=visual.world_lods->at(selected.lod);
+      const auto& provider=live_unit_gpu.at(view).contains(owner)?deferred_selected_pose_provider:selected_unit_pose_provider;
+      std::vector<Vertex> vertices;
+      if(validation_only)validate_selected_model_pose(owner,selected.lod,model,nodes,selected.sections,provider);
+      else vertices=source_live_model_selected_vertices_tu15(owner,selected.lod,model,nodes,selected.sections,provider);
       ++timing.selected_skin_requests;
       timing.selected_skin_reuses+=unit_frame_poses.reuses()-reused;
       return vertices;
@@ -6393,6 +6750,12 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         camera.oriented=true;horizontal_fov=view.horizontal_fov;
       }
       if(options.capture_camera)camera=*options.capture_camera;
+      const bool theater_external=theater && i==theater->player() && theater->detached();
+      if(theater && i==theater->player()) {
+        camera=theater->camera(camera,live_match().simulation().collision());
+        if(theater_external)horizontal_fov=gameplay_field_of_view(fov_settings.field_of_view);
+      }
+      const bool third_person=theater_external || options.capture_third_person;
       if(reference_player) {
         camera.position=reference_player->camera_position;
         camera.forward=reference_player->camera_forward;
@@ -6413,7 +6776,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       auto source_angles=source_camera_angles(horizontal_fov,1.3333333730697632f,
           layout.grid,layout.span);
       float presentation_fov=horizontal_fov;
-      const bool user_fov=!p.dead && !options.capture_camera && !options.capture_projection && !reference_player;
+      const bool user_fov=!theater_external && !p.dead && !options.capture_camera && !options.capture_projection && !reference_player;
       if(user_fov) {
         presentation_fov=vehicle_view?vehicle_observer_field_of_view(horizontal_fov,
             content.original_data->death_camera_constants->default_fov,fov_settings.vehicle_field_of_view):
@@ -6446,12 +6809,12 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       const auto audio_location=atmosphere.location_at(camera.position);
       // The host's source World runs 18E970's BSP background sound from this
       // view; replicated clients and the reference lane use the main-track lane.
-      const bool source_background_sound=audio && !live_client() && source_weapon_audio.world && !reference_ambient_lane;
+      const bool source_background_sound=audio && !live_client() && source_audio.world && !reference_ambient_lane;
       object_audio_views[i]=SourceObjectAudioViewTu15{camera.position,std::int16_t(audio_location.cluster),
           SourceObjectAudioViewTu15::Orientation{camera.oriented?camera.forward:direction(camera.yaw,camera.pitch),
               camera.oriented?camera.up:Vec3{0,0,1}},audio_location.leaf,source_background_sound};
-      if(audio && !live_client() && seated_view && source_weapon_audio.world) {
-        if(const auto input=source_weapon_audio.world->vehicle_audio_listener_inputs(
+      if(audio && !live_client() && seated_view && source_audio.world) {
+        if(const auto input=source_audio.world->vehicle_audio_listener_inputs(
             p.source_unit,seated_view->camera_mode,*object_audio_views[i])) {
           const auto blended=source_vehicle_audio_listener_tu15(*input,{0x27f,0x1f80});
           const auto vector=[](const auto& v){return Vec3{std::bit_cast<float>(v[0]),
@@ -6894,9 +7257,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                   {MultiplayerNodeStage::world_completed,owner,model,0,world_blend,*nodes});
               std::uint32_t observed_parent=null_datum;
               unsigned observed_parent_node{};bool observed_parent_known{};
-              const auto presented=std::find_if(presented_model_inputs.begin(),presented_model_inputs.end(),
-                  [&](const auto &input){return input.object==owner;});
-              if(presented!=presented_model_inputs.end()) {
+              const auto *presented=presented_pose(owner);
+              if(presented) {
                 // Native137800 consumed this already sampled WORLD bank.
                 // Sampling it through another history would interpolate twice.
                 *nodes=presented->nodes;
@@ -6985,7 +7347,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             }
           }
         };
-        if(options.capture_third_person && body_present(world_current.players[id]))
+        if(third_person && body_present(world_current.players[id]))
           for(const auto owner:{body_handle(world_current.players[id]),world_current.players[id].source_weapon,
               world_current.players[id].secondary_weapon.datum})collect_world_model(owner);
         SourceObjectAdmissionInput input;input.containing_fog=containing_fog;
@@ -6997,15 +7359,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           // the existing pStencil path are returned unchanged.
           pstencil_native_light_views[i]=world_render_effects.source_light_view(source,options.bsp,
               light_collection,light_candidates,std::bit_cast<std::int32_t>(std::uint32_t(frames)+1));
-          return std::pair{effect_light_views[i],effect_light_receivers[i]};
+          return SourceEffectLightModelViewTu15::CurrentLights{effect_light_views[i],effect_light_receivers[i]};
         };
         if(native_light_pool)models.current_lights=[&,i] {
           auto lights=world_render_effects.source_light_view(source,options.bsp,light_collection,light_candidates,
               std::bit_cast<std::int32_t>(std::uint32_t(frames)+1));
           auto receivers=world_render_effects.source_light_receivers(source,options.bsp,lights,
               source_bsp_geometry,containing_fog,&bsp_views[i],world_portal_mask.words);
-          effect_light_views[i]=lights;effect_light_receivers[i]=receivers;
-          return std::pair{std::move(lights),std::move(receivers)};
+          effect_light_views[i]=std::move(lights);effect_light_receivers[i]=std::move(receivers);
+          return SourceEffectLightModelViewTu15::CurrentLights{effect_light_views[i],effect_light_receivers[i]};
         };
         models.diagnostic_native_light_seed=options.diagnostic_native_light_seed;
         models.view_calls=[&,i](bool before,auto entry,
@@ -7037,10 +7399,10 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
               shader_source_height,false,false),
           source_policy.coverage_multiplier,source_policy.effect_scale,frustum_projection.view_modifier};
         models.main_collected=[&](const auto& bsp_main,const auto& main,const auto& main_context) {
-          // Original ordinary queues precede main culling/command production.
-          // Publishing them only inside selection leaves dead prior-frame
-          // owners visible to40E80's attachment producer.
-          source_live_shadow_main_queues_tu15(source,bsp_main,main);
+          // SourceBspEffectLights already published all four columns just
+          // before this callback. Preserve duplicate input calls on tapes.
+          if(source_execution_inputs(source.memory()) || std::getenv("HALO2_REFERENCE_REPEAT_MAIN_QUEUES"))
+            source_live_shadow_main_queues_tu15(source,bsp_main,main);
           // Ordinary44710 consumes the now published collected main bank
           // before335D0 selection and secondary shadow/light queries.
           auto main_cull=source.prepare_source_call();
@@ -7086,6 +7448,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                 }}:SourceShadowSelectionObserverTu15{});
           host_returned(selection_begin,timing.native_view[i].shadow_selection);
           const auto roots_begin=host_stamp();
+          static const bool reference_root_retention=[] {
+            const auto* all=std::getenv("HALO2_REFERENCE_SHADOW_COLLECTION");
+            const auto* roots=std::getenv("HALO2_REFERENCE_SHADOW_ROOT_RETENTION");
+            return (all && *all) || (roots && *roots);
+          }();
+          const bool retain_roots=reference_root_retention || reference_shadow_frame ||
+              options.shadow_root_frame_observer || options.shadow_root_completed ||
+              options.shadow_admission_observer || options.shadow_selection_observer ||
+              options.shadow_synchronization_observer;
           live_shadow_roots[i]=source_live_shadow_root_frames_tu15(source,live_shadow_selections[i].selected,
               options.shadow_admission_observer?SourceShadowAdmissionObserverTu15{
                 [&](bool before,auto entry,auto owner,const auto& abi,const auto& memory) {
@@ -7102,7 +7473,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                   //Observer runs after the owned draw copied actual world_current
                   //palettes; it cannot make a later query's palette current.
                   if(options.shadow_root_completed)options.shadow_root_completed(i,world_current.tick,world,root);
-                }}:SourceShadowRootCompletedTu15{},models.secondary_commands);
+                }}:SourceShadowRootCompletedTu15{},models.secondary_commands,
+              retain_roots?SourceShadowRootRetentionTu15::full:SourceShadowRootRetentionTu15::synchronous_draw);
           host_returned(roots_begin,timing.native_view[i].shadow_roots);
           if(native_shadow_frame) {
             reference_shadow_root_views.reserve(reference_shadow_roots.size());
@@ -7122,7 +7494,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           }
         };
         models.main_draws=[&](const auto& units) {
-          const auto snapshots=selected.copy(source,units,[&](const auto& unit){return source_model_roots.contains(unit.words[1]);});
+          const auto draws_begin=host_stamp();
+          auto snapshots=selected.copy(source,units,[&](const auto& unit){return source_model_roots.contains(unit.words[1]);});
           std::vector<SourceTransparentCommand> groups;
           source_transparent_append_groups(std::span(units.sections).first(units.section_highwater),groups,0);
           for(const auto ordinal:source_transparent_sort(groups,camera.position)) {
@@ -7136,9 +7509,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             }
           }
           std::map<std::uint32_t,std::vector<SourceLiveModelBaseDrawTu15>> owners;
-          for(const auto& draw:snapshots) {
-            owners[draw.object].push_back(draw);
-          }
+          for(auto& draw:snapshots)owners[draw.object].push_back(std::move(draw));
           for(auto& [owner,draws]:owners) {
             if(const auto* audit=std::getenv("HALO2_CAPTURE_UNIT_ADMISSION_OWNER");
                options.capture_tick && audit && owner==std::stoul(audit))
@@ -7159,7 +7530,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             };
             for(unsigned slot=0;slot<multiplayer_capacity;++slot) {
               const auto& player=world_shown.players[slot];
-              if(!body_present(player) || !(options.capture_third_person || slot!=id || player.dead || third_person_vehicle_view))continue;
+              if(!body_present(player) || !(third_person || slot!=id || player.dead || third_person_vehicle_view))continue;
               if(owner==body_handle(player)) {
                 const auto& body=species_for(player);select_visual(body.player);
                 gpu_character_owner=true;
@@ -7189,8 +7560,9 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             if(world_current.source_body_poses_authoritative)for(const auto& corpse:world_current.corpses)
               if(owner==corpse.object)
                 select_visual(species.at({source_session_player_representation(corpse.configuration,source_game_type),rules.weapon}).player);
-            for(const auto &weapon:world_current.world_weapons)if(weapon.handle==owner) {
-              const auto visual=body_guns.find(weapon.definition);
+            const bool loose_owner=!unit_visual;
+            for(const auto *weapon:frame_weapons.matches(owner)) {
+              const auto visual=body_guns.find(weapon->definition);
               if(visual!=body_guns.end())select_visual(visual->second.gun);
             }
             if(const auto *audit=std::getenv("HALO2_MODEL_SKIN_DIAGNOSTICS");audit && *audit && !frames) {
@@ -7211,8 +7583,12 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                   return draw.lighting_class!=2 || !(draw.unit.words[0]&1u) ||
                       (draw.override_slot!=255 && !separate_unit_overrides.contains(draw.shader_override));
               }))continue;
-              std::vector<SourceLiveModelBaseDrawTu15> ordinary;
-              for(const auto& draw:draws)if(draw.override_slot==255)ordinary.push_back(draw);
+              // This branch consumes the owner's snapshots. Once all override
+              // identities passed admission, compact in order and transfer
+              // the original geometry and palette storage to live_unit_base.
+              if(!separate_unit_overrides.empty())
+                std::erase_if(draws,[](const auto& draw){return draw.override_slot!=255;});
+              auto& ordinary=draws;
               const auto pose=completed_render_nodes.find(owner);
               if(!unit_visual->world_lods || !unit_visual->shaders || pose==completed_render_nodes.end())continue;
               // Posed CPU consumers retain the original skin. Presentation
@@ -7228,31 +7604,37 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                   !std::getenv("HALO2_GROUP_INPUT_DIAGNOSTICS") && !std::getenv("HALO2_VIEW_DIAGNOSTICS") &&
                   !(repeat_unit_skins && *repeat_unit_skins) && !(repeat_selected_skins && *repeat_selected_skins);
               std::shared_ptr<const ModelSkinGeometry> gpu;
-              std::vector<std::uint32_t> source_ordinals;
-              auto vertices=source_live_model_base_vertices_tu15(owner,unit_visual->definition,
-                  unit_visual->render_model,ordinary,*unit_visual->world_lods,*unit_visual->shaders,
-                  pose->second,source_shader_view,unit_pose_provider,gpu_allowed?&gpu:nullptr,
-                  gpu_allowed?deferred_unit_pose_provider:SourceLiveModelDeferredPoseProviderTu15{},
-                  native_shadow_frame?&source_ordinals:nullptr);
+              std::shared_ptr<const ModelBaseVertices> vertices;
+              if(retain_unit_draws && !gpu_allowed) {
+                vertices=RetainedModelDraws::select(unit_frame_poses,owner,unit_visual->definition,
+                    unit_visual->render_model,ordinary,*unit_visual->world_lods,*unit_visual->shaders,
+                    pose->second,source_shader_view,loose_owner?unit_visual->material:0u);
+              } else {
+                std::vector<std::uint32_t> source_ordinals;
+                auto fresh=source_live_model_base_vertices_tu15(owner,unit_visual->definition,
+                    unit_visual->render_model,ordinary,*unit_visual->world_lods,*unit_visual->shaders,
+                    pose->second,source_shader_view,unit_pose_provider,gpu_allowed?&gpu:nullptr,
+                    gpu_allowed?deferred_unit_pose_provider:SourceLiveModelDeferredPoseProviderTu15{},
+                    native_shadow_frame?&source_ordinals:nullptr);
+                if(fresh)vertices=std::make_shared<ModelBaseVertices>(std::move(*fresh),std::move(source_ordinals));
+              }
               if(const auto *audit=std::getenv("HALO2_MODEL_SKIN_DIAGNOSTICS");audit && *audit && !frames)
                 std::cout<<"GPU source unit result: view="<<i<<" owner="<<owner
-                    <<" allowed="<<gpu_allowed<<" deferred="<<bool(gpu)<<" records="<<(vertices?vertices->size():0)
+                    <<" allowed="<<gpu_allowed<<" deferred="<<bool(gpu)<<" records="<<(vertices?vertices->vertices.size():0)
                     <<" lod="<<(ordinary.empty()?0:ordinary.front().lod)<<'\n';
               if(!vertices)continue;
               if(native_shadow_frame) {
-                auto& ordinals=live_unit_ordinals[i].emplace(owner,std::move(source_ordinals)).first->second;
                 const auto lod=ordinary.front().lod;
                 live_unit_depth[i].emplace(owner,SourceModelDepthSelection{owner,unit_visual->definition,
-                    unit_visual->render_model,lod,&unit_visual->world_lods->at(lod),0,ordinals});
+                    unit_visual->render_model,lod,&unit_visual->world_lods->at(lod),0,vertices->ordinals});
               }
               if(gpu)live_unit_gpu[i].emplace(owner,std::move(gpu));
-              live_unit_vertices[i].emplace(owner,std::move(*vertices));
+              live_unit_vertices[i].emplace(owner,std::move(vertices));
               live_unit_base[i].emplace(owner,std::move(ordinary));
               continue;
             }
             auto nodes=source_render_world->world_nodes(owner);
-            if(std::any_of(world_current.source_body_poses.begin(),world_current.source_body_poses.end(),
-                [&](const auto &pose){return pose.object==owner;}))
+            if(frame_body_poses.find(owner))
               nodes=replica_world_nodes(owner);
             else {
               const auto &objects=world_simulation.scene().objects();
@@ -7279,6 +7661,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
               live_vehicle_prt[i].emplace(std::pair{owner,draw.unit.words[3]>>9&511u},source_live_model_prt_bank_tu15(source,draw.unit,prt->second));
             live_vehicle_base[i].emplace(owner,std::move(draws));
           }
+          host_returned(draws_begin,timing.native_view[i].main_draws);
         };
         models.model_available=[&](const auto& unit) {
           const auto owner=Bytes(source.memory().view(unit.words[4],4)).u32(0);
@@ -7567,17 +7950,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             {source_camera.full_frustum.bounds,source_camera.full_frustum.planes},center,radius)!=SourceSphereVisibility::outside;
       };
       if(world_current.source_body_poses_authoritative)object_view.source_bound=[&](std::uint32_t owner) {
-        const auto pose=std::find_if(world_current.source_body_poses.begin(),world_current.source_body_poses.end(),
-            [&](const auto& p){return p.object==owner;});
-        if(pose==world_current.source_body_poses.end())
+        const auto *pose=frame_body_poses.find(owner);
+        if(!pose)
           throw FormatError("Source machine lost its authoritative retained render bound");
         return pose->sphere;
       };
       const auto machine_frustums=visibility.sphere_bank();
       if(world_current.source_scene_roots_authoritative)object_view.source_visible=[&](std::uint32_t owner,ShadowCasterSphere sphere) {
-        const auto root=std::find_if(world_current.source_scene_roots.begin(),world_current.source_scene_roots.end(),
-            [&](const auto& r){return r.object==owner;});
-        if(root==world_current.source_scene_roots.end())
+        const auto *root=frame_scene_roots.find(owner);
+        if(!root)
           throw FormatError("Source machine lost its authoritative cluster membership owner");
         for(std::size_t ordinal=0;ordinal<machine_frustums.clusters.size();++ordinal)
           if(std::binary_search(root->render_clusters.begin(),root->render_clusters.end(),
@@ -7638,16 +8019,19 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       // copies (plus material and stipple) of a bank admitted with this
       // palette, so every subset is admitted (as SourceObjectGeometry::view_skin).
       const auto vehicle_skin=[&](const ModelSkinWorldPoseView &deferred,const RenderModel &model,std::uint32_t owner,
-          std::uint32_t definition,std::uint32_t render_model,unsigned lod,const std::vector<Vertex> &vertices,
-          const std::vector<std::uint32_t> &ordinals)->std::shared_ptr<const ModelSkinGeometry> {
+          std::uint32_t definition,std::uint32_t render_model,unsigned lod,std::vector<Vertex> &vertices,
+          std::vector<std::uint32_t> &ordinals)->std::shared_ptr<const ModelSkinGeometry> {
         if(!deferred.gpu || vertices.empty())return nullptr;
         if(ordinals.size()!=vertices.size())throw FormatError("deferred vehicle draw lacks its source ordinals");
         auto gpu=std::make_shared<ModelSkinGeometry>();
         gpu->owner=owner;gpu->definition=definition;gpu->render_model=render_model;gpu->lod=lod;
-        gpu->vertices=vertices;gpu->source_vertices=ordinals;
         gpu->palette.assign(deferred.palette.begin(),deferred.palette.end());
         gpu->bindings.reserve(ordinals.size());
         for(const auto ordinal:ordinals)gpu->bindings.push_back(model.skin.at(ordinal));
+        // The immutable submission owns the selected local records through
+        // the draw, including any CPU fallback after GPU admission.
+        gpu->vertices=std::move(vertices);
+        gpu->source_vertices=std::move(ordinals);
         gpu->arithmetic_admitted=true;
         return gpu;
       };
@@ -7708,16 +8092,17 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                 source_object_initial_colors(vehicle.colors,o.position,vehicle.variant_name));
             const auto stipple=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
             for(auto& vertex:vertices)vertex.source_stipple_level=stipple;
-            draws.push_back({vertices,light.lighting,colors,{},prt_banks});
+            auto gpu=vehicle_skin(deferred,*depth_model,v.handle,o.definition,draw.unit.words[1],draw.lod,vertices,ordinals);
+            const auto& selected=gpu?gpu->vertices:vertices;
+            draws.push_back({selected,light.lighting,colors,{},prt_banks});
             draws.back().source_model_selection=SourceModelDepthSelection{
-                v.handle,o.definition,draw.unit.words[1],draw.lod,depth_model,0,ordinals};
-            attach_vehicle_skin(draws.back(),vehicle_skin(deferred,*depth_model,v.handle,o.definition,
-                draw.unit.words[1],draw.lod,vertices,ordinals));
-            collect_pstencil_lightmap(i,vertices,light,draw.sphere.center);
+                v.handle,o.definition,draw.unit.words[1],draw.lod,depth_model,0,gpu?gpu->source_vertices:ordinals};
+            attach_vehicle_skin(draws.back(),std::move(gpu));
+            collect_pstencil_lightmap(i,selected,light,draw.sphere.center);
             if(options.vehicle_draw_observer)options.vehicle_draw_observer(i,v.handle,o.definition,
-                light.lighting,light.lighting_valid,draw.lod,vertices);
+                light.lighting,light.lighting_valid,draw.lod,selected);
             if(options.vehicle_projection_observer)options.vehicle_projection_observer(i,v.handle,
-                vertices,source_view_constants.world,Vec2{float(physical(rect).width),float(physical(rect).height)});
+                selected,source_view_constants.world,Vec2{float(physical(rect).width),float(physical(rect).height)});
           }
           continue;
         }
@@ -7734,8 +8119,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         if(nodes.empty())throw FormatError("Vehicle lost its world_current WORLD node0");
         auto sphere=vehicle.owner().sphere(nodes.front(),v.transform.scale);
         if(world_current.source_body_poses_authoritative) {
-          const auto pose=std::find_if(world_current.source_body_poses.begin(),world_current.source_body_poses.end(),[&](const auto& p){return p.object==v.handle;});
-          if(pose==world_current.source_body_poses.end())throw FormatError("Vehicle lost its authoritative coverage sphere");
+          const auto *pose=frame_body_poses.find(v.handle);
+          if(!pose)throw FormatError("Vehicle lost its authoritative coverage sphere");
           sphere=pose->sphere;
         }
 #ifdef HALO2_VEHICLE_SHADING_REFERENCE
@@ -7807,16 +8192,37 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         // Each owner supplies independent constants even when vehicle models,
         // resident images and material slots are shared with another vehicle.
         const auto colors=source_object_initial_colors(vehicle.colors,o.position,vehicle.variant_name);
-        draws.push_back({vertices,ordinary_lighting?std::optional{light.lighting}:std::nullopt,colors,{},prt_banks});
+        const bool moved=!vehicle.prt && native_skin;
+        const auto& selected=moved?native_skin->vertices:vertices;
+        draws.push_back({selected,ordinary_lighting?std::optional{light.lighting}:std::nullopt,colors,{},prt_banks});
         draws.back().source_model_selection=SourceModelDepthSelection{v.handle,o.definition,
             vehicle.initial.render_model,
-            lod,vehicle.prt?&vehicle.prt->at(lod).model:&vehicle.lods[lod],0,ordinals};
+            lod,vehicle.prt?&vehicle.prt->at(lod).model:&vehicle.lods[lod],0,moved?native_skin->source_vertices:ordinals};
         attach_vehicle_skin(draws.back(),std::move(native_skin));
-        collect_pstencil_lightmap(i,vertices,light,sphere.center,ordinary_lighting);
-        if(options.vehicle_draw_observer)options.vehicle_draw_observer(i,v.handle,o.definition,light.lighting,light.lighting_valid,lod,vertices);
+        collect_pstencil_lightmap(i,selected,light,sphere.center,ordinary_lighting);
+        if(options.vehicle_draw_observer)options.vehicle_draw_observer(i,v.handle,o.definition,light.lighting,light.lighting_valid,lod,selected);
         if(options.vehicle_projection_observer)options.vehicle_projection_observer(i,v.handle,
-            vertices,source_view_constants.world,Vec2{float(physical(rect).width),float(physical(rect).height)});
+            selected,source_view_constants.world,Vec2{float(physical(rect).width),float(physical(rect).height)});
       }
+      };
+      // Scene and body producers append to separate banks during overlap.
+      // Keep offsets until the last append, since both vertex vectors can move.
+      struct MotionRange {
+        std::uint32_t owner;
+        std::size_t first,count;
+        std::uint64_t epoch;
+      };
+      std::vector<MotionRange> scene_motion,body_motion;
+      std::vector<ModelObjectDraw> corpse_motion;
+      const auto additional_motion=[&](std::vector<ModelObjectDraw>& out,std::uint32_t owner,
+          const ModelObjectDraw& draw) {
+        // Native depth selections are already consumed directly from view.objects.
+        if(owner==null_datum || draw.vertices.empty() || draw.source_model_selection || draw.source_object)return;
+        auto& motion=out.emplace_back();
+        motion.vertices=draw.vertices;
+        motion.source_object=owner;
+        motion.camouflage=draw.camouflage;
+        motion.deferred_skins=draw.deferred_skins;
       };
       // Lane contract: this block runs on the main thread while the lane poses
       // vehicles, corpses and bodies on the overlap thread. It must not read
@@ -7839,12 +8245,23 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         return SourceObjectLodInput{source_geometry_lod_distance(center,camera.position,
             source_angles.lighting_distance_scale),0,0};
       };
+      auto scene_first=world.size();
+      std::vector<SourceObjectViewSelection> scene_selections;
+      auto* selections=collect_object_motion?&scene_selections:nullptr;
       machines.append_source_models(model_object_draws[i],object_view);
-      machines.append_view(world,bindings,object_view);
+      machines.append_view(world,bindings,object_view,selections);
       props.append_source_models(model_object_draws[i],object_view);
-      props.append_view(world,bindings,object_view);
+      props.append_view(world,bindings,object_view,selections);
       source_scenery.append_source_models(model_object_draws[i],object_view);
-      source_scenery.append_view(world,bindings,object_view);
+      source_scenery.append_view(world,bindings,object_view,selections);
+      if(collect_object_motion) {
+        for(const auto& selected:scene_selections) {
+          if(selected.vertices && selected.handle!=null_datum)
+            scene_motion.push_back({selected.handle,scene_first,selected.vertices,selected.lod});
+          scene_first+=selected.vertices;
+        }
+        if(scene_first!=world.size())throw FormatError("Scene motion selections lost their submitted vertex ranges");
+      }
       auto dynamic_view=object_view;
       dynamic_view.input=[&](std::size_t,std::uint32_t handle,Vec3 center,float) {
         const auto &o=dynamic_objects.get(handle);
@@ -7878,6 +8295,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         for(const auto&draw:grenade_scene->draw_view(std::int32_t(frames),grenade_view)) {
           model_object_draws[i].push_back({draw.vertices,draw.ordinary_lighting?
               std::optional<ObjectLightingState>{draw.lighting}:std::nullopt});
+          if(collect_object_motion)additional_motion(motion_owners[i],draw.owner,model_object_draws[i].back());
           if(options.grenade_draw_observer)
             options.grenade_draw_observer(i,world_current.tick,draw.owner,draw.definition,draw.vertices);
         }
@@ -7894,6 +8312,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         for(const auto &draw:weapon_projectile_scene.draw_view(std::int32_t(frames),projectile_view)) {
           model_object_draws[i].push_back({draw.vertices,draw.ordinary_lighting?
               std::optional<ObjectLightingState>{draw.lighting}:std::nullopt,draw.colors});
+          if(collect_object_motion)additional_motion(motion_owners[i],draw.owner,model_object_draws[i].back());
           if(options.weapon_projectile_draw_observer)
             options.weapon_projectile_draw_observer(i,world_current.tick,draw.owner,draw.definition,draw.vertices);
         }
@@ -7906,6 +8325,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         const auto frame=source_object_transform(item.position,item.forward,item.up,1,false);
         const auto collector=source_model_shader_collector(item.position,.5f,*object_view.shader);
         auto &owner_vertices=world_weapon_draw_vertices[i][std::size_t(&item-world_shown.world_weapons.data())];
+        const auto* submitted_vertices=&std::as_const(owner_vertices);
+        const ModelMaterialRuns* submitted_materials=nullptr;
         std::vector<Transform> source_nodes;
         const std::vector<SourceLiveModelBaseDrawTu15>* source_draws=nullptr;
         std::optional<ObjectLightingState> source_lighting;
@@ -7916,10 +8337,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             source_draws=&admitted->second;
             const auto pose=completed_render_nodes.find(item.handle);
             if(pose==completed_render_nodes.end())throw FormatError("Loose weapon lost its completed original render nodes");
-            source_nodes=pose->second;
+            if(options.world_weapon_source_draw_observer)source_nodes=pose->second;
             const auto vertices=live_unit_vertices[i].find(item.handle);
             if(vertices==live_unit_vertices[i].end())throw FormatError("Loose weapon admission has no matching source geometry");
-            append_world(owner_vertices,vertices->second,gun.material);
+            const auto& base=*vertices->second;
+            if(base.material_base==gun.material) {
+              submitted_vertices=&base.vertices;
+              submitted_materials=&base.material_runs;
+            }
+            else append_world(owner_vertices,base.vertices,gun.material-base.material_base);
             if(!submitted_unit_base[i].insert(item.handle).second)
               throw FormatError("Loose weapon source base was submitted twice");
             source_lighting=source_draws->front().lighting;
@@ -7985,19 +8411,21 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         };
         if(options.world_weapon_source_draw_observer)
           options.world_weapon_source_draw_observer(i,world_current.tick,item.handle,item.definition,
-              source_nodes,owner_vertices,source_draws?std::span<const SourceLiveModelBaseDrawTu15>(*source_draws):
+              source_nodes,*submitted_vertices,source_draws?std::span<const SourceLiveModelBaseDrawTu15>(*source_draws):
                   std::span<const SourceLiveModelBaseDrawTu15>{});
-        model_object_draws[i].push_back({owner_vertices,source_lighting.value_or(object_light_cache[id].lighting),{},owner_input});
+        model_object_draws[i].push_back({*submitted_vertices,source_lighting.value_or(object_light_cache[id].lighting),{},owner_input});
+        model_object_draws[i].back().material_runs=submitted_materials;
         model_object_draws[i].back().pstencil_sun_caster=true;
         if(const auto at=live_unit_depth[i].find(item.handle);at!=live_unit_depth[i].end())
           model_object_draws[i].back().source_model_selection=at->second;
+        if(collect_object_motion)additional_motion(motion_owners[i],item.handle,model_object_draws[i].back());
       }
       };
-      const auto retain_unit_submission=[&](std::uint32_t owner)->const std::vector<Vertex>* {
+      const auto retain_unit_submission=[&](std::uint32_t owner)->const ModelBaseVertices* {
         const auto at=live_unit_vertices[i].find(owner);if(at==live_unit_vertices[i].end())return nullptr;
         if(!submitted_unit_base[i].insert(owner).second)
           throw FormatError("Source unit base was submitted twice in one view");
-        return &at->second;
+        return at->second.get();
       };
       const auto observe_unit_submission=[&](std::uint32_t owner,const ObjectLightingCache& light,
                                               std::span<const Vertex> vertices) {
@@ -8007,7 +8435,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       };
       const auto append_unit_base=[&](std::vector<Vertex> &world,std::uint32_t owner,unsigned material,const ObjectLightingCache& light) {
         const auto* vertices=retain_unit_submission(owner);if(!vertices)return false;
-        const auto first=world.size();append_world(world,*vertices,material);
+        const auto first=world.size();append_world(world,vertices->vertices,material-vertices->material_base);
         if(const auto at=live_unit_depth[i].find(owner);at!=live_unit_depth[i].end()) {
           auto selection=at->second;selection.first=first;model_depth_selections[i].push_back(selection);
         }
@@ -8027,9 +8455,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       };
       const auto pose_corpses=[&](const SourceObjectViewLod &object_view,std::vector<ModelObjectDraw> &draws){
       if(world_current.source_body_poses_authoritative)for(const auto &corpse:world_current.corpses) {
-        const auto pose=std::find_if(world_current.source_body_poses.begin(),world_current.source_body_poses.end(),
-            [&](const auto &p){return p.object==corpse.object;});
-        if(pose==world_current.source_body_poses.end())
+        const auto *pose=frame_body_poses.find(corpse.object);
+        if(!pose)
           throw FormatError("Retained corpse lost its completed source WORLD hierarchy");
         const auto representation=source_session_player_representation(corpse.configuration,source_game_type);
         const auto &body=species.at({representation,rules.weapon});
@@ -8063,8 +8490,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         auto &vertices=corpse_vertices[i].emplace_back();
         const auto collector=source_model_shader_collector(origin,pose->sphere.radius,*object_view.shader);
         if(const auto* retained=retain_unit_submission(corpse.object)) {
-          vertices=*retained;
-          for(auto& vertex:vertices)vertex.material+=body.player.material;
+          append_world(vertices,retained->vertices,body.player.material-retained->material_base);
           observe_unit_submission(corpse.object,light,vertices);
         } else body.player.shaders->append_selected(vertices,skinned,collector,*object_view.shader,body.player.material);
         auto colors=corpse.colors.value_or(cache.load_object_colors(corpse.definition));
@@ -8082,6 +8508,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             }});
         if(const auto at=live_unit_depth[i].find(corpse.object);at!=live_unit_depth[i].end())
           draws.back().source_model_selection=at->second;
+        if(collect_object_motion)additional_motion(corpse_motion,corpse.object,draws.back());
         draws.back().pstencil_sun_caster=true;
         ++timing.bodies_drawn;
         if(options.animation_observer)options.animation_observer(i,corpse.player&65535u,
@@ -8092,7 +8519,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       const auto pose_bodies=[&](const SourceObjectViewLod &object_view,std::vector<Vertex> &world,
           std::vector<ObjectLightingBinding> &bindings,const PosingLaneInputs *lane_inputs){
       for (unsigned j = 0; j < multiplayer_capacity; ++j)
-        if (body_present(world_shown.players[j]) && (options.capture_third_person || j != id || world_shown.players[j].dead || third_person_vehicle_view)) {
+        if (body_present(world_shown.players[j]) && (third_person || j != id || world_shown.players[j].dead || third_person_vehicle_view)) {
           ++timing.bodies_drawn;
           const auto &a = world_shown.players[j];
           const auto &body=species_for(a);
@@ -8135,6 +8562,16 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           std::vector<Transform> body_nodes,held_nodes;
           const auto *copy_pose=std::getenv("HALO2_REFERENCE_COPY_BODY_VERTICES");
           const bool direct_pose=!(copy_pose && *copy_pose);
+          const auto replaced_preview=[&](std::uint32_t owner) {
+            return retain_player_fallbacks && direct_pose && completed_world_geometry[i].contains(owner);
+          };
+          // The animation observer consumes held records. Otherwise an
+          // admitted live base replaces them, including for depth/shadows.
+          // Keep the selection engaged so no lower-detail fallback runs.
+          const auto validate_held_only=[&](std::uint32_t owner) {
+            return retain_unit_draws && direct_pose && !options.animation_observer &&
+                live_unit_vertices[i].contains(owner);
+          };
           const bool gpu_body=live_unit_gpu[i].contains(body_handle(a));
           const bool gpu_weapon=!a.dead && body_gun && live_unit_gpu[i].contains(a.source_weapon);
           if(options.local_players>1 && cached) {
@@ -8170,8 +8607,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             // marker; B93B0 stores parent-local fields, then BD090 composes it.
             if(!a.dead && body_gun) {
             const bool source_weapon_pose=world_current.source_body_poses_authoritative &&
-                std::any_of(world_current.source_body_poses.begin(),world_current.source_body_poses.end(),
-                    [&](const auto &pose){return pose.object==a.source_weapon;});
+                frame_body_poses.find(a.source_weapon);
             if(const auto rendered=completed_render_nodes.find(a.source_weapon);rendered!=completed_render_nodes.end())
               held_nodes=rendered->second;
             else if(source_weapon_pose)held_nodes=replica_world_nodes(a.source_weapon);
@@ -8197,11 +8633,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             if(gpu_weapon) {
               auto prepared=model_skin_world_pose(body_gun->model,held_nodes,true);
               gun_vertices=std::move(prepared.vertices);weapon_deferred=prepared.gpu;
+            } else if(replaced_preview(a.source_weapon)) {
+              retained_player_fallbacks.update_preserving_effects(a.source_weapon,0,body_gun->model,held_nodes);
             } else gun_vertices=skin_model_world_nodes(body_gun->model,held_nodes);
             }
             if(gpu_body) {
               auto prepared=model_skin_world_pose(player.model,body_nodes,true);
               body_vertices=std::move(prepared.vertices);body_deferred=prepared.gpu;
+            } else if(replaced_preview(body_handle(a))) {
+              retained_player_fallbacks.update_preserving_effects(body_handle(a),0,player.model,body_nodes);
             } else body_vertices=skin_model_world_nodes(player.model,body_nodes);
             if(options.local_players>1) {
               if(direct_pose)cached=BodyFramePose{std::move(body_vertices),std::move(gun_vertices),body_nodes,body_clip,body_source_frame,held_nodes,body_deferred,weapon_deferred};
@@ -8214,7 +8654,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
 #endif
           auto selected_body=selected_world_vertices(player,body_handle(a),i,body_nodes,"body");
           auto selected_weapon=a.dead || !body_gun?std::optional<std::vector<Vertex>>{}:
-              selected_world_vertices(*body_gun,a.source_weapon,i,held_nodes,"primary");
+              selected_world_vertices(*body_gun,a.source_weapon,i,held_nodes,"primary",validate_held_only(a.source_weapon));
           const auto &posed_body=selected_body?*selected_body:direct_pose && cached?cached->body:body_vertices;
           const auto &posed_gun=selected_weapon?*selected_weapon:direct_pose && cached?cached->weapon:gun_vertices;
           if(options.node_observer && options.observe_submitted_nodes) {
@@ -8232,12 +8672,13 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                 gait[j]?gait[j]->facing(world_animation_blend):a.yaw,gait[j]?gait[j]->frame().activity:null_datum,{},
                 gait[j]?std::optional{gait[j]->frame().frame}:std::nullopt,posed_gun});
           const auto shadow_body_first=world.size();
+          std::size_t shadow_gun_first{};
           if(direct_pose) {
             if(!append_unit_base(world,body_handle(a),body.player_materials[j],object_light_cache[j]))
               player.shaders->append_selected(world,posed_body,collector,*object_view.shader,body.player_materials[j]);
             collect_pstencil_lightmap(i,std::span<const Vertex>(world).subspan(shadow_body_first),
                 object_light_cache[j],object_owner_spheres[j].center,true,a.source_camouflage.primary);
-            const auto shadow_gun_first=world.size();
+            shadow_gun_first=world.size();
             if(!a.dead && body_gun && !append_unit_base(world,a.source_weapon,held->materials[j*2],object_light_cache[j]))
               body_gun->shaders->append_selected(world,posed_gun,collector,*object_view.shader,held->materials[j*2]);
             collect_pstencil_sun(i,std::span<const Vertex>(world).subspan(shadow_gun_first),a.source_camouflage.primary);
@@ -8250,7 +8691,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             }
             collect_pstencil_lightmap(i,std::span<const Vertex>(world).subspan(shadow_body_first),
                 object_light_cache[j],object_owner_spheres[j].center,true,a.source_camouflage.primary);
-            const auto shadow_gun_first=world.size();
+            shadow_gun_first=world.size();
             if(!a.dead && body_gun) {
               if(!append_unit_base(world,a.source_weapon,held->materials[j*2],object_light_cache[j])) {
                 body_gun->shaders->select(gun_vertices,collector,*object_view.shader);
@@ -8259,6 +8700,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             }
             collect_pstencil_sun(i,std::span<const Vertex>(world).subspan(shadow_gun_first),a.source_camouflage.primary);
           }
+          const auto left_first=world.size();
           if(!a.dead && handheld_visible && a.secondary_weapon.datum!=null_datum) {
             const auto &left_bank=body_guns.at(a.secondary_weapon.definition);
             const auto &left=left_bank.gun;
@@ -8266,8 +8708,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             if(const auto rendered=completed_render_nodes.find(a.secondary_weapon.datum);rendered!=completed_render_nodes.end())
               nodes=rendered->second;
             else if(world_current.source_body_poses_authoritative) {
-              if(std::none_of(world_current.source_body_poses.begin(),world_current.source_body_poses.end(),
-                  [&](const auto& pose){return pose.object==a.secondary_weapon.datum;}))
+              if(!frame_body_poses.find(a.secondary_weapon.datum))
                 throw FormatError("Source left-hand weapon lost its completed WORLD pose");
               nodes=replica_world_nodes(a.secondary_weapon.datum);
             } else {
@@ -8278,7 +8719,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
               nodes=pose_model_nodes_world(left.model,source_object_transform(aligned.position,aligned.forward,aligned.up,1,false),
                   left.idle?&*left.idle:nullptr,body_time);
             }
-            auto selected=selected_world_vertices(left,a.secondary_weapon.datum,i,nodes,"secondary");
+            auto selected=selected_world_vertices(left,a.secondary_weapon.datum,i,nodes,"secondary",
+                validate_held_only(a.secondary_weapon.datum));
             if(options.node_observer && options.observe_submitted_nodes)options.node_observer(i,world_current.tick,
                 {MultiplayerNodeStage::world_submitted,a.secondary_weapon.datum,left.render_model,
                   0,world_blend,nodes,null_datum,0,false,frames,1});
@@ -8288,6 +8730,17 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
               left.shaders->append_selected(world,vertices,collector,*object_view.shader,left_bank.materials[j*2+1]);
             bindings.push_back({left_bank.materials[j*2+1],unsigned(left.model.mesh.materials.size()),object_light_cache[j].lighting});
           }
+          if(collect_object_motion && world_current.players[j].source_camouflage.primary<=0.f) {
+            // Exclude the separate shield layers. A hand swap or a dropped
+            // item must never connect two poses across different attachments.
+            const auto remember=[&](std::uint32_t owner,std::size_t first,std::size_t end,unsigned slot) {
+              if(owner!=null_datum && end>first)
+                body_motion.push_back({owner,first,end-first,(motion_players[j].epoch<<2)|slot});
+            };
+            remember(body_handle(a),shadow_body_first,shadow_gun_first,0);
+            remember(a.source_weapon,shadow_gun_first,left_first,1);
+            remember(a.secondary_weapon.datum,left_first,world.size(),2);
+          }
         }
       };
       // Posing lane dispatch. Sequential order: vehicles, scene owners, loose
@@ -8296,7 +8749,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       // one) into staging containers while this thread runs the scene owners; the splice after the loose weapons
       // restores the sequential append order (draws: vehicles | scene owners
       // | loose weapons | corpses; world and light bindings: scene owners |
-      // bodies) and rebases the two records that carry world offsets. The job
+      // bodies) and rebases the records that carry world offsets. The job
       // first restores this thread's floating-point environment (the overlap
       // thread starts a job with clear sticky flags) and the lane is taken
       // only when GPU skin admission already holds here, so the precision
@@ -8331,7 +8784,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         const SourceObjectViewLod lane_view=object_view;
         PosingLaneInputs lane_inputs;
         for(unsigned j=0;j<multiplayer_capacity;++j)
-          if(body_present(world_shown.players[j]) && (options.capture_third_person || j!=id || world_shown.players[j].dead || third_person_vehicle_view)) {
+          if(body_present(world_shown.players[j]) && (third_person || j!=id || world_shown.players[j].dead || third_person_vehicle_view)) {
             const auto &a=world_shown.players[j];
             if(gait[j]&&!a.dead)lane_inputs.gait_facing[j]=gait[j]->facing(world_animation_blend);
             if(gait[j]&&gait_units[j]==a.source_unit)lane_inputs.gait_sample[j]=gait[j]->sample(world_animation_blend);
@@ -8384,6 +8837,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         world.insert(world.end(),lane_world.begin(),lane_world.end());
         for(auto k=depth_mark;k<model_depth_selections[i].size();++k)model_depth_selections[i][k].first+=world_mark;
         for(auto k=skin_mark;k<unit_skin_submissions[i].size();++k)unit_skin_submissions[i][k].first+=world_mark;
+        for(auto& range:body_motion)range.first+=world_mark;
         bindings.insert(bindings.end(),lane_bindings.begin(),lane_bindings.end());
         posing_lane_world_capacity[i]=std::max(posing_lane_world_capacity[i],lane_world.size());
       } else {
@@ -8443,7 +8897,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       measure(timing.view[i].body_ms);
       const auto &registered_view=live_client()?client_fp_views[i]:live_match().first_person_view(i);
       const auto primary_player=p;
-      const bool source_fp= !options.capture_third_person && native_fp_presentation();
+      const bool source_fp= !third_person && native_fp_presentation();
       const auto source_up=camera.oriented?camera.up:cross(view_forward,{-std::sin(camera.yaw),std::cos(camera.yaw),0});
       std::vector<SourceFirstPersonModelTu15> source_models;
       if(source_fp && !p.dead && !third_person_vehicle_view) {
@@ -8554,6 +9008,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           const auto observed_vertices=options.animation_observer?vertices:std::vector<Vertex>{};
           body.first_person_body.shaders->select_indexed(vertices,ordinals,collector,*object_view.shader);
           const auto first=world.size();append_world(world,vertices,body.first_person_body_materials[id]);
+          if(collect_object_motion && p.source_camouflage.primary<=0.f && world.size()>first)
+            body_motion.push_back({registered_view.unit,first,world.size()-first,(motion_players[id].epoch<<2)|3u});
           if(body_fraction_sweep && current.tick==options.capture_tick && std::getenv("HALO2_VIEW_DIAGNOSTICS"))
             diagnostic_primary_body.assign(world.begin()+first,world.end());
           if(native_shadow_frame && !native_render_frame && !vertices.empty())model_depth_selections[i].push_back({registered_view.unit,
@@ -8567,7 +9023,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       const auto native_draws=source_fp?native_fp_draws(registered_view,primary_player,source_models):SourceFirstPersonDrawsTu15{};
       Transform primary_camera_adjustment;
       bool native_arms_consumed{};
-      for(unsigned hand_index=0;hand_index<2 && !options.capture_third_person;++hand_index) {
+      std::size_t foreground_motion_count{};
+      for(unsigned hand_index=0;hand_index<2 && !third_person;++hand_index) {
         // TU1678C1 leaves both hand registrations NONE before the genuine
         // deferred unit birth. Do not resolve a weapon/model for an absent hand.
         if(registered_view.hands[hand_index].weapon==null_datum)continue;
@@ -8768,16 +9225,20 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           // pose.arms is the complete character FP model: arms, hands and fingers.
           // The weapon's separate object owner is excluded from this layer.
           append_shields(foregrounds[i],pose.arms,v.hand_shields,i,id,true,owner,*object_view.shader);
+          // Measure the selected draws in the submitted bank, after shield copies.
+          const auto arms_first=foregrounds[i].size();
+          std::size_t weapon_first;
           const auto *reference_append=std::getenv("HALO2_REFERENCE_COPY_FIRST_PERSON");
           if(reference_append && *reference_append) {
-          hands.shaders->select(pose.arms,owner,*object_view.shader);
-          gun.shaders->select(pose.weapon,owner,*object_view.shader);
-          append(foregrounds[i], std::move(pose.arms), v.hand_materials[id], {});
-          append(foregrounds[i], std::move(pose.weapon), gun.material, {});
+            hands.shaders->select(pose.arms,owner,*object_view.shader);
+            gun.shaders->select(pose.weapon,owner,*object_view.shader);
+            append(foregrounds[i], std::move(pose.arms), v.hand_materials[id], {});
+            weapon_first=foregrounds[i].size();
+            append(foregrounds[i], std::move(pose.weapon), gun.material, {});
           } else if(deferred_gun.gpu || deferred_arms.gpu) {
             const auto deferred_first=foregrounds[i].size();
             const auto append_model=[&](const Visual &visual,std::vector<Vertex> &vertices,
-                const ModelSkinWorldPose &deferred,std::uint32_t model_owner,unsigned material_offset) {
+                ModelSkinWorldPose &deferred,std::uint32_t model_owner,unsigned material_offset) {
               const auto first=foregrounds[i].size();
               if(!deferred.gpu) {
                 visual.shaders->append_selected(foregrounds[i],vertices,owner,*object_view.shader,material_offset);
@@ -8785,12 +9246,14 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
                 auto geometry=std::make_shared<ModelSkinGeometry>();
                 geometry->owner=model_owner;geometry->definition=visual.definition;
                 geometry->render_model=visual.render_model;geometry->lod=4;
-                geometry->vertices=vertices;geometry->source_vertices.resize(vertices.size());
-                for(std::size_t v=0;v<vertices.size();++v)geometry->source_vertices[v]=std::uint32_t(v);
+                // Shields have consumed the pose. The submission now owns its local bank and palette.
+                geometry->vertices=std::move(vertices);
+                geometry->source_vertices.resize(geometry->vertices.size());
+                for(std::size_t v=0;v<geometry->vertices.size();++v)geometry->source_vertices[v]=std::uint32_t(v);
                 visual.shaders->select_indexed(geometry->vertices,geometry->source_vertices,owner,*object_view.shader);
                 geometry->bindings.reserve(geometry->source_vertices.size());
                 for(const auto ordinal:geometry->source_vertices)geometry->bindings.push_back(visual.model.skin.at(ordinal));
-                geometry->palette=deferred.palette;geometry->post_identity_placement=true;
+                geometry->palette=std::move(deferred.palette);geometry->post_identity_placement=true;
                 // model_skin_world_pose admitted this whole local bank with
                 // this palette; select_indexed only filtered it and the
                 // material add touches no admitted field, so every record
@@ -8804,6 +9267,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             };
             const auto arms=append_model(hands,pose.arms,deferred_arms,registered_view.unit,v.hand_materials[id]);
             const auto weapon=append_model(gun,pose.weapon,deferred_gun,p.source_weapon,gun.material);
+            weapon_first=weapon.first;
             // Preserve selection before placement, and the original arms→gun
             // order for CPU consumers. GPU records run this graph after skin.
             if(!deferred_arms.gpu)place_vertices(std::span{foregrounds[i]}.subspan(arms.first,arms.second),0,{});
@@ -8839,6 +9303,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           } else {
             const auto first=foregrounds[i].size();
             hands.shaders->append_selected(foregrounds[i],pose.arms,owner,*object_view.shader,v.hand_materials[id]);
+            weapon_first=foregrounds[i].size();
             gun.shaders->append_selected(foregrounds[i],pose.weapon,owner,*object_view.shader,gun.material);
             // Keep append's original identity placement arithmetic, including
             // its signed-zero behavior. Selection and the material base are
@@ -8858,10 +9323,21 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             }
 #endif
           }
+          if(collect_object_motion && local_camouflage.source_camouflage.primary<=0.f) {
+            const auto retain=[&](std::size_t first,std::size_t end,std::uint32_t object,
+                                  const Visual& visual,unsigned slot) {
+              if(first==end || object==null_datum || visual.definition==null_datum ||
+                 visual.render_model==null_datum)return;
+              foreground_motion_ranges[i][foreground_motion_count++]={first,end-first,object,
+                  visual.definition,visual.render_model,slot};
+            };
+            retain(arms_first,weapon_first,registered_view.unit,hands,2*hand_index);
+            retain(weapon_first,foregrounds[i].size(),p.source_weapon,gun,2*hand_index+1);
+          }
         }
       }
       }
-      if(source_particle_world && !options.capture_third_person && !p.dead && !third_person_vehicle_view) {
+      if(source_particle_world && !third_person && !p.dead && !third_person_vehicle_view) {
         const auto depth=menu_world_depth_clip_planes({.015625f,1024.f,MenuWorldDepthBoundary::none,0,true});
         MuzzleEffectView effects_view;
         effects_view.camera=source_view_shader_bank(foreground_render_camera,1024.f,camera.position,
@@ -8900,6 +9376,43 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       view.width = rect.right - rect.left;
       view.height = rect.bottom - rect.top;
       view.vertices = world;
+      if(collect_object_motion) {
+        auto& owners=motion_owners[i];
+        owners.reserve(owners.size()+corpse_motion.size()+scene_motion.size()+body_motion.size());
+        owners.insert(owners.end(),std::make_move_iterator(corpse_motion.begin()),std::make_move_iterator(corpse_motion.end()));
+        const auto add_range=[&](const MotionRange& range)->ModelObjectDraw& {
+          auto& draw=owners.emplace_back();
+          draw.vertices=view.vertices.subspan(range.first,range.count);
+          draw.source_object=range.owner;
+          draw.object_motion_epoch=range.epoch;
+          return draw;
+        };
+        for(const auto& range:scene_motion)add_range(range);
+        // A deferred unit submission spans exactly one appended body or
+        // attachment. Its offset is relative to that range in the history.
+        auto& skins=motion_skins[i];
+        skins.reserve(unit_skin_submissions[i].size());
+        auto skin=unit_skin_submissions[i].begin();
+        const auto end=unit_skin_submissions[i].end();
+        for(const auto& range:body_motion) {
+          auto& draw=add_range(range);
+          while(skin!=end && skin->first<range.first)++skin; // Skipped camouflage.
+          if(skin!=end && skin->first==range.first) {
+            skins.push_back({0,skin->geometry});
+            draw.deferred_skins={&skins.back(),1};
+            ++skin;
+          }
+        }
+        view.object_motion_owners=owners;
+        // A change of observer or same-unit camera cut can leave the new
+        // projection close enough to pass the renderer's geometric cut test.
+        view.object_motion_camera_epochs={
+            (std::uint64_t(p.source_player)<<32)|p.source_unit,
+            (std::uint64_t(p.source_parent)<<32)|p.source_teleport_serial,
+            (std::uint64_t(theater?theater->restores():0)<<32)|(std::uint64_t(id)<<24)|
+            (std::uint64_t(std::uint16_t(p.source_seat))<<8)|(unsigned(p.dead)<<3)|
+            (unsigned(third_person)<<2)|(unsigned(vehicle_view)<<1)|unsigned(third_person_vehicle_view)};
+      }
       if(objective_goal_material!=null_datum) {
         auto& queue=objective_goal_queues[i];auto& geometry=objective_goal_vertices[i];auto& bindings=objective_goal_bindings[i];
         queue.reset_world();geometry.clear();bindings.clear();
@@ -8923,6 +9436,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       view.full_surface = true;
       view.foreground = foregrounds[i];
       view.deferred_foreground_skins=foreground_skin_submissions[i];
+      view.foreground_motion_ranges=std::span{foreground_motion_ranges[i]}.first(foreground_motion_count);
       view.camouflage=camouflage;
       view.camouflage_groups=camouflage_groups[i];
       if(options.camouflage_layer_observer)view.completed_camouflage_draw_observer=
@@ -8940,7 +9454,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             {}}; // Valid interval does not consume the retained default-color pointer.
       }
       if(user_fov)view.foreground_projection_vertical_angle=foreground_projection_angle;
-      if(!options.capture_third_person)view.foreground_particles=foreground_particles[i];
+      if(!third_person)view.foreground_particles=foreground_particles[i];
       view.world_particles=world_particles[i];
       view.lens_queries=lens_queries[i];
       view.lens_draws=lens_draws[i];
@@ -9006,9 +9520,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           std::vector<Vertex> vertices;
           unsigned lod{};std::vector<unsigned> sections;
           if(live_client() && !source_render_world) {
-            const auto pose=std::find_if(world_current.source_body_poses.begin(),world_current.source_body_poses.end(),
-                [&](const auto &p){return p.object==owner;});
-            if(pose==world_current.source_body_poses.end())return false;
+            const auto *pose=frame_body_poses.find(owner);
+            if(!pose)return false;
             if(!pose->model)throw FormatError("Path Tracing replica caster lacks its native model region owner");
             auto definition=source_secondary_models.find(visual.definition);
             if(definition==source_secondary_models.end())definition=source_secondary_models.emplace(
@@ -9169,7 +9682,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         uploaded_sensor_tick[i]=current.tick;
       }
       const auto board=scoreboard?scoreboard->draw(current,ids,i,drawable_w,drawable_h,split):MultiplayerScoreboard::Draw{};
-      if(board.normal_hud && !options.capture_third_person) {
+      if(board.normal_hud && !third_person && (!theater || theater->show_hud())) {
         unit_hud.prompt_device(i,prompt_devices.device(i));
         unit_hud.prompt_boarding_buttons(i,platform.desktop->keyboard_settings,platform.desktop->controller_settings);
         unit_hud.prompt_gamepad_buttons(i,native_action_prompt_controller_buttons(platform.desktop->controller_settings));
@@ -9313,12 +9826,12 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         const Vertex d{{view.left,view.top+view.height,alpha},rgb,{0,1},material};
         hud_vertices.insert(hud_vertices.end(),{a,b,c,a,c,d});
       }
-      if(!options.capture_third_person)hud_vertices.insert(hud_vertices.end(),board.paint.draw.vertices.begin(),board.paint.draw.vertices.end());
+      if(!third_person && (!theater || theater->show_hud()))hud_vertices.insert(hud_vertices.end(),board.paint.draw.vertices.begin(),board.paint.draw.vertices.end());
       views.back().screen_flash_after_ui_vertex=hud_vertices.size();
       if(options.scoreboard_observer)options.scoreboard_observer(i,board.normal_hud,board.layout,board.paint);
       measure(timing.view[i].hud_ms);
     }
-    if(audio && source_weapon_audio.world) {
+    if(audio && source_audio.world) {
       // Every input above is the actual submitted local camera. The original
       //18EE50 owner performs object/PVS/distance decisions; copied requests
       //are consumed only after its read-only observer boundary has closed.
@@ -9338,22 +9851,23 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           timed{time_object_audio,object_audio_started,object_audio_ms,object_audio_steps};
         audio->object_loop_listeners(options.bsp,object_audio_views);
         // 18DC70 scales weather-flagged background sound by the actual weather.
-        source_weapon_audio.world->tu15_world().publish_native_weather(live_match().simulation().weather());
+        source_audio.world->tu15_world().publish_native_weather(live_match().simulation().weather());
         // 129170 fades the listener's sound environments by the sound frame
         // time; their reverbs then reach the mixer.
-        source_weapon_audio.world->tu15_world().publish_native_sound_elapsed(elapsed);
-        source_weapon_audio.world->tu15_world().step_native_object_audio(object_audio_views,elapsed);
-        audio->sound_environments(source_weapon_audio.world->tu15_world().native_sound_environments());
-        audio->global_sound_environment(source_weapon_audio.world->tu15_world().native_sound_global_environment());
-        for(const auto& request:source_weapon_audio.loops)try{audio->object_loop_request(request);}
+        source_audio.world->tu15_world().publish_native_sound_elapsed(elapsed);
+        source_audio.world->tu15_world().step_native_object_audio(object_audio_views,elapsed);
+        deliver_source_audio();
+        audio->sound_environments(source_audio.world->tu15_world().native_sound_environments());
+        audio->global_sound_environment(source_audio.world->tu15_world().native_sound_global_environment());
+        for(const auto& request:source_audio.loops)try{audio->object_loop_request(request);}
           catch(const std::exception& error){
             rejected_object_loops.insert(request.arguments[0]);
             const auto key="Object loop "+std::to_string(request.arguments[0])+": "+error.what();
             if(reported_world_effect_gaps.insert(key).second)std::cerr<<key<<'\n';
           }
-        source_weapon_audio.loops.clear();audio->object_loop_frame(elapsed);
+        source_audio.loops.clear();audio->object_loop_frame(elapsed);
         // 221A70/221E30: obstruction and occlusion through the structure.
-        auto& native_world=source_weapon_audio.world->tu15_world();
+        auto& native_world=source_audio.world->tu15_world();
         const SourceSoundObstructionWorldTu15 structure{
             [&native_world](std::uint32_t address,std::size_t size){return native_world.memory().view(address,size);},
             [&](Vec3 from,Vec3 to)->std::optional<float>{
@@ -9385,6 +9899,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
     timing.vehicle_skin_reuses=vehicle_frame_poses.reuses();
     timing.unit_skin_builds=unit_frame_poses.builds();
     timing.unit_skin_reuses=unit_frame_poses.reuses();
+    if(theater_overlay)theater_overlay->draw(hud_vertices,*theater,drawable_w,drawable_h);
     std::vector<UiBackdrop> pause_backdrops;
     if(pause_menu) {
       auto overlay=pause_menu->draw(drawable_w,drawable_h);
@@ -9408,7 +9923,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       material_frame.add(view.path_tracing_body_occluders);
       material_frame.add(view.background);material_frame.add(view.water_reflection_background);
       for(const auto &binding:view.source_bsp_bindings)if(binding.material)material_frame.add(*binding.material);
-      for(const auto &object:view.objects)material_frame.add(object.vertices);
+      for(const auto &object:view.objects)material_frame.add(object.vertices,object.material_runs);
       for(const auto &draw:view.light_volumes)for(const auto &binding:draw.bitmap_materials)material_frame.add(binding.material);
       for(const auto &draw:view.effect_lights)material_frame.add(draw.material_slot);
       for(const auto &draw:view.raw_effect_lights)material_frame.add(draw.material_slot);
@@ -9449,47 +9964,27 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       const auto &material_state=foreground_materials[m]?current:world_current;
       selected_material_time=foreground_materials[m]?
           double(current.tick)*tick_seconds+double(blend)*tick_seconds:shader_time;
-      if(material_camouflage[m])bind_object_camouflage(material,*material_camouflage[m]);
+      if(const auto camouflage=material_bindings.camouflage(m))bind_object_camouflage(material,*camouflage);
       int ammunition=0;
       std::uint32_t material_weapon=null_datum,material_definition=null_datum;
       SourceWeaponShaderState shader_state;
       std::optional<FunctionValue> primary_trigger;
-      for(const auto &[representation,v]:species)
-        for(unsigned i=0;i<ids.size();++i)
-          for(unsigned hand=0;hand<2;++hand) {
-            if(v.guns.empty())continue;
-            const auto &gun=v.guns.at(i*2+hand);
-            if(m>=gun.material && m<gun.material+gun.model.mesh.materials.size()) {
-              const auto &player=current.players[ids[i]];
-              if((hand?player.secondary_weapon.definition:player.weapon)!=representation.second)continue;
-              ammunition=hand?player.secondary_weapon.loaded:player.loaded;
-              material_weapon=hand?player.secondary_weapon.datum:player.source_weapon;
-              material_definition=representation.second;
-              shader_state=hand?player.secondary_weapon.shader:player.weapon_shader;
-              primary_trigger.reset();
-              if(const auto weapon=content.weapons.find(material_definition);weapon!=content.weapons.end() && !weapon->second.triggers.empty()) {
-                const auto &trigger=hand?player.secondary_weapon.trigger:player.weapon_trigger;
-                primary_trigger=source_weapon_primary_charge(trigger.mode,trigger.ticks,
-                    weapon->second.triggers[0].charging_seconds,tick_seconds);
-              }
-            }
-          }
-      for(const auto &[datum,body]:body_guns)for(unsigned i=0;i<object_slots;++i)
-        for(unsigned hand=0;hand<2;++hand)if(m>=body.materials[i*2+hand] &&
-            m<body.materials[i*2+hand]+body.gun.model.mesh.materials.size()) {
-          const auto &player=material_state.players[i];
-          if((hand?player.secondary_weapon.definition:player.weapon)!=datum)continue;
-          ammunition=hand?player.secondary_weapon.loaded:player.loaded;
-          material_weapon=hand?player.secondary_weapon.datum:player.source_weapon;
-          material_definition=datum;
-          shader_state=hand?player.secondary_weapon.shader:player.weapon_shader;
-          primary_trigger.reset();
-          if(const auto weapon=content.weapons.find(material_definition);weapon!=content.weapons.end() && !weapon->second.triggers.empty()) {
-            const auto &trigger=hand?player.secondary_weapon.trigger:player.weapon_trigger;
-            primary_trigger=source_weapon_primary_charge(trigger.mode,trigger.ticks,
-                weapon->second.triggers[0].charging_seconds,tick_seconds);
-          }
+      material_bindings.visit(m,[&](const auto& binding) {
+        if(binding.foreground && binding.slot>=ids.size())return;
+        const auto& player=binding.foreground?current.players[ids[binding.slot]]:material_state.players[binding.slot];
+        const bool hand=binding.secondary;
+        if((hand?player.secondary_weapon.definition:player.weapon)!=binding.definition)return;
+        ammunition=hand?player.secondary_weapon.loaded:player.loaded;
+        material_weapon=hand?player.secondary_weapon.datum:player.source_weapon;
+        material_definition=binding.definition;
+        shader_state=hand?player.secondary_weapon.shader:player.weapon_shader;
+        primary_trigger.reset();
+        if(const auto weapon=content.weapons.find(material_definition);weapon!=content.weapons.end() && !weapon->second.triggers.empty()) {
+          const auto &trigger=hand?player.secondary_weapon.trigger:player.weapon_trigger;
+          primary_trigger=source_weapon_primary_charge(trigger.mode,trigger.ticks,
+              weapon->second.triggers[0].charging_seconds,tick_seconds);
         }
+      });
       const SourceWorldWeaponDefinition *shader_definition=material_definition==null_datum?nullptr:
           &weapon_shader_definitions.at(material_definition);
       std::vector<SourceWeaponMagazineState> magazines;
@@ -9711,6 +10206,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       host.pre_render_ms=std::chrono::duration<double,std::milli>(Clock::now()-now).count();
       host.match_step=timing.match_step;host.state_projection=timing.state_projection;host.post_step=timing.post_step;
       host.shared_pre_view_ns=timing.shared_pre_view_ns;host.native_view=timing.native_view;
+      host.unit_skin_builds=timing.unit_skin_builds;host.unit_skin_reuses=timing.unit_skin_reuses;
       for(unsigned view=0;view<host.view.size();++view) {
         const auto &source=timing.view[view];
         host.view[view]={source.camera_lighting_ms,source.static_world_ms,source.objects_ms,
@@ -9781,7 +10277,8 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           view.path_tracing_secondary_bodies={};
         }
       }
-      const auto capture_path=options.frame_capture?options.frame_capture(current):
+      const auto capture_path=theater && !theater->screenshot().empty()?theater->screenshot():
+          options.frame_capture?options.frame_capture(current):
           capture?options.screenshot:std::filesystem::path{};
       std::string shadow_capture_receipt;
       if((options.capture_tick || options.frame_capture) && !capture_path.empty()) {
@@ -9877,7 +10374,15 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
           for(const auto& draw:root.receivers)receivers.push_back(&draw);
         const SourceShadowRawPlan empty_apply_plan;
         const auto& apply_plan=views[i].raw_source_shadows?*views[i].raw_source_shadows:empty_apply_plan;
-        const auto selected=source_model_depth_apply_selections_tu15(model_depth_selections[i],apply_plan);
+        static const bool rebuild_apply=[]{
+          const auto* e=std::getenv("HALO2_REFERENCE_REBUILD_MODEL_APPLY");return e && *e;
+        }();
+        std::optional<detail::ModelDepthApplyIndex> apply_index;
+        if(!options.model_depth_vertices_observer && !rebuild_apply)apply_index.emplace(apply_plan);
+        const auto select=[&](std::span<const SourceModelDepthSelection> selections) {
+          return apply_index?apply_index->select(selections):source_model_depth_apply_selections_tu15(selections,apply_plan);
+        };
+        const auto selected=select(model_depth_selections[i]);
         const auto bind=[&](std::span<const SourceModelDepthSelection> selections,
             std::span<const Vertex>& vertices,const SourceModelDepthInput*& owner) {
           if(selections.empty())return;
@@ -9890,7 +10395,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
         };
         bind(selected,views[i].vertices,views[i].source_model_depth);
         for(auto& object:model_object_draws[i])if(object.source_model_selection) {
-          const auto parts=source_model_depth_apply_selections_tu15(std::span(&*object.source_model_selection,1),apply_plan);
+          const auto parts=select(std::span(&*object.source_model_selection,1));
           bind(parts,object.vertices,object.source_model_depth);
         }
       }
@@ -9968,6 +10473,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
       options.frame_observer(timing);
     }
     if (timing.submitted) {
+      if(theater)theater->presented();
       if(terminal_current_endpoint){
         authority.adopt_terminal_endpoint(terminal_current_endpoint,current_receipt);
         terminal_current_endpoint.reset();terminal_display_origin=current_receipt;
@@ -9994,6 +10500,7 @@ static int run_multiplayer_impl(const MultiplayerOptions &request,
             << " connected=" << joined << " peak_players=" << peak_players << '\n';
   if(terminal_certified_playout)std::cout<<"Terminal certified playout adoptions="<<terminal_adoptions
       <<" queue_peak="<<terminal_snapshot_peak<<" queue_wire_bytes_peak="<<terminal_snapshot_bytes_peak<<" lag_peak_ticks="<<terminal_lag_peak<<std::endl;
+  if(recording)publish_recent_film(options.theater_directory,*recording);
   retain_outcome(exit_reason, current, joined,&current_receipt);
   for(auto *pad:platform.pads)send_controller_rumble(pad,{},false,false,true);
   if(exit_reason==MultiplayerExitReason::session_world_close) {

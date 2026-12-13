@@ -22,10 +22,10 @@ struct BlurPush {
     glm::ivec4 bounds;
     glm::vec2 extent;
     float shutter_fraction;
-    std::uint32_t w_depth;
+    float w_distance;
 };
 static_assert(offsetof(BlurPush, bounds) == 64 && offsetof(BlurPush, extent) == 80);
-static_assert(offsetof(BlurPush, shutter_fraction) == 88 && offsetof(BlurPush, w_depth) == 92);
+static_assert(offsetof(BlurPush, shutter_fraction) == 88 && offsetof(BlurPush, w_distance) == 92);
 static_assert(sizeof(BlurPush) == 96);
 
 struct ShaderModule {
@@ -140,6 +140,7 @@ struct ObjectMotionBlurPass::Impl {
         const VkVertexInputAttributeDescription attributes[]{
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ObjectMotionBlurVertex, current)},
             {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ObjectMotionBlurVertex, previous)},
+            {2, 0, VK_FORMAT_R32_UINT, offsetof(ObjectMotionBlurVertex, source_raster)},
         };
         VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vertex.vertexBindingDescriptionCount = 1;
@@ -212,10 +213,12 @@ void ObjectMotionBlurPass::begin_frame() { impl_->next_upload = 0; }
 
 void ObjectMotionBlurPass::record(VkCommandBuffer command, VkFramebuffer framebuffer,
     VkViewport viewport, VkRect2D clip, const glm::mat4& matrix, glm::vec2 jitter,
-    bool w_depth, float shutter_fraction, std::span<const ObjectMotionBlurVertex> vertices) {
+    float w_distance, float shutter_fraction, std::span<const ObjectMotionBlurVertex> vertices) {
     if (vertices.empty() || !clip.extent.width || !clip.extent.height ||
         !std::isfinite(shutter_fraction) || shutter_fraction <= 0.0f)
         return;
+    if (!std::isfinite(w_distance) || w_distance < 0.0f)
+        throw FormatError("Object motion blur requires a finite nonnegative W distance");
     if (vertices.size() % 3 || vertices.size() > std::numeric_limits<std::uint32_t>::max())
         throw FormatError("Object motion blur requires a complete triangle stream");
 
@@ -228,7 +231,7 @@ void ObjectMotionBlurPass::record(VkCommandBuffer command, VkFramebuffer framebu
     const auto right = clip.offset.x + std::int32_t(clip.extent.width);
     const auto bottom = clip.offset.y + std::int32_t(clip.extent.height);
     const BlurPush push{matrix, {clip.offset.x, clip.offset.y, right, bottom},
-        {viewport.width, viewport.height}, shutter_fraction, w_depth};
+        {viewport.width, viewport.height}, shutter_fraction, w_distance};
     viewport.x += jitter.x;
     viewport.y += jitter.y;
 

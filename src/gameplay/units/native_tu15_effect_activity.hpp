@@ -13,6 +13,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "gameplay/units/native_tu15_effect_activity_systems.hpp"
+#include "halo2/multiplayer_sound_listeners_tu15.hpp"
 
 namespace halo2::native_effect_activity_detail {
 using native_object_tick_detail::Trace;
@@ -115,7 +116,17 @@ template<class State,class Route> struct Activity : Port<State> {
             gp[edx]=std::uint32_t(std::int32_t(std::int16_t(argument)));                           // MOVSX EDX,CX
             this->call_routed(route,0x17c5ffu,0x17c604u,0x3eb10u);this->test8(al());break;      // TEST AL,AL
         case Test::flagged_position:this->call_routed(route,0x17c62au,0x17c62fu,0x11e7b0u);break;
-        case Test::position:this->call_routed(route,0x17c637u,0x17c63cu,0x11e780u);break;
+        case Test::position:
+            this->call_routed(route,0x17c637u,0x17c63cu,0x11e780u);
+            // 13B6F0 also computed the visibility set for all players.
+            // Consult it only for an authority with a remote listener.
+            if(!al() && !MultiplayerSoundListenersTu15::remote(this->s.memory).empty()) {
+                const auto cluster=physics_step_detail::r(this->s.memory,argument+4u,2);
+                if(MultiplayerSoundListenersTu15::visible_to_players(cluster,[&](auto at){
+                    return physics_step_detail::r(this->s.memory,at,4);
+                }))set_low_byte(gp[eax],1u);
+            }
+            break;
         case Test::retire:
             gp[eax]=argument;this->call_routed(route,0x17c673u,0x17c678u,0x17a4a0u);this->test8(al());break;   // MOV EAX,EBX
         }

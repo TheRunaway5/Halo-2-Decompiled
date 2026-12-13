@@ -1,4 +1,5 @@
 #include "halo2/multiplayer_world.hpp"
+#include "halo2/theater.hpp"
 #include "halo2/native_player_profile.hpp"
 #include "halo2/online_match_session.hpp"
 #include "halo2/gameplay_font_source.hpp"
@@ -123,6 +124,7 @@ std::shared_ptr<const std::filesystem::path> source_storage(
 std::unique_ptr<MultiplayerObjectRuntime> object_world(
     const Cache &cache,const MultiplayerOptions &options,const SlayerRules &rules,
     const std::shared_ptr<const std::filesystem::path> &storage,
+    std::optional<std::uint32_t> &initial_auxiliary_seed,
     std::shared_ptr<PhysicsLiveClockSource> clock={},std::shared_ptr<SourceExecutionInputs> inputs={}) {
   if(inputs && (!storage || options.online_match || options.host_port || !options.join.empty() ||
       options.dedicated || options.replay))
@@ -189,6 +191,18 @@ std::unique_ptr<MultiplayerObjectRuntime> object_world(
     if(!rng)throw FormatError("Reference source RNG requires its constructed owner");
     memory.view(rng,8);const auto seed=*options.reference_auxiliary_seed;
     memory.write(rng+4u,std::as_bytes(std::span(&seed,1)));
+  }
+  // Observe the same auxiliary word just before the match constructor runs
+  // scenario factories. A playback world has its own private copy.
+  if(options.theater || (!options.theater_directory.empty() && !options.online_match &&
+      !options.host_port && options.join.empty() && !options.dedicated && cache.is_mcc())) {
+    auto &memory=world->memory();
+    const auto rng=Bytes(memory.view(0x4f3cd8u,4)).u32(0);
+    if(rng) {
+      if(options.theater)if(const auto seed=options.theater->film().auxiliary_seed)
+        world->tu15_world().write_source_call_input(rng+4u,std::as_bytes(std::span(&*seed,1)));
+      initial_auxiliary_seed=Bytes(memory.view(rng,8)).u32(4);
+    }
   }
   if(options.source_world_observer)options.source_world_observer(world->memory());
   return world;
@@ -414,7 +428,8 @@ MultiplayerPreparedWorld::MultiplayerPreparedWorld(const MultiplayerOptions& opt
    tags(world_tags(cache,options.bsp)),
    content(assets?assets->take_content(options,script_input):world_content(*cache,options,script_input)),rules(world_rules(*cache,options,content)),
    source_savegames(source_storage(*cache,options,rules,shadow!=nullptr)),
-   source_objects(object_world(*cache,options,rules,source_savegames,clock?clock:(shadow?shadow->clock:nullptr),std::move(inputs))),
+   deferred_spawn(options.defer_initial_player_spawn),
+   source_objects(object_world(*cache,options,rules,source_savegames,initial_auxiliary_seed,clock?clock:(shadow?shadow->clock:nullptr),std::move(inputs))),
    match(content,options.bsp,options.native_spawn_inputs.empty()?cache->spawns():
        std::span<const Spawn>(options.native_spawn_inputs),rules,{},result_clock_source(clock),source_objects.get(),options.campaign_difficulty ?
         std::optional(SourceSceneGameContext{1,rules.source_engine}):std::nullopt,options.campaign_spawn_input,source_replica_world(*cache,options,source_objects.get())),map_(options.map),shared_(options.shared_maps),

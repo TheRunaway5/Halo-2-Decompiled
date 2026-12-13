@@ -9,11 +9,13 @@
 
 namespace halo2 {
 namespace {
-std::uint32_t word(const SourceRuntimeMemory& memory,std::uint32_t address) {
-    const auto bytes=memory.view(address,4);
+std::uint32_t word(std::span<const std::byte,4> bytes) {
     std::uint32_t value{};
     for(unsigned n=0;n<4;++n)value|=std::to_integer<std::uint32_t>(bytes[n])<<(8*n);
     return value;
+}
+std::uint32_t word(const SourceRuntimeMemory& memory,std::uint32_t address) {
+    return word(memory.view(address,4).first<4>());
 }
 std::array<std::uint32_t,3> bindings(const SourceRuntimeMemory& memory) {
     return {word(memory,0x4c2aa8u),word(memory,0x4c2aacu),word(memory,0x52dfd0u)};
@@ -22,9 +24,10 @@ SourceLiveShadowStorageTu15 inspect(const SourceRuntimeMemory& memory) {
     SourceLiveShadowStorageTu15 result;
     result.bsp=word(memory,0x4ecc18u);
     if(!result.bsp)throw std::invalid_argument("TU1.5 shadow storage has no activated source BSP");
-    result.bsp_native=memory.native_address(result.bsp,0x160);
-    result.plane_count=word(memory,result.bsp+0x158u);
-    result.plane_rows=word(memory,result.bsp+0x15cu);
+    const auto bsp=memory.view(result.bsp,0x160);
+    result.bsp_native=NativeRuntimeAddress{reinterpret_cast<std::uintptr_t>(bsp.data())};
+    result.plane_count=word(bsp.subspan<0x158,4>());
+    result.plane_rows=word(bsp.subspan<0x15c,4>());
     if(std::bit_cast<std::int32_t>(result.plane_count)<0)
         throw std::invalid_argument("TU1.5 shadow BSP plane count is invalid");
     if(result.plane_count) {
@@ -47,19 +50,23 @@ SourceLiveShadowStorageTu15 inspect(const SourceRuntimeMemory& memory) {
                 throw std::invalid_argument("TU1.5 shadow storage allocations overlap");
     }
     result.allocator=word(memory,0x474cb8u);
-    if(!result.allocator || word(memory,result.hash+0x20u)!=0x1000u ||
-       word(memory,result.hash+0x24u)!=0x800u || word(memory,result.hash+0x28u)!=0x10u ||
-       word(memory,result.hash+0x2cu)!=0x1e8a0u || word(memory,result.hash+0x30u)!=0x1e8d0u ||
-       word(memory,result.hash+0x34u)!=result.allocator)
+    // Reborrow after all three permission checks. The single committed
+    // extent proves the owner and native identity of both subranges.
+    const auto hash=memory.view(result.hash,sizes[2]);
+    if(!result.allocator || word(hash.subspan<0x20,4>())!=0x1000u ||
+       word(hash.subspan<0x24,4>())!=0x800u || word(hash.subspan<0x28,4>())!=0x10u ||
+       word(hash.subspan<0x2c,4>())!=0x1e8a0u || word(hash.subspan<0x30,4>())!=0x1e8d0u ||
+       word(hash.subspan<0x34,4>())!=result.allocator)
         throw std::invalid_argument("TU1.5 shadow plane hash definition or allocator differs");
     constexpr std::array<char,32> name{"transparent planes"};
-    if(!std::ranges::equal(memory.view(result.hash,32),std::as_bytes(std::span(name))))
+    if(!std::ranges::equal(hash.first<32>(),std::as_bytes(std::span(name))))
         throw std::invalid_argument("TU1.5 shadow plane hash name differs");
     result.plane_storage_native=memory.native_address(result.plane_storage,0x1c000);
     result.index_storage_native=memory.native_address(result.index_storage,0x800);
-    result.hash_native=memory.native_address(result.hash,0x1203c);
-    result.buckets_native=memory.native_address(result.hash+0x3cu,0x4000);
-    result.nodes_native=memory.native_address(result.hash+0x403cu,0xe000);
+    result.hash_native=NativeRuntimeAddress{reinterpret_cast<std::uintptr_t>(hash.data())};
+    result.buckets_native=result.hash_native+0x3cu;
+    result.nodes_native=result.hash_native+0x403cu;
+    static_assert(0x3cu+0x4000u+0xe000u==sizes[2]);
     for(const auto address:std::array{result.bsp_native,result.plane_storage_native,
             result.index_storage_native,result.hash_native,result.buckets_native,result.nodes_native})
         if(address.value<=0xffffffffu)
@@ -91,7 +98,11 @@ SourceLiveShadowStorageTu15 source_live_shadow_storage_activate_tu15(PhysicsLive
 }
 void source_live_shadow_storage_validate_tu15(PhysicsLiveWorldTu15& world,
     const SourceLiveShadowStorageTu15& retained) {
-    if(inspect(world.memory())!=retained)
+    source_live_shadow_storage_validate_tu15(world.memory(),retained);
+}
+void source_live_shadow_storage_validate_tu15(const SourceRuntimeMemory& memory,
+    const SourceLiveShadowStorageTu15& retained) {
+    if(inspect(memory)!=retained)
         throw std::invalid_argument("TU1.5 shadow storage no longer belongs to its retained BSP activation");
 }
 SourceLiveShadowStorageTu15 source_live_shadow_storage_frame_tu15(PhysicsLiveWorldTu15& world) {

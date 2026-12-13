@@ -24,9 +24,11 @@ struct PanelSourceTexture {
         if(upload.handle)vkDestroyBuffer(gpu->device,upload.handle,nullptr);
         if(upload.memory)vkFreeMemory(gpu->device,upload.memory,nullptr);
     }
-    void bind(Fixture& owner,const Material& material,unsigned stage) {
+    void bind(Fixture& owner,const Material& material,unsigned stage,VkDescriptorSet destination={},
+              unsigned maximum_side=128) {
         gpu=&owner;
-        const Texture* sources[]{&material.diffuse,&material.detail,&material.bump};
+        const Texture* sources[]{&material.diffuse,&material.detail,&material.bump,&material.auxiliary};
+        require(stage<4,"Invalid authored texture stage");
         auto source=material.animated_textures[stage].empty()?*sources[stage]:
             material.animated_textures[stage].at(material.texture_frames[stage]);
         if(source.format>=14 && source.format<=16)source=prepare_xemu_bc_texture(source);
@@ -35,7 +37,8 @@ struct PanelSourceTexture {
         if(source.mips.empty())source.mips.push_back({source.width,source.height,0,std::size_t(source.width)*source.height*4});
         const auto& state=material.texture_states[stage];
         mip_level=std::min(state.max_mip,unsigned(source.mips.size()-1));
-        while(mip_level+1<source.mips.size() && (source.mips[mip_level].width>128 || source.mips[mip_level].height>128))++mip_level;
+        while(mip_level+1<source.mips.size() &&
+              (source.mips[mip_level].width>maximum_side || source.mips[mip_level].height>maximum_side))++mip_level;
         const auto& mip=source.mips[mip_level];width=mip.width;height=mip.height;
         const auto bytes=std::size_t(width)*height*4;
         require(mip.offset<=source.pixels.size() && bytes<=source.pixels.size()-mip.offset,
@@ -71,7 +74,7 @@ struct PanelSourceTexture {
         vkCmdPipelineBarrier(gpu->command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             0,0,nullptr,0,nullptr,1,&barrier);gpu->submit();
         const VkDescriptorImageInfo sampled{sampler,image.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=gpu->material;
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=destination?destination:gpu->material;
         write.dstBinding=stage;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.pImageInfo=&sampled;vkUpdateDescriptorSets(gpu->device,1,&write,0,nullptr);
     }

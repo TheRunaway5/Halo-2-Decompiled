@@ -91,6 +91,33 @@ int main(int argc,char **argv) {
                 ((changed[0]>100 && other[0]==0 && other[1]>100) ||
                  (changed[1]>100 && other[1]==0 && other[0]>100)),
                 "second owner's image update did not remain independent");
+
+            // Two owner sets copy the same resident material. Detaching its
+            // image changes the descriptor contents while retaining its handle.
+            auto vertices=mesh.vertices;
+            for(auto &vertex:vertices){vertex.position.x=3;vertex.material=2;}
+            std::array<ModelObjectDraw,2> objects;
+            objects[0].vertices=std::span(vertices).first(6);
+            objects[1].vertices=std::span(vertices).subspan(6);
+            ModelView view;view.camera=camera;view.full_surface=true;
+            view.width=640;view.height=480;view.objects=objects;
+            const auto owners=[&](const char *name) {
+                const auto path=output/name;
+                require(renderer.draw(camera,path,{},false,{},{},{},std::span(&view,1)),"owner residency draw failed");
+                return read(path);
+            };
+            const auto shared=owners("owners-shared.ppm");
+            renderer.update_image(2,blue);
+            const auto detached=owners("owners-detached.ppm");
+            const auto both=changed_halves(shared,detached);
+            require(both[0]>100 && both[1]>100,"resident descriptor update missed a copied owner");
+            require(owners("owners-stable.ppm").pixels==detached.pixels,"unchanged owner descriptors drifted");
+            for(auto &vertex:std::span(vertices).first(6))vertex.material=3;
+            const auto rebound=changed_halves(shared,owners("owners-rebound.ppm"));
+            require((rebound[0]==0 && rebound[1]==both[1]) || (rebound[1]==0 && rebound[0]==both[0]),
+                "changing one owner's material affected the other alias");
+            renderer.update_image(2,red_update);
+            require(owners("owners-restored.ppm").pixels==shared.pixels,"owner texture update did not restore pixels");
         }catch(...) {
             std::cerr.rdbuf(previous);std::cerr<<validation.str();
             SDL_DestroyWindow(window);SDL_Quit();throw;

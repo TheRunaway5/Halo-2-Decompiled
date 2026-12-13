@@ -17,4 +17,9 @@ void native_tu15_compound_shape_bounds(SourcePhysicsContactMemory&,NativeTu15Bou
     NativeTu15CompoundBoundsScratch,NativeTu15PhysicsFrameFp&,
     const NativeTu15ShapeBoundsServices&,const SourcePhysicsContactRecordObserver& = {},
     NativeTu15CompoundBoundsStats* = nullptr);
+// Actual306DE0: transform the shared 0x90-byte inline shape's sphere rows,
+// union their expanded four-lane bounds, then apply the caller's margin.
+void native_tu15_inline_sphere_shape_bounds(SourcePhysicsContactMemory&,NativeTu15BoundsShape,
+    NativeTu15BoundsTransform,std::uint32_t margin_bits,NativeTu15BoundsOutput,
+    NativeTu15PhysicsFrameFp&,const SourcePhysicsContactRecordObserver& = {});
 } // namespace halo2

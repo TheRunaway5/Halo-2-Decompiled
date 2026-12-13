@@ -59,6 +59,7 @@ public:
     if(local(address,input.size())){std::copy(input.begin(),input.end(),bytes_.begin()+(address-base_));return;}
     world_.write(address,input);
   }
+  M& backing() const noexcept { return world_; }
 private:
   bool local(std::uint32_t address,std::size_t bytes)const{return address>=base_ && address-base_+bytes<=size;}
   M& world_;
@@ -672,6 +673,20 @@ bool device_set_position_track(M& m,std::uint32_t device,std::uint32_t name,std:
     PlacementServices placement{[&](std::uint32_t moved){auto g=frame_fp();object_rebuild_nodes(memory,moved,g);}};
     object_set_position(memory,object,position,forward,up,0,0,f,placement);
   };
+  services.codec=[&](M& memory,std::uint32_t graph,std::uint32_t handle,std::uint32_t frame,
+      std::uint32_t entry,std::uint32_t orientation) {
+    // 1D41E8 calls 283A90 for one node at full weight with a null mask
+    // and forced interpolation. The orientation is in this private frame.
+    auto f=frame_fp();
+    animation_decode(memory,graph,handle,1u,frame,one,entry,0u,orientation,true,f);
+  };
   return device_set_position_track(m,device,name,seconds,fp,services);
 }
+
+const M& position_track_backing(const M& memory) noexcept {
+  const auto* backing=&memory;
+  while(const auto* frame=dynamic_cast<const FrameMemory*>(backing))backing=&frame->backing();
+  return *backing;
+}
+
 }

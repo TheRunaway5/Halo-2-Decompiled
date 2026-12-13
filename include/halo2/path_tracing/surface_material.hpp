@@ -125,6 +125,40 @@ inline constexpr SurfaceMaterialResponse surface_material_response(SourceSurface
     default:return {};
     }
 }
+// Perceptual GGX roughness at the dark and bright ends of the original
+// specular mask. These are art-direction choices, not measured constants.
+// Keep the live environment colors and scale both strengths together.
+struct CharacterResponse {
+    SurfaceMaterialResponse matte;
+    float polished;
+};
+inline constexpr CharacterResponse character_response(CharacterFinish finish) {
+    switch(finish) {
+    case CharacterFinish::Paint:return {{255,255,.56f,.42f,.66f},.24f};
+    case CharacterFinish::Visor:return {{255,255,.19f},.095f};
+    // Scuffed alloy. The smoothest engraving still catches a narrow glint.
+    case CharacterFinish::Plate:return {{255,255,.60f,.34f,.51f},.29f};
+    case CharacterFinish::Cloth:return {{255,255,.94f,.025f,.065f},.78f};
+    case CharacterFinish::Flesh:return {{255,255,.76f,.04f,.09f},.46f};
+    case CharacterFinish::DarkMetal:return {{255,255,.58f,.38f,.66f},.29f};
+    case CharacterFinish::Glass:return {{255,255,.21f},.105f};
+    case CharacterFinish::Iridescent:return {{255,255,.46f,.62f,.72f},.205f};
+    case CharacterFinish::Luminous:return {{255,255,.34f,.53f,.70f},.18f};
+    // The distant card pairs a stronger cube with a much dimmer alpha mask.
+    // Preserve both gains to keep the red reflection across the LOD switch.
+    case CharacterFinish::RedShell:return {{255,255,.49f},.215f};
+    case CharacterFinish::DullMetal:return {{255,255,.68f,.28f,.44f},.38f};
+    case CharacterFinish::AmberMetal:return {{255,255,.35f,.40f,.54f},.17f};
+    default:return {};
+    }
+}
+// Chief's armor and flexible suit share a single draw. Store the rubber's
+// two roughnesses and facing/glancing limits in the unused retention word.
+inline constexpr std::uint32_t undersuit_response() {
+    constexpr auto byte=[](float v){return std::uint32_t(v*255.f+.5f);};
+    constexpr auto rubber=surface_material_response(SourceSurfaceMaterial::Rubber);
+    return byte(.94f)|(byte(.76f)<<8)|(byte(rubber.max_facing)<<16)|(byte(rubber.max_glancing)<<24);
+}
 inline constexpr bool uses_terrain_blend(SurfaceFamily family) {
     return family==SurfaceFamily::TerrainBlend || family==SurfaceFamily::TerrainBlendThreeStage;
 }
@@ -135,19 +169,20 @@ inline constexpr std::uint32_t pack_surface_material_response(
         (std::uint32_t(second.normal)<<16)|(std::uint32_t(second.grazing)<<24);
 }
 inline void apply_surface_material_response(const Material& material,SurfaceFamily family,
-    std::array<std::uint32_t,4>& detail,std::array<float,4>& response) {
-    const auto root=surface_material_response(material.source_surface_material);
+    std::array<std::uint32_t,4>& detail,std::array<float,4>& response,CharacterFinish character) {
+    const auto profile=character_response(character);
+    const auto root=profile.polished?profile.matte:surface_material_response(material.source_surface_material);
     auto first=root,second=root;
     if(uses_terrain_blend(family)) {
         first=surface_material_response(material.source_terrain_materials[0]);
         second=surface_material_response(material.source_terrain_materials[1]);
     }
-    detail[2]=pack_surface_material_response(first,second);
+    detail[2]=character==CharacterFinish::Paint?undersuit_response():pack_surface_material_response(first,second);
     // A terrain blend has one stable specular lobe. The same authored alpha
     // still selects its local diffuse response without destabilizing history.
     auto finish=first.roughness>=second.roughness?first:second;
     if(finish.roughness==0.f)finish=root;
-    detail[3]=std::bit_cast<std::uint32_t>(finish.roughness);
+    detail[3]=std::bit_cast<std::uint32_t>(profile.polished?profile.polished:finish.roughness);
     if(finish.roughness==0.f) {
         // Legacy cube gain encodes tint/strength, not a physical mirror finish.
         if(material.source_surface_material!=SourceSurfaceMaterial::Water)

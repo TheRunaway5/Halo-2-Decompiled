@@ -73,7 +73,16 @@ const Record& SourceEffectLightDatumPool::record(std::uint32_t id) const {
 }
 std::vector<std::uint32_t> SourceEffectLightDatumPool::identities() const {
     valid_pool(*this);std::vector<std::uint32_t> out;
-    for(unsigned i=0;i<highwater;++i)if(occupied[i/32]&(1u<<(i&31)))out.push_back((records[i][0]<<16)|i);
+    out.reserve(active_count);
+    for(unsigned first=0;first<highwater;first+=32) {
+        auto bits=occupied[first/32];
+        while(bits) {
+            const auto i=first+unsigned(std::countr_zero(bits));
+            if(i>=highwater)break;
+            out.push_back((records[i][0]<<16)|i);
+            bits&=bits-1;
+        }
+    }
     return out;
 }
 SourceStandaloneEffectLight source_standalone_effect_light(const SourceEffectLightDatumPool& p,std::uint32_t id) {

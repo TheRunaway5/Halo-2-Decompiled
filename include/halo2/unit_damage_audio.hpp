@@ -55,6 +55,7 @@ public:
   void advance(std::uint64_t tick);
   void hud(unsigned view,std::uint32_t unit,bool dead,float health,float shield,
       float maximum_shield,bool charging,bool elite);
+  bool owns_damage_sound(const BipedDefinition &,std::uint32_t sound);
   void damage(const BipedDefinition &,const UnitDamageVoiceEvent &);
   void remove(std::uint32_t unit);
 private:

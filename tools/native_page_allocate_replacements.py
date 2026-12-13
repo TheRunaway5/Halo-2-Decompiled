@@ -19,6 +19,12 @@ RESOLVER_PINS=('dd420e389ace10e043973198d59268c875bebb8a0e7ed2d2f2d04ea2f4f46981
 PREFIX='''    if(halo2::native_page_allocate_detail::run(s,
         [](auto &v,std::uint32_t owner,std::uint32_t site,bool tail){dispatch(v,owner,site,tail);}))return;
 '''
+BODY_OPEN = re.compile(r'static void run_13fe50\(WorldState &s\) \{')
+BODY = re.compile(BODY_OPEN.pattern + r'(?:(?!^static void ).)*?'
+                  r'^throw std::runtime_error\("Original solver fell outside authenticated CFG"\);\n\}', re.M | re.S)
+GROUPED_POPS = re.compile(r'^if\(!s\.try_pop_registers<([0-7](?:,[0-7]){1,4})>\((0x[0-9a-f]+)u\)\)\{\n'
+                          r'((?:    s\.instruction_literal\(0x[0-9a-f]+u\); s\.set\([0-7],s\.pop\(\),4,0\);\n){2,5})^\}', re.M)
+POP = re.compile(r'^    s\.instruction_literal\((0x[0-9a-f]+)u\); s\.set\(([0-7]),s\.pop\(\),4,0\);$', re.M)
 INCLUDE='#include "physics/runtime/native_tu15_page_allocate_abi.hpp"\n'
 DISPATCH_PINS={
     '5901d2c9c67421f4dabe988f833de38ce4a22dd4cb0778fbf19eb0fd0cb55ce0':'primary',
@@ -66,8 +72,9 @@ def dispatch_context(source,specialized=False):
 
 
 def body(source):
-    matches=list(re.finditer(r'static void run_13fe50\(WorldState &s\) \{.*?\n\}',source,re.S))
-    if len(matches)>1:raise ValueError('Expected one complete13FE50 page allocation body')
+    matches=list(BODY.finditer(source))
+    if len(matches)>1 or len(matches)!=len(BODY_OPEN.findall(source)):
+        raise ValueError('Expected one complete13FE50 page allocation body')
     return matches[0]if matches else None
 
 
@@ -78,7 +85,18 @@ def canonical_body(value):
 
 def authenticate(source,value,specialized=False):
     candidate=value
-    if specialized:candidate=re.sub(r's\.instruction_literal\((0x[0-9a-f]+u)\);',r'if(s.services.instruction){s.services.instruction(\1);}',candidate)
+    if specialized:
+        def ungroup(match):
+            registers=match[1].split(',')
+            pops=POP.findall(match[3])
+            last=int(match[2],16)
+            first=last-len(pops)+1
+            if (registers!=[reg for _,reg in pops] or '4' in registers or
+                    [int(pc,16) for pc,_ in pops]!=list(range(first,last+1))):
+                raise ValueError('Complete13FE50 grouped POP drift')
+            return '\n'.join(line[4:] for line in match[3].splitlines())
+        candidate=GROUPED_POPS.sub(ungroup,candidate)
+        candidate=re.sub(r's\.instruction_literal\((0x[0-9a-f]+u)\);',r'if(s.services.instruction){s.services.instruction(\1);}',candidate)
     pin=hashlib.sha256(candidate.encode()).hexdigest()
     if pin not in BODY_PINS and not(specialized and pin==SPECIALIZED_SHADOW_LITERAL_PIN):raise ValueError('Complete13FE50 page allocation body drift')
     if specialized and pin==SPECIALIZED_SHADOW_LITERAL_PIN:

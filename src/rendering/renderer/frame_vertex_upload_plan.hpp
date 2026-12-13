@@ -10,6 +10,24 @@
 #include <vector>
 
 namespace halo2 {
+// Snapshot the span and its length on the render thread. A worker must not
+// read the plan's size or vector end while the owner appends late ranges.
+using FrameVertexChunks=std::span<const std::span<const Vertex>>;
+inline void copy_frame_vertex_chunks(FrameVertexChunks chunks,void* destination,
+                                     std::size_t first,std::size_t count) {
+    if(count && !destination)throw FormatError("frame vertex copy lacks its destination");
+    if(!count)return;
+    auto* output=static_cast<std::byte*>(destination);
+    for(const auto part:chunks) {
+        if(first>=part.size()){first-=part.size();continue;}
+        const auto n=std::min(count,part.size()-first);
+        std::memcpy(output,part.data()+first,n*sizeof(Vertex));
+        output+=n*sizeof(Vertex);count-=n;first=0;
+        if(!count)return;
+    }
+    throw FormatError("frame vertex copy exceeds its frozen chunks");
+}
+
 // Borrow immutable CPU streams through this immediate frame's upload. Every
 // keyed span must remain alive and unchanged until copy_to/write_to returns.
 // Draw/owner/view state stays with the caller; only identical raw storage is
@@ -20,6 +38,7 @@ template<class Key> class FrameVertexUploadPlan {
     std::map<Key,std::vector<Range>> ranges_;
     std::size_t size_{};
     bool share_;
+    bool frozen_{};
     template<class Parts> bool equal(const Range &range,const Parts &parts) const {
         auto input=std::begin(parts);const auto end=std::end(parts);
         std::size_t input_offset{};
@@ -55,13 +74,24 @@ public:
     }
     std::size_t append_raw(std::span<const Vertex> vertices) {
         const auto first=size_;
-        if(!vertices.empty())chunks_.push_back(vertices);
+        if(!vertices.empty()) {
+            if(frozen_ && chunks_.size()==chunks_.capacity())
+                throw FormatError("late vertex range would invalidate the frozen prefix");
+            chunks_.push_back(vertices);
+        }
         size_+=vertices.size();return first;
     }
     // A worker may still be copying the finalized prefix when later owners
     // append their own ranges. Reserving those chunk slots first keeps the
     // chunk array in place, so the prefix copy never reads moved storage.
-    void reserve_late_chunks(std::size_t count) {chunks_.reserve(chunks_.size()+count);}
+    FrameVertexChunks freeze_chunks(std::size_t late_ranges) {
+        if(late_ranges>chunks_.max_size()-chunks_.size() ||
+           (frozen_ && late_ranges>chunks_.capacity()-chunks_.size()))
+            throw FormatError("late vertex ranges exceed frozen chunk storage");
+        chunks_.reserve(chunks_.size()+late_ranges);
+        frozen_=true;
+        return chunks_;
+    }
     void copy_to(void *destination) const {
         copy_to(destination,0,size_);
     }
@@ -69,16 +99,7 @@ public:
     // tail. Both source storage and destination must outlive the copy.
     void copy_to(void *destination,std::size_t first,std::size_t count) const {
         if(first>size_ || count>size_-first)throw FormatError("frame vertex copy range escapes its plan");
-        if(count && !destination)throw FormatError("frame vertex copy lacks its destination");
-        if(!count)return;
-        auto *output=static_cast<std::byte *>(destination);
-        for(const auto part:chunks_) {
-            if(first>=part.size()){first-=part.size();continue;}
-            const auto n=std::min(count,part.size()-first);
-            if(n)std::memcpy(output,part.data()+first,n*sizeof(Vertex));
-            output+=n*sizeof(Vertex);count-=n;first=0;
-            if(!count)break;
-        }
+        copy_frame_vertex_chunks(chunks_,destination,first,count);
     }
     void write_to(std::ostream &output) const {
         for(const auto part:chunks_)output.write(reinterpret_cast<const char *>(part.data()),std::streamsize(part.size_bytes()));

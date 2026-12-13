@@ -219,7 +219,7 @@ def guards(r):
             assert not q(r, "close", 0, token=wrong, mode=1)["value"]
 
 
-def wire(t, target, kind, body=b"", protocol=124):
+def wire(t, target, kind, body=b"", protocol=125):
     c = t["context"]
     return (b"H2N2" + protocol.to_bytes(2, "little") + bytes([12, 1, kind]) +
             bytes.fromhex(c["session"]) + c["epoch"].to_bytes(4, "little") +

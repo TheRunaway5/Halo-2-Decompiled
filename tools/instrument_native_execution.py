@@ -6,7 +6,9 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
@@ -32,7 +34,79 @@ SCOPE='halo2_execution_scope_8ef3'
 # requires reproducing the complete prepared unit byte for byte.
 SPECIALIZED_REFERENCE=re.compile(r'native_[a-z0-9_]+_reference_([0-9a-f]+)(?:_[a-z][a-z0-9_]*)?')
 LIVE_SUPPORT='src/physics/physics_live_support_tu15_generated.cpp'
-GENERATED_NATIVE_WRAPPER=re.compile(r'^static void run_[0-9a-f]+\(WorldState &s\) \{\n    halo2::native_')
+GENERATED_NATIVE_WRAPPER=re.compile(
+    r'^(?:\[\[gnu::noinline\]\] )?static void run_[0-9a-f]+\((?:ObservedWorldState|WorldState|State) &s\) \{')
+PRODUCTION_OPERANDS={
+    LIVE_SUPPORT: ('--bind-live-support-native-entries','--bind-bsp-contact-visit','--bind-tu15-crc32-external-parent'),
+    'src/rendering/effects/source_effect_particle_frame_tu15_generated.cpp': ('--bind-tu15-crc32-external-parent',),
+    'src/gameplay/units/source_combat_action_tu15_generated.cpp': ('--bind-combat-native-entries',),
+    'src/campaign/ai/source_campaign_ai_actor_behavior_tu15_generated.cpp': ('--bind-actor-behavior-crt-entries',),
+    'src/rendering/effects/source_lens_query_tu15_generated.cpp': ('--bind-stock-hostility-children',),
+    'src/rendering/effects/source_lens_flare_tu15_generated.cpp': (),
+    'src/gameplay/multiplayer/source_multiplayer_engines_tu15_generated.cpp':
+        ('--bind-stock-hostility-children','--bind-file-seek'),
+    'src/gameplay/vehicles/source_vehicle_director_tu15_generated.cpp': ('--bind-vehicle-magnification',),
+    'src/gameplay/units/death_object_phases_generated.cpp': ('--bind-mappack-related-object',),
+    'src/physics/runtime/physics_world_runtime_generated.cpp': ('--bind-crt-allocation',),
+    'src/physics/runtime/physics_contact_runtime_generated.cpp': (),
+    'src/physics/vehicles/physics_vehicle_motion_generated.cpp': (),
+    'src/gameplay/units/death_world_scheduler_generated.cpp': ('--bind-object-heap-pressure',),
+    'src/physics/collision/source_segment_collision_generated.cpp': ('--bind-mappack-segment-sphere',),
+    'src/gameplay/units/death_startup_runtime_generated.cpp': ('--bind-crt-allocation','--bind-bsp-contact-visit'),
+    'src/network/source_network_session_startup_tu15_generated.cpp': ('--bind-file-seek',),
+    'src/assets/source_cache_startup_tu15_generated.cpp': ('--bind-cache-language',),
+    'src/runtime/source_map_world_support_tu15_generated.cpp': ('--bind-map-world-crt','--bind-tu15-crc32-initializer'),
+    'src/campaign/source_campaign_cinematic_tu15_generated.cpp': ('--bind-tu15-crc32-initializer',),
+    'src/rendering/effects/source_lens_draw_tu15_generated.cpp': ('--bind-tu15-crc32-initializer',),
+    'src/rendering/renderer/source_renderer_tail_storage_tu15_generated.cpp': ('--bind-tu15-crc32-initializer',),
+    'src/gameplay/units/source_player_departure_tu15_generated.cpp': ('--bind-full-stack-probe',),
+    'src/rendering/shadows/source_shadow_frame_tu15_generated.cpp': ('--bind-full-stack-probe',),
+    'src/physics/physics_pool_startup_runtime_generated.cpp': ('--bind-legacy-crt-bounded-bytes',),
+    'src/campaign/source_campaign_completion_tu15_generated.cpp': ('--bind-reverse-byte-search',),
+    'src/campaign/source_campaign_dof_recipe_tu15_generated.cpp': ('--bind-crt-pow',),
+    **{name: ('--bind-bounded-bytes','--bind-tu15-crc32-initializer') for name in (
+        'src/campaign/scripting/source_recorded_animation_tu15_generated.cpp',
+        'src/platform/source_final_startup_storage_tu15_generated.cpp',
+        'src/rendering/renderer/source_render_object_startup_tu15_generated.cpp',
+        'src/ui/source_ui_script_startup_tu15_generated.cpp',
+    )},
+    **{name: ('--bind-bounded-bytes',) for name in (
+        'src/audio/source_startup_sound_storage_tu15_generated.cpp',
+        'src/campaign/source_level_handles_new_map_tu15_generated.cpp',
+        'src/rendering/renderer/source_renderer_debug_storage_tu15_generated.cpp',
+        'src/rendering/renderer/source_renderer_transparent_storage_tu15_generated.cpp',
+    )},
+}
+RAW_OPERANDS={
+    'src/gameplay/units/death_object_phases_generated.cpp',
+    'src/gameplay/units/death_world_scheduler_generated.cpp',
+    'src/physics/collision/source_segment_collision_generated.cpp',
+    'src/gameplay/units/death_startup_runtime_generated.cpp',
+    'src/network/source_network_session_startup_tu15_generated.cpp',
+}
+LOOKUP_OPERANDS={
+    'src/campaign/ai/source_ai_frame_tu15_generated.cpp',
+    'src/gameplay/objects/source_object_material_tu15_generated.cpp',
+    'src/gameplay/objects/source_sandbox_special_tu15_generated.cpp',
+    'src/gameplay/units/source_unit_view_reset_tu15_generated.cpp',
+    'src/gameplay/units/source_damage_delivery_runtime_generated.cpp',
+    'src/rendering/effects/source_effect_particle_draw_tu15_generated.cpp',
+    'src/rendering/models/source_model_render_tu15_generated.cpp',
+    'src/rendering/renderer/source_scene_device_constructor_tu15_generated.cpp',
+}
+RAW_LOOKUP_OPERANDS={
+    'src/gameplay/units/source_direct_damage_runtime_generated.cpp',
+    'src/gameplay/units/source_vitality_runtime_generated.cpp',
+    'src/gameplay/units/unit_object_runtime_generated.cpp',
+}
+PRODUCTION_REGISTRATIONS={
+    LIVE_SUPPORT: 'native_live_support_entries',
+    'src/physics/runtime/physics_world_runtime_generated.cpp': 'native_crt_allocation_entries',
+    'src/gameplay/units/death_startup_runtime_generated.cpp': 'native_crt_allocation_entries',
+}
+DSP_SERVICE_OWNER='src/audio/dsp/native_tu15_sound_dsp_image_load_effects.hpp'
+DSP_SERVICE_SYMBOL='deliver_publish_service_site'
+DSP_SERVICE_CALL='this->s.services.instruction(0x38846eu);'
 
 
 def sha(value):return hashlib.sha256(value.encode() if isinstance(value,str) else value).hexdigest()
@@ -53,6 +127,35 @@ def after_space(mask,index):
     return index
 
 
+def production_preparations(name):
+    """Allowed post-binding preparations from NativeOperandSpecialization.cmake."""
+    if name in PRODUCTION_OPERANDS:
+        flags = PRODUCTION_OPERANDS[name]
+        if name not in RAW_OPERANDS:
+            yield 'specialize_native_operands.py', flags
+        yield 'specialize_native_operands.py', (*flags,'--without-operand-specialization')
+    elif name in LOOKUP_OPERANDS|RAW_LOOKUP_OPERANDS:
+        if name in LOOKUP_OPERANDS:
+            yield 'native_object_lookup_production.py', ('--specialize',)
+        yield 'native_object_lookup_production.py', ()
+
+
+def replay_preparation(canonical_text,name,script,flags):
+    # Derive provenance from a fresh run over the canonical bytes. The input
+    # alias and its neighboring receipt cannot authorize their own contents.
+    with TemporaryDirectory(dir=os.environ.get('HALO2_TEST_SCRATCH')) as folder:
+        directory=Path(folder)
+        source=directory/Path(name).name
+        output=directory/'prepared.cpp'
+        source.write_text(canonical_text)
+        command=[sys.executable,'-B',str(Path(__file__).with_name(script)),
+                 '--source',str(source),'--output',str(output),*flags]
+        result=subprocess.run(command,capture_output=True,text=True,check=False)
+        if result.returncode:
+            raise ValueError(f'{script} {" ".join(flags)} exited {result.returncode}: {result.stderr[-1800:]}')
+        return output.read_text(), json.loads(output.with_suffix('.operands.json').read_text())
+
+
 def instrument(text,canonical_text,canonical_name,*,embedded=False):
     if INCLUDE in text or SCOPE in text:raise ValueError('Execution accounting input is already instrumented')
     input_sha,canonical_sha=sha(text),sha(canonical_text)
@@ -62,15 +165,37 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
     edits=[];rows=[]
     canonical={match[1]:body for match,body in function_bodies(canonical_text)}
     prepared_receipt=None
+    preparation=None
 
     def verified_specialization(kind,symbol):
-        nonlocal prepared_receipt
-        if prepared_receipt is None:
-            from specialize_native_operands import specialize
-            expected,prepared_receipt=specialize(canonical_text)
-            if expected!=text:
-                raise ValueError(f'Alias {kind} failed complete operand specialization check: {symbol}')
-        return prepared_receipt
+        nonlocal prepared_receipt,preparation
+        if prepared_receipt is not None:
+            return prepared_receipt
+        from specialize_native_operands import specialize
+        failures=[]
+        if canonical_name not in RAW_OPERANDS|RAW_LOOKUP_OPERANDS:
+            try:
+                expected,receipt=specialize(canonical_text)
+                if expected==text:
+                    prepared_receipt=receipt
+                    preparation='specialize_native_operands.py'
+                    return receipt
+            except ValueError as error:
+                failures.append(str(error))
+        for script,flags in production_preparations(canonical_name):
+            try:
+                expected,receipt=replay_preparation(canonical_text,canonical_name,script,flags)
+                if expected==text:
+                    if receipt.get('canonical_sha256')!=canonical_sha or receipt.get('specialized_sha256')!=input_sha:
+                        raise ValueError('Replayed production receipt does not match the canonical and prepared digests')
+                    prepared_receipt=receipt
+                    preparation=' '.join((script,*flags))
+                    return receipt
+            except ValueError as error:
+                failures.append(str(error))
+        diagnostic='; '.join(failures)
+        raise ValueError(f'Alias {kind} failed complete operand specialization check: {symbol}'
+                         + (f' ({diagnostic})' if diagnostic else ''))
 
     for match,body in function_bodies(text):
         symbol=match[1]
@@ -81,14 +206,17 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
             if reference and reference[1] in canonical:
                 verified_specialization('reference',symbol)
                 origin=reference[1]
-            elif (canonical_name==LIVE_SUPPORT and 'void source_run_physics_live_support_tu15(' in canonical_text and
-                  GENERATED_NATIVE_WRAPPER.match(body)):
-                # These native adapters are emitted only by the specializer.
-                # The complete prepared bytes and the install receipt together
-                # authenticate a wrapper without a canonical function body.
+            elif (canonical_name in PRODUCTION_REGISTRATIONS and GENERATED_NATIVE_WRAPPER.match(body)
+                  and 'halo2::native_' in body):
+                # Whole-file replay and a per-owner registration are both
+                # required to account for a wrapper with no canonical body.
                 receipt=verified_specialization('native wrapper',symbol)
-                if (receipt.get('canonical_sha256')!=canonical_sha or receipt.get('specialized_sha256')!=input_sha or
-                        receipt.get('native_spatial_owners',[]).count(symbol)!=1):
+                registered=receipt.get(PRODUCTION_REGISTRATIONS[canonical_name],{})
+                spatial=(receipt.get('native_spatial_owners',[]).count(symbol)==1
+                         and canonical_name==LIVE_SUPPORT
+                         and 'void source_run_physics_live_support_tu15(' in canonical_text)
+                if (receipt.get('canonical_sha256')!=canonical_sha or receipt.get('specialized_sha256')!=input_sha
+                        or not (symbol in registered or spatial)):
                     raise ValueError('Alias native wrapper has no exact specializer registration: '+symbol)
                 introduced=True
             else:
@@ -116,6 +244,17 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
             if re.match(r'else\b',mask[following:]):raise ValueError('Instruction callback guard has an unsupported else clause')
             sites.append((guard.start(),end));covered.append((guard.start(),end))
             if guard['predicate']:predicates[guard.start()]='s.gp[1]'
+        dsp_service=(canonical_name==DSP_SERVICE_OWNER and symbol==DSP_SERVICE_SYMBOL and
+                     native_service_observation(canonical_name,canonical_sha,symbol))
+        if dsp_service:
+            # The native DSP adapter surrounds this one actual service call
+            # with state publication and reload. Count at the invocation and
+            # leave its admission checks and surrounding statements intact.
+            if mask.count(DSP_SERVICE_CALL)!=1 or text!=canonical_text:
+                raise ValueError('Native DSP service callback differs from the audited source')
+            start=mask.index(DSP_SERVICE_CALL)
+            span=(start,start+len(DSP_SERVICE_CALL))
+            sites.append(span);covered.append(span)
         for callback in SERVICE.finditer(mask):
             if not any(a<=callback.start()<b for a,b in covered):
                 closed=close_parenthesis(mask,callback.end()-1)
@@ -136,7 +275,8 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
             original=body[start:end]
             count=(('if('+predicates[start]+')') if start in predicates else '')+'::halo2::execution_accounting::record_literal(halo2_execution_counter_8ef3);'
             edits.append((match.start()+start,match.start()+end,'{'+count+original+'}'))
-        image=('::halo2::execution_accounting::runtime_image(s)' if match.state_type else
+        image=('::halo2::execution_accounting::runtime_image(this->s)' if dsp_service else
+               '::halo2::execution_accounting::runtime_image(s)' if match.state_type else
                '1u' if scope=='tu15' else '0u' if scope=='map-pack11' else '2u')
         forwarders=sorted(set(forwarders))
         declaration=(f'\nstatic ::halo2::execution_accounting::Counter halo2_execution_counter_8ef3'
@@ -156,7 +296,12 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
                          source_body_semantics=semantics,
                          dynamic_instruction_forwarders=forwarders))
         if origin!=symbol:rows[-1]['canonical_reference_owner']=origin
-    if not rows:raise ValueError('No generated function definitions to instrument')
+    # The configured graph deliberately retains some _generated.cpp filenames
+    # after all direct instruction-shaped bodies move to native providers.
+    # Preserve the exact unchanged unit and still inspect its local headers.
+    # function_bodies() above has already refused any orphan literal site.
+    if not rows and (embedded or text!=canonical_text or not canonical_name.endswith('_generated.cpp')):
+        raise ValueError('No generated function definitions to instrument')
     pieces=[];cursor=0
     for start,end,replacement in sorted(edits):
         if start<cursor:raise ValueError('Overlapping generated source edits')
@@ -164,7 +309,7 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
     pieces.append(text[cursor:]);text=''.join(pieces)
     identity=(f'namespace halo2::execution_accounting {{ inline constexpr UnitIdentity unit_{unit_key}'
               '{'+','.join(json.dumps(value) for value in (canonical_name,canonical_sha,input_sha,scope))+'}; }\n')
-    if not embedded:text=INCLUDE+identity+text
+    if not embedded and rows:text=INCLUDE+identity+text
     manifest=dict(schema='native-execution-instrumentation-v1',canonical_source=canonical_name,
         canonical_sha256=canonical_sha,input_sha256=input_sha,output_sha256=sha(text),
         callback_image_scope=scope,functions=rows,function_count=len(rows),
@@ -176,6 +321,8 @@ def instrument(text,canonical_text,canonical_name,*,embedded=False):
         native_admission_state_modified=False,canonical_source_modified=False,
         counter_semantics='literal callback/statement sites, including repeated-string observations; nongenerated observer boundaries require semantic review',
         native_closure_proved=False)
+    if preparation:
+        manifest['verified_preparation']=preparation
     return text,manifest
 
 

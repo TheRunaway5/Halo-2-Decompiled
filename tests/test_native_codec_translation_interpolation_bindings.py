@@ -23,15 +23,24 @@ class TranslationInterpolationBindings(unittest.TestCase):
     def test_actual_specializer_authenticates_original_format(self):
         binding = module('native_codec_translation_interpolation_replacements')
         specializer = module('specialize_native_operands')
+        prepare = specializer.prepare_operands
         raw = 'if(s.services.instruction){s.services.instruction(0x2962f0u);}'
         literal = 's.instruction_literal(0x2962f0u);'
         for name in binding.UNITS:
             source = (ROOT / name).read_text()
             self.assertEqual(binding.installed_entries(source), ['2962f0'])
-            prepared, receipt = specializer.specialize(source)
+            prepared, receipt = prepare(source)
             self.assertEqual(receipt['native_codec_translation_interpolation_entries'], ['2962f0'])
             self.assertEqual(binding.installed_entries(prepared), ['2962f0'])
-            self.assertEqual(specializer.specialize(prepared)[0], prepared)
+            self.assertEqual(prepare(prepared)[0], prepared)
+            with tempfile.TemporaryDirectory(dir=os.environ.get('HALO2_TEST_SCRATCH')) as directory:
+                compiled = Path(directory) / Path(name).name
+                subprocess.run([sys.executable, '-B', str(ROOT/'tools/specialize_native_operands.py'),
+                                '--source', str(ROOT/name), '--output', str(compiled)], check=True, stdout=subprocess.DEVNULL)
+                full = compiled.read_text()
+                full_receipt = json.loads(compiled.with_suffix('.operands.json').read_text())
+            self.assertEqual(full_receipt['native_codec_translation_interpolation_entries'], ['2962f0'])
+            self.assertEqual(binding.BODY.search(full)[0], binding.BODY.search(prepared)[0])
             self.assertEqual(source.count(raw), 1)
             self.assertEqual(prepared.count(literal), 1)
             for changed in (source.replace(binding.RAW_PREFIX, binding.PREPARED_PREFIX, 1),
@@ -39,7 +48,7 @@ class TranslationInterpolationBindings(unittest.TestCase):
                             prepared.replace(binding.PREPARED_PREFIX, binding.RAW_PREFIX, 1),
                             prepared.replace(literal, raw, 1)):
                 with self.assertRaisesRegex(ValueError, '[Ii]nterpolation'):
-                    specializer.specialize(changed)
+                    prepare(changed)
 
     def test_exact_tags_and_continuation_adjacency(self):
         binding = module('native_codec_translation_interpolation_replacements')

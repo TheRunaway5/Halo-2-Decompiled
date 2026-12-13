@@ -1,6 +1,7 @@
 #define SDL_MAIN_HANDLED
 #include "halo2/renderer.hpp"
 #include "halo2/source_model_depth_input.hpp"
+#include "../src/rendering/world/model_depth_apply_index.hpp"
 #include "halo2/model_selection.hpp"
 #include "halo2/source_transparent_parts.hpp"
 #include "halo2/world_material.hpp"
@@ -94,6 +95,17 @@ int run(int argc,char** argv){
  SourceShadowRawPlan plan{raster.camera,std::span(&root,1),&authored_parts};
  const auto classified=source_model_depth_apply_selections_tu15(std::span(&selection,1),plan);
  need(classified.size()==1&&classified.front().source_vertices.size()==ordinals.size(),"Actual Apply part lost strict depth selection");
+ {
+  const detail::ModelDepthApplyIndex index(plan);
+  auto other=selection;other.object^=0x10000u;
+  auto foreign=selection;foreign.render_model^=0x10000u;
+  const std::array selections{other,selection,foreign,selection};
+  const auto selected=index.select(selections);
+  need(selected.size()==2 && selected[0].object==selection.object && selected[1].render_model==selection.render_model &&
+       selected[0].source_vertices.data()==ordinals.data(),"Shared Apply index crossed object or model generations");
+  need(index.select(std::span(&other,1)).empty() && index.select(std::span(&selection,1)).size()==1,
+       "Reused Apply index retained a previous object selection");
+ }
  need(source_model_depth_apply_selections_tu15(std::span(&selection,1),{}).empty(),"Absent Apply plan promoted ordinary color geometry");
  auto declared_model=model;auto declared_ids=ordinals;const auto declared_part=65534u;
  for(unsigned lane=0;lane<3;++lane){auto origin=model.vertex_origins[ordinals[lane]];origin.part=declared_part;

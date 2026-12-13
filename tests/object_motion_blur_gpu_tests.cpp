@@ -188,7 +188,7 @@ void transition_color(VkCommandBuffer command, VkImage image, VkImageLayout old_
     vkCmdPipelineBarrier(command, source, destination, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
-void copy_scene(VkCommandBuffer command, VkImage color, VkImage copy) {
+void copy_scene(VkCommandBuffer command, VkImage color, VkImage copy, bool reuse = false) {
     constexpr auto render_target = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     constexpr auto copy_source = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     constexpr auto copy_destination = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -196,8 +196,9 @@ void copy_scene(VkCommandBuffer command, VkImage color, VkImage copy) {
     constexpr auto transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
     transition_color(command, color, render_target, copy_source,
         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, color_stage, transfer);
-    transition_color(command, copy, VK_IMAGE_LAYOUT_UNDEFINED, copy_destination,
-        0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, transfer);
+    transition_color(command, copy, reuse ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        copy_destination, reuse ? VK_ACCESS_SHADER_READ_BIT : 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+        reuse ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, transfer);
     VkImageCopy region{};
     region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.extent = {extent.width, extent.height, 1};
@@ -260,7 +261,63 @@ void verify_pixels(Buffer readback) {
     }
 }
 
-void verify_pass(Gpu& gpu, const std::filesystem::path& shaders, bool w_depth) {
+// Keep the world pass in the upper band. The lower band is a new, nearer
+// surface seen through the independently projected first-person camera.
+void record_foreground(Gpu& gpu, ObjectMotionBlurPass& blur, VkRenderPassBeginInfo scene,
+                       VkFramebuffer post_frame, VkImage color, VkImage copy, float w_distance, bool authored) {
+    constexpr VkRect2D clip{{16, 16}, {32, 12}};
+    const glm::vec2 jitter{0.375f, -0.375f};
+    constexpr float scale = 0.15f;
+    // Authored geometry at n+.04 is snapped to n+.5 before viewport jitter.
+    const float fraction = authored ? .04f : 0.f;
+    const float phase = authored ? .5f - fraction : 0.f;
+    // Reciprocal distance is affine across this sloping plane. At its color
+    // edge the jitter alone shifts raw depth by more than the rejection limit.
+    const auto distance = [](float x) { return 1.f / (2.f - 0.06f * (x - 28.f)); };
+    scene.renderPass = gpu.scene_pass(false, depth_format);
+    scene.clearValueCount = 0;
+    scene.pClearValues = nullptr;
+    vkCmdBeginRenderPass(gpu.command, &scene, VK_SUBPASS_CONTENTS_INLINE);
+    for (int x = 16; x < 52; ++x) {
+        const float depth = distance(x + 0.5f - jitter.x - phase) * scale / w_distance;
+        const bool blocked = x >= 36 && x < 40;
+        // Continue the depth plane into the adjacent view. Only the bounds
+        // check can prevent sampling those high-contrast neighboring pixels.
+        const auto& pixel = blocked ? occluder : x >= 48 ? second_view : x < 28 ? red_lower : blue_lower;
+        fill_region(gpu.command, {{x, 16}, {1, 12}}, pixel, blocked ? depth - .01f * scale / w_distance : depth);
+    }
+    vkCmdEndRenderPass(gpu.command);
+    copy_scene(gpu.command, color, copy, true);
+
+    glm::mat4 lens(0.f);
+    constexpr float near_plane = 0.015625f;
+    lens[0][0] = 1.25f;
+    lens[1][1] = 1.875f;
+    lens[2][2] = w_distance / (w_distance - near_plane);
+    lens[2][3] = 1.f;
+    lens[3][2] = -near_plane * lens[2][2];
+    std::vector<ObjectMotionBlurVertex> vertices;
+    const auto append = [&](float x, float y) {
+        x += fraction;
+        const float z = distance(x);
+        const auto point = [&](float u) {
+            return Vec3{(2.f * u / first_view.extent.width - 1.f) * z / lens[0][0],
+                        (2.f * y / first_view.extent.height - 1.f) * z / lens[1][1], z};
+        };
+        vertices.push_back({point(x), point(x - 28.f), authored});
+    };
+    append(12, 12);
+    append(52, 12);
+    append(12, 32);
+    append(12, 32);
+    append(52, 12);
+    append(52, 32);
+    blur.record(gpu.command, post_frame, {0, 0, float(first_view.extent.width), float(extent.height), 0, 1},
+        clip, lens * scale, jitter, w_distance, 0.5f, vertices);
+}
+
+void verify_pass(Gpu& gpu, const std::filesystem::path& shaders, float w_distance,
+                 bool foreground = false, bool authored = false) {
     const auto color = gpu.image(extent, color_format,
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     const auto copy = gpu.image(extent, color_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -286,14 +343,15 @@ void verify_pass(Gpu& gpu, const std::filesystem::path& shaders, bool w_depth) {
     begin.clearValueCount = 2;
     begin.pClearValues = clear;
     vkCmdBeginRenderPass(gpu.command, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    // A constant clip W of 64 means source W depth is 64/1024, although device Z remains 0.5.
-    const float completed_depth = w_depth ? 0.0625f : 0.5f;
+    // Device Z remains 0.5 regardless of the submitting camera's W distance.
+    const float completed_depth = w_distance > 0 ? 64.f / w_distance : 0.5f;
     fill_region(gpu.command, {{0, 4}, {4, 24}}, static_left, completed_depth);
     fill_region(gpu.command, {{4, 4}, {4, 24}}, static_right, completed_depth);
     fill_region(gpu.command, {{16, 4}, {12, 12}}, red_upper, completed_depth);
     fill_region(gpu.command, {{28, 4}, {20, 12}}, blue_upper, completed_depth);
-    fill_region(gpu.command, {{16, 16}, {12, 12}}, red_lower, completed_depth);
-    fill_region(gpu.command, {{28, 16}, {20, 12}}, blue_lower, completed_depth);
+    // In the two-pass case the second copy must sample the new foreground.
+    fill_region(gpu.command, {{16, 16}, {12, 12}}, foreground ? red_upper : red_lower, completed_depth);
+    fill_region(gpu.command, {{28, 16}, {20, 12}}, foreground ? blue_upper : blue_lower, completed_depth);
     fill_region(gpu.command, {{36, 4}, {4, 24}}, occluder, completed_depth * 0.5f);
     fill_region(gpu.command, {{48, 0}, {48, extent.height}}, second_view, completed_depth);
     vkCmdEndRenderPass(gpu.command);
@@ -304,7 +362,9 @@ void verify_pass(Gpu& gpu, const std::filesystem::path& shaders, bool w_depth) {
     copy_scene(gpu.command, color.handle, copy.handle);
     blur.begin_frame();
     blur.record(gpu.command, post_frame, {0, 0, float(first_view.extent.width), float(extent.height), 0, 1},
-        first_view, glm::mat4(w_depth ? 64.0f : 1.0f), {}, w_depth, 0.5f, vertices);
+        first_view, glm::mat4(w_distance > 0 ? 64.0f : 1.0f), {}, w_distance, 0.5f, vertices);
+    if (foreground)
+        record_foreground(gpu, blur, begin, post_frame, color.handle, copy.handle, w_distance, authored);
     gpu.readback(color.handle, extent, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, output);
     gpu.end();
     verify_pixels(output);
@@ -320,11 +380,13 @@ int main(int argc, char** argv) {
                 std::cout << "Object motion blur GPU test requires a graphics device with sampled D24S8\n";
                 return 77;
             }
-            verify_pass(gpu, argv[1], false);
-            verify_pass(gpu, argv[1], true);
+            verify_pass(gpu, argv[1], 0.f);
+            verify_pass(gpu, argv[1], 1024.f);
+            verify_pass(gpu, argv[1], 320.f, true);
+            verify_pass(gpu, argv[1], 1024.f, true, true);
         }
         require(halo2_weather_plate_fixture::validation_errors == 0, "object motion blur reported Vulkan validation errors");
-        std::cout << "Object blur softened Z and W depth color edges while preserving alpha, occlusion and viewport boundaries\n";
+        std::cout << "Object blur verified Z, two W distances and jittered foreground while preserving alpha, occlusion and viewport boundaries\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

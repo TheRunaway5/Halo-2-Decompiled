@@ -75,7 +75,7 @@ bool sample_static_root_orientation(M&,std::uint32_t manager,std::uint32_t handl
     std::uint32_t seconds_bits,std::uint32_t out,NativeTu15PhysicsFrameFp&,
     const SourcePhysicsContactRecordObserver& = {});
 // 283A90 (animation codec, track nodebuild): sample `handle` at `frame_bits`
-// into the orientation `out`. Not native yet: an absent service refuses.
+// into the orientation `out`.
 using CodecService=std::function<void(M&,std::uint32_t graph,std::uint32_t handle,std::uint32_t frame_bits,
     std::uint32_t entry,std::uint32_t out)>;
 // 1D4170: the root orientation of `handle` at `seconds_bits` (base pose at
@@ -111,10 +111,9 @@ struct PositionTrackServices {
 // (BF050) and sets +12C bit 2 and bit 3 (the channel started).
 bool device_set_position_track(M&,std::uint32_t device,std::uint32_t name,std::uint32_t seconds_bits,const Fp&,
     const PositionTrackServices&);
-// The script host's entry: 10CF80 with BF050 (track nodebuild
-// object_rebuild_nodes) and B95D0 (track placement object_set_position,
-// rebuilding through BF050) bound; the codec stays a refusal until track
-// nodebuild ports 283A90.
+// 10CF80 with native node rebuild, placement and root decoding.
 bool device_set_position_track(M&,std::uint32_t device,std::uint32_t name,std::uint32_t seconds_bits,const Fp&);
+// Cache rows and resources are below the device track's private stack.
+const M& position_track_backing(const M&) noexcept;
 }
 }

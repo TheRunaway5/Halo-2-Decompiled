@@ -43,5 +43,6 @@ struct SourceObjectViewSelection {
     float transition{};
     std::size_t vertices{};
     float source_distance{}; //Unmodified133790 metric for first-view lighting.
+    std::uint32_t handle=0xffffffffu; // Full live datum, independent of the placement index.
 };
 }

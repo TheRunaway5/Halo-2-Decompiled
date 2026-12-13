@@ -229,6 +229,38 @@ template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true
         physics_step_detail::w(s.memory,s.observe,pc,address,width,value);
         if(trace)trace->events.push_back({1,pc,address,width,value&width_mask(width)});
     }
+    void copy_cells(std::uint32_t pc, unsigned width) requires PublishInstructions {
+        transfer_cells<true>(pc, width);
+    }
+    void fill_cells(std::uint32_t pc, unsigned width) requires PublishInstructions {
+        transfer_cells<false>(pc, width);
+    }
+    template<bool Copy>
+    void transfer_cells(std::uint32_t pc, unsigned width) requires PublishInstructions {
+        at(pc);
+        while (gp[ecx]) {
+            const auto source=gp[esi], destination=gp[edi], count=gp[ecx];
+            const auto delta=(s.other_flags & 0x400u) ? 0u-width : width;
+            const auto value=Copy ? physics_step_detail::r(s.memory,source,width) : gp[eax];
+            const auto commit=[&] {
+                if constexpr (Copy) gp[esi]=source+delta;
+                gp[edi]=destination+delta;
+                gp[ecx]=count-1u;
+            };
+            if (s.observe) {
+                // An observer sees the completed element's retired registers.
+                const SourcePhysicsContactRecordObserver completed=[&](const auto &record) {
+                    commit();
+                    s.observe(record);
+                };
+                physics_step_detail::w(s.memory,completed,pc,destination,width,value);
+            } else {
+                physics_step_detail::w(s.memory,s.observe,pc,destination,width,value);
+                commit();
+            }
+            if (s.services.instruction) s.services.instruction(pc);
+        }
+    }
     // MOVAPS/MOVUPS xmm,[m]: as the unit's v(), a 16-byte read that is four
     // ordered 4-byte reads (SourcePhysicsContactMemory::read_vector).
     __m128 read_vector(std::uint32_t pc,std::uint32_t address) {

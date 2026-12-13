@@ -37,29 +37,43 @@ inline __m128 multiply(__m128 a, __m128 b, bool packed) {
 struct Dot9 {
     __m128 sum{}, ninth{}, high{}, right_high{};
 };
-// Nine-coefficient SH projection, with the source's exact SSE grouping and
-// eight-byte load order. Upper lanes escape through the caller's ABI too.
+// Both nine-coefficient inputs must be ordinary for the whole dot product.
+// Otherwise preserve the interleaved read/fault prefix, including the two
+// scalar reads after the packed arithmetic. Upper lanes escape via the ABI.
 inline Dot9 dot9(const SourcePhysicsContactMemory& memory,
     std::uint32_t left, std::uint32_t right) {
-    std::array<std::byte, 16> a{}, b{}, c{}, d{};
-    memory.read(left, std::span(a).first(8));
-    memory.read(right, std::span(b).first(8));
-    memory.read(left + 16u, std::span(c).first(8));
-    memory.read(right + 16u, std::span(d).first(8));
-    memory.read(left + 8u, std::span(a).last(8));
-    memory.read(right + 8u, std::span(b).last(8));
-    memory.read(left + 24u, std::span(c).last(8));
-    memory.read(right + 24u, std::span(d).last(8));
+    const auto *left_page = memory.direct_page(left, 36);
+    const auto *right_page = memory.direct_page(right, 36);
+    const bool direct = left_page && right_page;
+    std::array<std::byte, 32> a, b;
+    const std::byte *lhs = a.data(), *rhs = b.data();
+    if (direct) {
+        lhs = left_page->bytes + (left & 4095u);
+        rhs = right_page->bytes + (right & 4095u);
+    } else {
+        a.fill(std::byte{});
+        b.fill(std::byte{});
+        for (const auto offset : {0u, 16u, 8u, 24u}) {
+            memory.read(left + offset, std::span(a).subspan(offset, 8));
+            memory.read(right + offset, std::span(b).subspan(offset, 8));
+        }
+    }
+    const auto ninth = [&](const std::byte* data, std::uint32_t address) {
+        std::array<std::byte, 4> lane{};
+        if (direct) std::memcpy(lane.data(), data + 32, 4);
+        else memory.read(address + 32u, lane);
+        return scalar(std::bit_cast<std::uint32_t>(lane));
+    };
     Dot9 result;
-    __m128 lo, rhs;
-    std::memcpy(&lo, a.data(), 16); std::memcpy(&rhs, b.data(), 16);
-    std::memcpy(&result.high, c.data(), 16); std::memcpy(&result.right_high, d.data(), 16);
-    lo = multiply(lo, rhs, true);
+    __m128 lo, right_lo;
+    std::memcpy(&lo, lhs, 16); std::memcpy(&right_lo, rhs, 16);
+    std::memcpy(&result.high, lhs + 16, 16); std::memcpy(&result.right_high, rhs + 16, 16);
+    lo = multiply(lo, right_lo, true);
     result.high = multiply(result.high, result.right_high, true);
     result.sum = add(lo, result.high, true);
-    result.ninth = scalar(read(memory, left + 32u));
+    result.ninth = ninth(lhs, left);
     result.high = _mm_movehl_ps(result.high, result.sum);
-    result.ninth = multiply(result.ninth, scalar(read(memory, right + 32u)), false);
+    result.ninth = multiply(result.ninth, ninth(rhs, right), false);
     result.sum = add(result.sum, result.high, true);
     result.ninth = add(result.ninth, result.sum, false);
     result.sum = _mm_shuffle_ps(result.sum, result.sum, 85);

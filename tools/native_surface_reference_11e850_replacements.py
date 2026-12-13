@@ -2,6 +2,7 @@
 
 import argparse
 from hashlib import sha256
+import json
 from pathlib import Path
 
 from native_frame_misc_replacements import PARTITIONED_NATIVE_OWNER_END
@@ -55,14 +56,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--without-selected-queries', action='store_true')
     args = parser.parse_args()
     if args.source.resolve() == args.output.resolve():
         parser.error('The bound source must be a separate build-local file')
     from native_impact_presentation_replacements import install as install_impact_presentation
-    output = install_impact_presentation(install(args.source.read_text()))
+    from native_observed_bsp_point_leaf_replacements import install as install_point_leaf
+    from native_observed_location_from_point_replacements import install_vehicle as install_point_location
+    from native_observed_partition_removal_replacements import install_vehicle_datum_copy
+    canonical = args.source.read_text()
+    queries = canonical if args.without_selected_queries else install_impact_presentation(install(canonical))
+    output, datum = install_vehicle_datum_copy(canonical,queries)
+    output, location = install_point_location(canonical,output)
+    output, leaf = install_point_leaf(canonical,output,'source_run_physics_vehicle_environment_state_runtime',literal=False)
+    receipt = dict(canonical_sha256=sha256(canonical.encode()).hexdigest(),
+                   specialized_sha256=sha256(output.encode()).hexdigest(), native_observed_datum_delete_entries=datum,
+                   native_observed_location_from_point_entries=location, native_observed_bsp_point_leaf_entries=leaf)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    if not args.output.exists() or args.output.read_text() != output:
-        args.output.write_text(output)
+    for path,content in ((args.output,output),(args.output.with_suffix('.operands.json'),json.dumps(receipt,indent=2)+'\n')):
+        if not path.exists() or path.read_text()!=content:
+            path.write_text(content)
 
 
 if __name__ == '__main__':

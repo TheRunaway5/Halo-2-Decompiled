@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from oracle_smg_firing_1_1 import Xbe, _Code, _trace
@@ -180,6 +181,24 @@ def native_required_calls(*,get,keep_translated_model_call=False,**unused):
     return emit
 
 
+def install_shadow_queues(source):
+    """Bind the complete secondary shadow classifier to its authenticated leaf."""
+    from native_selected_operand_binding import require_selected_identity
+    signature = 'static void run_168900(WorldState &s) {'
+    if signature not in source:
+        return source  # Explicit --external-entry owners remain outside this unit.
+    body = re.search(re.escape(signature) + r'.*?\n\}', source, re.S)
+    if not body or source.count(signature) != 1:
+        raise ValueError('Expected a single complete secondary shadow classifier')
+    if hashlib.sha256(body[0].encode()).hexdigest() != 'f4e59c0aab3e238313897245f75ff0cfee590b714ffe86050161767e60cd7d02':
+        raise ValueError('Secondary shadow classifier body changed')
+    require_selected_identity(source, body[0], {
+        'dd420e389ace10e043973198d59268c875bebb8a0e7ed2d2f2d04ea2f4f46981',
+    })
+    return '#include "rendering/shadows/native_tu15_shadow_queues.hpp"\n' + source.replace(
+        signature, signature + '\n    if(halo2::native_shadow_queues::bridge(s))return;', 1)
+
+
 def install_shadow_render_owners(source):
     from native_cluster_contents_replacements import replace_cluster_contents
     from native_light_point_transform_replacements import replace_light_point_transform
@@ -210,7 +229,7 @@ def install_shadow_render_owners(source):
                     replace_view_reset, replace_object_hierarchy_root, replace_view_setup,
                     replace_light_view, replace_light_point_transform):
         source = install(source)
-    return source
+    return install_shadow_queues(source)
 
 
 

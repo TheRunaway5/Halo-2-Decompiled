@@ -10,6 +10,7 @@
 #include "halo2/source_world_pose_wire.hpp"
 #include "halo2/source_decal_frame_wire_tu15.hpp"
 #include "halo2/source_object_loop_emitter_wire_tu15.hpp"
+#include "halo2/multiplayer_sound_journal_tu15.hpp"
 #include "halo2/multiplayer_object_runtime.hpp"
 #include "halo2/source_camera.hpp"
 #include "halo2/source_match_authority.hpp"
@@ -240,7 +241,8 @@ enum class Anchor : std::uint64_t {
   player=1,weapon,vehicle,projectile,prop_removal,prop_region,device,device_event,rumble,grenade,
   detonation,impact,melee,damage_effect,engine_event,weapon_effect,damage_voice,corpse,scene_root,
   dynamic_object,contrail,source_bound,decal_frame,decal_record,decal_allocation,decal_head,
-  object_loop_emitters,object_loop_emitter,physics_impulse,gameplay_fade,gameplay_fade_frame,weapon_zoom_audio
+  object_loop_emitters,object_loop_emitter,physics_impulse,gameplay_fade,gameplay_fade_frame,weapon_zoom_audio,
+  source_sound_journal,source_sound_event
 };
 void anchor(const Packet &p,Anchor section,std::uint64_t id=0xffffffffu) {
   if(!body_layout)return;
@@ -796,6 +798,46 @@ EngineSnapshotOwner engine_snapshot_owner(const MultiplayerState& s) {
   if(s.source_engine!=2 && s.source_engine!=4)
     throw FormatError("Native snapshot requires its original engine entity owner");
   return EngineSnapshotOwner::bounded;
+}
+// Canonical requests contain many cleared optional fields. Carry their exact
+// little-endian bits outside the pose/float codec. Serial anchors let the
+// acknowledged stream reuse the retained rows as the oldest sounds expire.
+constexpr unsigned sound_request_words = 40;
+static_assert(sizeof(MultiplayerSoundEventTu15::raw)==sound_request_words*4);
+static_assert(multiplayer_sound_event_capacity<=255);
+void encode_sound_journal(Packet &p,const MultiplayerState &s) {
+  validate_multiplayer_sound_events_tu15(s.source_sound_events,s.tick);
+  anchor(p,Anchor::source_sound_journal);
+  put(p,s.source_sound_events.size(),1);
+  for(const auto &e:s.source_sound_events) {
+    anchor(p,Anchor::source_sound_event,e.serial);
+    put(p,e.serial,8);put(p,e.tick,4);put(p,e.sound,4);
+    const Bytes request(e.raw);
+    std::uint64_t mask{};
+    for(unsigned i=0;i<sound_request_words;++i)
+      if(request.u32(i*4))mask|=std::uint64_t{1}<<i;
+    put(p,mask,sound_request_words/8);
+    for(unsigned i=0;i<sound_request_words;++i)
+      if(mask&(std::uint64_t{1}<<i))put(p,request.u32(i*4),4);
+  }
+}
+void decode_sound_journal(Reader &r,MultiplayerState &s) {
+  const auto count=r.get(1);
+  if(count>multiplayer_sound_event_capacity)throw FormatError("Native sound journal exceeds retention");
+  s.source_sound_events.reserve(count);
+  for(unsigned n=0;n<count;++n) {
+    MultiplayerSoundEventTu15 e{};
+    e.serial=r.get(8);e.tick=r.get(4);e.sound=r.get(4);
+    const auto mask=r.get(sound_request_words/8);
+    for(unsigned i=0;i<sound_request_words;++i) {
+      if(!(mask&(std::uint64_t{1}<<i)))continue;
+      const auto word=r.get(4);
+      if(!word)throw FormatError("Noncanonical zero word in native sound request");
+      for(unsigned j=0;j<4;++j)e.raw[i*4+j]=std::byte(word>>(8*j));
+    }
+    s.source_sound_events.push_back(e);
+  }
+  validate_multiplayer_sound_events_tu15(s.source_sound_events,s.tick);
 }
 void encode_state(Packet &p, const MultiplayerState &s,std::span<const unsigned> local_ids,
     SnapshotBodyLayout *layout=nullptr,unsigned stream_version=protocol_version) {
@@ -1443,6 +1485,7 @@ void encode_state(Packet &p, const MultiplayerState &s,std::span<const unsigned>
       }
     }
   }
+  if(stream_version>=125)encode_sound_journal(p,s);
 }
 MultiplayerState decode_state(Reader &r,std::span<const unsigned> local_ids,unsigned stream_version=protocol_version) {
   if(stream_version<110 || stream_version>protocol_version)throw FormatError("Unsupported native snapshot body version");
@@ -2271,6 +2314,7 @@ MultiplayerState decode_state(Reader &r,std::span<const unsigned> local_ids,unsi
       s.source_gameplay_fade=decode_source_gameplay_fade_journal_tu15(bytes);
     }
   }
+  if(stream_version>=125)decode_sound_journal(r,s);
   return s;
 }
 struct RawLanAddress { std::string endpoint; LanPacketAuth::Key host_key; };

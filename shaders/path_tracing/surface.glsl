@@ -22,8 +22,16 @@ layout(set=0,binding=4,std140) uniform TraceSurfaceSource {
 } traceSurfaceSource;
 const uint traceSurfaceFlag=64u,traceSurfaceMagic=0x53525448u,traceSurfaceWords=52u;
 const uint traceSurfaceDynamicOneChangeColor=12u,traceSurfaceTextureHonorGuard=13u;
+const uint traceSurfaceTextureAlphaTest=14u;
 bool traceSurfaceBumpCoverage(uint family) {return family==4u || family==5u;}
 bool traceSurfaceTerrain(uint family) {return family==1u || family==7u;}
+// The two paint regions (primary and trim) share T3 with the color
+// combiner. The remaining area is the flexible undersuit. No RGB keying.
+float traceSubstrateBlend(uint family,vec4 first,vec4 fourth) {
+    if(traceSurfaceTerrain(family))return first.a;
+    if(family==9u || family==10u)return clamp(1.0-fourth.r-fourth.g,0.0,1.0);
+    return 0.0;
+}
 float traceDiffuseRetention(TraceMaterial material,float terrainBlend,vec3 normal,vec3 incoming) {
     if(material.detail.z==0u)return 1.0;
     // The source terrain mask selects which substrate transports the light.
@@ -40,12 +48,21 @@ bool traceSurfaceRecord(TraceMaterial material,out uint record) {
     uint length=uint(tracePixels.length());
     return pointer!=0u && record<length && traceSurfaceWords<=length-record && tracePixels[record]==traceSurfaceMagic;
 }
+// Shared by color, the depth prepass and ray visibility. T0 alpha alone
+// describes the surface gloss and cannot cut the gaps between teeth.
+float traceTextureAlphaTest(float first,float second,float third,float fourth,float gain,float hole) {
+    return max(third,0.0)*max(fourth,0.0)>=.5?
+        clamp(max(first,0.0)*gain*max(second,0.0),0.0,1.0):hole;
+}
 vec4 traceSurfaceEvaluate(uint family,vec4 first,vec4 second,vec4 third,vec4 fourth,
                            vec4 color13,vec4 color21,vec4 color43,vec4 color44) {
     if(family==traceSurfaceDynamicOneChangeColor)
         return vec4(clamp(first.rgb*mix(vec3(1),color13.rgb,clamp(second.rgb,0.0,1.0)),0.0,1.0),first.a);
     if(family==11u)return vec4(clamp(2.0*max(first.rgb,vec3(0))*max(second.rgb,vec3(0)),0.0,1.0),
         clamp(2.0*color13.a*max(first.a,0.0)*max(second.a,0.0),0.0,1.0));
+    if(family==traceSurfaceTextureAlphaTest)
+        return vec4(clamp(2.0*max(first.rgb,vec3(0))*max(second.rgb,vec3(0)),0.0,1.0),
+            traceTextureAlphaTest(first.a,second.a,third.a,fourth.a,color13.a,color21.a));
     if(family==traceSurfaceTextureHonorGuard) {
         vec3 base=clamp(2.0*max(first.rgb,vec3(0))*max(second.rgb,vec3(0)),0.0,1.0);
         vec3 darkening=clamp(max(third.rgb,vec3(0))*clamp(max(fourth.rgb,vec3(0))*color13.a,0.0,1.0),0.0,1.0);
@@ -81,30 +98,35 @@ bool traceSurfaceKill(uint record,uint stage,float alpha) {
     return (tracePixels[record+12u+stage*10u+9u]&4u)!=0u && alpha==0.0;
 }
 #ifndef H2_PATH_TRACING_COMPUTE
+vec2 tracePrimaryBaseUV(vec2 rawUV) {
+    return rawUV*traceSurfaceSource.forwardTransforms[0].xy+traceSurfaceSource.forwardTransforms[0].zw;
+}
 bool tracePrimarySurface(TraceMaterial material,vec2 rawUV,out vec4 sourceColor,out float terrainBlend) {
     terrainBlend=0.0;
     if((material.texture.w&traceSurfaceFlag)==0u) {
         sourceColor=texture(traceSurfaceTexture0,rawUV*material.transform.xy+material.transform.zw);return true;
     }
     uint record;if(!traceSurfaceRecord(material,record))return false;
-    uint family=tracePixels[record+1u];if(family<1u || family>traceSurfaceTextureHonorGuard)return false;
-    vec2 base=rawUV*traceSurfaceSource.forwardTransforms[0].xy+traceSurfaceSource.forwardTransforms[0].zw;
+    uint family=tracePixels[record+1u];if(family<1u || family>traceSurfaceTextureAlphaTest)return false;
+    vec2 base=tracePrimaryBaseUV(rawUV);
     vec4 first=texture(traceSurfaceTexture0,base);
-    if(traceSurfaceTerrain(family))terrainBlend=first.a;
     vec4 second=texture(traceSurfaceTexture1,base*traceSurfaceSource.forwardTransforms[1].xy+
                         traceSurfaceSource.forwardTransforms[1].zw);
     if(traceSurfaceKill(record,0u,first.a) || traceSurfaceKill(record,1u,second.a))return false;
     vec4 third=vec4(0),fourth=vec4(0);
-    if(family==1u || family==7u || traceSurfaceBumpCoverage(family) || family==traceSurfaceTextureHonorGuard) {
+    if(family==1u || family==7u || traceSurfaceBumpCoverage(family) ||
+       family==traceSurfaceTextureHonorGuard || family==traceSurfaceTextureAlphaTest) {
         vec2 coordinates=base*traceSurfaceSource.forwardTransforms[2].xy;
         if(traceSurfaceBumpCoverage(family))coordinates+=traceSurfaceSource.forwardTransforms[2].zw;
         third=texture(traceSurfaceTexture2,coordinates);
         if(traceSurfaceKill(record,2u,third.a))return false;
     }
-    if(family==1u || family==9u || family==10u || family==traceSurfaceTextureHonorGuard) {
+    if(family==1u || family==9u || family==10u ||
+       family==traceSurfaceTextureHonorGuard || family==traceSurfaceTextureAlphaTest) {
         fourth=texture(traceSurfaceTexture3,base*traceSurfaceSource.forwardTransforms[2].zw);
         if(traceSurfaceKill(record,3u,fourth.a))return false;
     }
+    terrainBlend=traceSubstrateBlend(family,first,fourth);
     // Literal dynamic source colors; families4/5 retain qualified coverage,
     // with the baked-light-dependent output alpha represented by its bounds.
     vec4 color0=traceSurfaceColor(traceSurfaceSource.program[3].y);
@@ -122,6 +144,10 @@ bool tracePrimarySurface(TraceMaterial material,vec2 rawUV,out vec4 sourceColor,
         if(family==traceSurfaceDynamicOneChangeColor || family==traceSurfaceTextureHonorGuard)
             color0=traceSurfaceColor(tracePixels[record+3u]);
         color1=traceSurfaceColor(traceSurfaceSource.program[3].x);
+        if(family==traceSurfaceTextureAlphaTest) {
+            color0=traceSurfaceColor(tracePixels[record+3u]);
+            color1=traceSurfaceColor(tracePixels[record+4u]);
+        }
         sourceColor=traceSurfaceEvaluate(family,first,second,third,fourth,color0,color1,
             traceSurfaceColor(traceSurfaceSource.program[3].y),traceSurfaceColor(traceSurfaceSource.program[3].z));
         return true;
@@ -203,7 +229,9 @@ float traceSurfaceAlphaSample(uint record,uint stage,vec2 rawUV) {
 bool traceSurfaceStageKill(uint record,uint stage) {
     return (tracePixels[record+12u+stage*10u+9u]&4u)!=0u;
 }
-float traceSurfaceOutputAlpha(uint family,float first,float second,float third,float color0,float color1) {
+float traceSurfaceOutputAlpha(uint family,float first,float second,float third,float fourth,float color0,float color1) {
+    if(family==traceSurfaceTextureAlphaTest)
+        return traceTextureAlphaTest(first,second,third,fourth,color0,color1);
     if(family==traceSurfaceDynamicOneChangeColor)return first;
     if(family==11u)return clamp(2.0*color0*max(first,0.0)*max(second,0.0),0.0,1.0);
     if((family>=8u && family<=10u) || family==traceSurfaceTextureHonorGuard)
@@ -219,13 +247,13 @@ bool tracePrimaryCoverage(TraceMaterial material,vec2 rawUV,out float alpha) {
         alpha=texture(traceSurfaceTexture0,rawUV*material.transform.xy+material.transform.zw).a;return true;
     }
     uint record;if(!traceSurfaceRecord(material,record))return false;
-    uint family=tracePixels[record+1u];if(family<1u || family>traceSurfaceTextureHonorGuard)return false;
-    vec2 base=rawUV*traceSurfaceSource.forwardTransforms[0].xy+traceSurfaceSource.forwardTransforms[0].zw;
+    uint family=tracePixels[record+1u];if(family<1u || family>traceSurfaceTextureAlphaTest)return false;
+    vec2 base=tracePrimaryBaseUV(rawUV);
     float first=1.0,second=1.0,third=1.0;
     if(family<4u || family>=6u || traceSurfaceStageKill(record,0u))first=texture(traceSurfaceTexture0,base).a;
     if(family==1u || (family>=7u && family!=traceSurfaceDynamicOneChangeColor) || traceSurfaceStageKill(record,1u))second=texture(traceSurfaceTexture1,
         base*traceSurfaceSource.forwardTransforms[1].xy+traceSurfaceSource.forwardTransforms[1].zw).a;
-    bool needsThird=family==1u || family==7u || traceSurfaceBumpCoverage(family) ||
+    bool needsThird=family==1u || family==7u || traceSurfaceBumpCoverage(family) || family==traceSurfaceTextureAlphaTest ||
         (family==traceSurfaceTextureHonorGuard && traceSurfaceStageKill(record,2u));
     if(needsThird) {
         vec2 coordinates=base*traceSurfaceSource.forwardTransforms[2].xy;
@@ -234,9 +262,13 @@ bool tracePrimaryCoverage(TraceMaterial material,vec2 rawUV,out float alpha) {
     }
     if(traceSurfaceKill(record,0u,first) || traceSurfaceKill(record,1u,second) ||
        (needsThird && traceSurfaceKill(record,2u,third)))return false;
-    if((family==1u || family==9u || family==10u || family==traceSurfaceTextureHonorGuard) &&
-       traceSurfaceStageKill(record,3u) && texture(traceSurfaceTexture3,
-        base*traceSurfaceSource.forwardTransforms[2].zw).a==0.0)return false;
+    float fourth=1.0;
+    if(family==traceSurfaceTextureAlphaTest ||
+       ((family==1u || family==9u || family==10u || family==traceSurfaceTextureHonorGuard) &&
+        traceSurfaceStageKill(record,3u))) {
+        fourth=texture(traceSurfaceTexture3,base*traceSurfaceSource.forwardTransforms[2].zw).a;
+        if(traceSurfaceKill(record,3u,fourth))return false;
+    }
     float color0=float(traceSurfaceSource.program[3].y>>24u)/255.0;
     float color1=float(traceSurfaceSource.program[5].y>>24u)/255.0;
     if(family==11u)color0=float(traceSurfaceSource.program[6].x>>24u)/255.0;
@@ -245,7 +277,11 @@ bool tracePrimaryCoverage(TraceMaterial material,vec2 rawUV,out float alpha) {
         color0=float(traceSurfaceSource.program[3].w>>24u)/255.0;
         color1=float(traceSurfaceSource.program[4].y>>24u)/255.0;
     }
-    alpha=traceSurfaceOutputAlpha(family,first,second,third,color0,color1);return true;
+    if(family==traceSurfaceTextureAlphaTest) {
+        color0=float(tracePixels[record+3u]>>24u)/255.0;
+        color1=float(tracePixels[record+4u]>>24u)/255.0;
+    }
+    alpha=traceSurfaceOutputAlpha(family,first,second,third,fourth,color0,color1);return true;
 }
 #endif
 bool traceAtlasCoverage(TraceMaterial material,vec2 rawUV,out float alpha) {
@@ -257,21 +293,21 @@ bool traceAtlasCoverage(TraceMaterial material,vec2 rawUV,out float alpha) {
         alpha=float(tracePixels[material.texture.x+at.y*extent.x+at.x]>>24u)/255.0;return true;
     }
     uint record;if(!traceSurfaceRecord(material,record))return false;
-    uint family=tracePixels[record+1u];if(family<1u || family>traceSurfaceTextureHonorGuard)return false;
-    float first=1.0,second=1.0,third=1.0;
+    uint family=tracePixels[record+1u];if(family<1u || family>traceSurfaceTextureAlphaTest)return false;
+    float first=1.0,second=1.0,third=1.0,fourth=1.0;
     [[dont_unroll]] for(uint stage=0u;stage<4u;++stage) {
         bool kill=traceSurfaceStageKill(record,stage);
         bool sourceAlpha=(((family>=8u && family<traceSurfaceDynamicOneChangeColor) ||
             family==traceSurfaceTextureHonorGuard) && stage<2u) ||
             ((family<4u || family==6u || family==traceSurfaceDynamicOneChangeColor) && stage==0u);
-        bool needed=kill || ((family==1u || family==7u) && stage<3u) || sourceAlpha ||
+        bool needed=kill || family==traceSurfaceTextureAlphaTest || ((family==1u || family==7u) && stage<3u) || sourceAlpha ||
             (traceSurfaceBumpCoverage(family) && stage==2u);
         if(!needed)continue;
         float value=traceSurfaceAlphaSample(record,stage,rawUV);
         if(kill && value==0.0)return false;
-        if(stage==0u)first=value;else if(stage==1u)second=value;else if(stage==2u)third=value;
+        if(stage==0u)first=value;else if(stage==1u)second=value;else if(stage==2u)third=value;else fourth=value;
     }
-    alpha=traceSurfaceOutputAlpha(family,first,second,third,float(tracePixels[record+3u]>>24u)/255.0,
+    alpha=traceSurfaceOutputAlpha(family,first,second,third,fourth,float(tracePixels[record+3u]>>24u)/255.0,
         float(tracePixels[record+4u]>>24u)/255.0);return true;
 }
 bool traceAtlasSurface(TraceMaterial material,vec2 rawUV,out vec4 sourceColor,out float terrainBlend) {
@@ -284,7 +320,7 @@ bool traceAtlasSurface(TraceMaterial material,vec2 rawUV,out vec4 sourceColor,ou
         sourceColor=unpackUnorm4x8(tracePixels[material.texture.x+at.y*extent.x+at.x]);return true;
     }
     uint record;if(!traceSurfaceRecord(material,record))return false;
-    uint family=tracePixels[record+1u];if(family<1u || family>traceSurfaceTextureHonorGuard)return false;
+    uint family=tracePixels[record+1u];if(family<1u || family>traceSurfaceTextureAlphaTest)return false;
     vec4 first=vec4(0),second=vec4(0),third=vec4(0),fourth=vec4(0);
     uint stages=tracePixels[record+7u];
     [[dont_unroll]] for(uint stage=0u;stage<4u;++stage) {
@@ -293,7 +329,7 @@ bool traceAtlasSurface(TraceMaterial material,vec2 rawUV,out vec4 sourceColor,ou
         if(traceSurfaceKill(record,stage,value.a))return false;
         if(stage==0u)first=value;else if(stage==1u)second=value;else if(stage==2u)third=value;else fourth=value;
     }
-    if(traceSurfaceTerrain(family))terrainBlend=first.a;
+    terrainBlend=traceSubstrateBlend(family,first,fourth);
     sourceColor=traceSurfaceEvaluate(family,first,second,third,fourth,
         traceSurfaceColor(tracePixels[record+3u]),traceSurfaceColor(tracePixels[record+4u]),
         traceSurfaceColor(tracePixels[record+5u]),traceSurfaceColor(tracePixels[record+6u]));return true;

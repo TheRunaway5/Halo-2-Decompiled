@@ -1,5 +1,7 @@
 #include "halo2/multiplayer_audio.hpp"
 #include "halo2/mcc_sound_effect_definitions.hpp"
+#include "halo2/mcc_sound_metadata_publication.hpp"
+#include "halo2/source_sound_voice_priority_tu15.hpp"
 #include "halo2/sound_variation.hpp"
 #include <algorithm>
 #include <bit>
@@ -71,7 +73,33 @@ template<class F>void worker(F&&call){
   std::exception_ptr failure;std::thread thread([&]{try{call();}catch(...){failure=std::current_exception();}});
   thread.join();if(failure)std::rethrow_exception(failure);
 }
+void source_priority_rules(){
+  // Controlled 12B210 replay cases in voice-priority.json. Deliberately
+  // distinguish the incoming source creation time from the scheduler clock.
+  using namespace tu15_voice_priority;
+  Source request{.sound=1,.owner=42,.start_ms=490,.priority=4,.location=1,.distance=1.f};
+  std::array<Source,2> slots{request,Source{}};
+  const auto expect=[&](std::uint32_t now,Limits limits,int slot,unsigned reason){
+    const auto result=choose(request,limits,slots,now);
+    need(result.slot==slot && result.reason==reason,"TU1.5 static slot or retirement reason differs");
+  };
+  slots[0].start_ms=500;expect(500,{6,4,100},-1,5);
+  slots[0].start_ms=401;expect(500,{6,1,100},-1,5);
+  slots[0].start_ms=400;expect(500,{6,1,100},0,5);
+  request.owner=none;slots.fill(request);
+  slots[0].start_ms=2u-110u;slots[1].start_ms=2u-99u;
+  expect(2,{2,4,100},0,6);
+  request.promotion=0;slots[0].start_ms=300;slots[1].start_ms=500;
+  expect(500,{2,4,100},1,6);
+  request.promotion=-1;slots[0].sound=2;slots[1].encoding=1;
+  expect(500,{6,4,100},-1,0);
+  slots[0].distance=world_distance(2,0,0,{});
+  request.distance=head_distance(3,0,0);expect(500,{6,4,100},0,9);
+  request.exclusive=slots[0].exclusive=true;request.owner=slots[0].owner=23;
+  expect(500,{6,4,100},0,13);
+}
 void preflight(){
+  source_priority_rules();
   const auto before=SDL_WasInit(SDL_INIT_AUDIO);
   const SdlSoundPlatformConfiguration unavailable{SdlSoundPlatformConfiguration::Delivery::DeviceCallback,256,"invalid-owner-must-not-open-this-device"};
   rejects([&]{MultiplayerAudio audio(std::shared_ptr<const Cache>{},1,unavailable);},
@@ -111,6 +139,116 @@ std::array<std::byte,160> effect_request(std::uint32_t flags,std::uint32_t refer
   return request;
 }
 
+void stationary_device_priority(MultiplayerAudio& audio,std::uint32_t sound,unsigned owner_limit){
+  auto request=effect_request(0xdu,none,Vec3{1,0,0});
+  request[0x50]=std::byte{1};
+  bool rejected=false;
+  const auto send=[&]{return audio.source_impulse(sound,request,MultiplayerAudioKind::Impulse,0,&rejected);};
+  const auto first=send();
+  need(first && !send() && rejected,"Device lost same-time suppression");
+  (void)audio.render(48);
+  if(owner_limit==2){
+    need(send() && !rejected,"DLC device lost its second owner slot");
+    (void)audio.render(48);
+  }
+  need(!send() && rejected && audio.voices()==owner_limit && audio.voice_active(*first),
+      "Device evicted a protected instance or exceeded its map's owner limit");
+  audio.stop();
+}
+void turf_device_priority(const std::filesystem::path& map){
+  auto cache=std::make_shared<const Cache>(map);
+  constexpr auto sound=0xe4cc008cu;
+  const auto* tag=cache->find_tag(TagHandle{sound},TagGroup{"snd!"});
+  need(tag && tag->name.ends_with("scarab\\piston_stop"),"Turf device fixture changed");
+  MultiplayerAudio audio(cache,0x5821b36du,manual);
+  const auto metadata=MccSoundMetadataPublication::create(cache);
+  const auto definition=metadata.load(*cache,TagHandle{sound});
+  need(definition.sound[2]==std::byte{29} && Bytes(definition.sound_class).u16(2)==1,
+      "The stock MCC conversion no longer projects the retail device limit");
+  audio.enroll_continuation();audio.bind_native_loop_metadata(metadata);
+  audio.listeners(std::array<Vec3,1>{{{0,0,0}}});
+  stationary_device_priority(audio,sound,2);
+}
+void source_priority(const std::shared_ptr<const Cache>& cache,std::uint32_t sound){
+  // Lockout mc_warthog_p_exit is class 20. TU1.5 permits eight instances
+  // of this tag, two per owner, and protects each for 500 milliseconds.
+  const auto definition=cache->load_sound_variation(sound);
+  const Bytes cls(definition.sound_class);
+  need(cls.u16(0)==8 && cls.u16(2)==2 && cls.u32(4)==500,"Lockout priority fixture changed");
+  for(const bool projected:{false,true}){
+    unsigned packets=0;bool fail=false;
+    MultiplayerAudio audio(cache,0x5821b36du,manual,[&](const auto&){
+      if(fail)throw FormatError("packet observer failed");
+      ++packets;
+    });
+    if(projected){
+      audio.enroll_continuation();
+      audio.bind_native_loop_metadata(MccSoundMetadataPublication::create(cache));
+    }
+    auto attached=effect_request(0x2du,none);
+    attached[0x50]=std::byte{1};attached[0x58]=std::byte{8};
+    bool rejected=true;
+    const auto send=[&]{return audio.source_impulse(sound,attached,MultiplayerAudioKind::FirstPerson,0,&rejected);};
+    const auto first=send();
+    need(first && !rejected && !send() && rejected && packets==1 && audio.voices()==1,
+        "Same-frame owner repeat reached PCM submission");
+    auto silent=effect_request(0x2du,none,{},-80.f);
+    silent[0x50]=attached[0x50];silent[0x58]=attached[0x58];
+    need(!audio.source_impulse(sound,silent,MultiplayerAudioKind::FirstPerson,0,&rejected) && !rejected,
+        "Gain rejection reported a scheduling decision");
+    attached[0x58]=std::byte{9};
+    need(send().has_value(),"Different callback identity shared the first owner's limit");
+    attached[0x58]=std::byte{8};
+    (void)audio.render(48);
+    need(send() && !send() && packets==3,"Owner count or same-frame guard rejected the wrong request");
+    (void)audio.render(48);
+    need(!send() && packets==3 && audio.voice_active(*first),"Owner cap evicted a protected source");
+    attached[0x50]=std::byte{2};
+    need(send().has_value(),"A different object inherited the prior owner's guard");
+    audio.stop();
+    // Unowned sources do not share an owner. They still share a tag cap.
+    attached=effect_request(5u,none);
+    for(unsigned i=0;i<8;++i)need(send().has_value(),"Unowned source acquired an owner guard");
+    need(!send() && audio.voices()==8 && packets==12,"Per-tag cap admitted a ninth overlapping voice");
+    audio.stop();
+
+    // A real mono partition at startup has 36 slots. Fill it with class 20
+    // requests spread across five distinct tags. Only the last one is far.
+    audio.listeners(std::array<Vec3,1>{{{0,0,0}}});
+    constexpr std::array<std::uint32_t,5> animations{
+        0xe268435bu,0xe26a435du,0xe26c435fu,0xe26e4361u,0xe2704363u};
+    const auto world=[&](std::uint32_t tag,float x){
+      return audio.source_impulse(tag,effect_request(5u,none,Vec3{x,0,0}),
+          MultiplayerAudioKind::Impulse,0,&rejected);
+    };
+    std::array<MultiplayerAudio::Voice,36> slots{};
+    for(unsigned i=0;i<slots.size();++i){
+      const auto id=world(animations[i/8],i==35?6.f:1.f);
+      need(id && !rejected,"The mono partition lost a free slot");
+      slots[i]=*id;
+    }
+    constexpr auto impact=0xe5f446e7u,explosion=0xe5ea46ddu;
+    const auto count_before=packets;
+    need(audio.present_world_impulse(impact,{0,0,0},1,MultiplayerAudioKind::Impulse,none) &&
+         audio.voices()==36 && packets==count_before && audio.voice_active(slots.back()),
+         "A presentation fallback bypassed the occupied static partition");
+    need(!world(impact,0.f) && rejected && audio.voices()==36,
+        "Closer class 13 impact displaced a higher-priority animation");
+    fail=true;
+    rejects([&]{(void)world(explosion,7.f);},"packet observer failed","Failed displacement was published");
+    fail=false;
+    need(audio.voice_active(slots.back()) && audio.voices()==36,
+        "A failed submission evicted the existing source");
+    const auto replacement=world(explosion,7.f);
+    need(replacement && !rejected && audio.voices()==36 && !audio.voice_active(slots.back()) &&
+        audio.voice_active(slots.front()),"Warthog explosion failed to replace the farthest eligible source");
+    need(audio.present_world_impulse(explosion,{2,0,0},1,MultiplayerAudioKind::Impulse,none) &&
+        packets==count_before+2 && audio.voices()==36 && audio.voice_active(*replacement),
+        "Presentation and source requests did not share the same static slots");
+    audio.stop();
+    if(projected)stationary_device_priority(audio,0xf3ff54f2u,1);
+  }
+}
 void source_effect_request(const std::shared_ptr<const Cache>& cache,std::uint32_t sound){
   constexpr std::uint32_t row=11;
   constexpr auto scenario_reference=0x80000000u|row;
@@ -961,6 +1099,10 @@ int main(int argc,char**argv){try{
     stage("attached radio descriptor",[&]{attached_radio_descriptor(cache,sound);});
     return 0;
   }
+  stage("TU1.5 source priority",[&]{source_priority(cache,sound);});
+  const auto turf=map.parent_path()/"turf.map";
+  if(std::filesystem::is_regular_file(turf))
+    stage("TU1.5 Turf device priority",[&]{turf_device_priority(turf);});
   owners(map,cache);legacy_and_enrollment(cache,sound);
   equal(ordinary(cache,sound,false),ordinary(cache,sound,true));failed_observer(cache,sound);
   need(script_fade(cache,sound,false)==script_fade(cache,sound,true),"Enrollment changed logical fade behavior before restoration");

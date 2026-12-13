@@ -123,33 +123,67 @@ bool reference_depth_geometry() {
     const auto* value=std::getenv("HALO2_REFERENCE_FRESH_DEPTH_GEOMETRY");
     return value && *value;
 }
-using Identity=SourceWorldDepthMaterialIdentity;
-std::map<Identity,const Material*> selected_materials(const Mesh& mesh,
-    std::span<const SourceBspShaderPart> parts) {
-    std::set<unsigned> roots;
-    for(const auto& part:parts) {
-        if(part.material>=mesh.materials.size() || !part.instance_alpha ||
-           part.shader_lod!=mesh.materials[part.material].selected_shader_lod)
-            throw FormatError("ordinary depth selected part has unowned material/LOD/fade input");
-        roots.insert(part.material);
+void validate_selected_part(const Mesh& mesh,const SourceBspShaderPart& part) {
+    if(part.material>=mesh.materials.size() || !part.instance_alpha ||
+       part.shader_lod!=mesh.materials[part.material].selected_shader_lod)
+        throw FormatError("ordinary depth selected part has unowned material/LOD/fade input");
+}
+}
+struct SourceWorldDepthInput::SelectedMaterial {
+    SourceWorldDepthMaterialIdentity identity;
+    const Material* material;
+    MaterialLocation location;
+};
+const Material* SourceWorldDepthInput::MaterialLocation::resolve(const Material& root)const {
+    const auto at=[&](const auto& bank){return ordinal<bank.size()?bank[ordinal].get():nullptr;};
+    switch(role) {
+        case Root:return &root;
+        case Environment:return root.environment_pass.get();
+        case Before:return at(root.world_overlays_before);
+        case After:return at(root.world_overlays_after);
+        case Bloom:return at(root.world_bloom_passes);
+        case Planar:return root.planar_fog_pass.get();
+        case WorldPlanar:return at(root.world_planar_passes);
     }
-    std::map<Identity,const Material*> result;
+    return nullptr;
+}
+auto SourceWorldDepthInput::selected_materials(const Mesh& mesh,
+    std::span<const SourceBspShaderPart> parts)->std::vector<SelectedMaterial> {
+    std::vector<unsigned> roots;
+    roots.reserve(parts.size());
+    for(const auto& part:parts) {
+        validate_selected_part(mesh,part);
+        roots.push_back(part.material);
+    }
+    std::sort(roots.begin(),roots.end());
+    roots.erase(std::unique(roots.begin(),roots.end()),roots.end());
+    std::vector<SelectedMaterial> result;
+    result.reserve(roots.size());
+    using Location=MaterialLocation;
     for(unsigned root:roots) {
-        const auto& m=mesh.materials[root];result.emplace(Identity{root,"root"},&m);
-        const auto add=[&](const std::shared_ptr<Material>& child,std::string path) {
+        const auto first=result.size();
+        const auto& m=mesh.materials[root];result.push_back({{root,"root"},&m,{Location::Root}});
+        const auto add=[&](const std::shared_ptr<Material>& child,std::string path,Location location) {
             if(!child)throw FormatError("ordinary depth has a null selected child owner");
-            if(!result.emplace(Identity{root,std::move(path)},child.get()).second)
-                throw FormatError("ordinary depth has duplicate child identity");
+            result.push_back({{root,std::move(path)},child.get(),location});
         };
-        if(m.environment_pass)add(m.environment_pass,"environment");
-        for(unsigned n=0;n<m.world_overlays_before.size();++n)add(m.world_overlays_before[n],"before"+std::to_string(n));
-        for(unsigned n=0;n<m.world_overlays_after.size();++n)add(m.world_overlays_after[n],"after"+std::to_string(n));
-        for(unsigned n=0;n<m.world_bloom_passes.size();++n)add(m.world_bloom_passes[n],"bloom"+std::to_string(n));
-        if(m.planar_fog_pass)add(m.planar_fog_pass,"planar");
-        for(unsigned n=0;n<3;++n)if(m.world_planar_passes[n])add(m.world_planar_passes[n],"world_planar"+std::to_string(n));
+        if(m.environment_pass)add(m.environment_pass,"environment",{Location::Environment});
+        for(unsigned n=0;n<m.world_overlays_before.size();++n)add(m.world_overlays_before[n],"before"+std::to_string(n),{Location::Before,n});
+        for(unsigned n=0;n<m.world_overlays_after.size();++n)add(m.world_overlays_after[n],"after"+std::to_string(n),{Location::After,n});
+        for(unsigned n=0;n<m.world_bloom_passes.size();++n)add(m.world_bloom_passes[n],"bloom"+std::to_string(n),{Location::Bloom,n});
+        if(m.planar_fog_pass)add(m.planar_fog_pass,"planar",{Location::Planar});
+        for(unsigned n=0;n<3;++n)if(m.world_planar_passes[n])
+            add(m.world_planar_passes[n],"world_planar"+std::to_string(n),{Location::WorldPlanar,n});
+        // Root slots are already ordered. Only the small family of children
+        // needs sorting to keep the original lexicographic identity order.
+        const auto begin=result.begin()+first;
+        std::sort(begin,result.end(),[](const auto& a,const auto& b){return a.identity<b.identity;});
+        if(std::adjacent_find(begin,result.end(),[](const auto& a,const auto& b){return a.identity==b.identity;})!=result.end())
+            throw FormatError("ordinary depth has duplicate child identity");
     }
     return result;
 }
+namespace {
 void state_ranges(const Cache& cache,const MenuWorldSourcePass& source,std::uint32_t expected_cull) {
     const Bytes impl(source.implementation_record());
     if(ShaderRange{impl.u16(0x11e)}.count())
@@ -199,17 +233,21 @@ std::map<AuthoredPassKey,AuthoredPassRecord> authored_pass_records;
 bool same_owner(const std::weak_ptr<const Material>& a,const std::shared_ptr<const Material>& b) {
     return !a.owner_before(b) && !b.owner_before(a);
 }
+bool full_depth_material_loads() {
+    static const bool enabled=[] {
+        const auto* value=std::getenv("HALO2_REFERENCE_FULL_DEPTH_MATERIAL_LOADS");
+        return value && *value;
+    }();
+    return enabled;
+}
 void authored_pass(const Cache& cache,const Material& root,const Material& material) {
     if(!material.forward_pass || material.forward_pass_index>=material.passes.size() ||
        !material.vertex_declaration || material.vertex_declaration->class_index!=0 ||
        material.vertex_declaration->semantics.empty() || material.vertex_declaration->semantics[0]!=0 ||
        !source_world_vertex_declaration_supported(*material.vertex_declaration) || material.vertex_bank ||
        material.world_vertex_input_transform!=SourceWorldVertexInputTransform::Preserve ||
-       !source_world_depth_cull_admitted(material.forward_raster.cull) ||
-       !source_world_depth_private::position_program_admitted(material.vertex_program))
+       !source_world_depth_cull_admitted(material.forward_raster.cull))
         throw FormatError("ordinary depth material lacks its admitted original class0 position/input contract");
-    const auto program=decode_vertex_program(material.vertex_program);
-    if(program.relative_constants)throw FormatError("ordinary depth cannot borrow relative constants");
     const auto& pass=material.passes.at(material.forward_pass_index);
     if(pass.vertex_code!=material.vertex_program || !pass.state_externs.empty())
         throw FormatError("ordinary depth lost its actual selected original pass/extern identity");
@@ -219,8 +257,7 @@ void authored_pass(const Cache& cache,const Material& root,const Material& mater
             throw FormatError("ordinary depth completed pass changes front/cull/bias/AA contract");
     if(completed_cull.cull()!=material.forward_raster.cull)
         throw FormatError("ordinary depth completed pass cull differs from its authored material");
-    const auto* reference=std::getenv("HALO2_REFERENCE_FULL_DEPTH_MATERIAL_LOADS");
-    const auto authored_reference=reference && *reference
+    const auto authored_reference=full_depth_material_loads()
         ?std::optional{cache.load_material(root.source_shader_datum)}:std::nullopt;
     const auto authored_owner=authored_reference?std::shared_ptr<const Material>{}
         :cache.load_material_metadata(root.source_shader_datum);
@@ -238,6 +275,12 @@ void authored_pass(const Cache& cache,const Material& root,const Material& mater
             return;
         }
     }
+    // The hit path above compared the entire token stream with a program
+    // that passed both of these pure bytecode checks before publication.
+    if(!source_world_depth_private::position_program_admitted(material.vertex_program))
+        throw FormatError("ordinary depth material lacks its admitted original class0 position/input contract");
+    if(decode_vertex_program(material.vertex_program).relative_constants)
+        throw FormatError("ordinary depth cannot borrow relative constants");
     if(root.selected_shader_lod>=authored.lods.size())throw FormatError("ordinary depth main LOD is outside original Cache");
     const auto& lod=authored.lods[root.selected_shader_lod];
     std::vector<std::vector<std::byte>> programs;
@@ -324,6 +367,22 @@ std::array<ShaderVector,12> SourceWorldDepthInput::camera(const RendererTargets:
     },camera_owner_);
 }
 
+// Copies of a completed input share one immutable expansion. The resident
+// plan already outlives the input and bindings_ is a private per-frame copy.
+struct SourceWorldDepthInput::Selection {
+    std::once_flag expand;
+    std::vector<std::uint8_t> accepted;
+    std::vector<Vertex> vertices;
+    bool eager{};
+};
+std::span<const Vertex> SourceWorldDepthInput::selected_geometry()const {
+    if(!selection_)return {};
+    if(!selection_->eager)std::call_once(selection_->expand,[this] {
+        selection_->vertices=resident_->expand_parts(bindings_,selection_->accepted);
+    });
+    return selection_->vertices;
+}
+
 SourceWorldDepthInput SourceWorldDepthInput::complete_owners(SourceWorldDepthInput output,
     const RendererTargets::Use& use,const Cache& cache,const Mesh& mesh,
     const SourceBspResidentPlan& resident,const SourceBspResidentViewPlan& selection) {
@@ -356,8 +415,7 @@ SourceWorldDepthInput SourceWorldDepthInput::complete_owners(SourceWorldDepthInp
         output.independent_parts_.push_back(part);
         if(!water_roots.insert(part.material).second)continue;
         const auto& pass=material.passes.at(material.forward_pass_index);
-        const auto* reference=std::getenv("HALO2_REFERENCE_FULL_DEPTH_MATERIAL_LOADS");
-        const auto authored_reference=reference && *reference
+        const auto authored_reference=full_depth_material_loads()
             ?std::optional{cache.load_material(material.source_shader_datum)}:std::nullopt;
         const auto authored_owner=authored_reference?std::shared_ptr<const Material>{}
             :cache.load_material_metadata(material.source_shader_datum);
@@ -383,92 +441,91 @@ SourceWorldDepthInput SourceWorldDepthInput::complete_owners(SourceWorldDepthInp
     std::erase_if(output.parts_,[&](const auto& part){return independent.contains(key(part));});
     parts=std::span(output.parts_);
 
-    std::set<GeometryKey> selected;
-    for(const auto& p:parts)if(p.geometry==-1 || !selected.insert(key(p)).second)
-        throw FormatError("ordinary depth duplicate/unowned selected BSP part");
-    std::set<SourceBspDrawKey> independent_draws;
-    std::set<SourceBspDrawKey> draw_keys;
+    // A catalogue entry is exactly one complete draw key, packed in raw
+    // encounter order. Its uniform_stipple exists iff *all* raw vertices
+    // agree. An explicit binding replaces that field for every vertex.
+    struct PartProof {std::uint32_t stipple;bool water,seen;};
+    std::map<GeometryKey,PartProof> expected;
+    for(const auto& p:selection.selected_parts) {
+        const auto geometry=key(p);
+        const auto level=source_shader_instance_stipple_level(p.instance_alpha);
+        const bool water=independent.contains(geometry);
+        const auto [it,inserted]=expected.emplace(geometry,PartProof{level,water,false});
+        if(!water && (p.geometry==-1 || !inserted))
+            throw FormatError("ordinary depth duplicate/unowned selected BSP part");
+        if(!inserted && it->second.stipple!=level)
+            throw FormatError("ordinary depth selected part stipple ownership conflicts");
+    }
     const auto* verify_runs_value=std::getenv("HALO2_VERIFY_DEPTH_GEOMETRY_RUNS");
     const bool verify_runs=verify_runs_value && *verify_runs_value;
-    // HALO2_REFERENCE_FULL_DEPTH_EXPANSION=1 expands the complete BSP and
-    // filters it here, as before; the default expands only the parts whose
-    // bound key is selected (the same vertices in the same order).
     static const bool full_expansion=[]{const auto* e=std::getenv("HALO2_REFERENCE_FULL_DEPTH_EXPANSION");return e && *e;}();
-    const bool expand_all=reference_depth_geometry() || full_expansion;
-    const auto expanded=expand_all?resident.expand(selection.bindings):std::vector<Vertex>{};
-    if(reference_depth_geometry()) {
-        for(const auto& v:expanded) {
-            if(selected.contains(key(v)) || independent.contains(key(v)))output.selected_geometry_.push_back(v);
-            if(independent.contains(key(v)))independent_draws.insert(draw_key(v));
-        }
-        for(const auto& v:output.selected_geometry_)if(selected.contains(key(v)))draw_keys.insert(draw_key(v));
-    } else if(expand_all) {
-        for(std::size_t first=0;first<expanded.size();) {
-            const auto& vertex=expanded[first];const auto geometry=key(vertex);const auto draw=draw_key(vertex);
-            auto end=first+1;
-            while(end<expanded.size() && draw_key(expanded[end])==draw)++end;
-            const bool ordinary=selected.contains(geometry),water=independent.contains(geometry);
-            if(ordinary || water)output.selected_geometry_.insert(output.selected_geometry_.end(),
-                expanded.begin()+first,expanded.begin()+end);
-            if(ordinary)draw_keys.insert(draw);
-            if(water)independent_draws.insert(draw);
-            first=end;
-        }
-    } else {
+    output.selection_=std::make_shared<Selection>();
+    auto& selection_data=*output.selection_;
+    selection_data.eager=reference_depth_geometry() || full_expansion;
+    if(!selection_data.eager) {
         const auto& catalogue=resident.parts();
         if(selection.bindings.size()!=catalogue.size())throw FormatError("BSP view bindings differ from resident catalogue");
-        std::vector<std::uint8_t> accept(catalogue.size());
-        for(std::size_t part=0;part<catalogue.size();++part)if(const auto& material=selection.bindings[part].material) {
-            const auto& original=catalogue[part].original;
-            const GeometryKey geometry{original.geometry,original.section,original.part,*material};
-            accept[part]=selected.contains(geometry) || independent.contains(geometry);
+        selection_data.accepted.resize(catalogue.size());
+        std::size_t vertices{};
+        output.draw_geometry_.reserve(parts.size());
+        for(std::size_t n=0;n<catalogue.size();++n) {
+            const auto& binding=output.bindings_[n];
+            if(!binding.material)continue;
+            const auto& part=catalogue[n];
+            auto draw=part.original;draw.material=*binding.material;
+            const auto it=expected.find({draw.geometry,draw.section,draw.part,draw.material});
+            if(it==expected.end())continue;
+            const auto stipple=binding.stipple?binding.stipple:part.uniform_stipple;
+            if(!stipple || *stipple!=it->second.stipple)
+                throw FormatError("ordinary depth geometry changed actual selected part/stipple identity");
+            it->second.seen=true;
+            vertices+=part.count;
+            selection_data.accepted[n]=1;
+            if(it->second.water)output.independent_draws_.push_back(draw);
+            else output.draw_geometry_.push_back({draw,n});
         }
-        output.selected_geometry_=resident.expand_parts(selection.bindings,accept);
-        const auto& kept=output.selected_geometry_;
-        for(std::size_t first=0;first<kept.size();) {
-            const auto& vertex=kept[first];const auto geometry=key(vertex);const auto draw=draw_key(vertex);
-            auto end=first+1;
-            while(end<kept.size() && draw_key(kept[end])==draw)++end;
-            if(selected.contains(geometry))draw_keys.insert(draw);
-            if(independent.contains(geometry))independent_draws.insert(draw);
-            first=end;
-        }
+        if(vertices%3 || (!vertices && !expected.empty()))
+            throw FormatError("ordinary depth requires complete ordinary BSP triangles");
+        for(const auto& [geometry,proof]:expected)if(!proof.seen)
+            throw FormatError("ordinary depth geometry omitted an actual selected part");
+        auto& water=output.independent_draws_;
+        std::sort(water.begin(),water.end());
+        water.erase(std::unique(water.begin(),water.end()),water.end());
+        std::sort(output.draw_geometry_.begin(),output.draw_geometry_.end(),
+            [](const auto& a,const auto& b){return a.key<b.key;});
+        auto& draws=output.selected_draws_;
+        draws.reserve(output.draw_geometry_.size());
+        for(const auto& draw:output.draw_geometry_)
+            if(draws.empty() || draws.back()!=draw.key)draws.push_back(draw.key);
     }
-    output.independent_draws_.assign(independent_draws.begin(),independent_draws.end());
-    output.selected_draws_.assign(draw_keys.begin(),draw_keys.end());
-    if(verify_runs) {
-        // Differential admission on the same source selection, including
-        // independent water and noncontiguous raw part runs. No alternate
-        // camera, visibility or simulation result is supplied by this oracle.
-        const auto complete=expand_all?std::vector<Vertex>{}:resident.expand(selection.bindings);
-        const auto& reference_vertices=expand_all?expanded:complete;
+    if(selection_data.eager || verify_runs) {
+        // Independent per-vertex oracle, including water and noncontiguous
+        // raw runs. The reference route never relies on catalogue admission.
         std::vector<Vertex> fresh;
         std::set<SourceBspDrawKey> ordinary_keys,water_keys;
-        for(const auto& v:reference_vertices) {
-            if(selected.contains(key(v)) || independent.contains(key(v)))fresh.push_back(v);
-            if(independent.contains(key(v)))water_keys.insert(draw_key(v));
+        for(const auto& v:resident.expand(selection.bindings)) {
+            const auto it=expected.find(key(v));
+            if(it==expected.end())continue;
+            fresh.push_back(v);
+            (it->second.water?water_keys:ordinary_keys).insert(draw_key(v));
         }
-        for(const auto& v:fresh)if(selected.contains(key(v)))ordinary_keys.insert(draw_key(v));
-        if(fresh.size()!=output.selected_geometry_.size() ||
-           std::memcmp(fresh.data(),output.selected_geometry_.data(),fresh.size()*sizeof(Vertex)) ||
-           ordinary_keys!=draw_keys || water_keys!=independent_draws)
-            throw FormatError("ordinary depth run selection differs from complete per-vertex reference");
+        if(selection_data.eager) {
+            selection_data.vertices=std::move(fresh);
+            output.selected_draws_.assign(ordinary_keys.begin(),ordinary_keys.end());
+            output.independent_draws_.assign(water_keys.begin(),water_keys.end());
+        } else {
+            const auto actual=output.selected_geometry();
+            if(fresh.size()!=actual.size() || (!fresh.empty() && std::memcmp(fresh.data(),actual.data(),actual.size_bytes())) ||
+               !std::ranges::equal(ordinary_keys,output.selected_draws_) ||
+               !std::ranges::equal(water_keys,output.independent_draws_))
+                throw FormatError("ordinary depth run selection differs from complete per-vertex reference");
+        }
     }
     if(!std::is_sorted(output.expected_bsp_.draws.begin(),output.expected_bsp_.draws.end(),
             [](const auto& a,const auto& b){return a.key<b.key;}) ||
        std::adjacent_find(output.expected_bsp_.draws.begin(),output.expected_bsp_.draws.end(),
             [](const auto& a,const auto& b){return a.key==b.key;})!=output.expected_bsp_.draws.end())
         throw FormatError("ordinary depth resident draw catalogue lost its sorted unique keys");
-    // Index runs without copying vertex payloads. A complete key may occur in
-    // several disjoint runs; keep their original order, exactly like filtering
-    // selected_geometry_ for each draw at the consumption boundary.
-    std::map<SourceBspDrawKey,DrawGeometry> ranges;
-    for(std::size_t first=0;first<output.selected_geometry_.size();) {
-        const auto draw=draw_key(output.selected_geometry_[first]);auto end=first+1;
-        while(end<output.selected_geometry_.size() && draw_key(output.selected_geometry_[end])==draw)++end;
-        auto& range=ranges[draw];range.key=draw;range.count+=end-first;range.runs.push_back({first,end-first});first=end;
-    }
-    for(auto& [draw,range]:ranges)output.draw_geometry_.push_back(std::move(range));
     // The retained logical source viewport/AA is admitted by camera_owner_.
     // c8..11 are regenerated for this full physical target before the ordinary
     // draw;402840 separately owns scissor and inclusive full-window behavior.
@@ -482,20 +539,25 @@ SourceWorldDepthInput SourceWorldDepthInput::complete_owners(SourceWorldDepthInp
     // each original+11C retirement list must restore this ordinary900 state.
     output.raster_.factor_offset={-0.f,-0.f};output.raster_.cull=output.raster_.front_face=0x900;
     output.raster_.w_clamp=false; // Original ordinary13430 method1D78=0.
-    for(const auto& [identity,material]:selected_materials(mesh,parts)) {
+    const auto materials=selected_materials(mesh,parts);
+    output.identities_.reserve(materials.size());
+    output.materials_.reserve(materials.size());
+    for(const auto& [identity,material,location]:materials) {
         authored_pass(cache,mesh.materials.at(identity.root_slot),*material);
         const auto& p=material->passes.at(material->forward_pass_index);
         output.identities_.push_back(identity);
-        output.materials_.push_back({identity,material,material->source_shader_datum,material->selected_shader_lod,
+        output.materials_.push_back({identity,material,location,material->source_shader_datum,material->selected_shader_lod,
             p.template_pass,p.implementation,material->forward_vertex,material->forward_blend,
-            material->forward_raster,decode_vertex_program(material->vertex_program),material->vertex_program,
+            material->forward_raster,material->vertex_program,
             pack_source_vertex_declaration(material->vertex_declaration),material->program_constants,material->texture_states,
             material->texture_frames,{material->diffuse,material->detail,material->bump,material->auxiliary},
             material->animated_textures,bitmap_frame_animations(*material),material->forward_program,
             {material->accumulation_texture,material->baked_lightmap_texture,material->scope_texture,
              material->water_reflection_texture,material->water_refraction_texture}});
     }
-    output.validate_source_owners(use);output.validate_geometry(use,output.selected_geometry_);return output;
+    output.validate_source_owners(use);
+    if(selection_data.eager || verify_runs)output.validate_geometry(use,output.selected_geometry());
+    return output;
 }
 void SourceWorldDepthInput::validate_lifetime(const RendererTargets::Use& use)const {
     const auto camera=this->camera(use);
@@ -507,8 +569,28 @@ void SourceWorldDepthInput::validate_source_owners(const RendererTargets::Use& u
     if(mesh_->lightmaps.size()!=lightmaps_.size())throw FormatError("ordinary depth immutable lightmap bank changed");
     for(unsigned n=0;n<lightmaps_.size();++n)if(!texture_exact(mesh_->lightmaps[n],lightmaps_[n]))
         throw FormatError("ordinary depth immutable lightmap image changed");
-    const auto current=selected_materials(*mesh_,parts_);
-    if(current.size()!=materials_.size())throw FormatError("ordinary depth complete root/child topology changed");
+    // The selected parts are owned by this input. Recheck every part against
+    // the current mesh, including repeated roots, before indexing any family.
+    for(const auto& part:parts_)validate_selected_part(*mesh_,part);
+    const auto* verify=std::getenv("HALO2_VERIFY_DEPTH_MATERIAL_OWNERS");
+    const auto reference=verify && *verify?std::optional{selected_materials(*mesh_,parts_)}:std::nullopt;
+    // All admitted locations are unique. Equal total coverage plus resolving
+    // every original role and ordinal below also excludes any extra children.
+    std::size_t count{};
+    for(std::size_t i=0;i<identities_.size();++i) {
+        const auto root=identities_[i].root_slot;
+        if(i && identities_[i-1].root_slot==root)continue;
+        const auto& m=mesh_->materials[root];
+        count+=1+bool(m.environment_pass)+bool(m.planar_fog_pass);
+        for(const auto* bank:{&m.world_overlays_before,&m.world_overlays_after,&m.world_bloom_passes}) {
+            for(const auto& child:*bank)if(!child)throw FormatError("ordinary depth has a null selected child owner");
+            count+=bank->size();
+        }
+        for(const auto& child:m.world_planar_passes)count+=bool(child);
+    }
+    if(reference && reference->size()!=count)
+        throw FormatError("ordinary depth direct material count differs from reconstructed owners");
+    if(count!=materials_.size())throw FormatError("ordinary depth complete root/child topology changed");
     for(const auto& owner:independent_water_) {
         const auto& material=mesh_->materials.at(owner.root);
         if(&material!=owner.material || !source_world_depth_independent_water(material) ||
@@ -519,11 +601,14 @@ void SourceWorldDepthInput::validate_source_owners(const RendererTargets::Use& u
         if(pass.template_pass!=owner.pass || pass.implementation!=owner.implementation || pass.vertex_shader!=owner.vertex_shader)
             throw FormatError("independent water selected pass changed during ordinary depth submission");
     }
-    for(const auto& owner:materials_) {
-        const auto it=current.find(owner.identity);
-        if(it==current.end() || it->second!=owner.material)
+    for(std::size_t n=0;n<materials_.size();++n) {
+        const auto& owner=materials_[n];
+        const auto* current=owner.location.resolve(mesh_->materials[owner.identity.root_slot]);
+        if(!current || current!=owner.material)
             throw FormatError("ordinary depth complete root/child pointer owner changed");
-        const auto& m=*it->second;
+        if(reference && ((*reference)[n].identity!=owner.identity || (*reference)[n].material!=current))
+            throw FormatError("ordinary depth direct material location differs from reconstructed owner");
+        const auto& m=*current;
         if(!m.forward_pass || m.forward_pass_index>=m.passes.size())
             throw FormatError("ordinary depth selected material pass changed");
         const auto& p=m.passes[m.forward_pass_index];
@@ -557,8 +642,9 @@ const SourceWorldDepthRaster& SourceWorldDepthInput::raster(const RendererTarget
 void SourceWorldDepthInput::validate_geometry(const RendererTargets::Use& use,
     std::span<const Vertex> geometry)const {
     validate_lifetime(use);
-    if(geometry.size()!=selected_geometry_.size() ||
-       std::memcmp(geometry.data(),selected_geometry_.data(),geometry.size_bytes()))
+    const auto selected=selected_geometry();
+    if(geometry.size()!=selected.size() ||
+       (!geometry.empty() && std::memcmp(geometry.data(),selected.data(),geometry.size_bytes())))
         throw FormatError("ordinary depth immutable selected Cache geometry/payload/order changed");
     using Key=GeometryKey;std::map<Key,std::uint32_t> expected;std::set<Key> seen;
     const auto expect=[&](const auto& p) {
@@ -631,12 +717,12 @@ void SourceWorldDepthInput::validate_resident_view(const RendererTargets::Use& u
     for(unsigned n=0;n<bindings.size();++n)
         if(bindings[n].material!=bindings_[n].material || bindings[n].stipple!=bindings_[n].stipple)
             throw FormatError("ordinary depth current BSP material/stipple binding changed");
-    std::vector<const SourceBspDrawToken*> current;
-    for(const auto& token:actual.draws)if(token.key.geometry!=-1)current.push_back(&token);
-    if(current.size()!=expected_bsp_.draws.size())
-        throw FormatError("ordinary depth current BSP merged token coverage changed");
-    for(unsigned n=0;n<current.size();++n) {
-        const auto& a=*current[n];const auto& e=expected_bsp_.draws[n];
+    auto expected=expected_bsp_.draws.begin();
+    for(const auto& a:actual.draws) {
+        if(a.key.geometry==-1)continue;
+        if(expected==expected_bsp_.draws.end())
+            throw FormatError("ordinary depth current BSP merged token coverage changed");
+        const auto& e=*expected++;
         if(a.key!=e.key || a.count!=e.count || a.storage!=e.storage || a.run_count!=e.run_count)
             throw FormatError("ordinary depth current BSP merged token/range/storage changed");
         if(a.storage==SourceBspVertexStorage::resident) {
@@ -650,13 +736,19 @@ void SourceWorldDepthInput::validate_resident_view(const RendererTargets::Use& u
                 throw FormatError("ordinary depth current BSP dynamic geometry/stipple payload changed");
         } else throw FormatError("ordinary depth BSP key collided with unowned object geometry");
     }
+    if(expected!=expected_bsp_.draws.end())
+        throw FormatError("ordinary depth current BSP merged token coverage changed");
 }
 void SourceWorldDepthInput::validate_resident_visibility(const RendererTargets::Use& use,
     const SourceBspAdmission& admission)const {
-    validate_lifetime(use);std::vector<SourceBspDrawKey> visible;
-    for(const auto& token:expected_bsp_.draws)
-        if(admission.geometry_visible(token.key.geometry) && !independent_draw(token.key))visible.push_back(token.key);
-    if(visible!=selected_draws_)
+    validate_lifetime(use);
+    auto selected=selected_draws_.begin();
+    for(const auto& token:expected_bsp_.draws) {
+        if(!admission.geometry_visible(token.key.geometry) || independent_draw(token.key))continue;
+        if(selected==selected_draws_.end() || *selected++!=token.key)
+            throw FormatError("ordinary depth actual BSP visible selection differs from owned main parts");
+    }
+    if(selected!=selected_draws_.end())
         throw FormatError("ordinary depth actual BSP visible selection differs from owned main parts");
 }
 
@@ -688,8 +780,11 @@ bool native_attributes_match(const Material& material,const std::array<ShaderVec
 std::uint64_t pixel_fingerprint(const Texture& image) {
     // Published pixels retain their complete FNV1a identity. Mutable views
     // invalidate it before exposing a writer, including retained aliases.
-    const auto* reference=std::getenv("HALO2_REFERENCE_UNCACHED_DEPTH_TEXTURE_HASHES");
-    if(!(reference && *reference))return image.pixels.fingerprint();
+    static const bool uncached=[] {
+        const auto* value=std::getenv("HALO2_REFERENCE_UNCACHED_DEPTH_TEXTURE_HASHES");
+        return value && *value;
+    }();
+    if(!uncached)return image.pixels.fingerprint();
     std::uint64_t hash=14695981039346656037ull;
     for(const auto byte:image.pixels){hash^=std::to_integer<unsigned char>(byte);hash*=1099511628211ull;}
     return hash;
@@ -702,9 +797,10 @@ void uploaded_image(const Texture& expected,const SourceWorldDepthImageUpload& a
        actual.mip_count!=(expected.mips.empty()?1:expected.mips.size()/expected.layers))
         throw FormatError("ordinary depth constructor image/mip upload shape changed");
 }
-Texture fallback_image(bool normal=false) {
-    return {1,1,11,{std::byte(normal?128u:255u),std::byte(normal?128u:255u),
-        std::byte{255},std::byte{255}}, {}};
+const Texture& fallback_image(bool normal=false) {
+    static const Texture white{1,1,11,{std::byte{255},std::byte{255},std::byte{255},std::byte{255}}, {}};
+    static const Texture flat{1,1,11,{std::byte{128},std::byte{128},std::byte{255},std::byte{255}}, {}};
+    return normal?flat:white;
 }
 }
 void SourceWorldDepthInput::validate_draw(const RendererTargets::Use& use,
@@ -720,20 +816,29 @@ void SourceWorldDepthInput::validate_draw(const RendererTargets::Use& use,
             const auto bank=std::span(resident_atlas_).subspan(it->first,it->count);
             if(payload.size()!=bank.size() || std::memcmp(payload.data(),bank.data(),payload.size_bytes()))
                 throw FormatError("ordinary depth actual draw range/buffer/payload changed");
-        } else {
-            const auto it=std::lower_bound(draw_geometry_.begin(),draw_geometry_.end(),key,
-                [](const auto& range,const auto& wanted){return range.key<wanted;});
-            if(it==draw_geometry_.end() || it->key!=key || payload.size()!=it->count)
-                throw FormatError("ordinary depth actual draw range/buffer/payload changed");
-            std::size_t first{};
-            for(const auto& run:it->runs) {
-                const auto bank=std::span(selected_geometry_).subspan(run.first,run.count);
-                if(std::memcmp(payload.data()+first,bank.data(),bank.size_bytes()))
-                    throw FormatError("ordinary depth actual draw range/buffer/payload changed");
-                first+=run.count;
-            }
+            return;
         }
-        return;
+        const auto it=std::lower_bound(draw_geometry_.begin(),draw_geometry_.end(),key,
+            [](const auto& range,const auto& wanted){return range.key<wanted;});
+        if(it!=draw_geometry_.end() && it->key==key &&
+           (it+1==draw_geometry_.end() || (it+1)->key!=key)) {
+            // The dynamic copy may override material and stipple. Compare
+            // against the actual catalogue independently of merge_into().
+            const auto& part=resident_->parts()[it->part];
+            const auto& binding=bindings_[it->part];
+            if(payload.size()!=part.count)
+                throw FormatError("ordinary depth actual draw range/buffer/payload changed");
+            const auto raw=resident_atlas_.subspan(part.first,part.count);
+            for(std::size_t n=0;n<raw.size();++n) {
+                auto vertex=raw[n];vertex.material=*binding.material;
+                if(binding.stipple)vertex.source_stipple_level=*binding.stipple;
+                if(!exact(vertex,payload[n]))
+                    throw FormatError("ordinary depth actual draw range/buffer/payload changed");
+            }
+            return;
+        }
+        // Distinct catalogue parts can collapse to one bound draw key.
+        // Only the raw expansion preserves cross-part interleaving.
     }
     std::vector<Vertex> expected;
     if(resident) {
@@ -742,7 +847,7 @@ void SourceWorldDepthInput::validate_draw(const RendererTargets::Use& use,
             throw FormatError("ordinary depth actual draw changed resident storage");
         const auto bank=std::span(resident_atlas_).subspan(it->first,it->count);
         expected.assign(bank.begin(),bank.end());
-    } else for(const auto& v:selected_geometry_)
+    } else for(const auto& v:selected_geometry())
         if(SourceBspDrawKey{v.material,v.lightmap,v.bsp_cluster,v.source_section,v.source_part}==key)expected.push_back(v);
     if(payload.size()!=expected.size() || std::memcmp(payload.data(),expected.data(),payload.size_bytes()))
         throw FormatError("ordinary depth actual draw range/buffer/payload changed");
@@ -754,16 +859,23 @@ void SourceWorldDepthInput::validate_uploaded_material(const RendererTargets::Us
     const std::array<ShaderTextureState,4>& samplers,const std::array<std::uint32_t,4>& frames,
     const SourceWorldDepthFrameReceipt* receipt,unsigned expanded_slot)const {
     validate_lifetime(use);
-    const auto it=std::find_if(materials_.begin(),materials_.end(),[&](const auto& m){return m.identity==identity;});
+    // Both vectors follow selected_materials' identity order. Search the
+    // compact keys before touching the owner's full texture and shader banks.
+    const auto found=std::lower_bound(identities_.begin(),identities_.end(),identity);
+    if(found==identities_.end() || *found!=identity)
+        throw FormatError("ordinary depth constructor material/pipeline/sampler witness changed");
+    const auto it=materials_.begin()+(found-identities_.begin());
     // The retained owner follows completed CPU animate_material_bitmaps.
     // Equal stale wanted/bound GPU frames do not prove that owner selection.
-    if(it==materials_.end() || it->material!=material ||
+    if(it->material!=material ||
        material->forward_program.words!=it->pixel.words ||
        !native_controls_match(*it->material,actual_pipeline_controls) || samplers!=it->textures || frames!=it->frames)
         throw FormatError("ordinary depth constructor material/pipeline/sampler witness changed");
     if(receipt) {
-        if(receipt->epoch_.expired() || receipt->owner_!=this || receipt->device_!=use.device_address() ||
-           receipt->generation_!=use.bank().generation || receipt->identity_!=identity ||
+        // validate_lifetime above already checked this exact device and
+        // generation against the live target. No callback intervenes.
+        if(receipt->epoch_.expired() || receipt->owner_!=this || receipt->device_!=device_ ||
+           receipt->generation_!=generation_ || receipt->identity_!=identity ||
            receipt->material_!=material || receipt->expanded_slot_!=expanded_slot ||
            !receipt->descriptor_ || receipt->wanted_!=receipt->bound_ || receipt->bound_!=frames ||
            receipt->samplers_!=samplers)
@@ -791,8 +903,7 @@ void SourceWorldDepthInput::validate_uploaded_material(const RendererTargets::Us
         if(!animated.empty() && frames[stage]>=animated.size())
             throw FormatError("ordinary depth bound animation frame is outside its immutable page bank");
         const auto& source=animated.empty()?it->images[stage]:animated[frames[stage]];
-        const auto fallback=fallback_image(stage==2);
-        const auto& expected=source.pixels.empty()?fallback:source;
+        const auto& expected=source.pixels.empty()?fallback_image(stage==2):source;
         uploaded_image(expected,images[stage],!source.pixels.empty());
     }
 }
@@ -808,28 +919,41 @@ void SourceWorldDepthInput::validate_completed(const RendererTargets::Use& use,
     std::span<const SourceWorldDepthCompletedMaterial> actual)const {
     validate_source_owners(use);
     if(actual.size()!=materials_.size())throw FormatError("ordinary depth requires complete root/child final uploads");
-    std::map<Identity,const SourceWorldDepthCompletedMaterial*> by_owner;std::set<unsigned> slots;
-    for(const auto& row:actual)if(!by_owner.emplace(row.identity,&row).second || !slots.insert(row.expanded_slot).second)
+    // selected_materials already orders the complete set of identities.
+    // Order pointers to the uploads the same way without allocating a tree
+    // node and another copy of the child path for each material.
+    std::vector<const SourceWorldDepthCompletedMaterial*> by_owner;
+    std::vector<unsigned> slots;
+    by_owner.reserve(actual.size());slots.reserve(actual.size());
+    for(const auto& row:actual) {
+        by_owner.push_back(&row);slots.push_back(row.expanded_slot);
+    }
+    std::sort(slots.begin(),slots.end());
+    std::sort(by_owner.begin(),by_owner.end(),[](auto a,auto b){return a->identity<b->identity;});
+    if(std::adjacent_find(slots.begin(),slots.end())!=slots.end() ||
+       std::adjacent_find(by_owner.begin(),by_owner.end(),[](auto a,auto b){return a->identity==b->identity;})!=by_owner.end())
         throw FormatError("ordinary depth has duplicate final material owner or slot");
-    for(const auto& owner:materials_) {
-        const auto it=by_owner.find(owner.identity);
-        if(it==by_owner.end())throw FormatError("ordinary depth actual final child owner is missing");
-        const auto& row=*it->second;
+    for(std::size_t i=0;i<materials_.size();++i) {
+        const auto& owner=materials_[i];
+        const auto& row=*by_owner[i];
+        if(row.identity!=owner.identity)throw FormatError("ordinary depth actual final child owner is missing");
         if(row.source_material!=owner.material)
             throw FormatError("ordinary depth actual Renderer material owner differs from producer Mesh");
         if(row.material_uniform.size()!=sizeof(WorldMaterialUniform) || row.vertex_bank_uniform.size()!=sizeof(PackedVertexProgramBank))
             throw FormatError("ordinary depth completed upload changed its actual ABI");
-        WorldMaterialUniform u;PackedVertexProgramBank b;
-        std::memcpy(&u,row.material_uniform.data(),sizeof(u));std::memcpy(&b,row.vertex_bank_uniform.data(),sizeof(b));
+        WorldMaterialUniform u;
+        std::memcpy(&u,row.material_uniform.data(),sizeof(u));
+        static constexpr decltype(u.vertex_instructions) no_instructions{};
+        static constexpr decltype(PackedVertexProgramBank::range) no_range{};
         const auto* native=row.native_kernel;
         if(!native || native->extended_vertex_bank || native->source_depth_vertex_path.empty() ||
            native->declaration!=owner.declaration ||
            std::as_bytes(native->vertex_program).size()!=owner.tokens.size() ||
            !std::ranges::equal(std::as_bytes(native->vertex_program),owner.tokens) ||
-           u.flags[3] || std::ranges::any_of(u.vertex_instructions,[](const auto& word){
-               return std::ranges::any_of(word,[](auto value){return value!=0;});}) ||
+           u.flags[3] || std::memcmp(u.vertex_instructions.data(),no_instructions.data(),sizeof(no_instructions)) ||
            u.vertex_declaration!=PackedSourceVertexDeclaration{} || !exact(u.vertex_constants,owner.constants[1]) ||
-           !native_attributes_match(*owner.material,u.vertex_attributes) || b.range!=std::array<std::uint32_t,4>{0,0,0,0})
+           !native_attributes_match(*owner.material,u.vertex_attributes) ||
+           std::memcmp(row.vertex_bank_uniform.data()+offsetof(PackedVertexProgramBank,range),no_range.data(),sizeof(no_range)))
             throw FormatError("ordinary depth completed source vertex/input bank differs from actual owner");
         if(!u.source_camera_control[0] || !std::equal(u.source_camera_world.begin(),u.source_camera_world.end(),raster_.camera.begin()))
             throw FormatError("ordinary depth completed c0..6 differs from retained native camera");

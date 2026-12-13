@@ -19,16 +19,79 @@ set(HALO2_NATIVE_OBJECT_LOOKUP_SOURCES
     rendering/renderer/source_scene_device_constructor_tu15_generated.cpp)
 set(HALO2_NATIVE_COMBAT_ACTION_SOURCE gameplay/units/source_combat_action_tu15_generated.cpp)
 set(HALO2_NATIVE_LIVE_SUPPORT_SOURCE physics/physics_live_support_tu15_generated.cpp)
+set(HALO2_NATIVE_ACTOR_BEHAVIOR_SOURCE campaign/ai/source_campaign_ai_actor_behavior_tu15_generated.cpp)
+set(HALO2_NATIVE_CRT_POW_SOURCE campaign/source_campaign_dof_recipe_tu15_generated.cpp)
+set(HALO2_NATIVE_STOCK_HOSTILITY_SOURCES
+    rendering/effects/source_lens_query_tu15_generated.cpp
+    gameplay/multiplayer/source_multiplayer_engines_tu15_generated.cpp)
 set(HALO2_NATIVE_VEHICLE_DIRECTOR_SOURCE gameplay/vehicles/source_vehicle_director_tu15_generated.cpp)
 set(HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE gameplay/units/death_object_phases_generated.cpp)
+set(HALO2_NATIVE_CRT_ALLOCATION_WORLD_SOURCE physics/runtime/physics_world_runtime_generated.cpp)
+set(HALO2_NATIVE_CONVEX_EXTENT_SOURCES
+    ${HALO2_NATIVE_CRT_ALLOCATION_WORLD_SOURCE}
+    physics/runtime/physics_contact_runtime_generated.cpp
+    physics/vehicles/physics_vehicle_motion_generated.cpp)
+set(HALO2_NATIVE_CRT_ALLOCATION_FIXED_SOURCE gameplay/units/death_startup_runtime_generated.cpp)
+set(HALO2_NATIVE_DEATH_WORLD_SCHEDULER_SOURCE gameplay/units/death_world_scheduler_generated.cpp)
+set(HALO2_NATIVE_MAPPACK_SEGMENT_SOURCE physics/collision/source_segment_collision_generated.cpp)
+set(HALO2_NATIVE_LEGACY_CRT_BOUNDED_BYTES_SOURCE physics/physics_pool_startup_runtime_generated.cpp)
+set(HALO2_NATIVE_CRT_REVERSE_BYTE_SEARCH_SOURCE campaign/source_campaign_completion_tu15_generated.cpp)
+set(HALO2_NATIVE_NETWORK_SEEK_SOURCE network/source_network_session_startup_tu15_generated.cpp)
+set(HALO2_NATIVE_CACHE_LANGUAGE_SOURCE assets/source_cache_startup_tu15_generated.cpp)
+set(HALO2_NATIVE_ARENA_CRC32_SOURCE physics/physics_game_arena_runtime_generated.cpp)
+set(HALO2_NATIVE_TU15_CRC32_EXTERNAL_PARENT_SOURCES
+    ${HALO2_NATIVE_LIVE_SUPPORT_SOURCE}
+    rendering/effects/source_effect_particle_frame_tu15_generated.cpp)
+set(HALO2_NATIVE_TU15_CRC32_INITIALIZER_SOURCES
+    campaign/scripting/source_recorded_animation_tu15_generated.cpp
+    campaign/source_campaign_cinematic_tu15_generated.cpp
+    platform/source_final_startup_storage_tu15_generated.cpp
+    rendering/effects/source_lens_draw_tu15_generated.cpp
+    rendering/renderer/source_render_object_startup_tu15_generated.cpp
+    rendering/renderer/source_renderer_tail_storage_tu15_generated.cpp
+    runtime/source_map_world_support_tu15_generated.cpp
+    ui/source_ui_script_startup_tu15_generated.cpp)
+set(HALO2_NATIVE_MAP_WORLD_CRT_SOURCE runtime/source_map_world_support_tu15_generated.cpp)
+set(HALO2_NATIVE_LENS_FLARE_SOURCE rendering/effects/source_lens_flare_tu15_generated.cpp)
+set(HALO2_NATIVE_FULL_STACK_PROBE_SOURCES
+    gameplay/units/source_player_departure_tu15_generated.cpp
+    physics/vehicles/physics_vehicle_runtime_generated.cpp
+    rendering/shadows/source_shadow_frame_tu15_generated.cpp)
+set(HALO2_NATIVE_BOUNDED_BYTES_SOURCES
+    audio/source_startup_sound_storage_tu15_generated.cpp
+    campaign/scripting/source_recorded_animation_tu15_generated.cpp
+    campaign/source_level_handles_new_map_tu15_generated.cpp
+    platform/source_final_startup_storage_tu15_generated.cpp
+    rendering/renderer/source_render_object_startup_tu15_generated.cpp
+    rendering/renderer/source_renderer_debug_storage_tu15_generated.cpp
+    rendering/renderer/source_renderer_transparent_storage_tu15_generated.cpp
+    ui/source_ui_script_startup_tu15_generated.cpp)
 
 function(halo2_native_operand_source output source)
     get_filename_component(original "${source}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}/src" "${original}")
     if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS AND NOT relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_SOURCES AND
        NOT relative STREQUAL HALO2_NATIVE_COMBAT_ACTION_SOURCE AND NOT relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_ACTOR_BEHAVIOR_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_CRT_POW_SOURCE AND
        NOT relative STREQUAL HALO2_NATIVE_VEHICLE_DIRECTOR_SOURCE AND
-       NOT relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE)
+       NOT relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE AND
+       NOT relative IN_LIST HALO2_NATIVE_CONVEX_EXTENT_SOURCES AND
+       NOT relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_FIXED_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_DEATH_WORLD_SCHEDULER_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_MAPPACK_SEGMENT_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_LEGACY_CRT_BOUNDED_BYTES_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_CRT_REVERSE_BYTE_SEARCH_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_NETWORK_SEEK_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_CACHE_LANGUAGE_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_ARENA_CRC32_SOURCE AND
+       NOT relative IN_LIST HALO2_NATIVE_TU15_CRC32_EXTERNAL_PARENT_SOURCES AND
+       NOT relative IN_LIST HALO2_NATIVE_TU15_CRC32_INITIALIZER_SOURCES AND
+       NOT relative STREQUAL HALO2_NATIVE_MAP_WORLD_CRT_SOURCE AND
+       NOT relative STREQUAL HALO2_NATIVE_LENS_FLARE_SOURCE AND
+       NOT relative IN_LIST HALO2_NATIVE_FULL_STACK_PROBE_SOURCES AND
+       NOT relative IN_LIST HALO2_NATIVE_BOUNDED_BYTES_SOURCES AND
+       NOT relative IN_LIST HALO2_NATIVE_STOCK_HOSTILITY_SOURCES)
         set(${output} "${original}" PARENT_SCOPE)
         return()
     endif()
@@ -74,7 +137,8 @@ function(halo2_native_operand_source output source)
         native_pose_second_axis_c89e3_replacements.py
         native_animation_request_replacements.py
         native_world_position_transform_2e4690_replacements.py
-        native_world_pressure_2335b0_replacements.py
+        native_object_heap_pressure_replacements.py
+        native_observed_partition_removal_replacements.py
         native_world_object_bitmap_scan_replacements.py
         native_world_object_row_vector_replacements.py
         native_world_object_distance_replacements.py
@@ -102,6 +166,11 @@ function(halo2_native_operand_source output source)
         native_vehicle_contact_surface_20f187_replacements.py
         native_audio_portal_selection_seed_replacements.py
         native_body_place_2e58f0_replacements.py
+        native_crt_allocation_replacements.py
+        native_world_constant_query_replacements.py
+        native_crt_bounded_bytes_legacy_replacements.py
+        native_mappack11_crt_replacements.py
+        native_mappack11_virtual_alloc_replacements.py
         native_object_function_evaluate_replacements.py
         native_player_lifetime_replacements.py
         native_vehicle_contact_weight_20f209_replacements.py
@@ -326,6 +395,9 @@ function(halo2_native_operand_source output source)
         native_weapon_trigger_release_108040_replacements.py
         native_barrel_recovery_replacements.py
         native_crt_floor_replacements.py
+        native_crt_pow_replacements.py
+        native_crt_parser_emission_replacements.py
+        native_virtual_alloc_wrapper_replacements.py
         native_lens_draw_device_state_replacements.py
         native_lens_draw_packet_publication_replacements.py
         native_lens_draw_device_setup_replacements.py
@@ -414,11 +486,33 @@ function(halo2_native_operand_source output source)
         endif()
     elseif(relative STREQUAL HALO2_NATIVE_COMBAT_ACTION_SOURCE)
         list(APPEND preparation_flags --bind-combat-native-entries)
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_weapon_slot_replacements.py")
         if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
             list(APPEND preparation_flags --without-operand-specialization)
         endif()
     elseif(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE)
-        list(APPEND preparation_flags --bind-live-support-slot-kinds)
+        list(APPEND preparation_flags --bind-live-support-native-entries --bind-bsp-contact-visit)
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_attachment_refresh_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_light_reconnect_replacements.py")
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_ACTOR_BEHAVIOR_SOURCE)
+        list(APPEND preparation_flags --bind-actor-behavior-crt-entries)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_CRT_POW_SOURCE)
+        list(APPEND preparation_flags --bind-crt-pow)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative IN_LIST HALO2_NATIVE_STOCK_HOSTILITY_SOURCES)
+        list(APPEND preparation_flags --bind-stock-hostility-children)
+        if(relative STREQUAL "gameplay/multiplayer/source_multiplayer_engines_tu15_generated.cpp")
+            list(APPEND preparation_flags --bind-file-seek)
+        endif()
         if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
             list(APPEND preparation_flags --without-operand-specialization)
         endif()
@@ -429,6 +523,140 @@ function(halo2_native_operand_source output source)
         endif()
     elseif(relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE)
         list(APPEND preparation_flags --bind-mappack-related-object --without-operand-specialization)
+    elseif(relative STREQUAL HALO2_NATIVE_DEATH_WORLD_SCHEDULER_SOURCE)
+        list(APPEND preparation_flags --bind-object-heap-pressure --without-operand-specialization)
+    elseif(relative STREQUAL HALO2_NATIVE_MAPPACK_SEGMENT_SOURCE)
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_mappack_segment_sphere_replacements.py")
+        list(APPEND preparation_flags --bind-mappack-segment-sphere --without-operand-specialization)
+    elseif(relative STREQUAL HALO2_NATIVE_NETWORK_SEEK_SOURCE)
+        list(APPEND preparation_flags --bind-file-seek --without-operand-specialization)
+    elseif(relative STREQUAL HALO2_NATIVE_CACHE_LANGUAGE_SOURCE)
+        list(APPEND preparation_flags --bind-cache-language)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_ARENA_CRC32_SOURCE)
+        list(APPEND preparation_flags --bind-arena-crc32-table)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_MAP_WORLD_CRT_SOURCE)
+        list(APPEND preparation_flags --bind-map-world-crt)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_LENS_FLARE_SOURCE)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative IN_LIST HALO2_NATIVE_BOUNDED_BYTES_SOURCES)
+        list(APPEND preparation_flags --bind-bounded-bytes)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_CRT_REVERSE_BYTE_SEARCH_SOURCE)
+        list(APPEND preparation_flags --bind-reverse-byte-search)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative IN_LIST HALO2_NATIVE_FULL_STACK_PROBE_SOURCES)
+        list(APPEND preparation_flags --bind-full-stack-probe)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_WORLD_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_FIXED_SOURCE)
+        list(APPEND preparation_flags --bind-crt-allocation)
+        if(relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_FIXED_SOURCE)
+            list(APPEND preparation_flags --bind-bsp-contact-visit)
+        endif()
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS OR relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_FIXED_SOURCE)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    elseif(relative STREQUAL HALO2_NATIVE_LEGACY_CRT_BOUNDED_BYTES_SOURCE)
+        list(APPEND preparation_flags --bind-legacy-crt-bounded-bytes)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    endif()
+    if(relative IN_LIST HALO2_NATIVE_TU15_CRC32_INITIALIZER_SOURCES)
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_crc32_initializer_replacements.py")
+        list(APPEND preparation_flags --bind-tu15-crc32-initializer)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS AND NOT --without-operand-specialization IN_LIST preparation_flags)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    endif()
+    if(relative IN_LIST HALO2_NATIVE_CONVEX_EXTENT_SOURCES)
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_convex_extents_replacements.py")
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS AND NOT --without-operand-specialization IN_LIST preparation_flags)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    endif()
+    if(relative STREQUAL "physics/runtime/physics_world_runtime_generated.cpp")
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_body_property_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_world_manager_grid_replacements.py")
+    endif()
+    if(relative IN_LIST HALO2_NATIVE_TU15_CRC32_EXTERNAL_PARENT_SOURCES)
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_crc32_initializer_replacements.py")
+        list(APPEND preparation_flags --bind-tu15-crc32-external-parent)
+        if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS AND NOT --without-operand-specialization IN_LIST preparation_flags)
+            list(APPEND preparation_flags --without-operand-specialization)
+        endif()
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE OR
+       relative STREQUAL "rendering/effects/source_lens_draw_tu15_generated.cpp" OR
+       relative STREQUAL "rendering/models/source_model_render_tu15_generated.cpp")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_model_color_production.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE OR
+       relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_FIXED_SOURCE)
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_contact_visit_replacements.py")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_sphere_tree_replacements.py")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_contact_query_replacements.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE OR
+       relative STREQUAL "campaign/ai/source_ai_frame_tu15_generated.cpp")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_tu15_segment_sphere_replacements.py"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_mappack_segment_sphere_replacements.py"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_bsp_point_leaf_replacements.py"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_oriented_plane_replacements.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE OR
+       relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE OR
+       relative STREQUAL "campaign/ai/source_ai_frame_tu15_generated.cpp" OR
+       relative STREQUAL "rendering/shadows/source_shadow_frame_tu15_generated.cpp")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_tu15_dominant_axis_replacements.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE OR relative STREQUAL HALO2_NATIVE_MAP_WORLD_CRT_SOURCE)
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_surface_distance_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_polygon_clip_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_surface_unproject_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_surface_scan_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_projected_transform_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_packed_normal_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_contact_chain_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_tu15_normalized_direction_angle_replacements.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE OR
+       relative STREQUAL "gameplay/objects/source_sandbox_special_tu15_generated.cpp")
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_point_transform_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_object_root_location_replacements.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE)
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_location_from_point_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_scenery_lightmap_lookup_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_inline_sphere_bounds_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_havok_record_reset_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_physics_disconnect_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_tu15_spatial_marker_filter_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_tu15_projectile_spin_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_tu15_contact_material_groups_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_contact_orientation_blend_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_weapon_slot_replacements.py")
     endif()
     add_custom_command(OUTPUT "${specialized}" "${receipt}"
         COMMAND "${Python3_EXECUTABLE}" -B "${preparation_script}"
@@ -462,7 +690,23 @@ function(halo2_specialize_native_target target)
         # become readable after the first build and keep their dispatch map.
         cmake_path(IS_PREFIX specialized_directory "${original}" NORMALIZE already_specialized)
         if(relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_SOURCES OR relative STREQUAL HALO2_NATIVE_COMBAT_ACTION_SOURCE OR
-           relative STREQUAL HALO2_NATIVE_VEHICLE_DIRECTOR_SOURCE OR relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE)
+           relative STREQUAL HALO2_NATIVE_ACTOR_BEHAVIOR_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_CRT_POW_SOURCE OR
+           relative IN_LIST HALO2_NATIVE_STOCK_HOSTILITY_SOURCES OR
+           relative STREQUAL HALO2_NATIVE_VEHICLE_DIRECTOR_SOURCE OR relative STREQUAL HALO2_NATIVE_MAPPACK_RELATED_OBJECT_SOURCE OR
+           relative IN_LIST HALO2_NATIVE_CONVEX_EXTENT_SOURCES OR relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_FIXED_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_DEATH_WORLD_SCHEDULER_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_MAPPACK_SEGMENT_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_LEGACY_CRT_BOUNDED_BYTES_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_CRT_REVERSE_BYTE_SEARCH_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_CACHE_LANGUAGE_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_MAP_WORLD_CRT_SOURCE OR
+           relative STREQUAL HALO2_NATIVE_ARENA_CRC32_SOURCE OR
+           relative IN_LIST HALO2_NATIVE_TU15_CRC32_EXTERNAL_PARENT_SOURCES OR
+           relative IN_LIST HALO2_NATIVE_TU15_CRC32_INITIALIZER_SOURCES OR
+           relative STREQUAL HALO2_NATIVE_LENS_FLARE_SOURCE OR
+           relative IN_LIST HALO2_NATIVE_FULL_STACK_PROBE_SOURCES OR
+           relative IN_LIST HALO2_NATIVE_BOUNDED_BYTES_SOURCES)
             halo2_native_operand_source(specialized "${source}")
             list(APPEND updated "${specialized}")
             continue()

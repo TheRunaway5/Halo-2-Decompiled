@@ -19,7 +19,7 @@ U32 = (1 << 32) - 1
 
 def packet(kind):
     return (b"H2QO" if kind == 4 else b"ordinary" if kind == 7 else
-            b"H2N2" + bytes([124, 0, [13, 12, 11, 10, 0, 8, 7][kind]]))
+            b"H2N2" + bytes([125, 0, [13, 12, 11, 10, 0, 8, 7][kind]]))
 
 
 def cases():

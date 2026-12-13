@@ -4,6 +4,12 @@
 // operation under the live control words. Oracle cases are in
 // tools/native_object_factory_cases_placement.py.
 #include "halo2/native_object_factory_placement_tu15.hpp"
+#include "halo2/detail/native_bsp_contact_ring.hpp"
+#include "halo2/detail/native_bsp_point_leaf.hpp"
+#include "halo2/detail/native_bsp_sphere_walk_layout.hpp"
+#include "halo2/detail/native_light_reconnect_layout.hpp"
+#include "halo2/detail/native_object_root_location.hpp"
+#include "halo2/detail/native_point_transform.hpp"
 #include "halo2/native_object_factory_havok_tu15.hpp"
 #include "campaign/scripting/native_campaign_script_fp_tu15.hpp"
 #include "halo2/native_object_factory_core_tu15.hpp"
@@ -41,7 +47,9 @@ float rf(const M& m,std::uint32_t at){return f32(r32(m,at));}
 bool above_or_equal(float a,float b,std::uint32_t mxcsr){return cmp(a,mxcsr)>=cmp(b,mxcsr);}
 bool above(float a,float b,std::uint32_t mxcsr){return cmp(a,mxcsr)>cmp(b,mxcsr);}
 // Signed 24-bit child reference at node byte `offset` (node + 3*side + 1, SAR 8).
-std::uint32_t child(const M& m,std::uint32_t node,unsigned side){return std::uint32_t(s32(r32(m,node+side*3u+1u))>>8);}
+std::uint32_t child(const M& m,std::uint32_t node,unsigned side) {
+  return std::uint32_t(s32(r32(m,node+native_bsp_point_leaf::child_offset(side)))>>8);
+}
 // d = ((p.z*c.z + p.y*c.y) + p.x*c.x) - p.w with the original operand order.
 float plane_distance(const M& m,std::uint32_t plane,std::uint32_t c,std::uint32_t mxcsr,bool center_first) {
   float z,y,x;
@@ -96,15 +104,15 @@ struct SphereLeaves {
 }
 
 std::uint32_t bsp3d_leaf_from_point(const M& m,std::uint32_t bsp,std::uint32_t node,std::uint32_t point,std::uint32_t mxcsr) {
-  const auto nodes=r32(m,bsp+4u),planes=r32(m,bsp+0xcu);
-  auto reference=node;
-  do {
-    const auto at=nodes+(reference&0x7fffffu)*8u;
-    const auto plane=sx16(r16(m,at))*16u+planes;
+  namespace layout=native_bsp_point_leaf;
+  const auto nodes=r32(m,bsp+layout::nodes_offset),planes=r32(m,bsp+layout::planes_offset);
+  const auto leaf=layout::descend(node,[&](std::uint32_t reference) {
+    const auto at=nodes+(reference&layout::index_mask)*layout::node_size;
+    const auto plane=sx16(r16(m,at))*layout::plane_size+planes;
     const auto d=plane_distance(m,plane,point,mxcsr,false);
-    reference=child(m,at,above_or_equal(d,0.f,mxcsr)?1u:0u);
-  } while(!(reference&0x800000u));
-  return reference==none?none:reference&0x7fffffu;
+    return child(m,at,above_or_equal(d,0.f,mxcsr)?1u:0u);
+  });
+  return layout::leaf_index(leaf);
 }
 
 Location location_of_point(const M& m,std::uint32_t point,std::uint32_t mxcsr) {
@@ -792,10 +800,12 @@ std::uint32_t object_attachment_marker(const M& m,std::uint32_t object,std::uint
 }
 
 void object_root_location(M& m,std::uint32_t object,std::uint32_t out) {
-  auto root=none;
-  for(auto current=object;current!=none;current=r32(m,object_body(m,current)+0x14u))root=current;
+  const auto root=native_object_root_location::find_root(object,[&](std::uint32_t current) {
+    return r32(m,object_body(m,current)+native_object_root_location::parent_offset);
+  });
   const auto body=object_body(m,root);
-  w32(m,out,r32(m,body+0x28u));w32(m,out+4u,r32(m,body+0x2cu));
+  const auto location=body+native_object_root_location::location_offset;
+  w32(m,out,r32(m,location));w32(m,out+4u,r32(m,location+4u));
 }
 
 std::uint32_t object_marker_owner(const M& m,std::uint32_t object) {
@@ -912,27 +922,44 @@ std::uint32_t object_marker_matrices(M& m,std::uint32_t object,std::uint32_t nam
 // ---- Light reconnection (C4D30) ----
 namespace halo2::native_object_factory_tu15 {
 namespace {
-constexpr std::uint32_t light_pool=0x4ecbdcu,light_partition=0x4ecbe0u;
+namespace reconnect_layout = native_light_reconnect_layout;
+constexpr std::uint32_t light_pool=reconnect_layout::pool,light_partition=reconnect_layout::partition;
 constexpr std::uint32_t global_zero_vector2d=0x474cd4u;  // [0x474CD4]: the global zero 2-D vector
 constexpr std::uint32_t half_bits=0x3f000000u;      // 0x46A0CC
 constexpr std::uint32_t minus_one_bits=0xbf800000u; // 0x46A0DC
 constexpr std::uint32_t frustum_minimum=0x322bcc76u; // 0x46A610
-std::uint32_t light_row(const M& m,std::uint32_t light){return r32(m,r32(m,light_pool)+0x44u)+(light&0xffffu)*0x110u;}
+std::uint32_t light_row(const M& m,std::uint32_t light) {
+  return r32(m,r32(m,light_pool)+reconnect_layout::pool_data)+reconnect_layout::light_offset(light);
+}
 void copy3(M& m,std::uint32_t to,std::uint32_t from){for(unsigned k=0;k<3;++k)w32(m,to+4u*k,r32(m,from+4u*k));}
 // 145070 (EAX point, EDX out, stack: matrix; RET 4): out = matrix * point
 // (the point scaled first unless the scale is exactly 1; every point lane
 // read before the first store).
 void transform_point(M& m,std::uint32_t point,std::uint32_t out,std::uint32_t matrix,std::uint32_t mxcsr) {
-  const auto scale=rf(m,matrix);
-  auto x=rf(m,point),y=rf(m,point+4u),z=rf(m,point+8u);
-  if(cmp(scale,mxcsr)!=cmp(1.f,mxcsr)) {  // UCOMISS scale, 1.0; JNP: an ordered equal keeps the point
-    x=mul(scale,x,mxcsr);y=mul(rf(m,matrix),y,mxcsr);z=mul(rf(m,matrix),z,mxcsr);
-  }
-  for(std::uint32_t k=0;k<3u;++k) {
-    auto v=add(mul(rf(m,matrix+0x1cu+4u*k),z,mxcsr),mul(rf(m,matrix+0x10u+4u*k),y,mxcsr),mxcsr);
-    v=add(add(v,mul(rf(m,matrix+4u+4u*k),x,mxcsr),mxcsr),rf(m,matrix+0x28u+4u*k),mxcsr);
-    w32(m,out+4u*k,bits(v));
-  }
+  struct ValueTransform {
+    M& memory;
+    std::uint32_t point,out,matrix,mxcsr;
+    float factor{};
+    std::array<float,native_point_transform::size> local{};
+    void open() {
+      factor=rf(memory,matrix);
+      for(unsigned n=0;n<local.size();++n)local[n]=rf(memory,point+4u*n);
+    }
+    // An ordered unit scale skips the three scaling products.
+    bool needs_scale() const {return cmp(factor,mxcsr)!=cmp(1.f,mxcsr);}
+    void scale(unsigned lane) {
+      local[lane]=mul(lane?rf(memory,matrix):factor,local[lane],mxcsr);
+    }
+    void output(unsigned lane,native_point_transform::BasisRow row) {
+      const auto z=mul(rf(memory,matrix+row.z),local[2],mxcsr);
+      const auto y=mul(rf(memory,matrix+row.y),local[1],mxcsr);
+      const auto x=mul(rf(memory,matrix+row.x),local[0],mxcsr);
+      const auto value=add(add(add(z,y,mxcsr),x,mxcsr),rf(memory,matrix+row.translation),mxcsr);
+      w32(memory,out+4u*lane,bits(value));
+    }
+    void finish() {}
+  } transform{m,point,out,matrix,mxcsr};
+  native_point_transform::run(transform);
 }
 // ---- First-person markers (1692E0 and 16918F) ----
 // First-person view state [0x4F6498]: four users of 0x20CC bytes (+8 the
@@ -1640,7 +1667,7 @@ struct SphereContacts {
 // projection overwrites those slots' planes). Slot 131 would be 1E60C0's
 // return address: there the original faults.
 struct WalkRecord {
-  static constexpr std::size_t stack_slots=128u,state_slots=3u;
+  static constexpr std::size_t stack_slots=native_bsp_sphere_walk_detail::plane_stack_slots,state_slots=3u;
   std::int32_t depth=0;
   std::array<std::uint32_t,stack_slots+state_slots> slots{};  // 1E60C0 clears the stop byte only
   std::uint16_t axis()const{return std::uint16_t(slots[stack_slots]);}
@@ -1676,7 +1703,8 @@ public:
   SphereContacts contacts;
   // 1E6150: a 3-D node or leaf reference.
   void visit(std::uint32_t reference) {
-    if(reference&0x800000u){visit_leaf(reference);return;}
+    using namespace native_bsp_sphere_walk_detail;
+    if(reference&leaf_bit){visit_leaf(reference);return;}
     const auto plane=std::uint32_t(bsp_.node_plane(reference));
     const auto front=bsp_.node_child(reference,0),back=bsp_.node_child(reference,1);
     const auto distance=node_distance(bsp_.plane(plane));
@@ -1687,12 +1715,12 @@ public:
     // with bit 15 (sign-extended) while the first child is walked. A set
     // stop byte ends the walk once a leaf is recorded: the original returns
     // without popping (1E624F, 1E628A).
-    record_.set_top(plane|0xffff8000u);
+    record_.set_top(plane|first_side_plane_mask);
     ++record_.depth;
     visit(front);
     if(stopped())return;
     --record_.depth;
-    record_.set_top(r16(bsp_.m,bsp_.node(reference))&0x7fffu);
+    record_.set_top(r16(bsp_.m,bsp_.node(reference))&plane_index_mask);
     ++record_.depth;
     visit(back);
     if(stopped())return;
@@ -1708,9 +1736,10 @@ private:
     return sub(add(add(z,y,mxcsr_),x,mxcsr_),rf(m,plane+0xcu),mxcsr_);
   }
   void visit_leaf(std::uint32_t reference) {
-    if(reference==none)return;
-    const auto leaf=reference&0x7fffffu;
-    if(contacts.leaves.size()<feature_capacity)contacts.leaves.push_back(leaf);
+    using namespace native_bsp_sphere_walk_detail;
+    if(reference==no_child)return;
+    const auto leaf=reference&leaf_index_mask;
+    if(contacts.leaves.size()<result_leaf_capacity)contacts.leaves.push_back(leaf);
     // 1E630F: a set stop byte records the leaf only. 1E60C0 clears it, so
     // only a straddle chain deeper than 128 planes sets it (WalkRecord).
     if(record_.stopped())return;
@@ -1726,7 +1755,7 @@ private:
   // 1E6364..1E6491: the centre projected onto the reference's plane, in the
   // plane's dominant-axis coordinates.
   void project_onto(std::uint16_t reference_plane) {
-    const auto plane=std::uint32_t(reference_plane&0x7fffu);
+    const auto plane=std::uint32_t(reference_plane&native_bsp_sphere_walk_detail::plane_index_mask);
     const auto n=bsp_.plane_normal(plane);
     const Vec3 magnitude{x87_abs(n[0]),x87_abs(n[1]),x87_abs(n[2])};
     const auto& m=bsp_.m;const auto at=bsp_.plane(plane);
@@ -1768,8 +1797,8 @@ private:
     const auto radius2=mul(radius_,radius_,mxcsr_);
     const auto first=bsp_.surface_first_edge(surface);
     bool touched=false;
-    auto edge=first;
-    do {  // 1E65D4: vertices
+    using namespace native_bsp_contact_ring_detail;
+    walk_ring(first,[&](std::uint32_t edge) {  // 1E65D4: vertices
       const auto side=bsp_.edge_side(edge,surface);
       const auto vertex=bsp_.edge_vertex(edge,side);
       const auto p=bsp_.vertex_point(vertex);
@@ -1777,27 +1806,28 @@ private:
       const auto dx=sub(p[0],center_[0],mxcsr_),dy=sub(p[1],center_[1],mxcsr_),dz=sub(p[2],center_[2],mxcsr_);
       const auto distance2=add(add(mul(dx,dx,mxcsr_),mul(dy,dy,mxcsr_),mxcsr_),mul(dz,dz,mxcsr_),mxcsr_);
       if(at_least(radius2,distance2,mxcsr_)){add_unique(contacts.vertices,vertex);touched=true;}
-      edge=bsp_.edge_next(edge,side);
-    } while(edge!=first);
-    do {  // 1E66B0: edges
+      return follow_edge(bsp_.edge_next(edge,side),first);
+    });
+    walk_ring(first,[&](std::uint32_t edge) {  // 1E66B0: edges
       const auto side=bsp_.edge_side(edge,surface);
       const auto start=bsp_.vertex_point(bsp_.edge_vertex(edge,side));
       const auto end=bsp_.vertex_point(bsp_.edge_vertex(edge,side^1u));
       const Vec3 direction{sub(end[0],start[0],mxcsr_),sub(end[1],start[1],mxcsr_),sub(end[2],start[2],mxcsr_)};
       if(segment_touches_sphere(center_,start,direction,radius_,mxcsr_)){add_unique(contacts.edges,edge);touched=true;}
-      edge=bsp_.edge_next(edge,side);
-    } while(edge!=first);
+      return follow_edge(bsp_.edge_next(edge,side),first);
+    });
     if(!touched) {  // 1E6794: the projected centre against each edge
       const auto [u,v]=projection(record_.axis(),record_.flipped());
       const auto point=record_.point();
-      do {
+      if(!walk_ring(first,[&](std::uint32_t edge) {
         const auto side=bsp_.edge_side(edge,surface);
         const auto a=bsp_.vertex_point(bsp_.edge_vertex(edge,side)),b=bsp_.vertex_point(bsp_.edge_vertex(edge,side^1u));
         const auto au=sub(a[u],point[0],mxcsr_),av=sub(a[v],point[1],mxcsr_);
         const auto bv=sub(b[v],point[1],mxcsr_),bu=sub(b[u],point[0],mxcsr_);
-        if(above(0.f,sub(mul(bv,au,mxcsr_),mul(av,bu,mxcsr_),mxcsr_),mxcsr_))return;
-        edge=bsp_.edge_next(edge,side);
-      } while(edge!=first);
+        if(above(0.f,sub(mul(bv,au,mxcsr_),mul(av,bu,mxcsr_),mxcsr_),mxcsr_))
+          return RingStep{edge,RingProgress::outside};
+        return follow_edge(bsp_.edge_next(edge,side),first);
+      }))return;
     }
     add_unique(contacts.surfaces,surface);
   }
@@ -2458,14 +2488,14 @@ SphereFit collision_sphere_fit(M& m,std::uint32_t flags,const Vec3& center,float
 void light_reconnect(M& m,std::uint32_t light,PlacementFp& fpu) {
   const auto mxcsr=fpu.mxcsr;
   const auto row=light_row(m,light);
-  const auto definition=tag_data(m,r32(m,row+4u));
-  const auto flags=r16(m,row+2u);
-  if(!(flags&2u))return;
+  const auto definition=tag_data(m,r32(m,row+reconnect_layout::definition_offset));
+  const auto flags=r16(m,row+reconnect_layout::flags_offset);
+  if(!(flags&reconnect_layout::enabled))return;
   // C4D82: +2 bit 2 places the frame position (+84 toward the +90 target)
   // at the first point inside a cluster (+A0, distance +9C).
-  if(flags&4u)light_frame_point(m,row+0x84u,row+0x90u,row+0xa0u,row+0x9cu,fpu);
+  if(flags&reconnect_layout::frame_location)light_frame_point(m,row+0x84u,row+0x90u,row+0xa0u,row+0x9cu,fpu);
   if(r16(m,row+0x54u)!=0xffffu) {
-    const auto owner=r32(m,row+0x4cu);
+    const auto owner=r32(m,row+reconnect_layout::marker_owner_offset);
     const auto name=object_attachment_marker(m,owner,r16(m,row+0x54u));
     // Definition +0 bit 5: the first-person marker first (1692E0); its x
     // target sum takes position-first operands.
@@ -2482,7 +2512,7 @@ void light_reconnect(M& m,std::uint32_t light,PlacementFp& fpu) {
     }
     w32(m,row+0x94u,bits(add(rf(m,row+0x88u),rf(m,row+0xb0u),mxcsr)));
     w32(m,row+0x98u,bits(add(rf(m,row+0x8cu),rf(m,row+0xb4u),mxcsr)));
-  } else if(const auto parent=r32(m,row+0x58u);parent!=none) {
+  } else if(const auto parent=r32(m,row+reconnect_layout::parent_offset);parent!=none) {
     // C4ECB: the light's local frame (+60 position, +6C forward, +78 up)
     // through its parent object's node matrix (+5C node of the body +116
     // block): the position by 145070, both axes by the matrix rotation, and
@@ -2503,26 +2533,32 @@ void light_reconnect(M& m,std::uint32_t light,PlacementFp& fpu) {
       w32(m,row+0x90u+4u*k,bits(add(rf(m,row+0x84u+4u*k),rf(m,row+0xacu+4u*k),mxcsr)));
   }
   light_update_bounds(m,light,fpu);
-  if(!(r8(m,row+2u)&8u) && r16(m,row+0x48u)==0xffffu && (r32(m,definition)&0x8000u) &&
-     above(rf(m,row+0x24u),f32(zero_bits),mxcsr)) {
+  if(!(r8(m,row+reconnect_layout::flags_offset)&reconnect_layout::linked) &&
+     r16(m,row+reconnect_layout::cluster_offset)==0xffffu && (r32(m,definition)&0x8000u) &&
+     above(rf(m,row+reconnect_layout::radius_offset),f32(zero_bits),mxcsr)) {
     // C5088: definition +0 bit 15 fits an unplaced light's sphere (+18,
     // radius +24) into the structure's collision geometry (16D740 with
     // flags 0x0D800001); the fitted centre is the light's centre and its
     // location point (+38). The fitted radius goes to a dead local.
-    const auto fit=collision_sphere_fit(m,0x0d800001u,load3(m,row+0x18u),rf(m,row+0x24u),fpu);
-    for(std::uint32_t k=0;k<3u;++k)w32(m,row+0x18u+4u*k,bits(fit.center[k]));
-    copy3(m,row+0x38u,row+0x18u);
+    const auto fit=collision_sphere_fit(m,0x0d800001u,load3(m,row+reconnect_layout::center_offset),
+                                      rf(m,row+reconnect_layout::radius_offset),fpu);
+    for(std::uint32_t k=0;k<3u;++k)w32(m,row+reconnect_layout::center_offset+4u*k,bits(fit.center[k]));
+    copy3(m,row+reconnect_layout::location_point_offset,row+reconnect_layout::center_offset);
   }
-  location_from_point(m,row+0x44u,row+0x38u,mxcsr);
-  if(r16(m,row+0x48u)==0xffffu && (!(r8(m,row+2u)&1u) || (r8(m,definition)&8u))) {
-    if(const auto owner=r32(m,row+0x4cu);owner!=none)object_root_location(m,owner,row+0x44u);
-    else if(const auto object=r32(m,row+0x58u);object!=none)object_root_location(m,object,row+0x44u);
-    else location_from_point(m,row+0x44u,row+0x18u,mxcsr);
+  const auto location=row+reconnect_layout::location_offset;
+  location_from_point(m,location,row+reconnect_layout::location_point_offset,mxcsr);
+  if(r16(m,row+reconnect_layout::cluster_offset)==0xffffu &&
+     (!(r8(m,row+reconnect_layout::flags_offset)&1u) || (r8(m,definition)&8u))) {
+    if(const auto owner=r32(m,row+reconnect_layout::marker_owner_offset);owner!=none)object_root_location(m,owner,location);
+    else if(const auto object=r32(m,row+reconnect_layout::parent_offset);object!=none)object_root_location(m,object,location);
+    else location_from_point(m,location,row+reconnect_layout::center_offset,mxcsr);
   }
   ClusterLinks links;
-  links.partition=light_partition;links.owner=light;links.owner_head=row+0x10u;links.center=row+0x18u;
-  links.radius=r32(m,row+0x24u);links.location=row+0x44u;
+  links.partition=light_partition;links.owner=light;links.owner_head=row+reconnect_layout::reference_head_offset;
+  links.center=row+reconnect_layout::center_offset;links.radius=r32(m,row+reconnect_layout::radius_offset);
+  links.location=location;
   cluster_partition_reconnect(m,{},links,fpu);
-  w8(m,row+2u,r8(m,row+2u)|8u);
+  const auto flags_address=row+reconnect_layout::flags_offset;
+  w8(m,flags_address,r8(m,flags_address)|reconnect_layout::linked);
 }
 }

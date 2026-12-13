@@ -38,9 +38,7 @@ layout(location=0) out vec4 pixel;
 #endif
 #include "path_tracing/scene.glsl"
 #include "path_tracing/lighting_filter.glsl"
-#ifndef H2_PATH_TRACING_LIGHTING_WRITE
 #include "path_tracing/source_detail.glsl"
-#endif
 void main() {
     if(stippleLevel<16u && !sourceStipplePass(stippleLevel,31u,uvec2(gl_FragCoord.xy)))discard;
     // Source c3 already carries integer 24-bit W with the actual world/FP
@@ -53,19 +51,25 @@ void main() {
     TraceMaterial material=traceMaterials[traceMaterialIndex];
     vec4 sourceColor;float terrainBlend;
     if(!tracePrimarySurface(material,traceTexcoord,sourceColor,terrainBlend))discard;
-#ifndef H2_PATH_TRACING_LIGHTING_WRITE
-    TraceObjectSurface objectSurface=tracePrimaryObjectSurface(material,traceTexcoord);
-#endif
     if(!traceAlphaPass(material,sourceColor.a))discard;
-#ifndef H2_PATH_TRACING_LIGHTING_WRITE
+    traceFinishAtTexel(material,sourceColor.a,terrainBlend);
+    vec3 bumpLocal;bool bumped=false;
+#ifdef H2_PATH_TRACING_LIGHTING_WRITE
+    if(traceCharacterPbr(material))
+        bumped=traceSampleBump(material,traceTexcoord,tracePrimaryObjectSurface(material,traceTexcoord),bumpLocal);
+#else
+    TraceObjectSurface objectSurface=tracePrimaryObjectSurface(material,traceTexcoord);
     // Authored detail map / texture-pass combiner and bump map, sampled
     // before the divergent visibility discard below.
     sourceColor.rgb=traceSourceAlbedo(material,traceTexcoord,sourceColor.rgb);
-    vec3 bumpLocal;bool bumped=traceSampleBump(material,traceTexcoord,objectSurface,bumpLocal);
+    bumped=traceSampleBump(material,traceTexcoord,objectSurface,bumpLocal);
 #endif
     vec3 dx=dFdx(traceWorld),dy=dFdy(traceWorld);
     vec3 geometric=traceNormalize(cross(dx,dy),vec3(0,0,1));
     vec3 normal=traceNormalize(traceWorldNormal,geometric);
+    vec3 paintGradient=vec3(0);
+    if(traceCharacterPaint(material))
+        paintGradient=tracePaintGradient(traceTexcoord,terrainBlend,dx,dy,geometric);
     // Source W differs from hardware projection Z. Compare against the cheap
     // exact-W prepass instead of enabling incorrect hardware early-Z tests.
     // Keep implicit texture/normal derivatives above this divergent discard.
@@ -81,22 +85,29 @@ void main() {
     if(dot(geometric,incoming)>0.0)geometric=-geometric;
     if(dot(normal,geometric)<0.0)normal=-normal;
     vec3 sourceTint=(material.texture.w&128u)!=0u?vec3(1):traceTint;
-    vec3 albedo=(material.texture.w&32u)!=0u?vec3(0):clamp(sourceColor.rgb*sourceTint,0.0,1.0)*
-        traceDiffuseRetention(material,terrainBlend,normal,incoming);
+    vec3 albedo=traceDiffuseAlbedo(material,terrainBlend,sourceColor,sourceTint,normal,incoming);
     // The retail independent environment pass is masked by the preceding
     // texture pass's destination alpha. Apply it after reconstruction so its
     // full-resolution authored texture detail is never spatially blurred.
-    // Halo 2 adds that reflection on top of the whole lit surface (the pass
-    // blends additively); it never darkens the surface's colour to make room,
-    // so neither does this: shiny painted metal keeps its paint.
+    // Legacy surfaces retain their additive reflection. Character finishes
+    // have already reserved the corresponding energy in traceDiffuseAlbedo.
     float reflectionMask=traceSurfaceReflectionMask(material,sourceColor.a);
     vec4 colorGuide=tracePrimaryColorGuide(material,traceLightmapIndex,traceLightmapUV,traceVertexRadiance);
     uvec2 at=uvec2(gl_FragCoord.xy);uint phase=uint(camera.viewport.z);
     vec3 diffuseLight,specularLight;
+    vec3 shading=bumped?traceBumpedNormal(bumpLocal,normal,traceTangent,traceBinormal):normal;
+    if(dot(paintGradient,paintGradient)>0.0) {
+        // Layer the fine slopes onto the authored normal. Geometry, shadow
+        // bias and the smooth normal used for history stay unchanged.
+        shading=traceNormalize(shading-(paintGradient-shading*dot(shading,paintGradient)),shading);
+        bumped=true;
+    }
+    vec3 highlightNormal=traceCharacterPbr(material)?shading:normal;
+    if(traceCharacterVisor(material))
+        highlightNormal=traceVisorNormal(normal,shading);
 #ifndef H2_PATH_TRACING_LIGHTING_WRITE
     bool primaryCachedStatic=tracePrimarySourceAvailable(material,colorGuide);
     vec3 sourceBaseline=(primaryCachedStatic?traceSourceIndirect(colorGuide):vec3(0))+objectSurface.ambient;
-    vec3 shading=bumped?traceBumpedNormal(bumpLocal,normal,traceTangent,traceBinormal):normal;
     // Resolve: upsample the denoised grid. Only a pixel with no surface cell
     // anywhere in its 5x5 neighbourhood (an isolated sliver) traces its own
     // path below instead.
@@ -117,7 +128,7 @@ void main() {
             bumped?traceFilteredIncident(at,traceWorld,normal,max(length(dx),length(dy))):vec3(0);
         float relief=bumped?traceIndirectRelief(normal,shading,lightIncident):1.0;
         vec3 sunDiffuse,sunSpecular;
-        traceResolveDistantLights(traceWorld,shading,normal,geometric,incoming,material,colorGuide,primaryCachedStatic,
+        traceResolveDistantLights(traceWorld,shading,highlightNormal,geometric,incoming,material,colorGuide,primaryCachedStatic,
                                   sunDiffuse,sunSpecular);
         // Calibration x scales sun and y scales denoised grid diffuse.
         diffuseLight=diffuseLight*(traceScene.calibration.y*relief)+sunDiffuse*traceScene.calibration.x;
@@ -141,6 +152,10 @@ void main() {
     if(phase!=2u || !traceLightingRepresentative(at))discard;
     uint record=traceLightingRecord(at/max(traceVisibility.extent.w,1u));
     if(!traceLightingClaim(record,traceMaterialIndex))discard;
+    if(traceCharacterPbr(material)) {
+        traceVisibility.words[record+12u]=packSnorm4x8(vec4(highlightNormal,0));
+        traceVisibility.words[record+13u]=packHalf2x16(material.response.yz);
+    }
     traceLightingRequest(record,at,traceWorld,normal,geometric,colorGuide,traceMaterialIndex,material.response.x,
         max(length(dx),length(dy)),max(material.response.y,material.response.z)>0.0);
 #else
@@ -150,7 +165,7 @@ void main() {
     const uint samples=uint(clamp(camera.viewport.x,1.0,2.0));
     [[dont_unroll]] for(uint sampleIndex=0u;sampleIndex<samples;++sampleIndex) {
         vec3 diffuseSample,specularSample,directSample,directSpecularSample,incidentSample;
-        traceLighting(traceWorld,normal,geometric,incoming,material,albedo,colorGuide,primaryCachedStatic,state,diffuseSample,specularSample,directSample,directSpecularSample,incidentSample);
+        traceLighting(traceWorld,normal,geometric,incoming,highlightNormal,material,albedo,colorGuide,primaryCachedStatic,state,diffuseSample,specularSample,directSample,directSpecularSample,incidentSample);
         diffuseLight+=diffuseSample;specularLight+=specularSample;
         currentDirect+=directSample;
         currentDirectSpecular+=directSpecularSample;

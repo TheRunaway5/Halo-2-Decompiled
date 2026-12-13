@@ -2699,10 +2699,10 @@ OWNERS = {
             ('systems', 'connected', 'connected=1u<<8;', 'connected=1u<<9;'),
             ('systems', 'header-connected', 'header_connected=1u<<6;', 'header_connected=1u<<7;'),
             ('systems', 'partition-choice', 'marked?globals::marked_partition:globals::partition,', 'marked?globals::partition:globals::marked_partition,'),
-            ('header', 'refresh', 'this->call(0xba80bu,0xba810u,0xc0f60u,prepare_child);\n        kept={gp[esi],gp[ebx],gp[ebp]};', 'this->call(0xba80bu,0xba810u,0xc0f60u,prepare_child);\n        (void)kept;'),
+            ('header', 'refresh', 'this->call(0xba80bu,0xba810u,0xc0f60u,prepare_child);\n        }\n        kept={gp[esi],gp[ebx],gp[ebp]};', 'this->call(0xba80bu,0xba810u,0xc0f60u,prepare_child);\n        }\n        (void)kept;'),
             ('header', 'edi-partition', 'gp[edi]=partition;gp[ecx]=references;', 'gp[ecx]=references;'),
             ('header', 'push-one', 'this->push(0xba805u,1u);', 'this->push(0xba805u,0u);'),
-            ('header', 'push-handle', 'this->push(0xba828u,kept.handle);', 'this->push(0xba828u,kept.object);'),
+            ('header', 'push-handle', 'this->push(0xba827u,references);this->push(0xba828u,kept.handle);', 'this->push(0xba827u,references);this->push(0xba828u,kept.object);'),
             ('header', 'pop-order', 'gp[edi]=this->pop(0xba838u);gp[esi]=this->pop(0xba839u);', 'gp[esi]=this->pop(0xba838u);gp[edi]=this->pop(0xba839u);'),
             ('header', 'ret4', 'this->ret(0xba841u,4u);', 'this->ret(0xba841u,0u);'),
         ]),
@@ -16063,7 +16063,10 @@ def compile_harness(scratch, test, name, includes, sanitizers=False):
 
 def run(binary, cases, mode=''):
     command = [str(binary), str(cases)] + ([mode] if mode else [])
-    return json.loads(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(f'{command} failed with status {result.returncode}\n{result.stderr}')
+    return json.loads(result.stdout)
 
 
 def check_binding(module, name, text):
@@ -16159,7 +16162,7 @@ def main():
     result = run(release, args.cases)
     census = run(release, max(args.cases // 4, 1000), 'census')
     verify = run(release, max(args.cases // 4, 1000), 'verify')
-    full_observation = args.owner in {'106160', '106230', '1062a0', '192931', '1ad4f0', '1adc90', '1adf60', '1af490'}
+    full_observation = args.owner in {'ba7e0', '106160', '106230', '1062a0', '192931', '1ad4f0', '1adc90', '1adf60', '1af490'}
     if full_observation:
         report['full_observation'] = run(release, max(args.cases // 4, 1000), 'full-observation')
     if module.OWNERS[args.owner].get('continuations'):

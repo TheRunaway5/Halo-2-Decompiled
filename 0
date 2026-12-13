@@ -1,0 +1,6 @@
+multiplayer_audio_tests: 164
+vehicle_destruction_pcm_resources_tu15_tests: 0
+multiplayer_audio_loop_phase_tests: 0
+multiplayer_audio_chunk_queue_tests: 0
+multiplayer_audio_continuation_tests: 0
+native_mcc_damage_audio_continuation_tests: 240

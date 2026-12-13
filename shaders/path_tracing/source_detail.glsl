@@ -9,7 +9,6 @@
 // GpuMaterial flags written by material_response (scene.cpp).
 const uint traceDetailStage1Flag=8192u,traceBumpStage2Flag=16384u,
     traceBumpStage1Flag=32768u;
-const uint traceVisorSceneReflectionFlag=33554432u;
 // Unlit albedo of the surface, from the source base colour `base` that
 // tracePrimarySurface already sampled.
 vec3 traceSourceAlbedo(TraceMaterial material,vec2 rawUV,vec3 base) {
@@ -76,11 +75,17 @@ vec3 traceAtlasEnvironment(TraceMaterial material,vec3 direction) {
     const uint environmentMipFlag=2097152u;
     if(material.detail.w==0u || (material.texture.w&environmentMipFlag)==0u)return sharp;
     float blend=clamp((material.response.x*material.response.x-.04)*5.0,0.0,1.0);
-    if((material.texture.w&traceVisorSceneReflectionFlag)!=0u)
+    if((material.texture.w&traceVisorSceneReflectionFlag)!=0u && !traceCharacterPbr(material))
         blend=max(blend,0.5);
     if(blend==0.0)return sharp;
     uint size=tracePixels[record];
     return mix(sharp,traceEnvironmentFace(record+1u+6u*size*size,face,uv),blend);
+}
+vec3 traceVisorNormal(vec3 normal,vec3 bumped) {
+    // Follow the steep edges of the engraved lines. The smooth optical
+    // area only needs a small fraction of the source normal's grain.
+    float edge=smoothstep(.015,.18,1.0-dot(normal,bumped));
+    return traceNormalize(mix(normal,bumped,mix(.10,.52,edge)),normal);
 }
 vec3 traceAuthoredEnvironment(TraceMaterial material,vec3 position,vec3 normal,vec3 smoothNormal,vec3 geometric,
                              vec3 incoming,float sourceAlpha,vec3 sourceBaked,bool localReflections) {
@@ -96,7 +101,9 @@ vec3 traceAuthoredEnvironment(TraceMaterial material,vec3 position,vec3 normal,v
     bool visor=(material.texture.w&traceVisorSceneReflectionFlag)!=0u;
     // The curved visor keeps a little of the authored relief in the cube.
     // Its scene ray follows the lens curvature instead of the texture grain.
-    vec3 reflectionNormal=visor?traceNormalize(mix(smoothNormal,normal,0.35),smoothNormal):normal;
+    vec3 reflectionNormal=normal;
+    if(visor)reflectionNormal=traceCharacterPbr(material)?traceVisorNormal(smoothNormal,normal):
+        traceNormalize(mix(smoothNormal,normal,.35),smoothNormal);
     float strength=traceReflection(material,reflectionNormal,incoming)*mask;
     if(strength<=0.0)return vec3(0);
     vec3 radiance=traceAtlasEnvironment(material,reflect(incoming,reflectionNormal));
@@ -120,11 +127,23 @@ vec3 traceAuthoredEnvironment(TraceMaterial material,vec3 position,vec3 normal,v
                 // secondary field to substitute, and close hits can be the
                 // adjacent helmet shell.
                 weight*=peak>0.0?0.25*smoothstep(.05,.4,hit.distance):0.0;
-            } else weight*=gloss*gloss;
+            } else {
+                weight*=gloss*gloss;
+                // A character ray can land on its own unlit armor. Preserve
+                // the room cube where the hit has no resolved light field.
+                if(traceCharacterPbr(material) && peak<=0.0)weight=0.0;
+            }
             radiance=mix(radiance,nearby,weight);
         }
     }
-    return radiance*traceReflectionTint(material,reflectionNormal,incoming)*strength;
+    vec3 tint=traceReflectionTint(material,reflectionNormal,incoming);
+    if(traceCharacterVisor(material)) {
+        // Deepen dim amber reflections while retaining the original cube's
+        // bright gold and the less saturated glancing tint.
+        float brightness=max(radiance.r,max(radiance.g,radiance.b));
+        radiance*=mix(vec3(.55)*tint,vec3(1),smoothstep(.12,.95,brightness));
+    }
+    return radiance*tint*strength;
 }
 // Samples the authored bump map (expanded to a tangent-space normal).
 // Sample before any divergent discard: mip selection uses derivatives.
@@ -160,6 +179,30 @@ vec3 traceBumpedNormal(vec3 local,vec3 normal,vec3 tangent,vec3 binormal) {
     vec3 b=cross(normal,t);
     if(dot(b,binormal)<0.0)b=-b;
     return traceNormalize(local.x*b+local.y*t+local.z*normal,normal);
+}
+// Interpret local contrast in the undyed plate texture as shallow relief.
+// Neither the change colors nor the detail overlay should emboss the paint.
+vec3 tracePaintGradient(vec2 rawUV,float substrate,vec3 dx,vec3 dy,vec3 geometric) {
+    vec2 uv=tracePrimaryBaseUV(rawUV),size=vec2(textureSize(traceSurfaceTexture0,0));
+    vec2 du=dFdx(uv)*size,dv=dFdy(uv)*size;
+    float footprint=max(length(du),length(dv));
+    float weight=(1.0-substrate)*(1.0-smoothstep(1.0,3.0,footprint));
+    if(weight<=0.0)return vec3(0);
+
+    vec2 stepUV=1.0/size;
+    vec3 u=textureLod(traceSurfaceTexture0,uv+vec2(stepUV.x,0),0).rgb-
+           textureLod(traceSurfaceTexture0,uv-vec2(stepUV.x,0),0).rgb;
+    vec3 v=textureLod(traceSurfaceTexture0,uv+vec2(0,stepUV.y),0).rgb-
+           textureLod(traceSurfaceTexture0,uv-vec2(0,stepUV.y),0).rgb;
+    const vec3 luma=vec3(.25,.5,.25);
+    vec2 slope=vec2(dot(u,luma),dot(v,luma));
+    // Cotangent frame from the actual UVs, including mirrored islands.
+    // Scale both axes together and soften steep steps at texture borders.
+    vec3 rx=cross(dy,geometric),ry=cross(geometric,dx);
+    vec3 gu=rx*du.x+ry*dv.x,gv=rx*du.y+ry*dv.y;
+    float scale=inversesqrt(max(max(dot(gu,gu),dot(gv,gv)),1.e-18));
+    vec3 gradient=(gu*slope.x+gv*slope.y)*scale;
+    return gradient*(1.85*weight/(1.0+4.5*length(gradient)));
 }
 // Relief of indirect light, as Halo 2 shades its lightmaps: the bumped normal
 // against the bake's dominant incident direction, relative to the flat

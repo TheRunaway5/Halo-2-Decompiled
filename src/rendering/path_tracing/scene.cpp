@@ -605,6 +605,8 @@ const Material* reflection_pass(const Material &material) {
     };
     find_environment(material.world_overlays_before);find_environment(material.world_overlays_after);
     if(!environment)environment=pstencil::combined_visor_environment(material);
+    if(!environment && arbiter_finish(character_finish(material.name)) &&
+       pstencil::supports_clamped_texture_environment(material))environment=&material;
     const auto find_combined=[&](const Material* pass) {
         if(!environment && pass && pstencil::supports_combined_environment_program(*pass))environment=pass;
     };
@@ -665,31 +667,78 @@ GpuMaterial material_response(const Material &material) {
     }
     if(chamber)flags|=chamber_baked_reflection_flag;
     const auto surface=qualified_surface(material);
-    if(!(flags&(16u|32u)))
-        apply_surface_material_response(material,surface?surface->family:SurfaceFamily{},result.detail,result.response);
+    CharacterFinish character=CharacterFinish::None;
+    if(!(flags&(16u|32u))) {
+        const auto family=surface?surface->family:SurfaceFamily{};
+        const auto requested=character_finish(material.name);
+        const bool brute=requested!=CharacterFinish::None && material.name.starts_with(brute_plasma_shaders);
+        // Match each finish to the actual opaque program that provides
+        // gloss. Alpha-tested coverage must never select a roughness.
+        const auto has_gloss=[&] {
+            using Finish=CharacterFinish;
+            if(requested==Finish::None || material.forward_raster.alpha_test || material.forward_blend)
+                return false;
+            if(requested==Finish::DarkMetal || requested==Finish::Iridescent)
+                return family==SurfaceFamily::DynamicDetail;
+            if(requested==Finish::Paint)
+                return family==SurfaceFamily::TextureTwoChangeColor || family==SurfaceFamily::TextureFourChangeColor;
+            if(brute) {
+                // Up close the cube reads the accumulated base/detail alpha.
+                // The combined program (including the distant card) reads T0.a.
+                if(family==SurfaceFamily::TextureDetail)
+                    return !environment || (environment==material.environment_pass.get() &&
+                        (flags&source_ambient_flag) && pstencil::supports_combined_environment_program(*environment));
+                return environment==&material && !material.accumulation_texture &&
+                    pstencil::supports_combined_environment_program(material) &&
+                    material.passes[material.forward_pass_index].name=="shaders\\shader_passes\\lightmap\\lightmap_tex_env";
+            }
+            if(family==SurfaceFamily::TextureDetail)return true;
+            return environment==&material && (pstencil::supports_combined_visor_environment(material) ||
+                pstencil::supports_clamped_texture_environment(material));
+        };
+        if(has_gloss()) {
+            character=requested;
+            flags|=character_pbr_flag;
+            if(brute && environment)flags|=environment==&material?environment_mask_flag:destination_alpha_flag;
+            if(character==CharacterFinish::Plate)flags|=arbiter_plate_flag;
+            if(character==CharacterFinish::Flesh)flags|=arbiter_skin_flag;
+            // This dark alloy has no authored cube. Give the traced GGX
+            // lobe its own reflectance instead of the dielectric default.
+            if(character==CharacterFinish::DarkMetal && !environment) {
+                result.response[1]=.24f;result.response[2]=.55f;
+            }
+        }
+        apply_surface_material_response(material,family,result.detail,result.response,character);
+    }
     if(chamber || (environment && environment->forward_vertex==4 && environment->forward_blend==8 && surface &&
        ((unsigned(surface->family)>=8u && unsigned(surface->family)<=10u) ||
-        surface->family==SurfaceFamily::DynamicDetail || surface->family==SurfaceFamily::TextureHonorGuard)))
+        surface->family==SurfaceFamily::DynamicDetail || surface->family==SurfaceFamily::TextureHonorGuard ||
+        surface->family==SurfaceFamily::TextureAlphaTest)))
         // These complete native programs preserve the destination alpha
         // consumed by the environment pass, including C24.a for dynamic
         // detail and T0.a in the chamber's combined environment program.
-        flags|=2048u;
+        flags|=destination_alpha_flag;
     // The environment pass blends its cube map in proportion to the
     // destination alpha the texture pass left: the base map's alpha, its
     // specular mask, unless alpha is the surface's coverage.
-    if(environment && environment->forward_blend==8 && !(flags&2048u) && !material.forward_raster.alpha_test)
+    if(environment && environment->forward_blend==8 && !(flags&destination_alpha_flag) && !material.forward_raster.alpha_test)
         flags|=environment_mask_flag;
-    if(!(flags&(16u|32u)) && environment && heretic_nearby_reflector(material)) {
-        const bool tangent=(flags&(2048u|environment_mask_flag)) && environment->forward_vertex==4 &&
+    const bool local=character==CharacterFinish::Paint || character==CharacterFinish::Plate ||
+        character==CharacterFinish::Iridescent || character==CharacterFinish::Glass ||
+        character==CharacterFinish::RedShell || character==CharacterFinish::DullMetal ||
+        character==CharacterFinish::AmberMetal;
+    if(!(flags&(16u|32u)) && environment && (local || heretic_nearby_reflector(material))) {
+        const bool tangent=(flags&(destination_alpha_flag|environment_mask_flag)) && environment->forward_vertex==4 &&
             environment->forward_pass_index<environment->passes.size() &&
             environment->passes[environment->forward_pass_index].name==
                 "shaders\\shader_passes\\environment_mapping\\default_environment_map_tangent_space";
-        const bool combined=material.source_surface_material==SourceSurfaceMaterial::Polished?
-            pstencil::supports_combined_environment_program(*environment):
+        const bool combined=local || material.source_surface_material==SourceSurfaceMaterial::Polished?
+            pstencil::supports_combined_environment_program(*environment) ||
+                (character==CharacterFinish::Plate && pstencil::supports_clamped_texture_environment(*environment)):
             pstencil::supports_combined_visor_environment(*environment);
         if(tangent || combined) {
             flags|=nearby_scene_reflection_flag;
-            if(combined && material.source_surface_material==SourceSurfaceMaterial::Lens)
+            if(combined && !local && material.source_surface_material==SourceSurfaceMaterial::Lens)
                 flags|=visor_scene_reflection_flag;
         }
     }
@@ -804,6 +853,15 @@ GpuSceneUniform Scene::uniform(Vec3 environment) const {
         {environment.x,environment.y,environment.z,std::bit_cast<float>(texture_texel_count)},{1,1,0,1}};
 }
 bool glow_material(const Material &material) {
+    // The eye pass blends the iris atlas (T3) and reflected optics cube
+    // (T0) over the face. Its template name includes "illum", but the eye
+    // must stay in the transparent draw without becoming an area light.
+    if(material.name=="objects\\characters\\dervish\\shaders\\dervish_eyes" && character_pbr_enabled() &&
+       material.template_name=="shaders\\shader_templates\\transparent\\two_alpha_env_illum" &&
+       material.forward_blend==2 && material.forward_vertex==1 &&
+       material.forward_pass_index<material.passes.size() &&
+       material.passes[material.forward_pass_index].name=="shaders\\shader_passes\\transparent\\default_transparent")
+        return false;
     // This stand-alone additive layer draws the volume of the Council's
     // light beams. The triangles represent scattered light along the beam.
     // Treating their entire area as an emitter lights the chamber twice.

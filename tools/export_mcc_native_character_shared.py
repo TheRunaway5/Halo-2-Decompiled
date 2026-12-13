@@ -115,6 +115,10 @@ MATERIALS = ['objects\\characters\\masterchief\\shaders\\masterchief',
  'ui\\hud\\shaders\\waypoint_icon_meter',
  'multiplayer\\hill\\hill',
  'objects\\powerups\\over_shield\\shaders\\over_shield',
+ 'objects\\powerups\\active_camouflage\\shaders\\active_camouflage',
+ 'objects\\powerups\\active_camouflage\\shaders\\powerup_edge',
+ 'objects\\powerups\\active_camouflage\\shaders\\powerup_glass',
+ 'objects\\powerups\\needler_ammo\\shaders\\needler_ammo_glow',
  'ui\\hud\\shaders\\waypoint_arrow',
  'ui\\hud\\shaders\\waypoint_arrow_meter']
 
@@ -1784,6 +1788,7 @@ PAIRED_SHADER_PROVIDERS = {'objects\\gear\\covenant\\military\\shaders\\cov_stor
  'objects\\gear\\human\\military\\shaders\\military_decals_3': '01b_spacestation',
  'objects\\gear\\human\\military\\shaders\\military_decals_4': '01b_spacestation',
  'objects\\gear\\human\\military\\shaders\\military_decals_5': '01b_spacestation',
+ 'objects\\powerups\\active_camouflage\\shaders\\powerup_glass': 'coagulation',
  'objects\\vehicles\\civilian\\shaders\\panel_truck_chassis': '03a_oldmombasa',
  'objects\\vehicles\\civilian\\shaders\\panel_truck_destroyed': '03a_oldmombasa',
  'objects\\vehicles\\civilian\\uberchassis\\shaders\\uberchassis_body': '03a_oldmombasa',
@@ -2115,6 +2120,21 @@ def generate(cache, shared_source=None):
         else:
             native_shader_record = records["shad", name]
             original = (native / "payloads" / native_shader_record["payload"]).read_bytes()
+        if name == r'objects\powerups\needler_ammo\shaders\needler_ammo_glow':
+            # Needle admits Dune's plasma-alpha program. Its complete typed
+            # graph must agree with the original material donor's graph.
+            directory = cache / "native-shaders/dune"
+            donor = json.loads((directory / "library.json").read_bytes())
+            require(digest(canonical(donor)) ==
+                    "d4ba6bf2e48b7f27be3059b7eb90dd8ca12e093330450d44dafcb4b0f66f56e8",
+                    "complete original Needle program donor changed")
+            retained_record = next(row for row in donor["shader_tags"]
+                                   if row["group"] == "stem" and row["name"] == stem["name"])
+            retained = (directory / "payloads" / retained_record["payload"]).read_bytes()
+            require(storage_graph(native_record, native_template)["graph"] ==
+                    storage_graph(retained_record, retained)["graph"],
+                    "Needle plasma-alpha template differs from the authored material template")
+            native_record, native_template, template_source = retained_record, retained, "dune"
         for record, raw in ((native_record, native_template), (native_shader_record, original)):
             require(digest(raw) + ".bin" == record["payload"] and len(raw) == record["bytes"],
                     "complete original payload identity changed")
@@ -2142,6 +2162,11 @@ def generate(cache, shared_source=None):
             require(bytes(banks['12']).hex() == '00000000000000004846d90000000000' and
                     original_banks['12'].hex() == '00000000000000004846d900ffdbb000',
                     'finite source-authored HUD meter_empty_color pair changed')
+        elif name == r'objects\powerups\active_camouflage\shaders\powerup_glass':
+            pixels = bytes(banks['12'])
+            require(pixels.hex() == 'ffffff00ffebf000000000ffffffff00' and
+                    pixels[:4]+pixels[8:12]+pixels[4:8]+pixels[12:] == original_banks['12'],
+                    'complete powerup glass source color-role order changed')
         else:
             require(bytes(banks["12"]) == original_banks["12"], "authored color bank differs")
         if name in SEMANTIC_VECTOR_MATERIALS:
@@ -2308,7 +2333,7 @@ def generate(cache, shared_source=None):
     source.close()
     return {"schema": "H2_MCC_NATIVE_CHARACTER_SHARED_V1", "source_shared_sha256": SOURCE_SHARED,
         "source_library_canonical_sha256": SOURCE_LIBRARY,
-        "scope": "Ninety-seven exact source-authenticated shared setups; source input/range namespaces, full curves and authored color roles retained; no programs imported",
+        "scope": "Exact source-authenticated shared setups; source input/range namespaces, full curves and authored color roles retained; no programs imported",
         "profiles": profiles}, {"schema": "H2_MCC_CHARACTER_SHARED_FIXTURE_V1", "cases": cases}
 
 def main():

@@ -26,6 +26,29 @@ inline constexpr std::uint32_t sites[]{0x33c29du, 0x33c2a2u};
 static_assert(sizeof(sites) / sizeof(sites[0]) == unsigned(Access::config_val_r) + 1u);
 
 template<class State>
+struct ObservedRead : Port<State, true, false> {
+    using Base = Port<State, true, false>;
+
+    explicit ObservedRead(State &s) : Base(s, nullptr, nullptr, {}) {}
+
+    std::uint32_t load32(Access access, std::uint32_t address) {
+        this->at(sites[unsigned(access)]);
+        if (access == Access::config_val_r) address = this->gp[eax];
+        const auto value = physics_step_detail::r(this->s.memory, address, 4);
+        this->gp[eax] = value;
+        return value;
+    }
+
+    void finish() { this->ret(0x33c2a4u, 0u); }
+};
+
+template<class State>
+void read_boot_mode(State &s) {
+    ObservedRead<State> port{s};
+    (void)logic::sound_sdk_get_speaker_config::run(port, port);
+}
+
+template<class State>
 struct Adapter : Port<State> {
     Adapter(State &s, std::uint32_t *c, Trace<State> *t)
         : Port<State>(s, c, t, {}) {}

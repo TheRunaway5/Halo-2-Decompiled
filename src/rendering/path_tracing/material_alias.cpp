@@ -226,6 +226,7 @@ std::vector<MaterialAliasBinding> refresh_material_aliases(Scene& scene,std::spa
         switch(source->family) {
         case SurfaceFamily::TerrainBlend:case SurfaceFamily::TerrainBlendThreeStage:
             colors[0]=colors[1]=0;colors[2]&=0xffffffu;colors[3]&=0xffffffu;break;
+        case SurfaceFamily::TextureAlphaTest:
         case SurfaceFamily::LeafDetail:case SurfaceFamily::LeafDetailPerVertex:
         case SurfaceFamily::BumpLeafCoverage:case SurfaceFamily::BumpLeafCoveragePerVertex:
             colors[0]&=0xff000000u;colors[1]&=0xff000000u;colors[2]=colors[3]=0;break;
@@ -248,7 +249,8 @@ std::vector<MaterialAliasBinding> refresh_material_aliases(Scene& scene,std::spa
         target.base[3]=std::bit_cast<float>(record+1);target.transform=uv->base;
         response(target,input->environment,input->environment_source);
         if(input->environment && !(target.texture[3]&(16u|32u)))
-            apply_surface_material_response(root,source->family,target.detail,target.response);
+            apply_surface_material_response(root,source->family,target.detail,target.response,
+                target.texture[3]&character_pbr_flag?character_finish(root.name):CharacterFinish::None);
         if(source->default_object_ambient)
             target.color_guide[2]=source_default_ambient_rgb(program,source->family);
         if(input->ambient) {

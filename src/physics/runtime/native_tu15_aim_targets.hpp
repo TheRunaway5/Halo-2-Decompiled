@@ -24,6 +24,8 @@
 // XMM, x87 and MXCSR.
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_aim_targets_systems.hpp"
+#include "physics/runtime/native_tu15_matrix_leaves.hpp"
+#include "physics/runtime/native_tu15_world_leaves.hpp"
 #include <emmintrin.h>
 
 namespace halo2::native_aim_targets_detail {
@@ -270,5 +272,269 @@ bool bridge(State &s,Reference reference,Target target,Add add,Chain chain) {
     native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Walk<State,Target,Add,Chain>(v,c,t,target,add,chain);});
     return true;
+}
+
+template<class State, bool LiteralCallbacks>
+class ObservedWalk : Port<State, true, LiteralCallbacks> {
+    using Base = Port<State, true, LiteralCallbacks>;
+    using Header = logic::ObjectHeader;
+    using Object = logic::ObjectData;
+
+    static constexpr std::uint32_t count_slot = 0x3cu;
+    static constexpr std::uint32_t object_slot = 0x1cu;
+
+    std::uint32_t stack(std::uint32_t offset) const { return this->gp[esp] + offset; }
+    std::uint32_t word(std::uint32_t pc, std::uint32_t address) { return this->read(pc, address, 4u); }
+    void put(std::uint32_t pc, std::uint32_t address, std::uint32_t value) { this->store(pc, address, 4u, value); }
+    __m128 scalar(std::uint32_t pc, std::uint32_t address) { return lane0_only(word(pc, address)); }
+
+    bool eligible_object() {
+        auto &g = this->gp;
+        auto &f = this->flags;
+        this->at(0x1ae2c3u);
+        g[eax] = g[ebx];
+        this->at(0x1ae2c5u);
+        g[eax] = f.logic(g[eax] & 0xffffu, 4u);
+        this->at(0x1ae2cau);
+        g[esi] = g[eax] * (sizeof(Header) / 4u);
+        g[eax] = word(0x1ae2cdu, g[ebp] + logic::data_array_data);
+        this->at(0x1ae2d0u);
+        g[esi] = f.shift(g[esi], 2u, 4u);
+        g[ecx] = word(0x1ae2d3u, g[eax] + g[esi] + offsetof(Header, data));
+        this->store(0x1ae2d7u, stack(count_slot), 1u, 0u);
+        g[eax] = word(0x1ae2dcu, g[ebp] + logic::data_array_data);
+        g[edx] = word(0x1ae2dfu, g[eax] + g[esi] + offsetof(Header, data));
+        this->at(0x1ae2e3u);
+        g[eax] = f.plus(g[eax], g[esi], 4u);
+        put(0x1ae2e5u, stack(0x10u), g[edx]);
+        put(0x1ae2e9u, stack(object_slot), g[ecx]);
+        const auto type = this->read(0x1ae2edu, g[eax] + offsetof(Header, type), 1u);
+        set_low_byte(g[ecx], type);
+        this->at(0x1ae2f0u);
+        g[edx] = 1u;
+        this->at(0x1ae2f5u);
+        g[edx] = f.shift(g[edx], g[ecx] & 0xffu, 4u);
+        this->at(0x1ae2f7u);
+        this->test8(g[edx] & logic::object_type::candidates);
+        this->at(0x1ae2fau);
+        if (f.zf) return false;
+        this->test8(this->read(0x1ae300u, g[eax] + offsetof(Header, flags), 1u) & 0x10u);
+        this->at(0x1ae304u);
+        if (!f.zf) return false;
+        g[eax] = word(0x1ae30au, stack(0x10u));
+        this->test8(this->read(0x1ae30eu, g[eax] + offsetof(Object, flags), 1u) & 1u);
+        this->at(0x1ae312u);
+        if (!f.zf) return false;
+        this->at(0x1ae318u);
+        this->test8(g[edx] & logic::object_type::units);
+        this->at(0x1ae31bu);
+        if (f.zf) return true;
+        auto &x = this->s.xmm;
+        x[0] = scalar(0x1ae31du, logic::globals::unit_limit);
+        f.scalar_compare(x[0], scalar(0x1ae325u, g[eax] + logic::unit_value_offset), false);
+        this->at(0x1ae32cu);
+        return !f.cf && !f.zf;
+    }
+
+    bool intersects_cone() {
+        using native_tu15_leaves::ordered_mul_ss;
+        using native_world_leaves_detail::ordered_add_ss;
+        auto &g = this->gp;
+        auto &x = this->s.xmm;
+        g[eax] = word(0x1ae332u, g[ebp] + logic::data_array_data);
+        g[esi] = word(0x1ae335u, g[eax] + g[esi] + offsetof(Header, data));
+        x[1] = scalar(0x1ae339u, g[esi] + offsetof(Object, radius));
+        x[2] = scalar(0x1ae33eu, g[esi] + offsetof(Object, center[0]));
+        g[eax] = word(0x1ae343u, stack(0x20u));
+        x[3] = scalar(0x1ae347u, g[esi] + offsetof(Object, center[1]));
+        x[4] = scalar(0x1ae34cu, g[esi] + offsetof(Object, center[2]));
+        g[esi] = word(0x1ae351u, stack(0x24u));
+        x[3] = _mm_sub_ss(x[3], scalar(0x1ae355u, g[eax] + 4u));
+        x[4] = _mm_sub_ss(x[4], scalar(0x1ae35au, g[eax] + 8u));
+        x[0] = scalar(0x1ae35fu, g[esi] + 4u);
+        x[5] = scalar(0x1ae364u, g[esi] + 8u);
+        x[2] = _mm_sub_ss(x[2], scalar(0x1ae369u, g[eax]));
+        this->at(0x1ae36du);
+        x[5] = ordered_mul_ss(x[5], x[4]);
+        this->at(0x1ae371u);
+        x[0] = ordered_mul_ss(x[0], x[3]);
+        this->at(0x1ae375u);
+        x[0] = ordered_add_ss(x[0], x[5]);
+        this->at(0x1ae379u);
+        x[5] = x[2];
+        x[5] = ordered_mul_ss(x[5], scalar(0x1ae37cu, g[esi]));
+        this->at(0x1ae380u);
+        x[0] = ordered_add_ss(x[0], x[5]);
+        this->at(0x1ae384u);
+        x[5] = _mm_setzero_ps();
+        this->at(0x1ae387u);
+        x[5] = _mm_sub_ss(x[5], x[1]);
+        this->at(0x1ae38bu);
+        this->flags.scalar_compare(x[0], x[5], false);
+        this->at(0x1ae38eu);
+        if (this->flags.cf) return false;
+
+        this->at(0x1ae394u);
+        x[5] = x[1];
+        x[5] = ordered_add_ss(x[5], scalar(0x1ae397u, stack(0x28u)));
+        this->at(0x1ae39du);
+        this->flags.scalar_compare(x[5], x[0], false);
+        this->at(0x1ae3a0u);
+        if (this->flags.cf) return false;
+
+        this->at(0x1ae3a6u);
+        x[5] = x[1];
+        x[5] = ordered_mul_ss(x[5], scalar(0x1ae3a9u, stack(0x2cu)));
+        x[5] = ordered_mul_ss(x[5], scalar(0x1ae3afu, logic::globals::cone_slope));
+        this->at(0x1ae3b7u);
+        x[5] = ordered_add_ss(x[5], x[0]);
+        this->at(0x1ae3bbu);
+        x[5] = ordered_mul_ss(x[5], x[0]);
+        this->at(0x1ae3bfu);
+        x[0] = x[1];
+        this->at(0x1ae3c2u);
+        x[0] = ordered_mul_ss(x[0], x[1]);
+        this->at(0x1ae3c6u);
+        x[5] = ordered_add_ss(x[5], x[0]);
+        this->at(0x1ae3cau);
+        x[1] = x[2];
+        this->at(0x1ae3cdu);
+        x[1] = ordered_mul_ss(x[1], x[2]);
+        this->at(0x1ae3d1u);
+        x[0] = x[3];
+        this->at(0x1ae3d4u);
+        x[0] = ordered_mul_ss(x[0], x[3]);
+        this->at(0x1ae3d8u);
+        x[1] = ordered_add_ss(x[1], x[0]);
+        this->at(0x1ae3dcu);
+        x[0] = x[4];
+        this->at(0x1ae3dfu);
+        x[0] = ordered_mul_ss(x[0], x[4]);
+        this->at(0x1ae3e3u);
+        x[1] = ordered_add_ss(x[1], x[0]);
+        x[0] = scalar(0x1ae3e7u, stack(0x30u));
+        this->at(0x1ae3edu);
+        x[1] = ordered_mul_ss(x[1], x[0]);
+        this->at(0x1ae3f1u);
+        x[1] = ordered_mul_ss(x[1], x[0]);
+        this->at(0x1ae3f5u);
+        this->flags.scalar_compare(x[5], x[1], false);
+        this->at(0x1ae3f8u);
+        return !this->flags.cf;
+    }
+
+    template<class Target> bool is_target(Target &target) {
+        auto &g = this->gp;
+        g[edx] = word(0x1ae3fau, stack(0x38u));
+        g[eax] = word(0x1ae3feu, stack(0x34u));
+        this->at(0x1ae402u);
+        g[ecx] = stack(count_slot);
+        this->push(0x1ae406u, g[ecx]);
+        this->push(0x1ae407u, g[edx]);
+        this->push(0x1ae408u, g[eax]);
+        this->push(0x1ae409u, g[ebx]);
+        this->call(0x1ae40au, 0x1ae40fu, 0x1ae500u, target);
+        this->at(0x1ae40fu);
+        this->test8(g[eax]);
+        this->at(0x1ae411u);
+        return !this->flags.zf;
+    }
+
+    template<class Add> bool append_target(Add &add) {
+        auto &g = this->gp;
+        g[ebp] = word(0x1ae413u, stack(0x40u));
+        g[ecx] = word(0x1ae417u, stack(0x20u));
+        g[edx] = word(0x1ae41bu, stack(count_slot));
+        this->push(0x1ae41fu, g[ebp]);
+        this->push(0x1ae420u, g[edi]);
+        this->push(0x1ae421u, g[esi]);
+        this->push(0x1ae422u, g[ecx]);
+        this->push(0x1ae423u, g[edx]);
+        this->push(0x1ae424u, g[ebx]);
+        g[ebx] = word(0x1ae425u, stack(0x30u));
+        this->push(0x1ae429u, g[ebx]);
+        this->call(0x1ae42au, 0x1ae42fu, 0x1ae7f0u, add);
+        this->at(0x1ae42fu);
+        g[edi] = g[eax];
+        this->at(0x1ae431u);
+        this->compare32(g[edi], logic::target_limit);
+        this->at(0x1ae434u);
+        return this->flags.sf == this->flags.of;
+    }
+
+    template<class Chain> bool visit_attachments(Chain &chain) {
+        auto &g = this->gp;
+        g[eax] = word(0x1ae436u, stack(object_slot));
+        g[eax] = word(0x1ae43au, g[eax] + offsetof(Object, first_child));
+        this->at(0x1ae43du);
+        this->compare32(g[eax], logic::none);
+        this->at(0x1ae440u);
+        if (this->flags.zf) return false;
+        g[ecx] = word(0x1ae442u, stack(0x38u));
+        g[edx] = word(0x1ae446u, stack(0x34u));
+        this->push(0x1ae44au, g[ebp]);
+        this->push(0x1ae44bu, g[edi]);
+        this->push(0x1ae44cu, g[ecx]);
+        g[ecx] = word(0x1ae44du, stack(0x3cu));
+        this->push(0x1ae451u, g[edx]);
+        g[edx] = word(0x1ae452u, stack(0x3cu));
+        this->push(0x1ae456u, g[ecx]);
+        g[ecx] = word(0x1ae457u, stack(0x3cu));
+        this->push(0x1ae45bu, g[edx]);
+        g[edx] = word(0x1ae45cu, stack(0x38u));
+        this->push(0x1ae460u, g[ecx]);
+        this->push(0x1ae461u, g[esi]);
+        this->push(0x1ae462u, g[edx]);
+        this->push(0x1ae463u, g[eax]);
+        this->push(0x1ae464u, g[ebx]);
+        this->call(0x1ae465u, 0x1ae46au, 0x1ae2b0u, chain);
+        this->at(0x1ae46au);
+        g[edi] = g[eax];
+        this->at(0x1ae46cu);
+        this->compare32(g[edi], logic::target_limit);
+        this->at(0x1ae46fu);
+        return this->flags.sf == this->flags.of;
+    }
+
+public:
+    explicit ObservedWalk(State &s) : Base(s, nullptr, nullptr, {}) {}
+
+    template<class Target, class Add, class Chain>
+    void run(Target target, Add add, Chain chain) {
+        auto &g = this->gp;
+        this->push(0x1ae2b0u, g[ecx]);
+        this->push(0x1ae2b1u, g[ebx]);
+        g[ebx] = word(0x1ae2b2u, stack(0x10u));
+        this->push(0x1ae2b6u, g[ebp]);
+        g[ebp] = word(0x1ae2b7u, logic::globals::object_headers);
+        this->push(0x1ae2bdu, g[esi]);
+        this->push(0x1ae2beu, g[edi]);
+        g[edi] = word(0x1ae2bfu, stack(count_slot));
+        do {
+            if (eligible_object() && intersects_cone()) {
+                if (is_target(target) && (append_target(add) || visit_attachments(chain))) break;
+                g[ebp] = word(0x1ae471u, logic::globals::object_headers);
+            }
+            g[eax] = word(0x1ae477u, stack(object_slot));
+            g[ebx] = word(0x1ae47bu, g[eax] + offsetof(Object, next_sibling));
+            this->at(0x1ae47eu);
+            this->compare32(g[ebx], logic::none);
+            this->at(0x1ae481u);
+        } while (!this->flags.zf);
+
+        this->at(0x1ae487u);
+        g[eax] = g[edi];
+        g[edi] = this->pop(0x1ae489u);
+        g[esi] = this->pop(0x1ae48au);
+        g[ebp] = this->pop(0x1ae48bu);
+        g[ebx] = this->pop(0x1ae48cu);
+        g[ecx] = this->pop(0x1ae48du);
+        this->ret(0x1ae48eu, 0x2cu);
+    }
+};
+
+template<bool LiteralCallbacks, class State, class Target, class Add, class Chain>
+void run_native(State &s, Target target, Add add, Chain chain) {
+    ObservedWalk<State, LiteralCallbacks>(s).run(target, add, chain);
 }
 } // namespace halo2::native_aim_targets_detail

@@ -1,5 +1,6 @@
 #include "halo2/render_interpolation.hpp"
 #include "halo2/math.hpp"
+#include "../src/gameplay/multiplayer/frame_object_index.hpp"
 #include <array>
 #include <cstring>
 #include <iostream>
@@ -26,6 +27,19 @@ SourceWorldPose attached(Transform node,Transform anchor,unsigned selected=0,std
 SourceWorldInterpolation history(std::span<const SourceWorldPose> before,std::span<const SourceWorldPose> after) {
     SourceWorldInterpolation result;result.reset(10,before);result.capture(11,after);return result;
 }
+void frame_ownership() {
+    struct Item {std::uint32_t handle;};
+    const std::vector<Item> records{{child},{parent},{0x20002u},{child}};
+    const FrameObjectIndex owners(records,&Item::handle);
+    const auto matches=owners.matches(child);
+    need(matches.size()==2 && matches.front()==&records[0] && matches.back()==&records[3],
+        "Repeated model owners changed admission order");
+    need(owners.find(0x20002u)==&records[2] && owners.find(child)==&records.front() &&
+        !owners.find(0x30002u) && owners.matches(0x30002u).empty(),"Frame index lost full owner salt");
+    const std::vector<SourceWorldPose> empty;
+    const FrameObjectIndex poses(empty);
+    need(!poses.find(parent) && poses.matches(parent).empty(),"Empty frame supplied a pose");
+}
 void hierarchy_and_hand() {
     const auto body=skeleton(2),gun=skeleton(1);const auto start=frame(0),finish=frame(0,1.5707963267948966f);
     auto hand=frame(.5f),gun_node=frame(.7f);
@@ -47,6 +61,34 @@ void hierarchy_and_hand() {
     const auto old_body=samples.sample(parent,.5f),old_gun=samples.sample(child,.5f);
     need(std::abs(length(old_gun[0].position-old_body[1].position)-.2f)>.01f,
         "Independent WORLD policy negative control did not detach the carried model");
+}
+void unordered_history() {
+    const auto recycled=parent+0x10000u;
+    const std::array before{root(recycled,{frame(10)}),root(child,{frame(5)}),root(parent,{frame(1)})};
+    const std::array after{root(child,{frame(7)}),root(parent,{frame(3)}),root(recycled,{frame(14)})};
+    auto bank=history(before,after);
+    near(bank.sample(parent,.5f).front().position.x,2,"WORLD history lost a reused slot's first salt");
+    near(bank.sample(recycled,.5f).front().position.x,12,"WORLD history confused two full salts");
+    bank.refresh(11,after,std::array{parent});
+    near(bank.sample(parent,0).front().position.x,3,"Refresh retained a discontinuous owner");
+    near(bank.sample(recycled,0).front().position.x,10,"Refresh removed another full salt");
+    auto duplicate=after;duplicate[2]=after[0];
+    bool rejected=false;
+    try{bank.capture(12,duplicate);}catch(const FormatError&){rejected=true;}
+    need(rejected,"Unordered WORLD history accepted a nonadjacent duplicate");
+    near(bank.sample(child,.5f).front().position.x,6,"Refusal changed the last accepted pair");
+
+    SceneObjects::Object first{};first.handle=child;first.visible=true;first.placement=1;
+    first.solved_transform=frame(2);first.solved_nodes=std::vector<Transform>{frame(3)};
+    auto second=first;second.handle=parent;
+    auto other=first;other.placement=2;
+    auto later=first;later.solved_transform=frame(99);
+    const std::array scene{other,first,second,later};
+    auto current=first;current.solved_transform=frame(6);
+    current.solved_nodes=std::vector<Transform>{frame(7)};
+    SceneInterpolation objects;objects.reset(1,scene);objects.capture(2,std::array{current});
+    near(objects.sample(current,.5f).position.x,4,"Scene lookup changed equal-handle match order");
+    near(objects.sample_nodes(current,.5f).front().position.x,5,"Scene node lookup lost its placement");
 }
 void fresh_frame_and_budget() {
     const auto body=skeleton(1),gun=skeleton(1);
@@ -97,6 +139,6 @@ void ownership_cuts_and_legacy() {
 }
 }
 int main()try {
-    hierarchy_and_hand();fresh_frame_and_budget();ownership_cuts_and_legacy();
+    frame_ownership();hierarchy_and_hand();unordered_history();fresh_frame_and_budget();ownership_cuts_and_legacy();
     std::cout<<"PASS source WORLD hierarchy, native parent frames, budget tuples, cuts and legacy motion\n";return 0;
 }catch(const std::exception &error){std::cerr<<error.what()<<'\n';return 1;}

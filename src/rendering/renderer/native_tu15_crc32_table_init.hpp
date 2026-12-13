@@ -6,6 +6,7 @@
 // HALO2_VERIFY_CRC32_TABLE_INIT=1 records the native run and replays
 // the unmodified translated body against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_arena_crc32_table.hpp"
 #include "rendering/renderer/native_tu15_crc32_table_init_systems.hpp"
 
 namespace halo2::native_crc32_table_init_detail {
@@ -93,5 +94,25 @@ template<class State, class Reference>
 bool bridge(State &s, Reference reference) {
     return run_owner(s, 0x166ae0u, 0x166b14u, reference_mode(), verify_mode(), coverage(), summary(), reference,
         [](State &v, std::uint32_t *c, Trace<State> *t) { return Adapter<State>(v, c, t); });
+}
+
+template<bool Literal, class State>
+void run(State& state) {
+    if constexpr (Literal) {
+        std::uint32_t* cursor;
+        const auto stack = state.gp[esp];
+        const auto table = state.gp[edx];
+        const bool aliases_stack = table - (stack - 8u) < 12u || (stack - 8u) - table < 1024u;
+        if (!state.observe && !aliases_stack &&
+            native_object_tick_detail::admitted(state, 0x166ae0u, 0x166b14u, cursor, false) &&
+            state.memory.try_write_extent(stack - 8u, 8u) && state.memory.try_read_view(stack - 8u, 12u) &&
+            state.memory.try_write_extent(table, 1024u)) {
+            Adapter<State> adapter{state, cursor, nullptr};
+            adapter.load();
+            adapter.run();
+            return;
+        }
+    }
+    native_arena_crc32_table::run<Literal, State, 0x13e0u>(state);
 }
 } // namespace halo2::native_crc32_table_init_detail

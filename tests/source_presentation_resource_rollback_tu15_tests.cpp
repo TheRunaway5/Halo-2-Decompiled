@@ -99,11 +99,25 @@ int run(int argc,char **argv) {
     need(graph_tag!=cache.tags().end(),"Native descriptor bounds control lacks an actual graph");
     const auto graph_row=table+(graph_tag->datum&65535u)*16u,graph=word(graph_row+8u);
     corrupt(graph+0xb0u,graph+word(graph_row+12u));corrupt(graph_row+4u,graph_tag->datum^1u);
+    corrupt(graph_row+12u,0xb3u);corrupt(graph+0xacu,65537u);
+    corrupt(word(0x556d90u)+24u,65537u);
+    // The same table address may publish and withdraw graph metadata.
+    // A later presentation must see both changes even if the range was
+    // already classified by the earlier resource owner.
+    const auto descriptor=word(graph+0xb0u);
+    need(resources.persistent(descriptor,20u),"Published descriptor missing from resource regions");
+    put(graph_row+8u,0u);
+    const SourcePresentationResourceRegionsTu15 withdrawn(memory);
+    put(graph_row+8u,graph);
+    need(!withdrawn.persistent(descriptor,20u) &&
+         SourcePresentationResourceRegionsTu15(memory).persistent(descriptor,20u),
+         "Presentation resource regions retained a stale tag directory");
     rejects([&]{(void)resources.persistent(pool-1u,2u);});
     const nlohmann::json report{{"passed",true},{"map",argv[first]},{"native_resource_loads",loads},
         {"native_evictions",evictions},{"declared_spatial_bytes_restored",spatial_before.size()},
         {"live_trackers",tracked},{"live_lru_blocks",blocks},
-        {"strict_owner_controls",5},{"legacy_journal",legacy}};
+        {"strict_owner_controls",8},{"directory_rows",word(word(0x556d90u)+24u)},
+        {"descriptor_republication",true},{"legacy_journal",legacy}};
     if(unsigned(argc)>first+1u)std::ofstream(argv[first+1u])<<report.dump(2)<<'\n';
     std::cout<<report.dump()<<'\n';return 0;
 }

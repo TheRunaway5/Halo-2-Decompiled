@@ -275,37 +275,130 @@ vec3 traceHemisphere(vec3 normal,inout uint state) {
     vec3 tangent=traceNormalize(cross(abs(normal.z)<.999?vec3(0,0,1):vec3(0,1,0),normal),vec3(1,0,0));
     return traceNormalize(tangent*(r*cos(angle))+cross(normal,tangent)*(r*sin(angle))+normal*sqrt(1.0-a),normal);
 }
+const uint traceVisorSceneReflectionFlag=1u<<25,traceCharacterPbrFlag=1u<<26;
+const uint traceArbiterPlateFlag=1u<<27,traceArbiterSkinFlag=1u<<28;
+bool traceCharacterPbr(TraceMaterial material) {
+    return (material.texture.w&traceCharacterPbrFlag)!=0u;
+}
+bool traceCharacterPaint(TraceMaterial material) {
+    // Only the shared plate/undersuit finish packs a second substrate.
+    return traceCharacterPbr(material) && material.detail.z!=0u;
+}
+bool traceCharacterVisor(TraceMaterial material) {
+    return traceCharacterPbr(material) && (material.texture.w&traceVisorSceneReflectionFlag)!=0u;
+}
 float traceSurfaceReflectionMask(TraceMaterial material,float sourceAlpha) {
+    // The visor's original double contour is present in both the gloss
+    // and the bump map. Leave a little gold in the recessed channels.
+    if(traceCharacterVisor(material))return mix(.12,1.0,smoothstep(.28,.92,sourceAlpha));
+    // The skin's gloss channel is concentrated in the bottom quarter of
+    // the range. Keep recesses dry and let moist areas catch the light.
+    if((material.texture.w&traceArbiterSkinFlag)!=0u)return smoothstep(0.0,.25,sourceAlpha);
     // Both complete destination-alpha programs and the base-alpha fallback
     // describe where the authored coat reflects.
     const uint exactAlpha=2048u,baseAlpha=1048576u;
     return (material.texture.w&(exactAlpha|baseAlpha))!=0u?clamp(sourceAlpha,0.0,1.0):1.0;
 }
+// T3 selects a substrate. The separate texture-pass alpha grades gloss
+// within each substrate, leaving the original color and coverage intact.
+void traceFinishAtTexel(inout TraceMaterial material,float sourceAlpha,float substrate) {
+    if(!traceCharacterPbr(material))return;
+    vec2 roughness=vec2(material.response.x,uintBitsToFloat(material.detail.w));
+    float gloss=clamp(sourceAlpha,0.0,1.0);
+    if(material.detail.z!=0u) {
+        vec4 rubber=unpackUnorm4x8(material.detail.z);
+        // Keep low-gloss areas satin. The top of the gloss map picks out
+        // burnished edges without polishing the entire plate.
+        float polished=smoothstep(.12,.78,gloss);
+        float paint=mix(roughness.x,roughness.y,polished);
+        material.response.x=mix(paint,mix(rubber.x,rubber.y,sqrt(gloss)),substrate);
+        // The original cube is strongest face-on. Use that gain for a
+        // dielectric coat with a stronger grazing reflection instead.
+        // The source tint and destination alpha still mask both endpoints.
+        vec2 source=material.response.yz;
+        vec2 coat=min(vec2(1),max(source.x,source.y)*vec2(mix(.32,.68,polished),2.15));
+        material.response.yz=mix(coat,min(source,rubber.zw),substrate);
+    } else if((material.texture.w&traceArbiterPlateFlag)!=0u) {
+        // Use the original metal detail and base gloss together. Leave
+        // worn midtones rougher than the brightest burnished ridges.
+        material.response.x=mix(roughness.x,roughness.y,smoothstep(.15,.95,gloss));
+    } else {
+        material.response.x=mix(roughness.x,roughness.y,sqrt(gloss));
+        if((material.texture.w&traceArbiterSkinFlag)!=0u)
+            material.response.z=max(material.response.z,2.0*material.response.y);
+    }
+}
+float traceFresnel(TraceMaterial material,float cosine) {
+    float edge=1.0-clamp(cosine,0.0,1.0);
+    // Schlick between the finish's facing and glancing endpoints.
+    if(traceCharacterPbr(material))edge=edge*edge*edge*edge*edge;
+    return clamp(mix(material.response.y,material.response.z,edge),0.0,1.0);
+}
 float traceReflection(TraceMaterial material,vec3 normal,vec3 incoming) {
-    return clamp(mix(material.response.y,material.response.z,1.0-abs(dot(normal,incoming))),0.0,1.0);
+    return traceFresnel(material,abs(dot(normal,incoming)));
 }
 vec3 traceReflectionTint(TraceMaterial material,vec3 normal,vec3 incoming) {
+    // The flesh pass suppresses its legacy cube with black tints. Give
+    // the dielectric surface a neutral sheen and keep any live tint.
+    if((material.texture.w&traceArbiterSkinFlag)!=0u &&
+       all(equal(material.base.rgb+material.glancingTint.rgb,vec3(0))))return vec3(1);
     return mix(material.base.rgb,material.glancingTint.rgb,clamp(1.0-abs(dot(normal,incoming)),0.0,1.0));
 }
-vec3 traceDirectSpecular(TraceMaterial material,vec3 normal,vec3 incoming,vec3 direction) {
-    float reflection=traceReflection(material,normal,incoming);
-    float nl=dot(normal,direction),nv=dot(normal,-incoming);
-    if(reflection<=0.0 || material.response.x<=0.0 || nl<=0.0 || nv<=0.0)return vec3(0);
-    vec3 halfVector=traceNormalize(direction-incoming,normal);
-    float nh=max(dot(normal,halfVector),0.0);
-    float alpha=material.response.x*material.response.x,a2=alpha*alpha;
+vec3 traceDiffuseAlbedo(TraceMaterial material,float terrainBlend,vec4 source,vec3 tint,vec3 normal,vec3 incoming) {
+    if((material.texture.w&32u)!=0u)return vec3(0);
+    vec3 albedo=clamp(source.rgb*tint,0.0,1.0);
+    if(!traceCharacterPbr(material))return albedo*traceDiffuseRetention(material,terrainBlend,normal,incoming);
+    // Specular/glossiness workflow. Reserve only the energy of the visible
+    // tinted coat, keeping the full source albedo wherever its mask is black.
+    vec3 specular=traceReflectionTint(material,normal,incoming);
+    float peak=max(specular.r,max(specular.g,specular.b));
+    float mask=peak*traceSurfaceReflectionMask(material,source.a);
+    float weight=1.0-mask*traceReflection(material,normal,incoming);
+    if(traceCharacterPaint(material)) {
+        // Light also crosses the paint coat on the way in. Cosine-weighted
+        // hemispherical average of the fifth-power Schlick term is 1/21.
+        float average=mix(material.response.y,material.response.z,1.0/21.0);
+        weight*=1.0-(1.0-terrainBlend)*mask*average;
+        // Some of the returning light passes through the pigment twice.
+        // Use the actual change color, including live player overrides.
+        albedo*=mix(vec3(1),albedo,.36*(1.0-terrainBlend));
+    }
+    return albedo*weight;
+}
+float traceDirectLobe(float roughness,float nh,float nv,float nl) {
+    float alpha=roughness*roughness,a2=alpha*alpha;
     float denominator=nh*nh*(a2-1.0)+1.0;
     float distribution=a2/(tracePi*denominator*denominator);
     float maskingV=2.0*nv/(nv+sqrt(a2+(1.0-a2)*nv*nv));
     float maskingL=2.0*nl/(nl+sqrt(a2+(1.0-a2)*nl*nl));
+    return tracePi*distribution*maskingV*maskingL/max(4.0*nv*nl,1.e-8);
+}
+vec3 traceDirectSpecular(TraceMaterial material,vec3 normal,vec3 incoming,vec3 direction) {
+    float nl=dot(normal,direction),nv=dot(normal,-incoming);
+    if(material.response.x<=0.0 || nl<=0.0 || nv<=0.0)return vec3(0);
+    vec3 halfVector=traceNormalize(direction-incoming,normal);
+    float reflection=traceFresnel(material,traceCharacterPbr(material)?dot(halfVector,-incoming):nv);
+    if(reflection<=0.0)return vec3(0);
+    float nh=max(dot(normal,halfVector),0.0);
     // Native light colors and environment strengths are bounded artistic
     // inputs, not calibrated delta-emitter radiance. Preserve the GGX angular
     // shape but bound this direct-only adapter to the authored F/tint envelope:
     // area-normalizing a sharp lobe otherwise turns unit source light into a
     // white cap. N.L, source color, masking and traced visibility still apply.
     // Indirect GGX sampling/roughness retains its original transport weight.
-    float directLobe=min(tracePi*distribution*maskingV*maskingL/max(4.0*nv*nl,1.e-8),1.0);
-    return traceReflectionTint(material,normal,incoming)*(reflection*directLobe);
+    float lobe=traceDirectLobe(material.response.x,nh,nv,nl);
+    vec3 tint=traceReflectionTint(material,normal,incoming);
+    if(traceCharacterVisor(material)) {
+        // A sharp, neutral glint on the outer lens over a wider reflection
+        // in the gold film. Both follow the light and its shadow ray.
+        float film=traceDirectLobe(.34,nh,nv,nl);
+        return reflection*(.78*tint*film/(1.0+.32*film)+.22*lobe/(1.0+.055*lobe));
+    }
+    // Keep a short shoulder for the small, bright glints on polished parts.
+    // A hard cap at 1 flattens the entire core of a narrow highlight.
+    float shoulder=traceCharacterPaint(material)?mix(.16,.4,smoothstep(.24,.56,material.response.x)):.4;
+    float directLobe=traceCharacterPbr(material)?lobe/(1.0+lobe*shoulder):min(lobe,1.0);
+    return tint*(reflection*directLobe);
 }
 uint traceBounceLimit() {return uint(clamp(camera.viewport.y,1.0,2.0));}
 bool traceEnvironmentNee() {return (traceVisibility.temporal.y&1u)!=0u;}
@@ -318,7 +411,7 @@ const bool tracePrimaryDistantAtResolve=true;
 #else
 const bool tracePrimaryDistantAtResolve=false;
 #endif
-float tracePointImportance(TraceLight light,vec3 position,vec3 normal,vec3 incoming,
+float tracePointImportance(TraceLight light,vec3 position,vec3 normal,vec3 highlightNormal,vec3 incoming,
                            TraceMaterial material,bool cachedStatic,bool primary) {
     for(uint plane=0u;plane<6u;++plane)
         if(dot(light.planes[plane].xyz,position)>light.planes[plane].w)return 0.0;
@@ -331,7 +424,7 @@ float tracePointImportance(TraceLight light,vec3 position,vec3 normal,vec3 incom
     if(cosine<=0.0)return 0.0;
     float fade=distant?1.0:max(1.0-distance/radius,0.0);fade*=fade;
     vec3 energy=light.color_intensity.rgb*(light.color_intensity.w*fade*cosine);
-    vec3 response=vec3(cachedStatic && distant?0.0:1.0)+traceDirectSpecular(material,normal,incoming,direction);
+    vec3 response=vec3(cachedStatic && distant?0.0:1.0)+traceDirectSpecular(material,highlightNormal,incoming,direction);
     float weight=traceSourceBrightness(energy*response);
     return isnan(weight) || isinf(weight)?0.0:max(weight,0.0);
 }
@@ -394,7 +487,7 @@ float traceBakedEmitterLuminance(vec3 position,vec3 normal,inout uint state) {
     return sum*.5;
 }
 vec3 traceDirect(vec3 position,vec3 normal,vec3 geometric,vec4 colorGuide,uint sourceTriangle,inout uint state,bool primary,
-                 bool cachedStatic,TraceMaterial surface,vec3 incoming,out vec3 specular,out vec3 lightDirection) {
+                 bool cachedStatic,TraceMaterial surface,vec3 incoming,vec3 highlightNormal,out vec3 specular,out vec3 lightDirection) {
     specular=vec3(0);lightDirection=normal;
     // The primary continuation already samples diffuse sky misses and mesh
     // emission hits. Reserve its direct query for point/directional lights:
@@ -425,7 +518,7 @@ vec3 traceDirect(vec3 position,vec3 normal,vec3 geometric,vec4 colorGuide,uint s
             // shadow ray. Both direct lobes use the exact conditional PDF.
             float weights[64];float total=0.0;
             [[dont_unroll]] for(uint n=0u;n<traceScene.counts.z;++n) {
-                weights[n]=tracePointImportance(traceLights[n],position,normal,incoming,surface,cachedStatic,primary);
+                weights[n]=tracePointImportance(traceLights[n],position,normal,highlightNormal,incoming,surface,cachedStatic,primary);
                 total+=weights[n];
             }
             if(total<=0.0)return vec3(0);
@@ -450,7 +543,7 @@ vec3 traceDirect(vec3 position,vec3 normal,vec3 geometric,vec4 colorGuide,uint s
             if(cosine>0.0) {
                 float fade=distant?1.0:max(1.0-distance/radius,0.0);fade*=fade;
                 contribution=light.color_intensity.rgb*(light.color_intensity.w*fade*cosine*inverseProbability*bankWeight);
-                specularContribution=contribution*traceDirectSpecular(surface,normal,incoming,direction);
+                specularContribution=contribution*traceDirectSpecular(surface,highlightNormal,incoming,direction);
                 if(distant)contribution=cachedStatic?vec3(0):traceStaticColor(contribution,colorGuide);
                 valid=any(greaterThan(contribution,vec3(0))) || any(greaterThan(specularContribution,vec3(0)));
             }
@@ -554,7 +647,7 @@ bool traceGGXDirection(vec3 normal,vec3 incoming,TraceMaterial material,inout ui
 // from, each weighted by that light's luminance (its length over the diffuse
 // luminance is how directional the light is). The resolve shades bump maps
 // against it (traceIndirectRelief).
-void traceLighting(vec3 position,vec3 normal,vec3 geometric,vec3 incoming,TraceMaterial material,
+void traceLighting(vec3 position,vec3 normal,vec3 geometric,vec3 incoming,vec3 highlightNormal,TraceMaterial material,
                    vec3 albedo,vec4 colorGuide,bool primaryCachedStatic,inout uint state,out vec3 diffuseLight,out vec3 specularLight,
                    out vec3 currentDirect,out vec3 currentDirectSpecular,out vec3 incident) {
     diffuseLight=vec3(0);specularLight=vec3(0);currentDirect=vec3(0);currentDirectSpecular=vec3(0);vec3 throughput=vec3(1);
@@ -582,7 +675,7 @@ void traceLighting(vec3 position,vec3 normal,vec3 geometric,vec3 incoming,TraceM
             // their own field here. Neither repeats static sky/sun transport.
             vec3 directSpecular,lightDirection;
             vec3 direct=traceDirect(position,normal,geometric,colorGuide,sourceTriangle,state,bounce==0u,
-                cachedStatic,material,incoming,directSpecular,lightDirection);
+                cachedStatic,material,incoming,bounce==0u?highlightNormal:normal,directSpecular,lightDirection);
             // As in Halo 2, the reflection adds to the whole diffuse response.
             direct=diffuseSurface?
                 direct+(cachedStatic && bounce>0u?traceBakedBounce(position,geometric,normal,colorGuide):vec3(0)):vec3(0);
@@ -662,9 +755,9 @@ void traceLighting(vec3 position,vec3 normal,vec3 geometric,vec3 incoming,TraceM
         vec2 uv=traceUV(triangle,hit.barycentric);vec3 tint=traceVertexColor(triangle,hit.barycentric);
         vec4 surface;float terrainBlend;
         if(!traceAtlasSurface(material,uv,surface,terrainBlend))break;
+        traceFinishAtTexel(material,surface.a,terrainBlend);
+        albedo=traceDiffuseAlbedo(material,terrainBlend,surface,tint,normal,incoming);
         material.response.yz*=traceSurfaceReflectionMask(material,surface.a);
-        albedo=(material.texture.w&32u)!=0u?vec3(0):clamp(surface.rgb*tint,0.0,1.0)*
-            traceDiffuseRetention(material,terrainBlend,normal,incoming);
         sourceAmbient=traceSecondarySourceAmbient(material,uv);
         // Primary diffuse emission uses the existing BSDF continuation.
         // Later diffuse hits are covered by mesh NEE at their previous
@@ -701,9 +794,9 @@ vec3 traceReflectedHitRadiance(TraceHit hit,vec3 direction) {
     vec2 uv=traceUV(triangle,hit.barycentric);vec3 tint=traceVertexColor(triangle,hit.barycentric);
     vec4 color;float terrainBlend;
     if(!traceAtlasSurface(surface,uv,color,terrainBlend))return vec3(0);
+    traceFinishAtTexel(surface,color.a,terrainBlend);
     vec3 normal=traceNormal(triangle,hit.barycentric,direction);
-    vec3 albedo=(surface.texture.w&32u)!=0u?vec3(0):clamp(color.rgb*tint,0.0,1.0)*
-        traceDiffuseRetention(surface,terrainBlend,normal,direction);
+    vec3 albedo=traceDiffuseAlbedo(surface,terrainBlend,color,tint,normal,direction);
     vec4 guide=traceTriangleColorGuide(triangle,hit.barycentric,surface);
     vec3 field=traceBakedGuide(surface,guide)?traceSourceIndirect(guide):traceSecondarySourceAmbient(surface,uv);
     return albedo*field+traceEmission(surface,uv,tint);

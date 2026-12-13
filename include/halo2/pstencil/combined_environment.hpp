@@ -3,6 +3,9 @@
 namespace halo2::pstencil {
 // Recognize complete combined lightmap programs with the same cube response.
 bool supports_combined_environment_program(const Material&);
+// Same native texture/cube program, with the clamped base sampler used by
+// Dervish's lower LODs. A separate query keeps pStencil admission unchanged.
+bool supports_clamped_texture_environment(const Material&);
 // Exact current Chief visor consumers, including the texture-combined LODs.
 // Unknown controls, implementations and vertex interfaces remain unmodified.
 bool supports_combined_visor_environment(const Material&);

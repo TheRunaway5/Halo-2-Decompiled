@@ -1,5 +1,7 @@
 #include "halo2/native_tu15_command_walk.hpp"
 #include "halo2/detail/native_tu15_arithmetic_environment.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
+#include <algorithm>
 #include <bit>
 #include <stdexcept>
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
@@ -9,9 +11,7 @@
 namespace halo2 {
 namespace {
 std::uint32_t read(const SourcePhysicsContactMemory& m,std::uint32_t at,unsigned size=4) {
-    std::array<std::byte,4> b{};m.read(at,std::span(b).first(size));std::uint32_t v{};
-    for(unsigned i=0;i<size;++i)v|=std::to_integer<unsigned>(b[i])<<(8*i);
-    return v;
+    return physics_step_detail::r(m,at,size);
 }
 void write(SourcePhysicsContactMemory& m,std::uint32_t at,std::uint32_t v,unsigned size=4) {
     std::array<std::byte,4> b{};for(unsigned i=0;i<size;++i)b[i]=std::byte(v>>(8*i));
@@ -44,8 +44,21 @@ bool native_tu15_command_part_visible_460c0(const SourcePhysicsContactMemory& m,
     const auto geometry=part_geometry(m,at,flags);
     const auto parts=read(m,geometry+4u),p=parts+72u*part;
     const auto first=signed_half(read(m,p+0xau,2)),count=signed_half(read(m,p+0xcu,2));
-    for(auto bit=first;bit<first+count;++bit)
-        if(read(m,mask+4u*std::uint32_t(bit>>5))&(1u<<(std::uint32_t(bit)&31u)))return true;
+    for(auto bit=first;bit<first+count;) {
+        const auto address=mask+4u*std::uint32_t(bit>>5);
+        const auto shift=std::uint32_t(bit)&31u;
+        // Only committed ordinary pages guarantee that all tests in the
+        // current word see the same value. Preserve per-bit reads for
+        // device adapters and page-crossing masks, including early exit.
+        if(m.direct_page(address,4)) {
+            const auto length=std::min(32u-shift,std::uint32_t(first+count-bit));
+            if((read(m,address)>>shift)&(~0u>>(32u-length)))return true;
+            bit+=int(length);
+        } else {
+            if(read(m,address)&(1u<<shift))return true;
+            ++bit;
+        }
+    }
     return false;
 }
 void native_tu15_command_parts_44ab0(SourcePhysicsContactMemory& m,std::uint32_t mode,
@@ -55,6 +68,7 @@ void native_tu15_command_parts_44ab0(SourcePhysicsContactMemory& m,std::uint32_t
     for(std::uint32_t unit=mode?std::uint16_t(prefix):0u;unit<end;++unit) {
         const auto at=unit_address(unit),flags=read(m,at);
         if(flags&0x400u) {
+            if(s.finish_stores)s.finish_stores();
             if(!mode) {
                 const auto count=read(m,0x515f1cu);
                 if(signed_word(count)<32) {
@@ -93,6 +107,7 @@ void native_tu15_command_parts_44ab0(SourcePhysicsContactMemory& m,std::uint32_t
             if(signed_word(part)>=signed_word(count))break;
         }
     }
+    if(s.finish_stores)s.finish_stores();
 }
 std::uint32_t native_tu15_command_group_44c80(SourcePhysicsContactMemory& m,
     NativeTu15CommandGroup44c80 a,std::uint32_t caller_stack,NativeTu15PhysicsFrameFp& fp,

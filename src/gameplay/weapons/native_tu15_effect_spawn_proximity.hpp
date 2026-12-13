@@ -2,6 +2,7 @@
 
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
+#include "halo2/multiplayer_sound_listeners_tu15.hpp"
 
 namespace halo2::native_effect_spawn_proximity {
 namespace detail {
@@ -166,7 +167,19 @@ public:
         push(0x1790afu, gp[esi]);
         if (!use_view_distance() || !read_radius_bounds()) { finish(true); return; }
         measure_distance(view);
+        const auto location=gp[esi];
         select_result();
+        // Preserve a local hit. A dedicated authority has no renderer mask,
+        // so a joined player's middle band uses the all-player PVS instead.
+        const auto ears=MultiplayerSoundListenersTu15::remote(state.memory);
+        if((gp[eax]&255u) || ears.empty())return;
+        const auto word=[&](auto at){return physics_step_detail::r(state.memory,at,4);};
+        const auto coord=[&](auto offset){return physics_step_detail::f(word(location+offset));};
+        if(MultiplayerSoundListenersTu15::effect_in_range(ears,{coord(8),coord(12),coord(16)},
+            _mm_cvtss_f32(xmm[4]),_mm_cvtss_f32(xmm[5]),[&]{
+                return MultiplayerSoundListenersTu15::visible_to_players(
+                    physics_step_detail::r(state.memory,location+0x20u,2),word);
+            }))state.set(eax,1,1,0);
     }
 };
 } // namespace detail

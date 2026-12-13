@@ -107,6 +107,9 @@ def execute(fixture, paired, directory, *, code_override=None, additional_origin
             data += struct.pack('<II',bank['address'],len(raw))+raw
         limits[str(c['id'])] = dict(boundary=c['exit_entry'],return_address=c['return_address'],fs_base=a['fs_base'],
             retained_ranges=[[b['address'], len(bytes.fromhex(b['hex']))] for b in c['initial_banks']])
+        if 'stop_occurrence' in c:
+            assert 0 < c['stop_occurrence'] <= 4096 and c['exit_entry'] != c['return_address']
+            limits[str(c['id'])]['stop_occurrence']=c['stop_occurrence']
         if 'unmapped_read_fault' in c:
             fault = c['unmapped_read_fault']
             assert set(fault) == {'instruction', 'address', 'width'}

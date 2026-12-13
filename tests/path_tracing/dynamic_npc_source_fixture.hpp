@@ -11,19 +11,26 @@ void check_npc_finish(const Material& material,SourceSurfaceMaterial expected,bo
     if(material.source_surface_material!=expected)
         throw FormatError("NPC material did not retain its assigned finish: "+material.name);
     auto legacy=material;legacy.source_surface_material=SourceSurfaceMaterial::Unknown;
+    const auto character=pt::character_finish(material.name);
+    const auto pbr=pt::character_response(character);
+    if(pbr.polished)legacy.name.clear();
     std::array<Vertex,3> triangle{};
     triangle[1].position={1,0,0};triangle[2].position={0,1,0};
     const auto source=pt::build_scene(triangle,std::span(&legacy,1));
     const auto finished=pt::build_scene(triangle,std::span(&material,1));
     const auto& before=source.materials.front();
     const auto& after=finished.materials.front();
-    const auto profile=pt::surface_material_response(expected);
+    const auto profile=pbr.polished?pbr.matte:pt::surface_material_response(expected);
     if(after.response[0]!=profile.roughness ||
-       after.detail[2]!=pt::pack_surface_material_response(profile,profile) ||
-       std::bit_cast<float>(after.detail[3])!=profile.roughness)
+       after.detail[2]!=(character==pt::CharacterFinish::Paint?pt::undersuit_response():
+           pt::pack_surface_material_response(profile,profile)) ||
+       bool(after.texture[3]&pt::character_pbr_flag)!=bool(pbr.polished) ||
+       std::bit_cast<float>(after.detail[3])!=(pbr.polished?pbr.polished:profile.roughness))
         throw FormatError("NPC finish did not reach the ray material: "+material.name);
     auto texture=after.texture;
-    if(nearby_reflection)texture[3]&=~(pt::nearby_scene_reflection_flag|pt::visor_scene_reflection_flag);
+    texture[3]&=~pt::character_pbr_flag;
+    if(nearby_reflection || character==pt::CharacterFinish::Paint)
+        texture[3]&=~(pt::nearby_scene_reflection_flag|pt::visor_scene_reflection_flag);
     if(source.pixels!=finished.pixels || before.texture!=texture || before.base!=after.base ||
        before.transform!=after.transform || before.emission!=after.emission ||
        before.glancing_tint!=after.glancing_tint || before.color_guide!=after.color_guide ||
@@ -249,8 +256,10 @@ nlohmann::json check_heretic_finishes(const Cache& cache) {
                 honor_guard_error=std::max(honor_guard_error,
                     check_honor_guard_surface(material,unsigned(fixture.honor_guard_weight),random));
         }
+        const auto pbr=pt::character_response(pt::character_finish(authored.name));
         nlohmann::json finish{{"name",authored.name},{"bitmap",fixture.bitmap},
-            {"roughness",pt::surface_material_response(fixture.finish).roughness}};
+            {"roughness",pbr.polished?pbr.matte.roughness:pt::surface_material_response(fixture.finish).roughness}};
+        if(pbr.polished)finish["polished_roughness"]=pbr.polished;
         if(fixture.honor_guard_weight>=0) {
             finish["honor_guard_scalar_cases"]=16384;
             finish["honor_guard_max_error"]=honor_guard_error;

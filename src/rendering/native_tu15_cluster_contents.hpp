@@ -38,6 +38,7 @@
 // HALO2_CENSUS_NATIVE_BRIDGES=1 also admits the uncursored census callbacks
 // (the closure, 134D30 and 166B60, holds no service PC).
 #include "rendering/native_tu15_cluster_contents_systems.hpp"
+#include "rendering/native_tu15_receiver_transfers.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
@@ -149,6 +150,26 @@ template<class State,class Call,class Before>class Adapter:public native_mopp_ra
     }
     std::uint32_t read(std::uint32_t pc,std::uint32_t address,unsigned width){at(pc);return word(address,width);}
     void call(std::uint32_t site,std::uint32_t target){push(site,site+5u);call_(s_,target,site,before_);}
+
+    // The four PUSH instructions and CALL have no intervening loads. Publish
+    // the same five words together only on an ordinary, unobserved shadow
+    // stack. A refusal must leave the first PUSH and its fault prefix intact.
+    bool shadow_object_call(std::uint32_t site,const logic::ObjectAdmission &args,std::uint32_t view) {
+        if(view!=native_receiver_transfers::secondary_view || args.sky ||
+           !native_raw_x87_detail::skip_hook<Before>() || native_raw_x87_detail::scoped_access_reference())return false;
+        const auto *scope=native_receiver_transfers::current(s_);
+        if(!scope)return false;
+        static const bool scalar=[] {
+            const auto *p=std::getenv("HALO2_REFERENCE_PROJECTED_STACK_IO");
+            return p && *p;
+        }();
+        if(scalar || !scope->object_arguments(esp_(),site,args.object,args.position,args.inside_fog))return false;
+        r(esp)-=20u;
+        r(eax)=view;
+        at(site);
+        call_(s_,object_admission_entry,site,before_);
+        return true;
+    }
 
     // ---- list walks
     void begin_walk(Walk walk){pending_=walk;walked_=false;}
@@ -498,14 +519,19 @@ public:
         r(edi)=k.next;
         switch(walk){
         case Walk::collideable_next:
-            r(ebp)=k.inside_fog;push(0x134e23u,args.sky);push(0x134e25u,args.inside_fog);push(0x134e26u,args.position);push(0x134e27u,args.object);
-            r(eax)=k.view;call(0x134e2au,object_admission_entry);
+            r(ebp)=k.inside_fog;
+            if(!shadow_object_call(0x134e2au,args,k.view)) {
+                push(0x134e23u,args.sky);push(0x134e25u,args.inside_fog);push(0x134e26u,args.position);push(0x134e27u,args.object);
+                r(eax)=k.view;call(0x134e2au,object_admission_entry);
+            }
             k.next=r(edi);k.inside_fog=r(ebp);
             break;
         case Walk::other_next:
             r(ebp)=k.inside_fog;r(esi)=k.view;
-            push(0x134ed9u,args.sky);push(0x134edbu,args.inside_fog);push(0x134edcu,args.position);push(0x134eddu,args.object);
-            r(eax)=k.view;call(0x134ee0u,object_admission_entry);
+            if(!shadow_object_call(0x134ee0u,args,k.view)) {
+                push(0x134ed9u,args.sky);push(0x134edbu,args.inside_fog);push(0x134edcu,args.position);push(0x134eddu,args.object);
+                r(eax)=k.view;call(0x134ee0u,object_admission_entry);
+            }
             k.next=r(edi);k.inside_fog=r(ebp);k.view=r(esi);
             s_.flags.minus(r(edi),0xffffffffu,4);begin_walk(Walk::other_next);
             break;

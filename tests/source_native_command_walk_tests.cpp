@@ -2,13 +2,68 @@
 #include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/original_data.hpp"
 #include "halo2/source_live_transparent_groups_tu15.hpp"
+#include "halo2/source_runtime_write_protection.hpp"
+#include "halo2/source_runtime_undo_journal.hpp"
+#include "halo2/source_execution_inputs.hpp"
+#include "../src/rendering/world/native_tu15_command_publication.hpp"
+#include <algorithm>
 #include <bit>
 #include <cstdlib>
 #include <iostream>
 #include <openssl/sha.h>
+#include <string_view>
 using namespace halo2;
 namespace {
 void check(bool v,const char* s){if(!v)throw FormatError(s);}
+void publication_controls() {
+    SourceRuntimeMemory bank;
+    constexpr auto base=0x10000u,packet=base,header=base+64u,record=base+128u;
+    bank.mount(base,std::vector<std::byte>(4096,std::byte{0x55}),SourceRuntimeMemory::Access::ReadWrite,"command fixture");
+    NativeTu15PartPacket45cd0 part;
+    part.accepted=true;part.bytes.fill(std::byte{0xaa});part.bytes[20]=std::byte{};
+    std::vector<std::pair<unsigned,std::size_t>> touched;
+    source_runtime_register_write_observer(bank,&touched,[&](auto at,auto size){touched.emplace_back(at,size);});
+    struct Observer {
+        SourceRuntimeMemory& bank;const void* identity;
+        ~Observer(){source_runtime_unregister_write_observer(bank,identity);}
+    } observer{bank,&touched};
+    detail::CommandPublication blocked(&bank,&bank,packet);
+    check(!blocked.packet(part) && touched.empty(),"Command publication skipped an unknown observer");
+    detail::CommandPublication publication(&bank,&touched,packet);
+    if(const auto* ref=std::getenv("HALO2_REFERENCE_WRITE_DISPATCH");(ref&&*ref)||!bank.try_write_extent(packet,44)) {
+        check(!publication.packet(part) && touched.empty(),"Reference memory unexpectedly accepted a block");
+        return;
+    }
+    check(publication.packet(part),"Ordinary packet was not admitted");
+    for(unsigned i=0;i<44;++i)
+        check(bank.view(packet+i,1)[0]==(i<21||i>=40?part.bytes[i]:std::byte{0x55}),"Packet padding or absent plane changed");
+    part.bytes[20]=std::byte{1};
+    check(publication.packet(part) && bank.view(packet+23,1)[0]==std::byte{0x55} &&
+        std::ranges::equal(bank.view(packet+24,20),std::span(part.bytes).last<20>()),"Packet plane publication differs");
+    std::array<NativeTu15CommandEmitStore,18> rows{};
+    for(unsigned i=0;i<2;++i) {
+        const auto h=header+i*24u,r=record+i*24u;
+        const std::array<NativeTu15CommandEmitStore,9> one{{
+            {0x3ba38,h,3,4},{0x3ba47,r,0x4cbe0,4},{0x3ba4d,r+4,0x4d0a0,4},
+            {0x3ba54,r+12,12+i,4},{0x3ba5b,r+8,8+i,4},{0x3ba62,r+20,0,1},
+            {0x3ba6b,r+21,i,1},{0x3ba70,r+16,16+i,4},{0x3ba73,h+4,32+i,4}}};
+        std::copy(one.begin(),one.end(),rows.begin()+9*i);
+    }
+    auto broken=rows;broken[10].address=base+4090;
+    const auto before=touched.size();
+    check(!publication.banks(broken)&&touched.size()==before,"Rejected second append published the first");
+    broken=rows;broken[17].address+=4;
+    check(!publication.banks(broken)&&touched.size()==before,"Disjoint layer mask partially published");
+    broken=rows;broken[14].width=4;
+    check(!publication.banks(broken)&&touched.size()==before,"Changed record layout partially published");
+    check(publication.banks(rows) && touched.size()==before+6,"Expected two consolidated bank appends");
+    for(const auto& row:rows)
+        check(std::ranges::equal(bank.view(row.address,row.width),std::as_bytes(std::span(&row.value,1)).first(row.width)),
+            "Consolidated append differs from its ordered stores");
+    for(const auto at:{record+22u,record+46u})
+        check(bank.view(at,2)[0]==std::byte{0x55}&&bank.view(at,2)[1]==std::byte{0x55},"Bank append changed record padding");
+    publication.release();
+}
 void equal(const SourceRuntimeMemory::Checkpoint& a,const SourceRuntimeMemory::Checkpoint& b) {
     check(a.regions.size()==b.regions.size(),"Native command walk changed World topology");
     for(std::size_t i=0;i<a.regions.size();++i) {
@@ -38,6 +93,7 @@ void restore_bytes(PhysicsLiveWorldTu15& world,const SourceRuntimeMemory::Checkp
 }
 }
 int main(int argc,char** argv)try {
+    publication_controls();
     check(argc==3,"Supply TU15_XBE OPENING_MAP");
     if(!std::filesystem::is_regular_file(argv[1])||!std::filesystem::is_regular_file(argv[2]))return 77;
     const auto* scratch=std::getenv("HALO2_TEST_SCRATCH");check(scratch,"Command walk requires owned scratch");
@@ -56,37 +112,43 @@ int main(int argc,char** argv)try {
         std::array<std::byte,4> bytes{};for(unsigned i=0;i<4;++i)bytes[i]=std::byte(value>>(8*i));
         world.write_source_call_input(at,std::span(bytes).first(size));
     };
-    put(0x4cd3a0,ctx);put(ctx+0x14,ctx+0x3000);put(0x4f0414,tags);put(tags+8,model);
-    put(0x4ecbd0,pool);put(pool+0x44,rows);put(rows+8,body);put(0x4f3218,model);put(model+8,3);
-    put(model+0x28,sections);put(model+0x64,materials);put(sections+0x34,geom);put(sections+0x2c,0xffff,2);
-    put(geom,3);put(geom+4,parts);
-    put(materials+0xc,1u);put(tags+16u,0x73686164u);put(tags+24u,shader);put(tags+40u,shader+0x100u);
-    put(shader+0x24u,shader+0x60u);put(shader+0x3cu,5,2);put(shader+0x60u,2);
-    put(shader+0x15cu,shader+0x200u);put(shader+0x200u,1);put(shader+0x204u,shader+0x220u);put(shader+0x222u,4u);
-    for(unsigned bank=0;bank<3;++bank) {
-        const auto at=0x4ce268u+24u*bank;put(at,16);put(at+0x14u,records+0x200u*bank);
-    }
-    put(body+0x50,std::bit_cast<std::uint32_t>(1.f));put(body+0x60,std::bit_cast<std::uint32_t>(2.f));
-    put(body+0x70,std::bit_cast<std::uint32_t>(3.f));
-    for(unsigned i=0;i<3;++i) {
-        put(parts+72*i,1,2);
-        put(parts+72*i+0xa,i*31,2);put(parts+72*i+0xc,2,2);
-        put(parts+72*i+0x2c,std::bit_cast<std::uint32_t>(i?3.f:0.f));
-    }
-    for(unsigned i=0;i<4;++i) {
-        put(units+32*i+4,0);put(units+32*i+8,0);put(units+32*i+12,31u<<4);
-        put(units+32*i+0x14,mask);put(units+32*i+0x18,1u<<16);
-    }
-    put(0x4c2aa8u,queue);put(0x4ce1ccu,1);
-    put(0x4cdd4cu,std::bit_cast<std::uint32_t>(1.75f));put(0x4cdd4cu+32u,3);
-    unsigned compared{},positive_bank_frames{},section_frames{};
-    for(unsigned mode:{0u,1u})for(unsigned visible:{0u,1u})for(unsigned selector:{0u,1u,2u}) {
+    const auto prepare_banks=[&]{
+        put(0x4cd3a0,ctx);put(ctx+0x14,ctx+0x3000);put(0x4f0414,tags);put(tags+8,model);
+        put(0x4ecbd0,pool);put(pool+0x44,rows);put(rows+8,body);put(0x4f3218,model);put(model+8,3);
+        put(model+0x28,sections);put(model+0x64,materials);put(sections+0x34,geom);put(sections+0x2c,0xffff,2);
+        put(geom,3);put(geom+4,parts);
+        put(materials+0xc,1u);put(tags+16u,0x73686164u);put(tags+24u,shader);put(tags+40u,shader+0x100u);
+        put(shader+0x24u,shader+0x60u);put(shader+0x3cu,5,2);put(shader+0x60u,2);
+        put(shader+0x15cu,shader+0x200u);put(shader+0x200u,1);put(shader+0x204u,shader+0x220u);put(shader+0x222u,4u);
+        for(unsigned bank=0;bank<3;++bank) {
+            const auto at=0x4ce268u+24u*bank;put(at,16);put(at+0x14u,records+0x200u*bank);
+        }
+        put(body+0x50,std::bit_cast<std::uint32_t>(1.f));put(body+0x60,std::bit_cast<std::uint32_t>(2.f));
+        put(body+0x70,std::bit_cast<std::uint32_t>(3.f));
+        for(unsigned i=0;i<3;++i) {
+            put(parts+72*i,1,2);
+            put(parts+72*i+0xa,i*31,2);put(parts+72*i+0xc,2,2);
+            put(parts+72*i+0x2c,std::bit_cast<std::uint32_t>(i?3.f:0.f));
+        }
+        for(unsigned i=0;i<4;++i) {
+            put(units+32*i+4,0);put(units+32*i+8,0);put(units+32*i+12,31u<<4);
+            put(units+32*i+0x14,mask);put(units+32*i+0x18,1u<<16);
+        }
+        put(0x4c2aa8u,queue);put(0x4ce1ccu,1);
+        put(0x4cdd4cu,std::bit_cast<std::uint32_t>(1.75f));put(0x4cdd4cu+32u,3);
+    };
+    const auto prepare_draws=[&](unsigned mode,unsigned visible){
         put(ctx+0x2a78,mode);put(0x4cd39c,mode?1:4);put(0x4cd398,4);
         put(0x515f1c,0);put(0x515f20,0);put(0x4d2f1c,0,2);
         for(unsigned i=0;i<4;++i) {
             put(units+32*i,i==3?0x400u:0x77u);put(0x4cd6f6u+i,255,1);put(0x4cd3a4u+i,13+i*60,1);
         }
         for(unsigned i=0;i<3;++i)put(mask+4*i,visible?0xffffffffu:0u);
+    };
+    prepare_banks();
+    unsigned compared{},positive_bank_frames{},section_frames{};
+    for(unsigned mode:{0u,1u})for(unsigned visible:{0u,1u})for(unsigned selector:{0u,1u,2u}) {
+        prepare_draws(mode,visible);
         const auto before=m.checkpoint();auto original=world.prepare_source_call();original.gp[0]=selector;
         world.run_actual(0x40e80,original);const auto expected=m.checkpoint();restore_bytes(world,before);
         const auto actual=world.run_native_command_frame_tu15(selector);equal(expected,m.checkpoint());
@@ -211,6 +273,10 @@ int main(int argc,char** argv)try {
         const auto expected=m.checkpoint();
         const auto descriptors=m.view(output,168u);
         const std::vector<std::byte> expected_rows(descriptors.begin(),descriptors.end());
+        // The sort caller's four argument/return words and selector locals
+        // must survive the native stack block writes byte for byte.
+        std::array<std::byte,0x24> expected_frame;
+        m.read(stack-0x24u,expected_frame);
         constexpr std::array material_order{2u,3u,5u,6u,7u,1u};
         for(unsigned i=0;i<original.gp[0];++i)
             check(Bytes(descriptors).u16(24u*i)==material_order[i],
@@ -223,7 +289,114 @@ int main(int argc,char** argv)try {
             "Native3BAA0 changed count, stack or FP at the caller boundary");
         check(std::equal(expected_rows.begin(),expected_rows.end(),m.view(output,168u).begin()),
             "Native3BAA0 changed accepted descriptors or rejected slot residue");
+        check(std::ranges::equal(expected_frame,m.view(stack-0x24u,expected_frame.size())),
+            "Native3BAA0 changed selector locals or the sort call frame");
         equal(expected,m.checkpoint());
     }
     std::cout<<"PASS material and layer-5 order plus masked commands through the original selector\n";
+
+    // The shadow site must retain all packet and command bytes from the
+    // original secondary walk, including the empty-visibility case.
+    for(unsigned visible:{0u,1u}) {
+        restore_bytes(world,initial);prepare_banks();prepare_draws(1,visible);
+        constexpr auto secondary=0x5598f8u;
+        put(0x4cd3a0u,secondary);
+        world.write_source_call_input(secondary,m.view(ctx,0x2a80u));
+        const auto before=m.checkpoint();
+        auto original=world.prepare_source_call();original.gp[0]=0;
+        world.run_actual(0x40e80u,original);
+        const auto expected=m.checkpoint();restore_bytes(world,before);
+        auto actual=world.prepare_source_call();actual.gp[0]=0;
+        source_command_frame_site_tu15(world,actual,SourceCommandFrameSiteTu15::shadow);
+        equal(expected,m.checkpoint());
+        check(actual.x87_status==original.x87_status && actual.floating_point->mxcsr==original.floating_point->mxcsr &&
+            actual.floating_point->x87_control_word==original.floating_point->x87_control_word,
+            "Secondary native shadow walk changed FP control/status");
+    }
+    // Put the same ordinary command fixture in the actual main-camera slot.
+    // With no observer the World uses individual calls. Installing an observer
+    // admits the main store path, but this component fixture has no prepared
+    // multiplayer frame and must still reject publication of a camera receipt.
+    restore_bytes(world,initial);prepare_banks();prepare_draws(0,1);
+    constexpr auto main_context=0x556e18u;
+    put(0x4cd3a0u,main_context);
+    world.write_source_call_input(main_context,m.view(ctx,0x2a80u));
+    using Trace=std::vector<std::pair<std::uint32_t,std::size_t>>;
+    struct Watch {
+        SourceRuntimeMemory& bank;
+        Watch(SourceRuntimeMemory& m,SourceRuntimeWriteGuard fn):bank(m) {
+            source_runtime_register_write_observer(bank,this,std::move(fn));
+        }
+        ~Watch(){source_runtime_unregister_write_observer(bank,this);}
+    };
+    unsigned callbacks{};
+    const auto walk=[&](bool observing) {
+        SourceRuntimeUndoJournal undo(m,SourceRuntimeUndoJournal::Storage::packed,
+            [](auto,auto){throw FormatError("Command frame changed World topology");});
+        Trace writes;
+        Watch trace(m,[&](auto at,auto width){writes.emplace_back(at,width);});
+        bool missing_frame=false;
+        try{world.run_native_command_frame_tu15();}
+        catch(const FormatError& e) {
+            if(std::string_view(e.what())!="Completed main camera observation lacks an actual prepared World frame")throw;
+            missing_frame=true;
+        }
+        check(missing_frame==observing && !callbacks,"Command walk changed completed main-camera publication");
+        check(Bytes(m.view(shader_bank+4u,4)).u32(0)>0,"Main-camera test did not append command records");
+        world.require_presentation_boundary();
+        return std::pair{std::move(writes),m.checkpoint()};
+    };
+    const auto reference=walk(false);
+    auto observer=world.scoped_completed_main_camera_observer([&](const auto&,const auto&){++callbacks;});
+    const auto compare_main=[&] {
+        const auto actual=walk(true);
+        check(actual.first==reference.first,"Main camera changed the order or extent of observed stores");
+        check(actual.second.regions==reference.second.regions,"Main camera changed command, packet or stack bytes");
+    };
+    compare_main();
+    SourceExecutionInputs capture;
+    {SourceExecutionInputBinding binding(m,capture);compare_main();}
+    SourceExecutionInputs replay(capture.finish());
+    {SourceExecutionInputBinding binding(m,replay);compare_main();}
+    replay.finish();
+
+    // A journal or trace would deliberately keep this on the scalar path.
+    // Check every byte of the unobserved walk against the observed one,
+    // including the caller packet and untouched record tails.
+    {
+        const auto before=m.checkpoint();
+        bool refused=false;
+        try {world.run_native_command_frame_tu15();}
+        catch(const FormatError& e) {
+            if(std::string_view(e.what())!="Completed main camera observation lacks an actual prepared World frame")throw;
+            refused=true;
+        }
+        check(refused && !callbacks && m.checkpoint().regions==reference.second.regions,
+            "Unobserved command publication changed bytes or camera receipt behavior");
+        world.require_presentation_boundary();
+        restore_bytes(world,before);
+    }
+
+    // Reject a command write after one observed record store. The failed
+    // mutation must still fault this World, unlike the late receipt rejection.
+    bool started=false,blocked=false;
+    Watch first_record(m,[&](auto at,auto){
+        if(at>=records && at<records+16u*24u)started=true;
+    });
+    source_runtime_register_write_guard(m,&blocked,[&](auto at,auto){
+        if(started && at>=records && at<records+16u*24u)throw FormatError("Blocked command store");
+    });
+    {
+        struct Guard {
+            SourceRuntimeMemory& bank;const void* key;
+            ~Guard(){source_runtime_unregister_write_guard(bank,key);}
+        } guard{m,&blocked};
+        try{world.run_native_command_frame_tu15();}
+        catch(const FormatError& e){blocked=std::string_view(e.what())=="Blocked command store";}
+    }
+    check(started && blocked && !callbacks,"Partial main-camera command writes escaped the guard");
+    bool faulted=false;
+    try{world.require_presentation_boundary();}catch(const FormatError&){faulted=true;}
+    check(faulted,"Interrupted main-camera command writes did not fault the World");
+    std::cout<<"PASS ordered main-camera stores, execution inputs, receipt refusal and partial-write fault\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

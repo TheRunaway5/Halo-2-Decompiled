@@ -44,17 +44,144 @@
 #include <algorithm>
 #include <set>
 #include <sstream>
+#include <string_view>
 
 namespace halo2 {
 namespace {
 constexpr auto type_runtime_owner="native TU1.5 cold complete 1E7690 object-type runtime flags";
 constexpr auto animation_mask_scratch_owner="native TU1.5 animation node-mask intersection scratch";
 constexpr auto campaign_save_diagnostic_owner="native TU1.5 campaign save diagnostic datum";
+struct AnimationDecoderRange {
+    std::uint32_t address;
+    std::uint32_t count;
+    std::array<std::uint32_t,6> words;
+    std::string_view owner;
+};
+constexpr std::array animation_decoder_ranges{
+    AnimationDecoderRange{0x48c33cu,6,{},"native TU1.5 authored animation codec zero decode triples"},
+    AnimationDecoderRange{0x48c38cu,6,{0x2cebe0u,0x2cec20u,0x2cec60u,0x2cebe0u,0x2cec20u,0x2cec60u},
+        "native TU1.5 authored animation codec two decode triples"},
+};
 template<std::size_t N>auto encode(const std::array<std::uint32_t,N>& words) {
     std::array<std::byte,N*4> bytes{};
     for(std::size_t i=0;i<N;++i)for(unsigned j=0;j<4;++j)bytes[i*4+j]=std::byte(words[i]>>(j*8));
     return bytes;
 }
+
+// Immutable CRT diagnostic rows and message bytes from the English TU1.5
+// image. The last word pair is also read when the lookup misses every row.
+void mount_crt_exit_data(SourceRuntimeMemory &memory) {
+    constexpr auto owner = "native TU1.5 CRT fatal diagnostics";
+    struct Message {
+        std::uint32_t code, address;
+        std::string_view text;
+    };
+    constexpr Message messages[]{
+        {2, 0x420648u, "R6002\n- floating point not loaded\n"},
+        {8, 0x420620u, "R6008\n- not enough space for arguments\n"},
+        {9, 0x4205f4u, "R6009\n- not enough space for environment\n"},
+        {10, 0x420560u, "\nThis application has requested the Runtime to terminate it in an unusual way.\n"
+                        "Please contact the application's support team for more information.\n"},
+        {16, 0x420530u, "R6016\n- not enough space for thread data\n"},
+        {17, 0x420504u, "R6017\n- unexpected multithread lock error\n"},
+        {18, 0x4204e4u, "R6018\n- unexpected heap error\n"},
+        {19, 0x4204bcu, "R6019\n- unable to open console device\n"},
+        {24, 0x420488u, "R6024\n- not enough space for _onexit/atexit table\n"},
+        {25, 0x420464u, "R6025\n- pure virtual function call\n"},
+        {26, 0x420430u, "R6026\n- not enough space for stdio initialization\n"},
+        {27, 0x4203fcu, "R6027\n- not enough space for lowio initialization\n"},
+        {28, 0x4203d8u, "R6028\n- unable to initialize heap\n"},
+        {29, 0x420338u, "R6029\n- This application cannot run using the active version of the Microsoft .NET Runtime\n"
+                        "Please contact the application's support team for more information.\n"},
+        {120, 0x420324u, "DOMAIN error\n"},
+        {121, 0x420318u, "SING error\n"},
+        {122, 0x420308u, "TLOSS error\n"},
+        {252, 0x45f404u, "\n"},
+        {255, 0x4202f8u, "runtime error "},
+    };
+    std::array<std::uint32_t,(std::size(messages)+1)*2> table{};
+    for (std::size_t i = 0; i < std::size(messages); ++i) {
+        const auto &message = messages[i];
+        table[i*2] = message.code;
+        table[i*2+1] = message.address;
+        memory.mount(message.address, std::as_bytes(std::span(message.text.data(), message.text.size()+1)),
+                     SourceRuntimeMemory::Access::ReadOnly, owner);
+    }
+    table[table.size()-2] = 0x08040201u;
+    memory.mount(0x46ed60u, encode(table), SourceRuntimeMemory::Access::ReadOnly, owner);
+    memory.mount(0x46e658u, encode(std::array{0x32e4acu}), SourceRuntimeMemory::Access::ReadOnly, owner);
+    memory.mount(0x46dd98u, encode(std::array{0u,0x32ee92u}), SourceRuntimeMemory::Access::ReadOnly, owner);
+    memory.mount(0x46dda4u, encode(std::array{0u,0x332268u}), SourceRuntimeMemory::Access::ReadOnly, owner);
+    constexpr auto stdio_owner = "native TU1.5 CRT stream shutdown storage";
+    memory.mount(0x41f720u, encode(std::array{0xffffffffu,0u,0x32cb5eu,0u,0u,0x32cb2du}),
+                 SourceRuntimeMemory::Access::ReadOnly, stdio_owner);
+    memory.mount(0x420670u, encode(std::array{0xffffffffu,0u,0x33244bu}),
+                 SourceRuntimeMemory::Access::ReadOnly, stdio_owner);
+    memory.mount(0x41f6d0u, encode(std::array{0xffffffffu,0u,0x32bdb7u}),
+                 SourceRuntimeMemory::Access::ReadOnly, stdio_owner);
+    memory.mount(0x573844u, encode(std::array{0u,0u}),
+                 SourceRuntimeMemory::Access::ReadWrite, stdio_owner);
+    constexpr auto descriptor_owner = "native TU1.5 CRT descriptor storage";
+    memory.mount(0x41fe70u, encode(std::array{0xffffffffu,0x0u,0x330127u}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x41fe90u, encode(std::array{0xffffffffu,0x0u,0x33078cu}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x41fea0u, encode(std::array{0xffffffffu,0x0u,0x33092du,0x0u,0x0u,0x33088du}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x4201f0u, encode(std::array{0xffffffffu,0x0u,0x330b45u}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x420290u, encode(std::array{0xffffffffu,0x0u,0x331984u}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x420680u, encode(std::array{0xffffffffu,0x0u,0x33272fu}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    for (auto address : {0x48d520u, 0x48d70cu})
+        memory.mount(address, encode(std::array{0u}), SourceRuntimeMemory::Access::ReadWrite, descriptor_owner);
+    memory.mount(0x4202a0u, encode(std::array{0xffffffffu,0x0u,0x331a46u}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x41b6b0u, encode(std::array{0x800000c6u}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x41b658u, encode(std::array{0x800000ecu,0x800000d3u}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x41b664u, encode(std::array{0x800000e2u}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x41b6a8u, encode(std::array{0x800000e9u}),
+                 SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    memory.mount(0x573724u, encode(std::array{0x0u}),
+                 SourceRuntimeMemory::Access::ReadWrite, descriptor_owner);
+    // The original allocator scans 64 block pointers at 0x3307ea.
+    memory.mount(0x573740u, std::array<std::byte, 64u * 4u>{},
+                 SourceRuntimeMemory::Access::ReadWrite, descriptor_owner);
+    constexpr std::array dos_errors{
+        1u, 22u, 2u, 2u, 3u, 2u, 4u, 24u, 5u, 13u, 6u, 9u,
+        7u, 12u, 8u, 12u, 9u, 12u, 10u, 7u, 11u, 8u, 12u, 22u,
+        13u, 22u, 15u, 2u, 16u, 13u, 17u, 18u, 18u, 2u, 33u, 13u,
+        53u, 2u, 65u, 13u, 67u, 2u, 80u, 17u, 82u, 13u, 83u, 13u,
+        87u, 22u, 89u, 11u, 108u, 13u, 109u, 32u, 112u, 28u, 114u, 9u,
+        6u, 22u, 128u, 10u, 129u, 10u, 130u, 9u, 131u, 22u, 132u, 13u,
+        145u, 41u, 158u, 13u, 161u, 2u, 164u, 11u, 167u, 13u, 183u, 17u,
+        206u, 2u, 215u, 11u, 1816u, 12u};
+    memory.mount(0x46e8f8u, encode(dos_errors), SourceRuntimeMemory::Access::ReadOnly, descriptor_owner);
+    constexpr auto lock_owner = "native TU1.5 CRT critical-section storage";
+    std::array<std::uint32_t,72> lock_table{};
+    constexpr std::array eager_locks{0u,1u,3u,4u,6u,7u,8u,10u,12u,13u,14u,16u,17u,18u};
+    for (const auto slot : eager_locks) lock_table[slot*2u+1u] = 1u;
+    memory.mount(0x46eb40u, encode(lock_table), SourceRuntimeMemory::Access::ReadWrite, lock_owner);
+    memory.mount(0x48d570u, std::array<std::byte,eager_locks.size()*0x1cu>{},
+                 SourceRuntimeMemory::Access::ReadWrite, lock_owner);
+    memory.mount(0x48d704u, std::array<std::byte,4>{}, SourceRuntimeMemory::Access::ReadWrite, lock_owner);
+    memory.mount(0x48d4fcu, std::array<std::byte,4>{}, SourceRuntimeMemory::Access::ReadWrite,
+                 "native TU1.5 CRT allocation retry callback");
+    memory.mount(0x420200u, encode(std::array{0xffffffffu,0u,0x330c87u}),
+                 SourceRuntimeMemory::Access::ReadOnly, lock_owner);
+    memory.mount(0x420690u, encode(std::array{0xffffffffu,0x332783u,0x332791u}),
+                 SourceRuntimeMemory::Access::ReadOnly, lock_owner);
+    memory.mount(0x46e4e0u, encode(std::array{0x19930520u,0u,0u,0u}), SourceRuntimeMemory::Access::ReadWrite,
+                 "native TU1.5 CRT unwind finalizer record");
+    memory.mount(0x48d524u, std::array<std::byte,1>{}, SourceRuntimeMemory::Access::ReadWrite, owner);
+    for (auto address : {0x48d528u, 0x48d6fcu, 0x48d700u, 0x56ee14u, 0x57384cu, 0x573850u})
+        memory.mount(address, std::array<std::byte,4>{}, SourceRuntimeMemory::Access::ReadWrite, owner);
+}
+
 // Three exact authored object-widget descriptors, each group/reserved plus
 // twelve nullable callbacks. Coalesce only the existing three constructor
 // identity aliases during fresh cold composition, before any game calls.
@@ -188,6 +315,18 @@ void native_tu15_validate_type_runtime_restore(const SourceRuntimeMemory& curren
         masks->owner!=animation_mask_scratch_owner || masks->page_bytes || !masks->committed.empty())
         throw FormatError("TU1.5 authority lacks its complete animation node-mask intersection scratch owner");
 }
+void native_tu15_admit_animation_decoders(const SourceRuntimeMemory& current,SourceRuntimeMemory::Checkpoint& saved) {
+    for(const auto& range:animation_decoder_ranges) {
+        const auto bytes=range.count*4u;
+        const auto end=range.address+bytes;
+        const auto entry=std::ranges::lower_bound(saved.regions,range.address,{},&SourceRuntimeMemory::CheckpointRegion::address);
+        if((entry!=saved.regions.end() && entry->address<end) ||
+           (entry!=saved.regions.begin() && std::prev(entry)->address+std::uint64_t(std::prev(entry)->bytes.size())>range.address))
+            continue;
+        saved.regions.insert(entry,{range.address,SourceRuntimeMemory::Access::ReadOnly,std::string(range.owner),0,
+            SourceRuntimeSnapshotBytes{current.view(range.address,bytes)}, {}});
+    }
+}
 SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount& tick) {
     if(tick.address<0x60000000u || tick.address>0xfffffffcu || tick.owner.empty())
         throw std::invalid_argument("Native TU1.5 world requires named retained tick-count backing");
@@ -254,6 +393,18 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
     memory.mount(0x46ec80u,encode(std::array<std::uint32_t,6>{
         0x3334e7u,0x3334e7u,0x3334e7u,0x3334e7u,0x3334e7u,0x3334e7u}),
         SourceRuntimeMemory::Access::ReadWrite,"native TU1.5 cold CRT floating-point method slots");
+    // The original CRT output functions compare the two standard stream
+    // addresses and read the separate invalid-descriptor row at index -1.
+    constexpr std::array<std::uint32_t,8> standard_output{0u,0u,0u,2u,1u,0u,0u,0u};
+    constexpr std::array<std::uint32_t,8> standard_error{0u,0u,0u,2u,2u,0u,0u};
+    constexpr std::array<std::uint32_t,10> invalid_descriptor{
+        0xffffffffu,0x00000a80u,0u,0u,0u,0u,0u,0u,0u,0u};
+    memory.mount(0x46e680u,encode(standard_output),SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 CRT standard output stream");
+    memory.mount(0x46e6a0u,encode(standard_error),SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 CRT standard error stream");
+    memory.mount(0x46ea60u,encode(invalid_descriptor),SourceRuntimeMemory::Access::ReadWrite,
+        "native TU1.5 CRT invalid descriptor");
     // Actual CRT rows46D7A0/A4/A8 construct these three static constraint
     // prototypes. The complete326100 constructor writes through offsetF4;
     // the F8-byte destinations are loader-zeroed in the offline reference.
@@ -291,6 +442,12 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
     memory.mount(0x32d9bfu,encode(std::array<std::uint32_t,8>{
         0x32d44au,0x32d2ccu,0x32d2e9u,0x32d335u,0x32d370u,0x32d379u,0x32d3b1u,0x32d483u}),
         SourceRuntimeMemory::Access::ReadOnly,"native TU1.5 printf state branch identities");
+    // Original .rdata narrow and UTF-16LE null string fallbacks, with
+    // the single original alignment byte between the two strings.
+    constexpr char formatter_null_strings[] = "(null)\0\0" "(\0n\0u\0l\0l\0)\0\0";
+    static_assert(sizeof(formatter_null_strings) == 22u);
+    memory.mount(0x41f824u,std::as_bytes(std::span(formatter_null_strings)),
+        SourceRuntimeMemory::Access::ReadOnly,"native TU1.5 printf narrow and wide null strings");
     share_immutable_word(memory,0x4500b8u,0x42c80000u,
         "native TU1.5 authored 1CD272 allocator utilization percent operand");
     memory.mount(0x46a524u,encode(std::array{0x3a800000u}),SourceRuntimeMemory::Access::ReadOnly,
@@ -1343,6 +1500,12 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
     // Retain only loader-zero bytes; original codecs write every output.
     memory.mount(0x510f10u,std::array<std::byte,32>{},SourceRuntimeMemory::Access::ReadWrite,
         "native TU1.5 loader-zeroed animation transform decode destination");
+    // Formats zero and two complete the decoder reads for the admitted table.
+    for(const auto& range:animation_decoder_ranges) {
+        const auto bytes=encode(range.words);
+        memory.mount(range.address,std::span(bytes).first(range.count*4u),SourceRuntimeMemory::Access::ReadOnly,
+            std::string(range.owner));
+    }
     memory.mount(0x48c364u,encode(std::array{
         0x296180u,0x2961f0u,0x296220u,0x296180u,0x2961f0u,
         0x296220u,0x2962e0u,0x466d00u,1u,0u}),SourceRuntimeMemory::Access::ReadOnly,
@@ -1369,8 +1532,7 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
             0x297270u,0x297400u,0x297550u,0x296e90u,0x297030u,0x297180u}),
             SourceRuntimeMemory::Access::ReadOnly,
             "native TU1.5 authored Boolean-selected animation decode triples");
-    // Actual2839AD publishes only this selected decode triple. Do not
-    // extend it into the separately owned game-engine binding at48C498.
+    // The renderer startup data owns 2839AD's second, writable triple.
     memory.mount(0x48c47cu,encode(std::array{0x2963d0u,0x296410u,0x2cec60u}),
         SourceRuntimeMemory::Access::ReadOnly,
         "native TU1.5 authored 2839AD selected animation codec eight dispatch triple");
@@ -3472,6 +3634,13 @@ SourceRuntimeMemory native_tu15_world_memory(const SourceRuntimeKernelTickCount&
     // Share exact physics literals only after the named immutable providers
     // have declared their owners; the profile validates before filling holes.
     mount_native_tu15_physics_branch_data(memory);
+    mount_crt_exit_data(memory);
+    share_immutable_word(memory,0x41b624u,0x800000bbu,"native TU1.5 CRT file close import");
+    share_immutable_word(memory,0x41b6acu,0x800000dbu,"native TU1.5 CRT file read import");
+    for (auto [address,target] : {std::pair{0x41b610u,0x8000012du},
+                                std::pair{0x41b620u,0x80000121u},
+                                std::pair{0x41b660u,0x800000beu}})
+        share_immutable_word(memory,address,target,"native TU1.5 CRT file creation imports");
     // Pickup/action notifications read the defaults owned by680C0 even in
     // a local match. Only loader-zero storage is admitted here; the live
     // executor runs that genuine constructor before publishing game objects.

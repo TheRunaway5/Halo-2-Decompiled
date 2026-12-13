@@ -1,6 +1,8 @@
 #include "halo2/death_startup_native.hpp"
 #include "halo2/native_threads.hpp"
 #include "halo2/native_kernel_yield.hpp"
+#include "platform/native_crt_file_open.hpp"
+#include "platform/native_mappack11_crt_startup_format.hpp"
 #include "platform/native_startup_resources.hpp"
 #include "halo2/source_runtime_host_storage.hpp"
 #include <atomic>
@@ -112,7 +114,9 @@ struct SourceDeathStartupNative::Impl {
   std::unique_ptr<SourceRuntimeHostStorage> static_storage;
   NativeSynchronization synchronization{{0xf3000001u,0xf3000100ull}};
   NativeSynchronizationServices sync = synchronization.services();
-  std::map<std::uint32_t,int> files;
+  struct NativeFile { int fd; bool startup_save; char slot = '\0'; };
+  native_crt_file_services::CrtFiles crt_files;
+  std::map<std::uint32_t,NativeFile> files;
   std::uint32_t next_file = 0xf4000001u, worker = 0;
   bool cache_files_bound = false;
   std::uint32_t worker_stack = 0;
@@ -135,7 +139,7 @@ struct SourceDeathStartupNative::Impl {
   ~Impl() {
     try { stop(); } catch (...) {}
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
-    for (auto [alias,fd]:files) close_native_file(fd);
+    for (const auto &[alias,file]:files) if(file.fd>=0)close_native_file(file.fd);
 #endif
     if (worker_stack) {
       try { shared.bank.release(worker_stack); } catch (...) {}
@@ -180,7 +184,7 @@ struct SourceDeathStartupNative::Impl {
       shared.bank.mutable_view(0x5627b0u,4);
       for(unsigned i=0;i<opened.size();++i) {
         const auto handle=next_file++;
-        files.emplace(handle,opened[i]);opened[i]=-1;
+        files.emplace(handle,NativeFile{opened[i],false});opened[i]=-1;
         put(shared,cells[i],handle);
       }
       put(shared,0x5627b0u,3u);cache_files_bound=true;
@@ -196,6 +200,56 @@ struct SourceDeathStartupNative::Impl {
     auto joined = lower;
     joined.runtime.required_owner = [this,stop](auto &m,const auto &call,auto &abi,const auto &o) {
       require(&m==&shared,"Native death startup shared bank owner differs");
+      constexpr auto image = SourcePhysicsContactImage::MapPack11;
+      if (call.target>=0x80000000u &&
+          (native_crt_file_services::binding(image,call) || native_crt_file_services::recognizes_status(image,call) ||
+           native_crt_file_services::recognizes_create(image,call))) {
+        if(stopped)throw NativeWorkerStopped();
+        std::lock_guard lock(shared.mutex);
+        if (native_crt_file_services::try_create_call(shared.bank,shared,image,call,abi,o,crt_files,
+              config.savegame_directory,[&](char slot) {
+                return std::ranges::any_of(files,[&](const auto &entry) {
+                  return entry.second.fd >= 0 && entry.second.slot == slot;
+                });
+              })) return;
+        if (native_crt_file_services::try_call(shared.bank,shared,image,call,abi,o,
+          [&](auto alias) -> std::optional<int> {
+            if (const auto fd = crt_files.borrow(alias)) return fd;
+            const auto file = files.find(alias);
+            if (file == files.end() || !file->second.startup_save) return std::nullopt;
+            return file->second.fd;
+          }, [&](auto alias) {
+            if (crt_files.retire(alias)) return true;
+            // Retain the source alias as closed. A repeated CloseHandle
+            // receives an invalid-handle status without closing another fd.
+            files.at(alias).fd = -1;
+            return true;
+          })) return;
+      }
+      if (native_crt_image::mappack11_table_heap_call(call.instruction,call.target) &&
+          lower.runtime.required_owner) {
+        // The process heap owns addresses in the underlying bank. Keep the
+        // worker's shared view locked while the CRT allocates a table block.
+        std::lock_guard lock(shared.mutex);
+        lower.runtime.required_owner(shared.bank,call,abi,o);
+        return;
+      }
+      if (native_mappack11_crt_float::owns_startup_format_call(call)) {
+        if(stopped)throw NativeWorkerStopped();
+        std::lock_guard lock(shared.mutex);
+        const auto stack=abi.gp[4];
+        require(word(shared,stack)==call.instruction+5u,"Unverified MapPack11 startup formatter return");
+        const auto capacity=word(shared,stack+8);
+        const auto pattern=string(shared,word(shared,stack+12));
+        if (capacity && capacity<=4096 && (pattern=="n:\\savegame%d.bin" ||
+            pattern=="cluster %s" || pattern=="%s cluster" || pattern=="%s reference")) {
+          native_mappack11_crt_float::format_startup_buffer(shared,call,abi,config.floating_point,lower.runtime,o,
+              [](auto&, const auto&, auto&, const auto&) {
+                throw std::runtime_error("Unexpected MapPack11 fixed startup formatter dependency");
+              });
+          return;
+        }
+      }
       if (platform(call,abi,stop)) return;
       if (!lower.runtime.required_owner) {
         std::ostringstream message;
@@ -341,6 +395,7 @@ struct SourceDeathStartupNative::Impl {
       finish(0,std::uint32_t(n));return true; // cdecl caller owns its four args.
     }
     case 0x2d8b90: {
+      std::lock_guard lock(shared.mutex);
       require(arg(1)==0xc0000000u && !arg(2) && !arg(3) && arg(4)==4 && !arg(5) && !arg(6),
               "Reached startup CreateFile argument owner unavailable");
       const auto name=string(shared,arg(0));
@@ -351,18 +406,19 @@ struct SourceDeathStartupNative::Impl {
       const auto fd=open_native_file(path,true);
       if(fd<0){finish(28,0xffffffffu);return true;}
       const auto alias=next_file++;
-      try { files.emplace(alias,fd); } catch (...) { close_native_file(fd);throw; }
+      try { files.emplace(alias,NativeFile{fd,true,name[11]}); } catch (...) { close_native_file(fd);throw; }
       finish(28,alias);return true;
 #else
       throw std::runtime_error("Native source file opening unavailable");
 #endif
     }
     case 0x2d88c8: {
+      std::lock_guard lock(shared.mutex);
       const auto found=files.find(arg(0));
-      require(found!=files.end() && arg(2) && word(shared,arg(2))==0 && arg(3)==0,
+      require(found!=files.end() && found->second.fd>=0 && arg(2) && word(shared,arg(2))==0 && arg(3)==0,
               "Reached startup seek owner unavailable");
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
-      const auto offset=seek_native_file(found->second,arg(1),SEEK_SET);
+      const auto offset=seek_native_file(found->second.fd,arg(1),SEEK_SET);
       require(offset<=UINT32_MAX,"Native source file position exceeds reached ABI");
       finish(16,offset<0?0xffffffffu:std::uint32_t(offset));return true;
 #else
@@ -370,27 +426,29 @@ struct SourceDeathStartupNative::Impl {
 #endif
     }
     case 0x2d8844: {
-      const auto found=files.find(arg(0));require(found!=files.end(),"Reached startup file extent owner unavailable");
+      std::lock_guard lock(shared.mutex);
+      const auto found=files.find(arg(0));
+      require(found!=files.end() && found->second.fd>=0,"Reached startup file extent owner unavailable");
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
-      const auto position=seek_native_file(found->second,0,SEEK_CUR);
-      const auto ok=position>=0 && resize_native_file(found->second,position);
+      const auto position=seek_native_file(found->second.fd,0,SEEK_CUR);
+      const auto ok=position>=0 && resize_native_file(found->second.fd,position);
       finish(4,std::uint32_t(ok));return true;
 #else
       throw std::runtime_error("Native source file extent operation unavailable");
 #endif
     }
     case 0x2d8681: {
+      std::lock_guard lock(shared.mutex);
       const auto found=files.find(arg(0));
-      require(found!=files.end() && arg(3) && arg(4)==0,
+      require(found!=files.end() && found->second.fd>=0 && arg(3) && arg(4)==0,
               "Reached synchronous ReadFile owner unavailable");
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
       const auto destination=arg(1),count=arg(2),read_cell=arg(3);
       // Validate actual retained backing before advancing the real file.
-      {std::lock_guard lock(shared.mutex);
-        shared.bank.mutable_view(destination,count);shared.bank.mutable_view(read_cell,4);}
+      shared.bank.mutable_view(destination,count);shared.bank.mutable_view(read_cell,4);
       std::vector<std::byte> bytes(count);
       std::int64_t n;
-      do { n=read_native_file(found->second,bytes); } while(n<0 && errno==EINTR);
+      do { n=read_native_file(found->second.fd,bytes); } while(n<0 && errno==EINTR);
       if(n>=0)shared.write(destination,std::span(bytes).first(std::size_t(n)));
       put(shared,read_cell,n<0?0u:std::uint32_t(n));
       finish(20,n<0?0u:1u);return true;

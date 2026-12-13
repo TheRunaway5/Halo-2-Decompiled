@@ -3,6 +3,7 @@
 #include "halo2/menu_world_source_binding.hpp"
 #include "halo2/menu_world_source_pass.hpp"
 #include "halo2/source_shadow.hpp"
+#include <memory>
 
 namespace halo2 {
 class PhysicsLiveWorldTu15;
@@ -34,11 +35,14 @@ class SourceShadowRawPassOwnerTu15 {
 public:
     bool matches(const MenuWorldSourcePass&,std::uint32_t descriptor_address) const;
 private:
-    SourceShadowRawPassOwnerTu15(MenuWorldSourcePass pass,std::uint32_t address)
+    friend class SourceShadowScene;
+    SourceShadowRawPassOwnerTu15(std::shared_ptr<const MenuWorldSourcePass> pass,std::uint32_t address)
         :pass_(std::move(pass)),address_(address){}
     friend SourceShadowRawPassOwnerTu15 source_shadow_raw_pass_owner_tu15(
         PhysicsLiveWorldTu15&,const Cache&,const MenuWorldSourcePass&);
-    MenuWorldSourcePass pass_;
+    // Only immutable authored bytes may be shared. The native address is
+    // captured separately for this exact World and root read interval.
+    std::shared_ptr<const MenuWorldSourcePass> pass_;
     std::uint32_t address_{};
 };
 SourceShadowRawPassOwnerTu15 source_shadow_raw_pass_owner_tu15(

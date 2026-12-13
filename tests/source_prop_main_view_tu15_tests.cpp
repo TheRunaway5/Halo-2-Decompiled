@@ -5,6 +5,7 @@
 #include "halo2/source_camera.hpp"
 #include "halo2/source_geometry_lod.hpp"
 #include "halo2/model_selection.hpp"
+#include "halo2/model.hpp"
 #include "halo2/collision.hpp"
 #include "halo2/scene.hpp"
 #include "halo2/renderer.hpp"
@@ -98,6 +99,34 @@ int main(int argc,char**argv)try {
   std::vector<Vertex> legacy;bindings.clear();
   rejects([&]{scene.append_view(legacy,bindings,view);},"Forgotten source base submission was hidden");
   scene.append_source_models(rendered,view);check(!rendered.empty(),"Retained source base produced no model draw");
+  // An equal WORLD pose can be shared, but selection, stipple and the
+  // retained vertex storage must belong to each view. Then change the input
+  // nodes without changing the owner, model or LOD to force a fresh skin.
+  auto faded=base;for(auto& draw:faded)draw.unit.words[6]&=~0x00ff0000u;
+  std::vector<Transform> shifted(nodes.begin(),nodes.end());
+  for(auto& node:shifted)node.position.x+=1.f;
+  for(unsigned index:{1u,2u}) {
+    const auto input=index==1?std::span<const Transform>(nodes):std::span<const Transform>(shifted);
+    check(scene.retain_source_view(index,faded,input,shader),"Repeated source view was rejected");
+    auto next=view;next.view_index=index;
+    std::vector<ModelObjectDraw> other;scene.append_source_models(other,next);
+    check(other.size()==rendered.size(),"Repeated source view changed section count");
+    for(std::size_t n=0;n<other.size();++n) {
+      const auto& original=rendered[n].source_model_selection.value();
+      const auto& live=other[n].source_model_selection.value();
+      check(original.model==live.model && std::ranges::equal(original.source_vertices,live.source_vertices),
+            "Repeated source view changed model or ordinal order");
+      const auto fresh=skin_model_world_nodes(*live.model,input);
+      std::vector<Vertex> expected;
+      for(auto ordinal:original.source_vertices) {
+        auto vertex=fresh.at(ordinal);
+        vertex.material=rendered[n].vertices[expected.size()].material;
+        vertex.source_stipple_level=0;
+        expected.push_back(vertex);
+      }
+      check(equal(expected,other[n].vertices),"Retained source view differs from a fresh skin with its own stipple");
+    }
+  }
   const auto submitted=scene.checkpoint();
   rejects([&]{scene.append_source_models(rendered,view);},"Source base was submitted twice");
   const std::vector<Vertex> retained(rendered.front().vertices.begin(),rendered.front().vertices.end());

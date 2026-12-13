@@ -55,9 +55,13 @@ struct SourceEffectLightModelViewTu15 {
     // Same typed parent for opted-in secondary shadow-root calls.
     std::function<void(SourcePhysicsWorldRuntimeAbi&,const std::function<void()>&)> secondary_commands;
     // The actual main view/C35D0 must finish before sampling native attached
-    // light fades and selecting the shared light budget. This producer returns
-    // completed simulation-pool views and genuine receiver queries for draw.
-    std::function<std::pair<SourceEffectLightView,std::vector<WorldEffectLightReceiver>>()> current_lights;
+    // light fades and selecting the shared light budget. The view owner keeps
+    // these banks alive through draw, including all secondary queries.
+    struct CurrentLights {
+        const SourceEffectLightView& lights;
+        std::span<const WorldEffectLightReceiver> receivers;
+    };
+    std::function<CurrentLights()> current_lights;
     // Diagnostic label only. Live model views always seed the actual retained
     // native state before their genuine query reset and run complete40E80.
     bool diagnostic_native_light_seed=false;

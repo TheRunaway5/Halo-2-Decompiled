@@ -98,6 +98,8 @@ public:
   SlayerRules rules;
   // Session-private source scratch files; destroyed after the world closes.
   std::shared_ptr<const std::filesystem::path> source_savegames;
+  std::optional<std::uint32_t> initial_auxiliary_seed;
+  bool deferred_spawn{};
   // Must outlive Match's source pool view; Cache must outlive its native I/O.
   std::unique_ptr<MultiplayerObjectRuntime> source_objects;
   MultiplayerMatch match;

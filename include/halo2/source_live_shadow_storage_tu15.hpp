@@ -4,6 +4,7 @@
 
 namespace halo2 {
 class PhysicsLiveWorldTu15;
+class SourceRuntimeMemory;
 
 // Actual source identities and borrowed native spans for one activated BSP.
 // Native addresses do not extend their backing lifetime. A world restore or
@@ -27,6 +28,9 @@ SourceLiveShadowStorageTu15 source_live_shadow_storage_activate_tu15(
 // native backing. This never clears, allocates or repopulates source storage.
 void source_live_shadow_storage_validate_tu15(
     PhysicsLiveWorldTu15&,const SourceLiveShadowStorageTu15&);
+// An active command frame may already own the World's admitted bank.
+void source_live_shadow_storage_validate_tu15(
+    const SourceRuntimeMemory&,const SourceLiveShadowStorageTu15&);
 
 // Borrow the already activated storage for a synchronous renderer frame.
 // Performs the same read-only identity/backing admission, with no activation.

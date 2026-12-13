@@ -95,6 +95,23 @@ void pose(Owner &owner,std::uint32_t object) {
     for(unsigned i=0;i<complete_pool.size();++i){complete_pool[i].object=0x10000u|i;complete_pool[i].nodes.resize(1);}
     const auto complete_wire=source_execution_arguments(complete_pool);
     check(!complete_wire.empty(),"Whole native object-pool presentation bank was limited to main admission capacity");
+    complete_pool.back().object=0x20000u;
+    validate_source_presented_model_poses_tu15(complete_pool);
+    {
+        auto reordered=complete_pool;
+        std::swap(reordered.front(),reordered.back());
+        const auto* nodes=reordered.front().nodes.data();
+        const auto wire=source_execution_arguments(reordered);
+        const SourcePresentedModelFrameTu15 frame(std::move(reordered));
+        check(frame.order().size()==complete_pool.size() && frame.order().front()==complete_pool.size()-1 &&
+              frame.order().back()==0 && frame.find(0x20000u)==&frame.rows().front() &&
+              frame.find(0x10000u)==&frame.rows().back() && frame.find(0x30000u)==nullptr &&
+              frame.rows().front().nodes.data()==nodes && source_execution_arguments(frame.rows())==wire,
+              "Shared pose frame changed node storage, wire order or full-salt ownership");
+    }
+    complete_pool.back().object=complete_pool.front().object;
+    rejects([&]{validate_source_presented_model_poses_tu15(complete_pool);});
+    complete_pool.back().object=0x107ffu;
     complete_pool.push_back(shown);rejects([&]{validate_source_presented_model_poses_tu15(complete_pool);});
     complete_pool.resize(400);for(auto &entry:complete_pool)entry.nodes.resize(source_presented_model_node_capacity_tu15);
     rejects([&]{validate_source_presented_model_poses_tu15(complete_pool);});
@@ -173,7 +190,10 @@ void replay(Owner &producer,Owner &receiver,std::uint32_t object) {
     shown.sphere.center=shown.sphere.center+offset;for(auto &node:shown.nodes)node.position=node.position+offset;
     auto phase=producer.authority->capture_execution_phase([&]{
         producer.world->begin_model_frame();
-        SourcePresentedModelPoseScopeTu15 input(producer.world->tu15_world(),std::span(&shown,1));
+        auto frame=std::make_shared<const SourcePresentedModelFrameTu15>(std::vector{shown});
+        std::weak_ptr<const SourcePresentedModelFrameTu15> weak=frame;
+        SourcePresentedModelPoseScopeTu15 input(producer.world->tu15_world(),std::move(frame));
+        check(!weak.expired(),"Presented scope lost its shared pose owner during capture");
         producer.world->build_world_model(object,0,1,false,0.f,1.f);
     });
     check(phase.calls.size()==4 && phase.calls[1].kind==SourceExecutionCallKind::BeginPresentedModelPoses &&

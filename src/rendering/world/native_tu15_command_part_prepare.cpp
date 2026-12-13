@@ -1,4 +1,5 @@
 #include "halo2/native_tu15_command_part_prepare.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include "native_tu15_command_arithmetic.hpp"
 #include <bit>
 #include <stdexcept>
@@ -8,12 +9,19 @@
 
 namespace halo2 {
 namespace {
-std::uint32_t read(const SourcePhysicsContactMemory& m,std::uint32_t at,unsigned n=4) {
-    std::array<std::byte,4> b{};m.read(at,std::span(b).first(n));std::uint32_t v{};
-    for(unsigned i=0;i<n;++i)v|=std::to_integer<unsigned>(b[i])<<(8*i);return v;
+struct PartInputs {
+    const SourcePhysicsContactMemory& memory;
+    std::optional<std::uint32_t> packet;
+};
+std::uint32_t read(const PartInputs& m,std::uint32_t at,unsigned n=4) {
+    // The caller publishes packet stores only once the part has been staged.
+    // Reject any dependency on that packet before borrowing a direct page.
+    if(m.packet && std::uint64_t(at)<std::uint64_t(*m.packet)+44u && *m.packet<std::uint64_t(at)+n)
+        throw std::invalid_argument("Native45CD0 input aliases its caller packet");
+    return physics_step_detail::r(m.memory,at,n);
 }
 std::int32_t half(std::uint32_t v){return std::bit_cast<std::int16_t>(std::uint16_t(v));}
-std::uint32_t plane(const SourcePhysicsContactMemory& m,std::uint32_t index,std::uint32_t part,bool instance) {
+std::uint32_t plane(const PartInputs& m,std::uint32_t index,std::uint32_t part,bool instance) {
     const auto table=read(m,0x52dfd0u);
     if(!table||read(m,table+0x20u)!=4096u||read(m,table+0x24u)!=2048u||read(m,table+0x28u)!=16u||
        read(m,table+0x2cu)!=0x1e8a0u||read(m,table+0x30u)!=0x1e8d0u)
@@ -42,9 +50,10 @@ bool positive(Scalar a) {
 }
 #endif
 }
-NativeTu15PartPacket45cd0 detail::command_part_prepare(const SourcePhysicsContactMemory& m,
+NativeTu15PartPacket45cd0 detail::command_part_prepare(const SourcePhysicsContactMemory& memory,
     std::uint32_t unit,std::uint32_t part,std::uint32_t matrix,const std::array<std::byte,44>& initial,
-    NativeTu15PhysicsFrameFp& fp,CommandArithmeticPolicy policy) {
+    NativeTu15PhysicsFrameFp& fp,CommandArithmeticPolicy policy,std::optional<std::uint32_t> packet_address) {
+    const PartInputs m{memory,packet_address};
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     NativeTu15PartPacket45cd0 out;out.bytes=initial;
     const auto store=[&](std::uint32_t pc,unsigned offset,std::uint32_t value,unsigned n=4) {
@@ -53,10 +62,11 @@ NativeTu15PartPacket45cd0 detail::command_part_prepare(const SourcePhysicsContac
     };
     const auto at=0x4c6958u+32u*std::uint32_t(half(unit));
     const auto model=read(m,at+4u),packed=read(m,at+12u),section=(packed>>9)&511u;
-    std::uint32_t geometry{},definition{},bsp{};
+    std::uint32_t geometry{},definition{},bsp{},section_row{};
     if(model!=0xffffffffu) {
         definition=read(m,read(m,0x4f0414u)+16u*(model&65535u)+8u);
-        geometry=read(m,read(m,definition+0x28u)+92u*section+0x34u);
+        section_row=read(m,definition+0x28u)+92u*section;
+        geometry=read(m,section_row+0x34u);
     }else {
         bsp=read(m,0x4ecc18u);
         if(read(m,at)&0x1000u) {
@@ -89,7 +99,8 @@ NativeTu15PartPacket45cd0 detail::command_part_prepare(const SourcePhysicsContac
             const auto palette_offset=read(m,at+8u);
             if(palette_offset&0x80000000u)throw std::invalid_argument("Native45CD0 has no original model palette");
             const auto palette=0x49433cu+(palette_offset&0xfffffffu);
-            auto node=half(read(m,read(m,definition+0x28u)+92u*section+0x2cu,2));
+            if(policy==CommandArithmeticPolicy::Full)section_row=read(m,definition+0x28u)+92u*section;
+            auto node=half(read(m,section_row+0x2cu,2));
             const bool rigid_none=node==-1;
             if(rigid_none)node=0;
             else if(read(m,definition+4u,1)&4u)node=half(read(m,palette+4u*std::uint32_t(half(matrix))+4u,2));

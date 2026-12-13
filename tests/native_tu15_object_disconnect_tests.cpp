@@ -8,7 +8,7 @@
 // are random, and by policy EBX, EBP or ESI change or the stack is left
 // unbalanced. Fixtures author objects with the attachment bits 8 and 9 in
 // every combination; one region removed injects a fault. Modes: <cases>
-// [census|verify]. Prints a JSON summary with branch coverage.
+// [census|verify|full-observation]. Prints a JSON summary with branch coverage.
 #include "native_tu15_frame_misc_harness.hpp"
 #include "physics/runtime/native_tu15_object_disconnect.hpp"
 using namespace frame_misc_harness;
@@ -74,6 +74,11 @@ bool native(WorldState &s) {
         [](auto &v){original::run_c0f60(v);},[](auto &v){original::run_1d30f0(v);});
 }
 void reference(WorldState &s){original::run_ba7e0(s);}
+
+bool observed(WorldState &s) {
+    disconnect::run_observed<true>(s,original::run_c0f60,original::run_1d30f0);
+    return true;
+}
 }
 int main(int argc,char **argv)try {
     const unsigned cases=argc>1?unsigned(std::stoul(argv[1])):4000;
@@ -81,6 +86,24 @@ int main(int argc,char **argv)try {
     set_mode(mode,"HALO2_VERIFY_OBJECT_DISCONNECT");
     std::mt19937 rng(0xba7e0u+(census_mode?1u:0u)+(mode=="verify"?2u:0u));
     Totals t;
+    if(mode=="full-observation") {
+        constexpr std::array stores{0xba7e9u,0xba7eau,0xba7efu,0xba7f0u,0xba7f1u,0xba7f3u,0xba7fcu,
+            0xba805u,0xba80au,0xba80bu,0xba827u,0xba828u,0xba829u,0xba82eu,0xba83du};
+        std::set<std::uint32_t> visited;
+        for(unsigned n=0;n<cases;++n) {
+            auto fixture=author(rng,n);
+            if(!compare_instruction_interruptions(n,fixture,observed,reference,t,visited,32u))return 1;
+            if(n>=32u || n%16u==15u)continue;
+            for(auto site:stores) {
+                fixture.reject_after_store_pc=site;
+                if(!compare(n,fixture,observed,reference,t,false,{},true))return 1;
+            }
+        }
+        if(visited.size()!=37u)throw std::runtime_error("Object disconnect instruction coverage differs: "+
+                                                       std::to_string(visited.size()));
+        report(cases,t,disconnect::coverage().load(),unsigned(disconnect::branch_count),mode);
+        return 0;
+    }
     for(unsigned n=0;n<cases;++n) {
         const auto c=author(rng,n);
         if(!compare(n,c,native,reference,t))return 1;

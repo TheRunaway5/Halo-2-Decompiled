@@ -1,4 +1,6 @@
 #include "rendering/models/native_tu15_prt_cache_build.hpp"
+#include "rendering/models/native_tu15_live_prt.hpp"
+#include "halo2/source_runtime_memory.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include <algorithm>
 #include <iostream>
@@ -41,6 +43,13 @@ void emit(std::uint32_t value) {
 void emit(const std::vector<std::byte>& bytes) {
     std::cout.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
+void compare_abi(const SourcePhysicsWorldRuntimeAbi &a,const SourcePhysicsWorldRuntimeAbi &b) {
+    if(a.gp!=b.gp || a.xmm!=b.xmm || a.eflags!=b.eflags || a.fs_base!=b.fs_base ||
+       a.x87_depth!=b.x87_depth || a.x87_status!=b.x87_status ||
+       !a.floating_point || !b.floating_point || a.floating_point->mxcsr!=b.floating_point->mxcsr ||
+       a.floating_point->x87_control_word!=b.floating_point->x87_control_word)
+        throw std::runtime_error("Live PRT call state differs from observed cache builder");
+}
 }
 int main() try {
     while (std::cin.peek() != std::char_traits<char>::eof()) {
@@ -52,10 +61,13 @@ int main() try {
         abi.floating_point = SourcePhysicsFactoryFloatingPoint{std::uint16_t(word()), control};
         for (auto& lane : abi.xmm) for (auto& value : lane) value = word();
         Memory memory;
+        SourceRuntimeMemory live;
         for (auto& bytes : memory.banks) {
             std::cin.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
             if (!std::cin) throw std::runtime_error("Truncated native PRT bank");
         }
+        for(unsigned i=0;i<bases.size();++i)
+            live.mount(bases[i],memory.banks[i],SourceRuntimeMemory::Access::ReadWrite,"live PRT test bank");
         std::vector<SourcePhysicsContactRecordStore> stores;
         std::vector<SourcePhysicsWorldRuntimeAbi> resource_calls;
         SourcePhysicsContactRecordObserver observer = [&](const auto& event) { stores.push_back(event); };
@@ -76,6 +88,22 @@ int main() try {
         prt_cache_build_detail::bridge(state);
         if (parent_instructions) throw std::runtime_error("Native PRT executed translated instructions");
         const auto result = state.save();
+        // Run the actual model caller against identical poisoned stack and
+        // arena bytes. Its unobserved path must publish the same complete
+        // banks, logical store count and resource continuations.
+        auto actual=abi;
+        SourceRuntimeWriteSerial serial(live,SourceRuntimeWriteSerial::Visibility::CallBoundary);
+        const auto expected_calls=resource_calls.size();
+        native_live_prt::build(live,actual,*abi.floating_point,services,serial,nullptr);
+        compare_abi(result,actual);
+        if(serial.load()!=stores.size() || resource_calls.size()!=2*expected_calls || parent_instructions)
+            throw std::runtime_error("Live PRT store count or resource dispatch differs");
+        for(std::size_t i=0;i<expected_calls;++i)
+            compare_abi(resource_calls[i],resource_calls[i+expected_calls]);
+        resource_calls.resize(expected_calls);
+        for(unsigned i=0;i<bases.size();++i)
+            if(!std::ranges::equal(memory.banks[i],live.view(bases[i],sizes[i])))
+                throw std::runtime_error("Live PRT bank bytes differ");
         for (auto value : result.gp) emit(value);
         emit(result.eflags);
         emit(result.floating_point->mxcsr);

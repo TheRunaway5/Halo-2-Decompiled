@@ -35,7 +35,10 @@ struct alignas(16) GpuMaterial {
     // reflection cube map (append_environment_map), zero without one.
     // z: UNORM8 diffuse retention (T1 normal/grazing, then T2 normal/grazing),
     // zero for identity. w: finish roughness bits for an authored surface
-    // category, or zero when its reflection finish is unclassified.
+    // category, or zero when its reflection finish is unclassified. With
+    // character_pbr_flag, response.x and detail.w are the rough and smooth
+    // endpoints respectively, sampled using the original texture alpha.
+    // In that mode z holds the optional rubber profile (undersuit_response).
     std::array<std::uint32_t,4> detail{};
 };
 struct alignas(16) GpuLight {

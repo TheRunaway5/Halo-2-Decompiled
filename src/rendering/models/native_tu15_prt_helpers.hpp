@@ -1,5 +1,5 @@
 #pragma once
-#include "halo2/physics_contact_record.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -9,26 +9,16 @@
 namespace halo2::prt_helpers_detail {
 inline std::uint32_t read(const SourcePhysicsContactMemory& memory,
     std::uint32_t address, unsigned width = 4) {
-    std::array<std::byte, 4> bytes{};
-    memory.read(address, std::span(bytes).first(width));
-    std::uint32_t value{};
-    for (unsigned i = 0; i < width; ++i)
-        value |= std::uint32_t(std::to_integer<unsigned>(bytes[i])) << (8 * i);
-    return value;
+    return physics_step_detail::r(memory, address, width);
 }
 inline void store(SourcePhysicsContactMemory& memory, std::uint32_t address,
     std::uint32_t value, unsigned width, std::uint32_t site,
     const SourcePhysicsContactRecordObserver& observe) {
-    std::array<std::byte, 4> bytes{};
-    for (unsigned i = 0; i < width; ++i) bytes[i] = std::byte(value >> (8 * i));
-    SourcePhysicsContactRecordStore event{site, address, {}, {}};
-    if (observe) {
-        event.before.resize(width);
-        memory.read(address, event.before);
-        event.written.assign(bytes.begin(), bytes.begin() + width);
+    if (!observe && std::endian::native == std::endian::little) {
+        memory.write(address, std::as_bytes(std::span(&value, 1)).first(width));
+        return;
     }
-    memory.write(address, std::span(bytes).first(width));
-    if (observe) observe(event);
+    physics_step_detail::w(memory, observe, site, address, width, value);
 }
 
 struct SectionOffsets { std::uint32_t coefficients{}, last_count{}; };

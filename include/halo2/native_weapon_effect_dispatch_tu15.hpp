@@ -34,4 +34,16 @@ void native_weapon_effect_dispatch_tu15_run(SourcePhysicsContactMemory &,std::ui
     SourcePhysicsWorldRuntimeAbi &,const SourcePhysicsWorldRuntimeServices &,
     const SourcePhysicsContactRecordObserver & = {},
     const NativeWeaponZoomResetObserverTu15 & = {});
+
+template<class State>
+void native_weapon_effect_dispatch_tu15_state(State &state, std::uint32_t entry) {
+    auto abi = state.save();
+    try {
+        native_weapon_effect_dispatch_tu15_run(state.memory, entry, abi, state.services, state.observe);
+    } catch (...) {
+        state.load(abi);
+        throw;
+    }
+    state.load(abi);
+}
 }

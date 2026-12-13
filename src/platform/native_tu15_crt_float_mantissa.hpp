@@ -4,9 +4,9 @@
 
 namespace halo2::native_tu15_crt_float {
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void add_word_with_carry(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     frame.cursor = frame.read(0x3336f0u, frame.stack + 4);
     frame.push(0x3336f4u, frame.text);
     frame.text = frame.read(0x3336f5u, frame.stack + 12);
@@ -34,9 +34,9 @@ void add_word_with_carry(State &state) {
     (void)frame.pop(0x333710u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void copy_mantissa(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     frame.result = frame.read(0x332bf8u, frame.stack + 8);
     frame.scratch = frame.read(0x332bfcu, frame.stack + 4);
     frame.push(0x332c00u, 3);
@@ -57,9 +57,9 @@ void copy_mantissa(State &state) {
     (void)frame.pop(0x332c12u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void mantissa_is_zero(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     frame.at(0x332c13u);
     frame.result = state.flags.logic(0, 4);
     for (;;) {
@@ -86,9 +86,9 @@ void mantissa_is_zero(State &state) {
     (void)frame.pop(0x332c28u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void discarded_bits_are_zero(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     frame.result = frame.read(0x332b07u, frame.stack + 8);
     frame.push(0x332b0bu, 32);
     frame.scratch = frame.pop(0x332b0du);
@@ -132,9 +132,9 @@ void discarded_bits_are_zero(State &state) {
     (void)frame.pop(0x332b28u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void increment_mantissa_bit(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &word_address = state.gp[7];
     frame.result = frame.read(0x332b39u, frame.stack + 8);
     frame.push(0x332b3du, frame.text);
@@ -163,7 +163,7 @@ void increment_mantissa_bit(State &state) {
     frame.cursor = state.flags.shift(frame.cursor, std::uint8_t(frame.scratch), 4);
     frame.push(0x332b59u, frame.cursor);
     frame.forward(0x332b5au, frame.result);
-    frame.call(0x332b5cu, 0x332b61u, add_word_with_carry<State>);
+    frame.call(0x332b5cu, 0x332b61u, add_word_with_carry<Image, State>);
     frame.discard_arguments(0x332b61u, 12);
     frame.at(0x332b64u);
     frame.text = state.flags.increment(frame.text, 4, true);
@@ -179,7 +179,7 @@ void increment_mantissa_bit(State &state) {
             frame.push(0x332b6eu, word_address);
             frame.push(0x332b6fu, 1);
             frame.forward(0x332b71u, word_address);
-            frame.call(0x332b73u, 0x332b78u, add_word_with_carry<State>);
+            frame.call(0x332b73u, 0x332b78u, add_word_with_carry<Image, State>);
             frame.discard_arguments(0x332b78u, 12);
             frame.at(0x332b7bu);
             frame.text = state.flags.increment(frame.text, 4, true);
@@ -195,9 +195,9 @@ void increment_mantissa_bit(State &state) {
     (void)frame.pop(0x332b85u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void round_mantissa(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &word_index = state.gp[3];
     auto &position = state.gp[7];
     frame.open(0x332b86u, 0x332b87u);
@@ -240,7 +240,7 @@ void round_mantissa(State &state) {
         frame.scratch = position + 1;
         frame.push(0x332bb7u, frame.scratch);
         frame.push(0x332bb8u, frame.result);
-        frame.call(0x332bb9u, 0x332bbeu, discarded_bits_are_zero<State>);
+        frame.call(0x332bb9u, 0x332bbeu, discarded_bits_are_zero<Image, State>);
         frame.at(0x332bbeu);
         state.flags.logic(frame.result, 4);
         frame.scratch = frame.pop(0x332bc0u);
@@ -249,7 +249,7 @@ void round_mantissa(State &state) {
         if (state.flags.zf) {
             frame.push(0x332bc4u, position);
             frame.forward(0x332bc5u, frame.base + 8);
-            frame.call(0x332bc8u, 0x332bcdu, increment_mantissa_bit<State>);
+            frame.call(0x332bc8u, 0x332bcdu, increment_mantissa_bit<Image, State>);
             frame.scratch = frame.pop(0x332bcdu);
             frame.scratch = frame.pop(0x332bceu);
             frame.store(0x332bcfu, frame.base - 4, 4, frame.result);
@@ -283,7 +283,7 @@ void round_mantissa(State &state) {
         constexpr std::uint32_t fill_site = 0x332beeu;
         frame.at(fill_site);
         while (frame.scratch) {
-            physics_step_detail::w(state.memory, state.observe, fill_site, position, 4, frame.result);
+            physics_step_detail::w(state.memory, state.observe, frame.pc(fill_site), position, 4, frame.result);
             position += (state.other_flags & 0x400u) ? std::uint32_t(-4) : 4u;
             --frame.scratch;
             frame.at(fill_site);
@@ -297,9 +297,9 @@ void round_mantissa(State &state) {
     (void)frame.pop(0x332bf7u);
 }
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void shift_mantissa_right(State &state) {
-    FormatterCall<State> frame{state};
+    FormatterCall<State, Image> frame{state};
     auto &mantissa = state.gp[3];
     auto &low_mask = state.gp[7];
     frame.open(0x332c2cu, 0x332c2du);
@@ -398,9 +398,9 @@ enum class BinaryFormatField : std::uint32_t {
     exponent_width = 12, output_width = 16, exponent_bias = 20,
 };
 
-template<class State>
+template<SourcePhysicsContactImage Image, class State>
 struct BinaryFloatEncoding {
-    FormatterCall<State> frame;
+    FormatterCall<State, Image> frame;
     auto &flags() const { return frame.state.flags; }
 
     std::uint32_t mantissa() const { return frame.base - 12; }
@@ -464,7 +464,7 @@ struct BinaryFloatEncoding {
     void encode_zero_exponent() {
         frame.at(0x332cf2u);
         biased_exponent = flags().logic(0, 4);
-        frame.call(0x332cf4u, 0x332cf9u, mantissa_is_zero<State>);
+        frame.call(0x332cf4u, 0x332cf9u, mantissa_is_zero<Image, State>);
         frame.at(0x332cf9u);
         flags().logic(frame.result, 4);
         frame.scratch = frame.pop(0x332cfbu);
@@ -510,17 +510,17 @@ struct BinaryFloatEncoding {
         frame.at(0x332d4fu);
         frame.result = mantissa();
         frame.push(0x332d52u, frame.result);
-        frame.call(0x332d53u, 0x332d58u, copy_mantissa<State>);
+        frame.call(0x332d53u, 0x332d58u, copy_mantissa<Image, State>);
         frame.at(0x332d58u);
         frame.result = mantissa();
         frame.push(0x332d5bu, exponent);
         frame.push(0x332d5cu, frame.result);
-        frame.call(0x332d5du, 0x332d62u, shift_mantissa_right<State>);
+        frame.call(0x332d5du, 0x332d62u, shift_mantissa_right<Image, State>);
         frame.forward(0x332d62u, format(BinaryFormatField::precision));
         frame.at(0x332d65u);
         frame.result = mantissa();
         frame.push(0x332d68u, frame.result);
-        frame.call(0x332d69u, 0x332d6eu, round_mantissa<State>);
+        frame.call(0x332d69u, 0x332d6eu, round_mantissa<Image, State>);
         frame.result = frame.read(0x332d6eu, format(BinaryFormatField::exponent_width));
         frame.at(0x332d71u);
         frame.result = flags().increment(frame.result, 4, false);
@@ -528,7 +528,7 @@ struct BinaryFloatEncoding {
         frame.at(0x332d73u);
         frame.result = mantissa();
         frame.push(0x332d76u, frame.result);
-        frame.call(0x332d77u, 0x332d7cu, shift_mantissa_right<State>);
+        frame.call(0x332d77u, 0x332d7cu, shift_mantissa_right<Image, State>);
         frame.discard_arguments(0x332d7cu, 32);
         finish_underflow();
     }
@@ -545,7 +545,7 @@ struct BinaryFloatEncoding {
         frame.at(0x332d96u);
         frame.result = mantissa();
         frame.push(0x332d99u, frame.result);
-        frame.call(0x332d9au, 0x332d9fu, shift_mantissa_right<State>);
+        frame.call(0x332d9au, 0x332d9fu, shift_mantissa_right<Image, State>);
         biased_exponent = frame.read(0x332d9fu, format(BinaryFormatField::exponent_bias));
         biased_exponent = flags().plus(biased_exponent, frame.read(0x332da2u, format(BinaryFormatField::exponent_limit)), 4);
         frame.scratch = frame.pop(0x332da4u);
@@ -567,7 +567,7 @@ struct BinaryFloatEncoding {
         frame.push(0x332db5u, frame.result);
         frame.at(0x332db6u);
         biased_exponent = flags().plus(biased_exponent, exponent, 4);
-        frame.call(0x332db8u, 0x332dbdu, shift_mantissa_right<State>);
+        frame.call(0x332db8u, 0x332dbdu, shift_mantissa_right<Image, State>);
         frame.scratch = frame.pop(0x332dbdu);
         frame.scratch = frame.pop(0x332dbeu);
         frame.at(0x332dbfu);
@@ -578,12 +578,12 @@ struct BinaryFloatEncoding {
         frame.at(0x332d10u);
         frame.result = backup();
         frame.push(0x332d13u, frame.result);
-        frame.call(0x332d14u, 0x332d19u, copy_mantissa<State>);
+        frame.call(0x332d14u, 0x332d19u, copy_mantissa<Image, State>);
         frame.forward(0x332d19u, format(BinaryFormatField::precision));
         frame.at(0x332d1cu);
         frame.result = mantissa();
         frame.push(0x332d1fu, frame.result);
-        frame.call(0x332d20u, 0x332d25u, round_mantissa<State>);
+        frame.call(0x332d20u, 0x332d25u, round_mantissa<Image, State>);
         frame.discard_arguments(0x332d25u, 16);
         frame.at(0x332d28u);
         flags().logic(frame.result, 4);
@@ -660,9 +660,9 @@ struct BinaryFloatEncoding {
     }
 };
 
-template<class State>
+template<SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15, class State>
 void encode_binary_float(State &state) {
-    BinaryFloatEncoding<State> conversion{{state}};
+    BinaryFloatEncoding<Image, State> conversion{{state}};
     if (conversion.load_extended()) conversion.encode_zero_exponent();
     else conversion.classify_and_encode();
     conversion.pack_result();

@@ -38,6 +38,7 @@
 #include "halo2/netcode_mode.hpp"
 #include "halo2/physics_impulse_journal.hpp"
 #include "halo2/native_weapon_zoom_audio_tu15.hpp"
+#include "halo2/multiplayer_sound_journal_tu15.hpp"
 namespace halo2 {
 class SourceDynamicObjectScene;
 class MultiplayerSnapshotOrigin;
@@ -423,6 +424,7 @@ struct MultiplayerState {
   std::vector<UnitDamageEffectEvent> unit_damage_effects;
   std::vector<NativeWeaponEffectEvent> weapon_effects;
   std::vector<NativeWeaponZoomAudioEventTu15> weapon_zoom_audio;
+  std::vector<MultiplayerSoundEventTu15> source_sound_events;
   std::vector<SourceMultiplayerEventTu15> source_engine_events;
   std::optional<SourceGameplayFadeJournalTu15> source_gameplay_fade;
   std::vector<UnitDamageVoiceEvent> unit_damage_voices;
@@ -751,6 +753,8 @@ private:
   std::uint32_t weapon_effect_serial_{};
   std::vector<NativeWeaponZoomAudioEventTu15> weapon_zoom_audio_journal_;
   std::uint64_t weapon_zoom_audio_serial_{};
+  std::vector<MultiplayerSoundEventTu15> source_sound_events_;
+  std::uint64_t source_sound_serial_{};
   std::vector<SourceMultiplayerEventTu15> source_engine_events_;
   std::optional<SourceGameplayFadeJournalTu15> source_gameplay_fade_;
   std::uint32_t source_engine_event_serial_{};
@@ -1105,6 +1109,9 @@ struct MultiplayerOptions {
   bool defer_initial_player_spawn{};
   std::function<void(MultiplayerPlayer&,unsigned)> player_birth_owner;
   std::function<void(MultiplayerMatch&)> pre_player_update_owner;
+  // Only interactive local games opt in. Playback never publishes a recent film.
+  std::filesystem::path theater_directory;
+  std::shared_ptr<class TheaterPlayback> theater;
 };
 int run_multiplayer(const MultiplayerOptions &);
 } // namespace halo2

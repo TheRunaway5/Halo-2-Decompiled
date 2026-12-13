@@ -8,6 +8,7 @@ STATE=re.compile(r'struct LiveState : physics_world_runtime_detail::WorldState \
 STATE_PINS=('086a7e9e0eaa7ac687afb8b8094118d1211250698a0911a0beac4447b116ec46','457d3eb1f274d921aee28c9dd02f321d20e0b442a4469a1734c55e74cd543575')
 HELPER_PIN='e7000a01d437d173c93ab95f59cfe991ba439b4db8cb86f014fc966a2730aad1'
 INCLUDE='#include "physics/runtime/native_tu15_solver_hull_initialize_source_owner.hpp"\n'
+HEAP_GROWTH_INCLUDE='#include "halo2/detail/native_tu15_heap_growth.hpp"\n'
 RAW_CONTEXTS=(('474f03b91b22890d68e62c38e2397369437b7e93d699150091907b02a8ba82d7', '1d97a2827ec4426bdd7077b006ea21a2adf19d9020e35fe91ade4be3f357bdb4', '5901d2c9c67421f4dabe988f833de38ce4a22dd4cb0778fbf19eb0fd0cb55ce0'), ('56075468bf5123e211ba5bac6ed106d71191dbd4a4e72b307a7ffe5f8debaccb', '1d97a2827ec4426bdd7077b006ea21a2adf19d9020e35fe91ade4be3f357bdb4', 'aba69140bdfbfe48111ef3727b7bb22a4891a8daa06770aabcb75183386d5849'))
 PREPARED_CONTEXTS=(('e5816fcaa3baf4378b58833b9fdf7ff025cb51c75f7dddc16c630e952058c02d', '1d97a2827ec4426bdd7077b006ea21a2adf19d9020e35fe91ade4be3f357bdb4', '37477844625e78f7f747e917b6bc039f03390bfaa5419a9843557f0af9e17052'), ('eda02e2ab26aa9d6771477be503163a704cce80b7d9538bbe0b9d4ab1418364d', '1d97a2827ec4426bdd7077b006ea21a2adf19d9020e35fe91ade4be3f357bdb4', '8aee54bced297db8c7b162c84479071889c2bfc03472376f8a6cba0b7f68b851'))
 FRONTIERS=((3224928, 3224929), (3224937, 3224944), (3224944, 3224945), (3224947, 3224951), (3224954, 3224959), (3224988, 3224992), (3224992, 3224996), (3224996, 3225002), (3225009, 3225017), (3225017, 3225025), (3225025, 3225033), (3225033, 3225041), (3225045, 3225046), (3225050, 3225051), (3225053, 3225058), (3225062, 3225063), (3225065, 3225070), (3225070, 3225073), (3225073, 3225076), (3225105, 3225109), (3225109, 3225113), (3225113, 3225119), (3225126, 3225129), (3225129, 3225132), (3225160, 3225165), (3225169, 3225175), (3225175, 3225180), (3225184, 3225188), (3225188, 3225192), (3225192, 3225197), (3225197, 3225200), (3225200, 3225203), (3225203, 3225208), (3225208, 3225212), (3225212, 3225219), (3225219, 3225222), (3225222, 3225225), (3225225, 3225226), (3225228, 3225229), (3225232, 3225235), (3225235, 3225238), (3225238, 3225239), (3225241, 3225242))
@@ -87,6 +88,8 @@ def replace_solver_hull_initialize(source):
     result=source[:match.start()]+overlay(body,False,fresh)+source[match.end():]
     if result.count('namespace halo2 {')!=1:raise ValueError('Hull-initialize global preamble anchor drift')
     at=result.index('namespace halo2 {')
+    if result[:at].endswith(HEAP_GROWTH_INCLUDE):
+        at-=len(HEAP_GROWTH_INCLUDE)
     return result[:at]+INCLUDE+result[at:]
 def remove_solver_hull_initialize(source):
     found=authenticate(source)

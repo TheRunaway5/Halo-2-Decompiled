@@ -542,7 +542,7 @@ thread_local const M* requester_memory=nullptr;
 thread_local const AnimationResourceRequester* bound_requester=nullptr;
 thread_local bool requester_backwards=false;
 bool has_animation_resource_requester(const M& memory) {
-  return &memory==requester_memory && bound_requester && *bound_requester;
+  return &device_animation::position_track_backing(memory)==requester_memory && bound_requester && *bound_requester;
 }
 void touch_animation_resource(const M& m,u32 graph,u32 animation,u32 return_address) {
   if(!(r8(m,animation+0x16u)&0x10u))return;
@@ -4838,6 +4838,7 @@ void detail::request_animation_resource(const M& m,AnimationResourceTouch touch)
   // wholly below that frame still belongs to its real World backing.
   if(std::uint64_t(touch.row)+20u<=Frame::base)
     while(const auto* frame=dynamic_cast<const FrameMemory*>(backing))backing=&frame->backing();
+  backing=&device_animation::position_track_backing(*backing);
   if(!has_animation_resource_requester(*backing))refuse("126200","animation resource admission without a bound requester");
   (*bound_requester)(*backing,touch);
 }

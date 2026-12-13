@@ -112,4 +112,85 @@ template<class State,class Reference,class Allied,class Decide> bool bridge(Stat
         [&](State &v,std::uint32_t *c,Trace<State> *t){return TeamHostility<State,Allied,Decide>(v,c,t,allied,decide);});
     return true;
 }
+
+template<bool LiteralCallbacks, class State, class Allied, class Decide>
+void run_native(State &state, Allied allied, Decide decide) {
+    using namespace logic;
+    Port<State, true, LiteralCallbacks> p{state, nullptr, nullptr, {}};
+    auto &g = p.gp;
+    auto &flags = p.flags;
+    const auto no_team = [&] {
+        p.at(0x1e787au); set_low_byte(g[eax], 1u);
+        p.ret(0x1e787cu, 0u);
+    };
+    p.at(0x1e7810u); flags.minus(g[ecx] & 0xffffu, 0xffffffffu, 2);
+    p.at(0x1e7814u); set_low_byte(g[eax], 1u);
+    p.at(0x1e7816u);
+    if (flags.zf) {
+        no_team();
+        return;
+    }
+    p.at(0x1e7818u); flags.minus(g[esi] & 0xffffu, 0xffffffffu, 2);
+    p.at(0x1e781cu);
+    if (flags.zf) {
+        no_team();
+        return;
+    }
+    g[edx] = p.read(0x1e781eu, globals::game_state, 4);
+    g[edx] = p.read(0x1e7824u, g[edx] + game_mode, 4);
+    p.at(0x1e7827u); p.compare32(g[edx], alliance_mode);
+    p.at(0x1e782au);
+    if (flags.zf) {
+        p.at(0x1e782cu); flags.logic(g[ecx] & 0xffffu, 2);
+        p.at(0x1e782fu);
+        if (flags.sf != flags.of) {
+            p.ret(0x1e787cu, 0u);
+            return;
+        }
+        p.at(0x1e7831u); flags.minus(g[ecx] & 0xffffu, teams, 2);
+        p.at(0x1e7835u);
+        if (flags.sf == flags.of) {
+            p.ret(0x1e787cu, 0u);
+            return;
+        }
+        p.at(0x1e7837u); flags.logic(g[esi] & 0xffffu, 2);
+        p.at(0x1e783au);
+        if (flags.sf != flags.of) {
+            p.ret(0x1e787cu, 0u);
+            return;
+        }
+        p.at(0x1e783cu); flags.minus(g[esi] & 0xffffu, teams, 2);
+        p.at(0x1e7840u);
+        if (flags.sf == flags.of) {
+            p.ret(0x1e787cu, 0u);
+            return;
+        }
+        p.at(0x1e7842u); g[edx] = widen16(g[ecx]);
+        g[ecx] = p.read(0x1e7845u, globals::alliances, 4);
+        p.at(0x1e784bu); g[eax] = widen16(g[esi]);
+        p.at(0x1e784eu); g[edx] = flags.shift(g[edx], 4u, 4);
+        p.at(0x1e7851u); g[ecx] = flags.plus(g[ecx], alliance_bits, 4);
+        p.at(0x1e7857u); g[edx] = flags.plus(g[edx], g[eax], 4);
+        p.push(0x1e7859u, g[ecx]);
+        p.call(0x1e785au, 0x1e785fu, 0xc1e90u, allied);
+        p.at(0x1e785fu); set_low_byte(g[eax], flags.minus(0u, g[eax] & 0xffu, 1));
+        p.at(0x1e7861u); set_low_byte(g[eax], flags.borrow(g[eax] & 0xffu, g[eax] & 0xffu, 1));
+        p.at(0x1e7863u); set_low_byte(g[eax], flags.increment(g[eax] & 0xffu, 1, false));
+        p.ret(0x1e7865u, 0u);
+        return;
+    }
+
+    p.at(0x1e7866u); p.compare32(g[edx], decided_mode);
+    p.at(0x1e7869u);
+    if (flags.zf) {
+        p.push(0x1e786bu, g[esi]);
+        p.push(0x1e786cu, g[ecx]);
+        p.call(0x1e786du, 0x1e7872u, 0x160a60u, decide);
+        p.ret(0x1e7872u, 0u);
+        return;
+    }
+    p.at(0x1e7873u); flags.minus(g[ecx] & 0xffffu, g[esi] & 0xffffu, 2);
+    p.at(0x1e7876u); set_low_byte(g[eax], !flags.zf);
+    p.ret(0x1e7879u, 0u);
+}
 } // namespace halo2::native_team_hostility_detail

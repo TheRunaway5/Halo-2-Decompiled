@@ -23,17 +23,27 @@ class CodecCopyBindings(unittest.TestCase):
     def test_installed_group_and_exact_prepared_retag(self):
         binding = module('native_codec_copy_replacements')
         specializer = module('specialize_native_operands')
+        prepare = specializer.prepare_operands
         for name, group in zip(binding.UNITS,binding.ENTRY_GROUPS,strict=True):
             source = (ROOT/name).read_text()
             expected = [f'{entry:x}' for entry in group]
             self.assertEqual(binding.installed_entries(source),expected)
-            prepared,receipt = specializer.specialize(source)
+            prepared,receipt = prepare(source)
             self.assertEqual(receipt['native_codec_copy_entries'],expected)
             self.assertEqual(binding.installed_entries(prepared),expected)
-            self.assertEqual(specializer.specialize(prepared)[0],prepared)
+            self.assertEqual(prepare(prepared)[0],prepared)
             self.assertEqual(binding.remove_codec_copy(prepared),
-                             specializer.specialize(binding.remove_codec_copy(source))[0])
+                             prepare(binding.remove_codec_copy(source))[0])
+            with tempfile.TemporaryDirectory(dir=os.environ.get('HALO2_TEST_SCRATCH')) as directory:
+                compiled=Path(directory)/Path(name).name
+                subprocess.run([sys.executable,'-B',str(ROOT/'tools/specialize_native_operands.py'),
+                                '--source',str(ROOT/name),'--output',str(compiled)],check=True,stdout=subprocess.DEVNULL)
+                full=compiled.read_text()
+                full_receipt=json.loads(compiled.with_suffix('.operands.json').read_text())
+            self.assertEqual(full_receipt['native_codec_copy_entries'],expected)
+            self.assertEqual(binding.installed_entries(full),expected)
             for entry in group:
+                self.assertEqual(binding.BODY[entry].search(full)[0],binding.BODY[entry].search(prepared)[0])
                 raw = binding._callback(entry,False)
                 literal = binding._callback(entry,True)
                 for original,changed in (
@@ -44,7 +54,7 @@ class CodecCopyBindings(unittest.TestCase):
                 ):
                     self.assertNotEqual(changed,original)
                     with self.assertRaises(ValueError):
-                        specializer.specialize(changed)
+                        prepare(changed)
 
     def test_exact_group_reversal_labels_and_header_position(self):
         binding = module('native_codec_copy_replacements')

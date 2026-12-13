@@ -2,6 +2,7 @@
 #include "halo2/menu_world_vertex_catalog.hpp"
 #include "halo2/source_tag_metadata.hpp"
 #include "halo2/source_view_projection.hpp"
+#include "source_shadow_collection_stats.hpp"
 #include <vulkan/vulkan_core.h>
 #include <algorithm>
 #include <bit>
@@ -10,6 +11,23 @@
 
 namespace halo2 {
 namespace {
+// One contiguous copy per main view. Preserve each original extent on read
+// so adjacent fields can still reside in separate native allocations.
+constexpr std::array<std::pair<std::uint32_t,std::size_t>,13> phase_fields{{
+    {0x491e22u,2},{0x491e27u,1},{0x4c65f0u,8},{0x491e68u,8},
+    {0x4c65c0u,12},{0x491e38u,12},{0x4c6600u,8},{0x491e78u,8},
+    {0x4922f4u,8},{0x4c6634u,192},{0x4c686cu,4},{0x4117e0u,8},{0x515ec0u,4}}};
+constexpr std::array timed_fields{0xacu,0x3cu,0x40u,0x190u,0x194u};
+constexpr auto phase_bytes=[] {
+    std::size_t bytes=4*timed_fields.size();
+    for(const auto& field:phase_fields)bytes+=field.second;
+    return bytes;
+}();
+template<class Visit>void visit_phase_inputs(const SourceRuntimeMemory& memory,
+    std::uint32_t effect,Visit visit) {
+    for(const auto& [address,extent]:phase_fields)visit(memory.view(address,extent));
+    for(const auto offset:timed_fields)visit(memory.view(effect+offset,4));
+}
 template<class T>T read(const SourceRuntimeMemory& memory,std::uint32_t address) {
     T value;std::memcpy(&value,memory.view(address,sizeof(value)).data(),sizeof(value));return value;
 }
@@ -97,12 +115,16 @@ void completed_program(const SourceShadowMaterial& authored) {
 }
 void SourceLiveShadowPhaseInputsTu15::validate_live(const RendererTargets::Use& use) const {
     attachments(use);
-    if(!memory_ || use.bank().generation!=generation_ || use.device_address()!=device_ ||
+    if(!memory_ || retained_.size()!=phase_bytes ||
+       use.bank().generation!=generation_ || use.device_address()!=device_ ||
        effect_backing(*memory_,timed_effect_source_)!=timed_effect_)
         throw FormatError("live shadow phase owner lost its native memory or attachment identity");
-    for(const auto& input:retained_)if(!std::equal(input.bytes.begin(),input.bytes.end(),
-        memory_->view(input.address,input.bytes.size()).begin()))
-        throw FormatError("live shadow phase camera/clip inputs changed before synchronous consumption");
+    auto current=retained_.data();
+    visit_phase_inputs(*memory_,timed_effect_source_,[&](auto bytes) {
+        if(std::memcmp(current,bytes.data(),bytes.size()))
+            throw FormatError("live shadow phase camera/clip inputs changed before synchronous consumption");
+        current+=bytes.size();
+    });
 }
 std::array<ShaderVector,12> SourceLiveShadowPhaseInputsTu15::camera(const RendererTargets::Use& use)const {
     validate_live(use);std::array<ShaderVector,12> result;
@@ -111,6 +133,17 @@ std::array<ShaderVector,12> SourceLiveShadowPhaseInputsTu15::camera(const Render
 const SourceShadowScenePhaseInput& SourceLiveShadowPhaseInputsTu15::phase(
     const RendererTargets::Use& use,const Cache& cache,SourceShadowPhase phase,
     const MenuWorldSourcePass& pass,unsigned vertex_class,const SourceShadowMaterial& completed)const {
+    return checked_phase(use,cache,phase,pass,vertex_class,completed,nullptr);
+}
+const SourceShadowScenePhaseInput& SourceLiveShadowPhaseInputsTu15::phase(
+    const RendererTargets::Use& use,const Cache& cache,SourceShadowPhase phase,
+    const SourceLiveShadowPassTu15& resident,unsigned vertex_class,const SourceShadowMaterial& completed)const {
+    return checked_phase(use,cache,phase,resident.pass(),vertex_class,completed,&resident);
+}
+const SourceShadowScenePhaseInput& SourceLiveShadowPhaseInputsTu15::checked_phase(
+    const RendererTargets::Use& use,const Cache& cache,SourceShadowPhase phase,
+    const MenuWorldSourcePass& pass,unsigned vertex_class,const SourceShadowMaterial& completed,
+    const SourceLiveShadowPassTu15* resident)const {
     validate_live(use);
     if(phase!=SourceShadowPhase::Generate && phase!=SourceShadowPhase::Apply)
         throw FormatError("live shadow phase is outside the original two-phase path");
@@ -122,6 +155,17 @@ const SourceShadowScenePhaseInput& SourceLiveShadowPhaseInputsTu15::phase(
        pass.choice().shader_lod!=m.selected_shader_lod || selected.template_pass!=pass.template_pass() ||
        selected.implementation!=pass.choice().implementation)
         throw FormatError("live shadow phase lost its actual selected material/pass/class identity");
+    const auto bit=1u<<vertex_class;
+    if(resident) {
+        if(&pass.cache_owner()!=&cache)
+            throw FormatError("live shadow resident pass has a foreign Cache owner");
+        // Only the bit is shared. No pointer or mutable payload is published.
+        if(resident->validated_classes_.load(std::memory_order_relaxed)&bit) {
+            completed_program(completed);
+            if(auto* stats=detail::shadow_collection_stats())++stats->class_hits;
+            return phases_[apply?1u:0u];
+        }
+    }
     //Re-resolve the retained choice against this Cache; a pass from another
     //cache must not import its state ranges or declaration into this owner.
     const auto actual=load_menu_world_source_pass(cache,pass.shader(),pass.choice());
@@ -142,6 +186,8 @@ const SourceShadowScenePhaseInput& SourceLiveShadowPhaseInputsTu15::phase(
         if(index>=192 || (index>=12 && index<=17) || (index>=37 && index<=39) ||
            index==49 || index>=173)
             throw FormatError("live shadow selected program consumes unowned constant residue");
+    if(resident)resident->validated_classes_.fetch_or(bit,std::memory_order_relaxed);
+    if(auto* stats=detail::shadow_collection_stats())++stats->class_checks;
     return phases_[apply?1u:0u];
 }
 SourceLiveShadowPhaseInputsTu15 source_live_shadow_phase_inputs_tu15(
@@ -153,10 +199,6 @@ SourceLiveShadowPhaseInputsTu15 source_live_shadow_phase_inputs_tu15(
         logical_surface={use.bank().depth_stencil.width,use.bank().depth_stencil.height};
     if(!logical_surface[0] || !logical_surface[1] || logical_surface[0]>32767 || logical_surface[1]>32767)
         throw FormatError("live shadow logical surface exceeds its positive signed-short camera bank");
-    const auto retain=[&](std::uint32_t address,std::size_t extent) {
-        const auto bytes=memory.view(address,extent);
-        output.retained_.push_back({address,{bytes.begin(),bytes.end()}});
-    };
     if(read<std::int16_t>(memory,0x491e22u) || read<std::uint8_t>(memory,0x491e27u))
         throw FormatError("live shadow phases require the actual ordinary unscaled submitting view");
     const auto global_viewport=read<std::array<std::int16_t,4>>(memory,0x4c65f0u);
@@ -182,7 +224,7 @@ SourceLiveShadowPhaseInputsTu15 source_live_shadow_phase_inputs_tu15(
         throw FormatError("live shadow actual near/far inputs do not admit ordinary fixed-W clipping");
     output.timed_effect_source_=read<std::uint32_t>(memory,0x515ec0u);
     output.timed_effect_=effect_backing(memory,output.timed_effect_source_);
-    for(unsigned offset:{0xacu,0x3cu,0x40u,0x190u,0x194u})
+    for(unsigned offset:timed_fields)
         if(read<std::uint32_t>(memory,output.timed_effect_source_+offset))
             throw FormatError("live shadow timed-boundary or near/far override requires its unresolved source owner");
     //E0 is the current requested main mode; E4 is a separate retained
@@ -236,11 +278,10 @@ SourceLiveShadowPhaseInputsTu15 source_live_shadow_phase_inputs_tu15(
         phase.surface_size=n?std::array<float,2>{float(logical_surface[0]),float(logical_surface[1])}:
             std::array<float,2>{128,128};
     }
-    for(const auto [address,extent]:std::array<std::pair<std::uint32_t,std::size_t>,13>{{
-        {0x491e22u,2},{0x491e27u,1},{0x4c65f0u,8},{0x491e68u,8},
-        {0x4c65c0u,12},{0x491e38u,12},{0x4c6600u,8},{0x491e78u,8},
-        {0x4922f4u,8},{0x4c6634u,192},{0x4c686cu,4},{0x4117e0u,8},{0x515ec0u,4}}})retain(address,extent);
-    for(unsigned offset:{0xacu,0x3cu,0x40u,0x190u,0x194u})retain(output.timed_effect_source_+offset,4);
+    output.retained_.reserve(phase_bytes);
+    visit_phase_inputs(memory,output.timed_effect_source_,[&](auto bytes) {
+        output.retained_.insert(output.retained_.end(),bytes.begin(),bytes.end());
+    });
     return output;
 }
 } // namespace halo2

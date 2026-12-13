@@ -1,147 +1,18 @@
 #pragma once
 
 #include "native_campaign_ai_behavior_score_frame_tu15.hpp"
-#include "physics/runtime/native_tu15_world_pressure_2335b0.hpp"
+#include "physics/runtime/native_object_heap_pressure_frame.hpp"
 
 namespace halo2::native_campaign_checkpoint_pressure_tu15 {
 using namespace native_campaign_ai_behavior_score_detail;
-namespace metric = native_pool_pressure_metric;
 
 inline bool less(const Frame &s) { return s.flags.sf != s.flags.of; }
 inline bool at_most(const Frame &s) { return less(s) || s.flags.zf; }
 
-inline void pool_usage(Frame &s) {
-    struct SelectedFrame : physics_world_runtime_detail::WorldState {
-        using WorldState::WorldState;
-        const bool selected_observation_pcs = true;
-    };
-    SelectedFrame child{s.memory, s.observe, s.services, s.image};
-    child.load(s.save());
-    try {
-        if (!native_world_pressure_2335b0::run(child))
-            throw std::runtime_error("Checkpoint pressure requires its native pool-usage owner");
-    } catch (...) {
-        s.load(child.save());
-        throw;
-    }
-    s.load(child.save());
-}
-
 inline void usage_level(Frame &s, Word continuation) {
-    auto &[eax, ecx, edx, ebx, esp, ebp, esi, edi] = s.gp;
-    auto &flags = s.flags;
-    eax = s.read(0x149ad0u, 0x486074u);
-    s.push_word(0x149ad5u, ebx);
-    s.push_word(0x149ad6u, edi);
-    s.at(0x149ad7u);
-    edi = flags.logic(0u, 4u);
-    s.at(0x149ad9u);
-    flags.logic(eax, 4u);
-    s.at(0x149adbu);
-    if (!flags.zf) {
-        ecx = s.read(0x149addu, eax + 0x20u);
-        s.at(0x149ae0u);
-        flags.logic(ecx, 4u);
-        s.at(0x149ae2u);
-        if (!at_most(s)) {
-            s.at(0x149ae4u);
-            edi = 3u;
-        }
-    }
-    eax = s.read(0x149ae9u, 0x486070u);
-    s.at(0x149aeeu);
-    ebx = flags.logic(0u, 4u);
-    s.at(0x149af0u);
-    flags.logic(eax, 4u);
-    s.at(0x149af2u);
-    if (!flags.zf) {
-        ecx = s.read(0x149af4u, eax + 0x20u);
-        s.at(0x149af7u);
-        flags.logic(ecx, 4u);
-        s.at(0x149af9u);
-        if (!at_most(s)) {
-            s.at(0x149afbu);
-            ebx = 3u;
-        }
-    }
-    eax = s.read(0x149b00u, 0x48606cu);
-    s.at(0x149b05u);
-    flags.logic(eax, 4u);
-    s.at(0x149b07u);
-    if (flags.zf) {
-        s.at(0x149b69u);
-        eax = flags.logic(0u, 4u);
-    } else {
-        s.xmm[0] = metric::convert(s.xmm[0], s.read(0x149b09u, eax + 0xf0340u));
-        s.xmm[0] = metric::scale(s.xmm[0], s.read(0x149b11u, 0x46a144u));
-        s.xmm[1] = s.scalar(0x149b19u, 0x456910u);
-        s.at(0x149b21u);
-        flags.scalar_compare(s.xmm[1], s.xmm[0], false);
-        s.push_word(0x149b24u, esi);
-        s.at(0x149b25u);
-        esi = 3u;
-        s.at(0x149b2au);
-        if (!flags.cf && !flags.zf) {
-            s.push_word(0x149b2cu, 0x149b31u);
-            pool_usage(s);
-            s.xmm[1] = s.scalar(0x149b31u, 0x46a140u);
-            s.at(0x149b39u);
-            flags.scalar_compare(s.xmm[1], s.xmm[0], false);
-            s.at(0x149b3cu);
-            if (!flags.cf && !flags.zf) {
-                s.xmm[1] = s.scalar(0x149b3eu, 0x46a13cu);
-                s.at(0x149b46u);
-                flags.scalar_compare(s.xmm[1], s.xmm[0], false);
-                s.at(0x149b49u);
-                esi = 2u;
-                s.at(0x149b4eu);
-                if (!flags.cf && !flags.zf) {
-                    s.xmm[1] = s.scalar(0x149b50u, 0x46a138u);
-                    s.at(0x149b58u);
-                    flags.scalar_compare(s.xmm[1], s.xmm[0], false);
-                    s.at(0x149b5bu);
-                    esi = 1u;
-                    s.at(0x149b60u);
-                    if (!flags.cf && !flags.zf) {
-                        s.at(0x149b62u);
-                        esi = flags.logic(0u, 4u);
-                    }
-                }
-            }
-        }
-        s.at(0x149b64u);
-        eax = esi;
-        esi = s.pop_word(0x149b66u);
-        s.at(0x149b67u);
-    }
-    s.at(0x149b6bu);
-    flags.minus(eax, edi, 4u);
-    s.at(0x149b6du);
-    ecx = eax;
-    s.at(0x149b6fu);
-    if (at_most(s))
-        ecx = edi;
-    s.at(0x149b72u);
-    flags.minus(ebx, ecx, 4u);
-    s.at(0x149b74u);
-    if (!at_most(s)) {
-        edi = s.pop_word(0x149b76u);
-        s.at(0x149b77u);
-        eax = ebx;
-        ebx = s.pop_word(0x149b79u);
-        s.finish(0x149b7au, continuation);
-        return;
-    }
-    s.at(0x149b7bu);
-    flags.minus(eax, edi, 4u);
-    s.at(0x149b7du);
-    if (at_most(s)) {
-        s.at(0x149b7fu);
-        eax = edi;
-    }
-    edi = s.pop_word(0x149b81u);
-    ebx = s.pop_word(0x149b82u);
-    s.finish(0x149b83u, continuation);
+    native_object_heap_pressure_frame::classify(s,
+        native_world_pressure_2335b0::Observations<false>{true},
+        [&](Word pc) { s.finish(pc, continuation); });
 }
 
 inline void call_level(Frame &s, Word site, Word continuation) {

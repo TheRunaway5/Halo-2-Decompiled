@@ -43,6 +43,8 @@ struct Camera {
 static_assert(sizeof(Camera)==pt::Render::camera_bytes);
 struct Fixture {
     VkExtent2D target_extent{width,height};
+    std::size_t vertex_capacity=24;
+    VkClearColorValue background{{0,0,0,1}};
     unsigned environment_side=1;
     VkInstance instance{};VkPhysicalDevice physical{};VkDevice device{};VkQueue queue{};
     VkDebugUtilsMessengerEXT messenger{};
@@ -241,7 +243,7 @@ struct Fixture {
         framebuffer_info.width=target.width;framebuffer_info.height=target.height;framebuffer_info.layers=1;
         check(vkCreateFramebuffer(device,&framebuffer_info,nullptr,&framebuffer),"create fixture framebuffer");
         buffer(readback,VkDeviceSize(target.width)*target.height*4,VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        buffer(vertices,24*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        buffer(vertices,vertex_capacity*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         buffer(texture_upload,width*height*4,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         buffer(uniform,sizeof(WorldMaterialUniform),VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         std::memset(uniform.mapped,0,sizeof(WorldMaterialUniform));
@@ -328,7 +330,7 @@ struct Fixture {
         bool filtered=false,const std::array<Vec3,6>* sky_faces=nullptr,bool advance_frame=true,
         bool collect_temporal_stats=false,bool capture_frame=true,const VkViewport* actual_viewport=nullptr,
         std::span<const VkDescriptorSet> triangle_descriptors={}) {
-        require(primary.size()<=24,"fixture primary vertex bank overflow");
+        require(primary.size()<=vertex_capacity,"fixture primary vertex bank overflow");
         require(triangle_descriptors.empty() ||
             (primary.size()%3==0 && triangle_descriptors.size()==primary.size()/3),
             "fixture per-triangle descriptor bank mismatch");
@@ -371,7 +373,7 @@ struct Fixture {
             }
             renderer->end_lighting(command);
         }
-        std::array<VkClearValue,2> clear{};clear[0].color={{0,0,0,1}};clear[1].depthStencil={1,0};
+        std::array<VkClearValue,2> clear{};clear[0].color=background;clear[1].depthStencil={1,0};
         VkRenderPassBeginInfo render{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};render.renderPass=pass;render.framebuffer=framebuffer;
         render.renderArea={{0,0},target_extent};render.clearValueCount=2;render.pClearValues=clear.data();
         vkCmdBeginRenderPass(command,&render,VK_SUBPASS_CONTENTS_INLINE);
@@ -899,7 +901,11 @@ int unrelated_motion_noise(const std::filesystem::path& shaders,VkExtent2D exten
 #include "vanilla_surface_gpu_fixture.hpp"
 #include "moving_light_sampling_gpu_fixture.hpp"
 #include "alpha_shadow_history_gpu_fixture.hpp"
+#include "character_gpu_fixture.hpp"
 int main(int argc,char** argv)try {
+    if((argc==5 || argc==6 || (argc==7 && std::string_view(argv[6])=="--raking-light")) &&
+        std::string_view(argv[2])=="--character-preview")
+        return character_preview_gpu(argv[1],argv[3],argv[4],argc>=6?std::stoul(argv[5]):1024,argc==7);
     if(argc==4 && std::string_view(argv[2])=="--material-alias-history")
         return material_alias_history_gpu(argv[1],argv[3]);
     if(argc==3 && std::string_view(argv[2])=="--foreground-reflection-turn")
@@ -1112,6 +1118,29 @@ int main(int argc,char** argv)try {
         "Unfiltered Path Tracing lost the authored cube face or its destination-alpha mask");
     require(filtered_environment==fallback_environment,
         "The denoised resolve changed full-resolution authored cube reflection");
+    // Isolate gloss from coverage and specular strength. The matte texel
+    // should see the green mip, the polished texel the sharp red face.
+    // Half the constant ambient must survive in both, even after filtering.
+    {
+        auto character=authored_environment;
+        auto& coat=character.materials[0];
+        coat.texture[3]&=~pt::environment_mask_flag;
+        coat.texture[3]|=pt::character_pbr_flag|pt::environment_mip_flag|pt::source_flat_ambient_flag;
+        coat.response[0]=.65f;
+        coat.detail[3]=std::bit_cast<std::uint32_t>(.15f);
+        coat.color_guide={pt::source_default_ambient_kind,0,0x00404040u,0};
+        for(bool filtered:{false,true}) {
+            gpu.primary_color({1,1,1,0});
+            const auto matte=gpu.draw(character,primary,{},Camera{},~0u,false,filtered);
+            gpu.primary_color({1,1,1,1});
+            const auto glossy=gpu.draw(character,primary,{},Camera{},~0u,false,filtered);
+            require(mean(matte,1)>mean(matte,0)+70 && mean(glossy,0)>mean(glossy,1)+90,
+                "Character gloss lost its texture alpha or selected the wrong cube mip");
+            require(std::abs(mean(matte,2)-64.f)<2 && std::abs(mean(glossy,2)-64.f)<2,
+                "Character specular did not reserve its share of the diffuse response");
+        }
+        gpu.primary_color({1,1,1,.25f});
+    }
     reflective.texture[3]|=32u; // No diffuse lobe, even under a bright blue sky.
     require(gpu.draw(authored_environment,primary,{0,0,1})==fallback_environment,
         "An authored mirror added the traced environment to its cube reflection");
@@ -1222,6 +1251,27 @@ int main(int argc,char** argv)try {
         gpu.draw(carapace,primary,{},Camera{},~0u,false,true)==filtered_lens,
         "The visor lost its source mip filtering or disagreed between resolve paths");
     std::cout<<"Visor cube and nearby practical [red,green]: ["<<lens_red<<','<<lens_green<<"]\n";
+    // Chief's gloss map carries the two engraved lines even on the pass
+    // without DST_ALPHA blending. Separate cube (red) and sun (green).
+    plate.texture[3]=(plate.texture[3]&~pt::environment_mask_flag)|pt::character_pbr_flag;
+    plate.response={.19f,229.f/255,1,0};
+    plate.detail[3]=std::bit_cast<std::uint32_t>(.095f);
+    reflection_sun.color={0,.15f,0};
+    pt::update_geometry(carapace,primary,std::span(&reflection_sun,1));
+    for(bool filtered:{false,true}) {
+        const auto lens=[&](unsigned gloss) {
+            gpu.primary_color({1,1,1,float(gloss)/255});
+            return gpu.draw(carapace,primary,{},Camera{},~0u,false,filtered);
+        };
+        const auto line=lens(34),panel=lens(136),glass=lens(238);
+        for(unsigned channel:{0u,1u}) {
+            const auto low=mean(line,channel),mid=mean(panel,channel),high=mean(glass,channel);
+            std::cout<<"Visor contour filtered="<<filtered<<" channel="<<channel
+                <<" groove="<<low<<" panel="<<mid<<" glass="<<high<<'\n';
+            require(low>0 && low*2<mid && mid*1.5f<high,
+                "Visor contour vanished under the environment reflection or direct sun");
+        }
+    }
     gpu.primary_color({1,1,1,1});
     auto geometry=primary;
     const pt::Light light{{0,0,-1},8,{1,1,1},1};

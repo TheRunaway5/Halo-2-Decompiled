@@ -34,14 +34,24 @@ int main(int argc,char **argv)try {
     SourceMatchAuthority from(source.match,*source.source_objects),to(target.match,*target.source_objects);
     const SourceMatchAuthority::AuthorityDigest binding{std::byte{0x15},std::byte{0x24}};
     const auto cut=from.checkpoint(binding);
+    MultiplayerSoundCursorTu15 sounds;
+    need(!cut.match.source_sound_events.empty() && sounds.consume(cut.match.source_sound_events).empty() &&
+        sounds.serial==cut.match.source_sound_serial,"Authority cut lacks a real sound history");
     const auto encoded=encode_source_authority(cut);const auto decoded=decode_source_authority(encoded);
-    need(decoded.match.version==4 && decoded.match.weapon_zoom_audio_journal==cut.match.weapon_zoom_audio_journal &&
+    need(decoded.match.version==5 && decoded.match.weapon_zoom_audio_journal==cut.match.weapon_zoom_audio_journal &&
+        decoded.match.source_sound_events==cut.match.source_sound_events &&
+        decoded.match.source_sound_serial==cut.match.source_sound_serial &&
         decoded.match.weapon_zoom_audio_serial==cut.match.weapon_zoom_audio_serial &&
         decoded.match.weapon_zoom_audio_journal==source.match.state().weapon_zoom_audio &&
         encode_source_authority(decoded)==encoded,"Native codec changed retained zoom ownership/request/serial bytes");
     {auto invalid=decoded;invalid.match.version=3;rejects([&]{to.prepare(invalid,binding);});}
+    {auto invalid=decoded;invalid.match.version=4;rejects([&]{to.prepare(invalid,binding);});}
+    {auto invalid=decoded;++invalid.match.source_sound_serial;rejects([&]{to.prepare(invalid,binding);});}
     {auto invalid=decoded;invalid.match.weapon_zoom_audio_serial=0;rejects([&]{to.prepare(invalid,binding);});}
     auto prepared=to.prepare(decoded,binding);need(to.commit(std::move(prepared)),"Actual native zoom continuation did not commit");
+    const auto restored=target.match.state().source_sound_events;
+    need(restored==cut.match.source_sound_events && sounds.consume(restored).empty(),
+        "Authority adoption replayed or dropped a world sound");
     need(target.match.state().weapon_zoom_audio==source.match.state().weapon_zoom_audio &&
         target.match.state().players[id].source_zoom.current==0,"Committed native scope/journal cut changed");
     // This cursor and the unplayed normal cue belong to the accepted receipt.
@@ -52,6 +62,9 @@ int main(int argc,char **argv)try {
     for(unsigned n=0;n<36;++n) {
         controls[id].melee=n==0;source.match.step(controls);target.match.step(controls);
         const auto a=source.match.state(),b=target.match.state();
+        need(a.source_sound_events==b.source_sound_events,"Restored authority diverged in future sound requests");
+        sounds.consume(b.source_sound_events);
+        need(!sounds.missing_prefix,"Restored authority lost sound serials");
         need(a.weapon_zoom_audio==b.weapon_zoom_audio,"Restored native owner diverged in future zoom journal");
         need(a.players[id].source_zoom.current==b.players[id].source_zoom.current,
             "Restored native owner diverged in future scope reset");
@@ -65,7 +78,8 @@ int main(int argc,char **argv)try {
     }
     need(admitted && reset && forced==1 && !cursor.missing_prefix,
         "Continued real melee did not produce exactly one committed zoom reset");
-    const nlohmann::json report{{"passed",true},{"runtime_input","prepared MCC"},{"authority_checkpoint_version",4},
+    const nlohmann::json report{{"passed",true},{"runtime_input","prepared MCC"},{"authority_checkpoint_version",decoded.match.version},
+        {"retained_world_sounds",restored.size()},{"sound_serial_after_restore",sounds.serial},
         {"native_source_ticks_after_restore",36},{"retained_normal_requests",1},{"continued_forced_resets",forced},
         {"recipient_view",1},{"canonical_codec_roundtrip",true},{"invalid_version_and_serial_rejected",true},
         {"encoded_checkpoint_bytes_temporary",encoded.size()},{"retained_large_artifacts",nlohmann::json::array()}};

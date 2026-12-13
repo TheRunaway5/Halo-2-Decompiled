@@ -195,9 +195,21 @@ void completion_ownership(const Cache &cache,std::uint32_t sound){
   audio.update();
   check(completed.size()==2 && audio.voices()==0,"Finished impulses did not retire exactly once");
   for(unsigned i=0;i<2;++i){const auto &packet=completed[i];const auto &submission=submitted[i];
+    // The observer describes a complete selection. Completion belongs to
+    // its final nonempty native ADPCM packet, which may be a later chunk.
+    const auto pcm=decode_xbox_adpcm_native(cache.load_sound(submission.sound,
+        submission.pitch_range,submission.permutation));
+    std::size_t end{},last_frames{},packets{};
+    for(const auto &chunk:pcm.chunk_boundaries) {
+      check(chunk.end_frame>=end,"Native ADPCM packet boundaries moved backwards");
+      if(chunk.end_frame==end)continue;
+      last_frames=chunk.end_frame-end;end=chunk.end_frame;++packets;
+    }
+    check(packets && pcm.rate==submission.pcm_sample_rate && end==pcm.frames() && end==submission.frames,
+        "Submitted ADPCM selection lost its native rate or frame extent");
     check(packet.voice==submission.voice && packet.channel_context==submission.owner &&
-        packet.status==SdlSoundCompletionStatus::Success && packet.pcm_frames==submission.frames &&
-        packet.submission==1 && packet.packet_context!=0,
+        packet.status==SdlSoundCompletionStatus::Success && packet.pcm_frames==last_frames &&
+        packet.submission==packets && packet.packet_context!=0,
         "Completion lost actual SDL packet/voice/status ownership");}
   audio.update();audio.stop();
   check(completed.size()==2,"A terminal impulse completed twice");

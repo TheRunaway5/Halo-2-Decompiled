@@ -318,6 +318,61 @@ int main(int argc, char **argv) try {
     drawn.insert(state.frame().screen);
     return selected_hit;
   };
+  {
+    MenuState theater(content);
+    local_profile(theater);
+    std::vector<TheaterEntry> library;
+    unsigned scans{};
+    theater.set_theater_scanner([&] { ++scans; return library; });
+    theater.select(4);
+    require(theater.activate_pointer(*draw(theater, true)) && theater.frame().theater() &&
+            theater.frame().title == "THEATER MODE" && scans == 1 && !theater.launch &&
+            theater.frame().description.starts_with("No saved films") &&
+            !theater.focused_lobby_map(theater.frame()),
+            "Theater home entry failed to open its empty state");
+    for (unsigned i = 0; i < 25; ++i)
+      library.push_back({std::to_string(i) + ".film", "15:26",
+          "Local Multiplayer\nSlayer   2 players\nRecent   05:34\nDec 12, 2026  15:26", "lockout.map"});
+    require(theater.activate_pointer(*draw(theater, true)) && scans == 2 &&
+            theater.frame().entries.size() == library.size() && theater.frame().selected == 0 &&
+            theater.frame().entries.front().label == "Lockout  15:26",
+            "Refreshing Theater did not populate the local film list");
+    const auto *map = theater.focused_lobby_map(theater.frame());
+    require(map && map->name == "Lockout", "Film did not resolve its Halo 2 map");
+    const auto preview = painter.draw(theater, 5.f, -1, 20000, {1280, 720});
+    const auto &image = content.images.at(map->bitmap).name;
+    require(std::ranges::any_of(preview.vertices, [&](const auto &v) {
+      return mesh.materials.at(v.material).name == image;
+    }), "Film did not use the selected Halo 2 map preview");
+    for (const auto device : {PromptDevice::KeyboardMouse, PromptDevice::PlayStation, PromptDevice::Xbox}) {
+      painter.prompt_device(device);
+      for (const auto button : {FrontendPointerAction::Accept, FrontendPointerAction::Back,
+                                FrontendPointerAction::Auxiliary})
+        draw(theater, true, button);
+    }
+    theater.mouse_wheel(1);
+    require(theater.frame().selected == 24 && theater.frame().first_visible > 0,
+            "Theater list did not scroll and wrap");
+    const auto selected = *draw(theater, true);
+    require(theater.activate_pointer(selected) && theater.launch &&
+            theater.launch->theater_film == "24.film" && !theater.launch->campaign &&
+            !theater.launch->multiplayer && theater.launch->map.empty(),
+            "Scrolled pointer target launched the wrong film");
+    theater.return_to_theater();
+    require(theater.frame().selected == 24 && !theater.launch && !theater.activate_pointer(selected),
+            "Theater return accepted a stale click or reset focus");
+    library.clear();
+    require(theater.activate_pointer(*draw(theater, true, FrontendPointerAction::Auxiliary)) &&
+            !theater.focused_film(theater.frame()) && theater.frame().first_visible == 0 &&
+            theater.frame().entries.front().label == "Refresh", "Refresh kept a vanished film");
+    theater.set_theater_scanner([]() -> std::vector<TheaterEntry> { throw FormatError("Read failed"); });
+    theater.accept();
+    require(theater.frame().description == "Read failed" && !theater.launch,
+            "Library error did not leave an actionable browser");
+    theater.back();
+    require(theater.frame().screen == 6 && theater.frame().selected == 4,
+            "Refresh added duplicate Theater history");
+  }
   // Independently use the authored bitmap extent and sprite fraction. A PC
   // screen projects source pixels once at480/1200, even when its fonts are
   // imported MCC fonts. This catches the nested .4*.4 regression without
@@ -585,14 +640,15 @@ int main(int argc, char **argv) try {
             return mesh.materials.at(v.material).name.ends_with("/original-role/10");
           }), "Main-menu text lost original logical font role");
           branding(visual, output, viewport);
-          require(visual.frame().entries.size() == 5 &&
+          require(visual.frame().entries.size() == 6 &&
                   visual.frame().entries.front().destination == 218 &&
+                  visual.frame().entries.at(4).label == "THEATER MODE" &&
                   visual.frame().entries.back().label == "EXIT GAME",
-                  "Main menu lost Campaign or its final Exit Game option");
+                  "Main menu lost Campaign, Theater Mode or Exit Game");
           visual.select(unsigned(visual.frame().entries.size() - 1));
           const auto selected_exit = painter.draw(visual, 5.f, -1, 20000, viewport);
           branding(visual, selected_exit, viewport);
-          std::array<bool, 5> visible_entries{};
+          std::array<bool, 6> visible_entries{};
           for (int y = 0; y < 480; ++y)
             for (int x = 0; x < 640; x += 2)
               if (const auto hit = painter.pointer_hit(float(x), float(y));

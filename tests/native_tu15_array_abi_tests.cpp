@@ -1,5 +1,8 @@
 #include "physics/runtime/physics_world_runtime_internal.hpp"
+#include "physics/runtime/native_observed_world_manager_grid.hpp"
 #include "physics/runtime/native_tu15_array_abi.hpp"
+#include "rendering/renderer/native_tu15_array_grow.hpp"
+#include "rendering/renderer/native_tu15_memory_copy.hpp"
 #include <fstream>
 #include <iostream>
 #include <random>

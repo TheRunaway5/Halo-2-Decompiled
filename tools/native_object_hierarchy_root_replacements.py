@@ -52,3 +52,44 @@ def install(canonical, output):
         return output, []
     opening = output.index('{', found.start()) + 1
     return INCLUDE + output[:opening] + PREFIX + output[opening:], ['bbd10']
+
+
+SIBLING_SITES = {
+    'source_run_ai_frame_tu15': ('2cae7a',),
+    'source_run_shadow_frame_tu15': ('3d7ba', '4bccb'),
+}
+OBSERVED_INCLUDE = '#include "rendering/native_observed_object_hierarchy_root.hpp"\n'
+
+
+def install_sibling(canonical, output, owner, *, literal):
+    """Use the shared observed hierarchy walk in a fixed TU1.5 compiler alias."""
+    from specialize_native_operands import INSTRUCTION
+
+    original, reference = authenticate(canonical)
+    found = BODY.search(output)
+    public = re.search(rf'^void {owner}\(.*?^}}', canonical, re.M | re.S)
+    sites = SIBLING_SITES[owner]
+    if (not found or not public or OBSERVED_INCLUDE in output or
+            'constexpr auto image=SourcePhysicsContactImage::TitleUpdate15;' not in public[0] or
+            public[0].count('case 0xbbd10u:run_bbd10(s);break;') != 1 or
+            canonical.count('if(target==selected(0xbbd10u,s.image)){run_bbd10(s);return;}') != 1):
+        raise ValueError(f'Invalid TU1.5 BBD10 sibling owner {owner}')
+    callers = re.findall(r's\.push\(0x([0-9a-f]+)u,selected\(0x[0-9a-f]+u,s.image\)\);run_bbd10\(s\);',
+                         canonical)
+    if tuple(callers) != sites or any(text.count('run_bbd10(s);') != len(sites) + 2
+                                     for text in (canonical, output)):
+        raise ValueError(f'TU1.5 BBD10 sibling routes changed in {owner}')
+    expected = original[0]
+    if literal:
+        expected = re.sub(r'selected\((0x[0-9a-f]+u),s\.image\)', r'\1', expected)
+        expected = INSTRUCTION.sub(r's.instruction_literal(\1);', expected)
+    if found[0] != expected or len(INSTRUCTION.findall(reference)) != SITES:
+        raise ValueError(f'Prepared TU1.5 BBD10 sibling body changed in {owner}')
+    tag = 'true' if literal else 'false'
+    replacement = ('static void run_bbd10(WorldState &s) {\n'
+                   f'    halo2::native_observed_object_hierarchy_root::run<{tag}>(s);\n'
+                   '}')
+    return OBSERVED_INCLUDE + output[:found.start()] + replacement + output[found.end():], {
+        'bbd10': dict(owner=owner, original_body_sha256=digest(reference), observation_sites=SITES,
+                      literal_callbacks=literal, reference_body_retained=False, direct_call_sites=list(sites))
+    }

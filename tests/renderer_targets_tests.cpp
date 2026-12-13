@@ -71,7 +71,11 @@ int main(int argc,char** argv)try {
         auto renderer=std::make_unique<Renderer>(window,mesh,true,std::span<const SourceShadowPlanMaterial>{},
             nullptr,std::function<void()>{},nullptr,shaders?std::filesystem::path(shaders):std::filesystem::path{});
         report["gpu"]=renderer->device_name();targets=renderer->target_resources();
-        retained.emplace(targets.acquire());report["observations"].push_back(inspect(*retained,640,480));
+        auto initial=targets.acquire();
+        retained.emplace(std::move(initial));
+        check(!initial.valid() && retained->valid(),"Moved attachment use retained a live generation");
+        rejects([&]{(void)initial.bank();});
+        report["observations"].push_back(inspect(*retained,640,480));
         check(!retained->bank().last_submitted_color,"Undrawn target claimed a submitted frame");
         rejects([]{(void)RendererTargets{}.acquire();});
         bool thread_rejected=false;

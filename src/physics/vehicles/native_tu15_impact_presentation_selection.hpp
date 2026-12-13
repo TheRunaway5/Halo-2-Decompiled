@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
+#include "halo2/multiplayer_sound_listeners_tu15.hpp"
 #include <bit>
 
 namespace halo2::native_tu15_impact_presentation_selection {
@@ -88,6 +89,15 @@ class Selection {
         mark(0x18b250u); gp_[eax] = flags_.logic(0, 4);
         push(0x18b252u, 0x18b257u);
         proximity(state_);
+        const auto ears=MultiplayerSoundListenersTu15::remote(state_.memory);
+        if(!state_.reg(eax,1,0) && !ears.empty()) {
+            const auto coord=[&](unsigned offset) {
+                return physics_step_detail::f(physics_step_detail::r(state_.memory,gp_[edi]+offset,4));
+            };
+            // 1755B0 leaves its original squared radius in XMM3.
+            if(MultiplayerSoundListenersTu15::impact_in_range(ears,{coord(0),coord(4),coord(8)},
+                    _mm_cvtss_f32(state_.xmm[3])))state_.set(eax,1,1,0);
+        }
         mark(0x18b257u); flags_.logic(state_.reg(eax, 1, 0), 1);
         mark(0x18b259u);
         return !flags_.zf;

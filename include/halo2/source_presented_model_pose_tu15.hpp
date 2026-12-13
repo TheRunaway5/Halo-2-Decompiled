@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include <span>
+#include <vector>
 
 namespace halo2 {
 class PhysicsLiveWorldTu15;
@@ -27,6 +28,20 @@ struct SourcePresentedModelPoseTu15 {
     std::vector<Transform> nodes;
 };
 void validate_source_presented_model_poses_tu15(std::span<const SourcePresentedModelPoseTu15>);
+// Keep the wire/validation order intact. Palette lookup, adoption and the
+// renderer share the full-datum order without copying a second set of nodes.
+class SourcePresentedModelFrameTu15 final {
+public:
+    explicit SourcePresentedModelFrameTu15(std::vector<SourcePresentedModelPoseTu15>&&);
+    std::span<const SourcePresentedModelPoseTu15> rows() const noexcept{return rows_;}
+    std::span<const std::uint16_t> order() const noexcept{return order_;}
+    const SourcePresentedModelPoseTu15* find(std::uint32_t object) const noexcept;
+    SourcePresentedModelFrameTu15(const SourcePresentedModelFrameTu15&)=delete;
+    SourcePresentedModelFrameTu15& operator=(const SourcePresentedModelFrameTu15&)=delete;
+private:
+    std::vector<SourcePresentedModelPoseTu15> rows_;
+    std::vector<std::uint16_t> order_;
+};
 // Private low-level input lease. Native kernel libraries own the registry
 // and temporary node-bank use without depending on the gameplay World layer.
 // Only the World adoption scope below can publish a binding.
@@ -36,7 +51,7 @@ public:
 private:
     friend class SourcePresentedModelPoseScopeTu15;
     SourcePresentedModelInputBindingTu15(SourcePhysicsContactMemory&,
-        const std::map<std::uint32_t,SourcePresentedModelPoseTu15>&,
+        const SourcePresentedModelFrameTu15&,
         std::uint32_t frame,std::set<std::uint32_t> already_built);
     struct Impl;std::unique_ptr<Impl> impl_;
 };
@@ -47,10 +62,13 @@ class SourcePresentedModelPoseScopeTu15 {
 public:
     SourcePresentedModelPoseScopeTu15(PhysicsLiveWorldTu15 &,
         std::span<const SourcePresentedModelPoseTu15>);
+    SourcePresentedModelPoseScopeTu15(PhysicsLiveWorldTu15 &,
+        std::shared_ptr<const SourcePresentedModelFrameTu15>);
     ~SourcePresentedModelPoseScopeTu15()noexcept(false);
     SourcePresentedModelPoseScopeTu15(const SourcePresentedModelPoseScopeTu15 &)=delete;
     SourcePresentedModelPoseScopeTu15 &operator=(const SourcePresentedModelPoseScopeTu15 &)=delete;
 private:
+    void adopt(PhysicsLiveWorldTu15&,std::span<const SourcePresentedModelPoseTu15>);
     struct Impl;std::unique_ptr<Impl> impl_;
 };
 // Native137800 input lifetime. BF640 always executes first. The sampled WORLD

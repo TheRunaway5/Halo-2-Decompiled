@@ -7,20 +7,16 @@
 
 namespace halo2::native_tu15_effect_knockback_query_e1b40 {
 
-template<class State, class Origin>
-bool run(State &state, Origin origin) {
-    static const bool reference = [] {
-        const auto *value = std::getenv("HALO2_REFERENCE_EFFECT_KNOCKBACK_QUERY_E1B40");
-        return value && *value;
-    }();
-    if (reference || state.image != SourcePhysicsContactImage::TitleUpdate15)
-        return false;
-
+template<bool LiteralCallbacks, class State, class Origin>
+void run_native(State &state, Origin origin) {
     auto &[eax, ecx, edx, ebx, esp, ebp, esi, edi] = state.gp;
     auto &x0 = state.xmm[0];
     auto &x1 = state.xmm[1];
     auto &flags = state.flags;
-    const auto native_site = [&state](std::uint32_t pc) { state.instruction_literal(pc); };
+    const auto native_site = [&state](std::uint32_t pc) {
+        if constexpr (LiteralCallbacks) state.instruction_literal(pc);
+        else if (state.services.instruction) state.services.instruction(pc);
+    };
     const auto read = [&state](std::uint32_t address, unsigned width = 4u) {
         return physics_step_detail::r(state.memory, address, width);
     };
@@ -119,7 +115,7 @@ bool run(State &state, Origin origin) {
         native_site(0xe1bb6u);
         store(0xe1bb6u, ebp, edx);
         finish(0xe1bb9u, 0xe1bbau, 0xe1bbbu);
-        return true;
+        return;
     }
 
     native_site(0xe1bbeu);
@@ -146,6 +142,19 @@ bool run(State &state, Origin origin) {
     native_site(0xe1c02u);
     store(0xe1c02u, ebp, ecx);
     finish(0xe1c05u, 0xe1c06u, 0xe1c07u);
+}
+
+// The original comparison body uses this admission step. The TU1.5
+// production binding enters run_native directly.
+template<class State, class Origin>
+bool run(State &state, Origin origin) {
+    static const bool reference = [] {
+        const auto *value = std::getenv("HALO2_REFERENCE_EFFECT_KNOCKBACK_QUERY_E1B40");
+        return value && *value;
+    }();
+    if (reference || state.image != SourcePhysicsContactImage::TitleUpdate15)
+        return false;
+    run_native<true>(state, origin);
     return true;
 }
 } // namespace halo2::native_tu15_effect_knockback_query_e1b40

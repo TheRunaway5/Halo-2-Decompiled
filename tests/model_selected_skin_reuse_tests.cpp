@@ -1,5 +1,7 @@
 #include "halo2/source_live_model_geometry_tu15.hpp"
 #include "rendering/models/model_frame_pose_cache.hpp"
+#include "rendering/models/retained_model_draws.hpp"
+#include "gameplay/objects/selected_object_section.hpp"
 #include <algorithm>
 #include <bit>
 #include <cerrno>
@@ -84,6 +86,36 @@ void fp_contract() {
     need(hits && rebuilds,"FP admission did not exercise both reuse and forced fresh work");
     std::cout<<"PASS "<<cases<<" complete vertex/SSE/x87/errno cases, "<<hits<<" admitted hits, "<<rebuilds<<" forced builds\n";
 }
+void adjacent_cpu_frames() {
+    RestoreFp saved;const auto m=model();auto world=nodes();ModelFramePoseCache frame;
+    const auto check=[&](unsigned owner,unsigned lod) {
+        const auto before=Fp::get();
+        const auto fresh=skin_model_world_nodes(m,world);
+        const auto expected=Fp::get();
+        before.restore();
+        const auto actual=frame.update(owner,lod,m,world);
+        need(expected.same(Fp::get()),"First pose in new frame changed arithmetic effects");
+        equal(fresh,actual);
+    };
+    check(0x10001,2);
+    frame.begin_cpu_frame();
+    check(0x10001,2);
+    need(frame.reuses()==1 && !frame.builds(),"Unchanged CPU pose was rebuilt");
+    frame.begin_cpu_frame();
+    world[0].position.x+=.125f;
+    check(0x10001,2);check(0x20001,2);check(0x10001,3);
+    need(frame.builds()==3 && !frame.reuses(),"Retained changed WORLD, owner or LOD");
+    frame.begin_cpu_frame();
+    errno=errno==EDOM?ERANGE:EDOM;
+    check(0x10001,2);
+    need(frame.builds()==1,"First reuse in new frame ignored errno");
+    frame.begin_cpu_frame();
+    check(0x20001,2);
+    need(frame.builds()==1,"Inactive pose survived a missing frame");
+    frame.begin_cpu_frame();frame.clear();
+    check(0x20001,2);
+    need(frame.builds()==1,"Clearing current frame retained a previous pose");
+}
 void identities_and_diagnostics(Environment &scalar,Environment &verify) {
     RestoreFp saved;const auto m=model();auto world=nodes();ModelFramePoseCache frame;
     frame.update_preserving_effects(0x10001,2,m,world);
@@ -109,6 +141,23 @@ void identities_and_diagnostics(Environment &scalar,Environment &verify) {
     need(cache.update_preserving_effects(m,world).vertices.size()==m.mesh.vertices.size(),"Failed fill poisoned the prior complete bank");
     std::cout<<"PASS full owner/LOD/model/pose identities, diagnostic fresh paths and failed-fill recovery\n";
 }
+void world_bank_validation() {
+    auto m=model();m.skin.pop_back();
+    const auto rejected=[&](std::span<const Transform> world,const char* expected) {
+        for(bool palette_only:{false,true}) {
+            bool failed{};
+            try {
+                if(palette_only)(void)model_skin_world_palette(m,world);
+                else (void)skin_model_world_nodes(m,world);
+            } catch(const FormatError& e){failed=std::string(e.what())==expected;}
+            need(failed,"Direct WORLD palette changed the original validation order");
+        }
+    };
+    rejected({},"posed model world bank count changed");
+    rejected(nodes(),"invalid model skin mapping");
+    m.skin.emplace_back();m.bones.resize(257);
+    rejected(std::vector<Transform>(257),"source model WORLD/inverse palette size differs");
+}
 void selection(Environment &scalar,Environment &verify) {
     RestoreFp saved;const auto m=model();const auto world=nodes();const std::array sections{2u,0u,2u,1u};
     const auto expected=source_live_model_selected_vertices_tu15(0x10001,2,m,world,sections);
@@ -121,10 +170,44 @@ void selection(Environment &scalar,Environment &verify) {
         equal(expected,source_live_model_selected_vertices_tu15(0x10001,2,m,world,sections,provider));
     need(calls==12 && frame.builds()==1 && frame.reuses()==11,
          "Selected WORLD geometry still rebuilds the same complete skin");
+    // An admitted base supersedes the held geometry. Still touch the complete
+    // pose, including on a strict first touch after a CPU frame transition.
+    frame.begin_cpu_frame();
+    validate_selected_model_pose(0x10001,2,m,world,sections,provider);
+    need(calls==13 && frame.reuses()==1 && !frame.builds(),
+         "Validation-only selection lost the exact previous CPU pose");
+    auto moved=world;moved.front().position.z+=.25f;
+    const auto initial=Fp::get();
+    const auto moved_expected=source_live_model_selected_vertices_tu15(0x10001,2,m,moved,sections);
+    const auto moved_effects=Fp::get();initial.restore();
+    frame.begin_cpu_frame();
+    validate_selected_model_pose(0x10001,2,m,moved,sections,provider);
+    need(moved_effects.same(Fp::get()) && frame.builds()==1 && !frame.reuses(),
+         "Discarded held output skipped changed WORLD arithmetic");
+    equal(moved_expected,source_live_model_selected_vertices_tu15(0x10001,2,m,moved,sections,provider));
+    frame.begin_cpu_frame();frame.begin_cpu_frame();
+    validate_selected_model_pose(0x10001,2,m,moved,sections,provider);
+    need(frame.builds()==1 && !frame.reuses(),"Absent owner retained a previous preview pose");
+    const SourceLiveModelPoseProviderTu15 incomplete=[](auto,auto,const auto&,auto){return std::span<const Vertex>{};};
+    bool rejected{};
+    try{validate_selected_model_pose(0x10001,2,m,world,sections,incomplete);}
+    catch(const FormatError& e){rejected=std::string(e.what())=="Selected WORLD pose provider lost its complete model vertex bank";}
+    need(rejected,"Discarded selection accepted an incomplete pose");
+    auto dense=model();
+    for(unsigned n=0;n<dense.mesh.vertices.size();++n)dense.mesh.vertices[n].source_section=n/6;
+    const auto skin=skin_model_world_nodes(dense,world);
+    SourceLiveModelPoseProviderTu15 dense_provider=[&](auto,auto,const auto&,auto){return std::span<const Vertex>(skin);};
+    for(const auto &ids:std::array<std::vector<unsigned>,5>{{{0,1},{0,1,2,3},{2,1},{0,1,0},{}}}) {
+        std::vector<Vertex> scan;
+        for(auto id:ids)for(const auto& v:skin)if(v.source_section==id)scan.push_back(v);
+        equal(scan,source_live_model_selected_vertices_tu15(0x10001,2,dense,world,ids));
+        equal(scan,source_live_model_selected_vertices_tu15(0x10001,2,dense,world,ids,dense_provider));
+    }
     for(auto *mode:{&scalar,&verify}) {
         mode->set(true);const auto count=calls;
         equal(source_live_model_selected_vertices_tu15(0x10001,2,m,world,sections),
               source_live_model_selected_vertices_tu15(0x10001,2,m,world,sections,provider));
+        validate_selected_model_pose(0x10001,2,m,world,sections,provider);
         need(calls==count,"Selected geometry bypassed a fresh diagnostic skin");mode->set(false);
     }
     const std::array absent{999u};
@@ -134,7 +217,60 @@ void selection(Environment &scalar,Environment &verify) {
         catch(const FormatError &e){failed=std::string(e.what())=="Third-person collector selected an unprepared original section";}
         need(failed,"Selected absent section changed its original error");
     }
+    rejected=false;
+    try{validate_selected_model_pose(0x10001,2,m,world,std::array{2u,0u,2u,999u},provider);}
+    catch(const FormatError& e){rejected=std::string(e.what())=="Third-person collector selected an unprepared original section";}
+    need(rejected,"Discarded selection bypassed a late missing section");
     std::cout<<"PASS twelve selected requests, one full build/eleven reuses, complete ordered duplicate sections and diagnostics\n";
+}
+void retained_object_sections() {
+    RestoreFp saved;const auto m=model();auto world=nodes();
+    ModelWorldPoseCache pose;SelectedObjectSections cache;
+    auto vertices=pose.update(m,world).vertices;
+    ObjectSectionPlan plan{{{4,3,27},{0,2,6},{4,1,11}},true,false,7};
+    const auto select=[&]{return cache.select(&pose,2,13,vertices,plan);};
+    const auto initial=select();
+    need(initial->ordinals==std::vector<std::uint32_t>{4,5,6,0,1,4},"Selected runs lost their exact source order");
+    need(std::ranges::equal(initial->material_runs.for_vertices(initial->vertices),std::array{27u,6u,11u}),
+        "Selected runs lost their ordered material slots");
+    const ObjectSectionPlan extra{{{0,1,2},{1,0,9},{2,3,2},{0,1,5},{0,2,2}}};
+    const auto compact=extra.gather(vertices);
+    need(std::ranges::equal(compact.material_runs.for_vertices(compact.vertices),std::array{2u,5u,2u}),
+        "Empty or adjacent section runs changed material selection");
+    std::vector<Vertex> expected;
+    for(auto n:initial->ordinals)expected.push_back(vertices[n]);
+    for(unsigned n=0;n<expected.size();++n) {
+        expected[n].material=n<3?27:n<5?6:11;expected[n].source_stipple_level=7;
+    }
+    equal(initial->vertices,expected);
+    cache.begin_frame();
+    need(initial==select(),"Identical pose and selections did not share immutable storage");
+    plan.stipple=0;
+    const auto transparent=select();
+    need(transparent!=initial && !transparent->vertices.front().source_stipple_level,"Changed stipple did not refresh");
+    plan.runs[0].material=12;
+    const auto changed=select();
+    need(changed->vertices.front().material==12 && changed!=transparent,"Changed material was reused");
+    need(std::ranges::equal(changed->material_runs.for_vertices(changed->vertices),std::array{12u,6u,11u}),
+        "Changed section material retained an old slot");
+    plan.prt=true;
+    need(select()->prt_lighting,"PRT selection did not refresh");
+    std::swap(plan.runs[0],plan.runs[1]);
+    const auto moved=select();
+    need(moved->ordinals.front()==0,"Changed run order was reused");
+    world[0].position.x+=2;
+    vertices=pose.update(m,world).vertices;
+    const auto shifted=select();
+    need(shifted!=moved && shifted->vertices[0].position.x==vertices[0].position.x,"Changed pose was reused");
+    equal(initial->vertices,expected);
+    cache.begin_frame();cache.begin_frame();
+    const auto reactivated=select();
+    need(reactivated!=shifted,"Unused section survived a missing frame");
+    plan.runs[0].first=vertices.size();
+    bool rejected=false;try{(void)select();}catch(const FormatError&){rejected=true;}
+    need(rejected,"Invalid run escaped a warm selection");
+    plan.runs[0].first=0;
+    need(reactivated==select(),"Failed selection destroyed its previous publication");
 }
 void benchmark() {
     const auto m=model(16384);const auto world=nodes();const std::array sections{2u,0u,2u,1u};
@@ -162,7 +298,8 @@ void benchmark() {
 }
 int main(int argc,char **argv)try {
     RestoreFp fp;Environment scalar("HALO2_REFERENCE_SCALAR_SKINNING"),verify("HALO2_VERIFY_SIMD_SKINNING");
-    fp_contract();identities_and_diagnostics(scalar,verify);selection(scalar,verify);
+    fp_contract();adjacent_cpu_frames();identities_and_diagnostics(scalar,verify);world_bank_validation();selection(scalar,verify);
+    retained_object_sections();
     if(argc==2 && std::string(argv[1])=="--require-speedup")benchmark();
     return 0;
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}

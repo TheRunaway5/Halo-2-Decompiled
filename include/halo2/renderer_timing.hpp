@@ -14,7 +14,7 @@ struct RendererHostPreparationTiming {
     // execution is active. Conversion to milliseconds belongs to the writer.
     struct ReturnedCall {std::uint64_t nanoseconds{};unsigned calls{};};
     struct NativeView {
-        ReturnedCall model_collection,main_cull,main_commands,shadow_selection,shadow_roots;
+        ReturnedCall model_collection,main_cull,main_commands,shadow_selection,shadow_roots,main_draws;
     };
     unsigned frame{},views{};
     std::uint32_t tick_begin{},tick_end{};
@@ -28,6 +28,7 @@ struct RendererHostPreparationTiming {
     double texture_camera_prepare_ms{};
     // CPU time on the caller thread over the same interval as common_ms.
     std::optional<double> common_thread_cpu_ms;
+    unsigned unit_skin_builds{},unit_skin_reuses{};
 };
 // Host elapsed times around the existing submission path. These are not GPU
 // timestamps: fence, acquire, submit and present may include driver waits.
@@ -41,7 +42,8 @@ struct RendererFrameTiming {
     double geometry_plan_ms{},geometry_bind_ms{};
     // Actual immutable-prefix jobs; overlap is intersection with render-owner
     // draw-state preparation, measured on the same steady clock (not GPU time).
-    std::size_t presentation_copy_jobs{},presentation_copy_bytes{};
+    // Logical prefix size and actual bytes written to the mapped buffer.
+    std::size_t presentation_copy_jobs{},presentation_copy_bytes{},presentation_upload_bytes{};
     std::uint64_t presentation_copy_ns{},presentation_copy_overlap_ns{},presentation_copy_wait_ns{};
     bool presentation_copy_separate_thread{};
     std::size_t model_skin_gpu_jobs{},model_skin_gpu_vertices{},model_skin_gpu_deformed_vertices{},model_skin_gpu_verified_vertices{};

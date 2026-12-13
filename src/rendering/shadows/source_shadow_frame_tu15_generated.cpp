@@ -1,3 +1,4 @@
+#include "rendering/shadows/native_tu15_shadow_queues.hpp"
 #include "pstencil/native_tu15_light_point_transform.hpp"
 #include "pstencil/native_tu15_light_view.hpp"
 #include "rendering/native_tu15_view_setup.hpp"
@@ -16513,6 +16514,7 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_168900(WorldState &s) {
+    if(halo2::native_shadow_queues::bridge(s))return;
 if(s.services.instruction){s.services.instruction(0x168900u);} s.set(4,s.flags.minus(s.reg(4,4,0),selected(0x8u,s.image),4),4,0);
 if(s.services.instruction){s.services.instruction(0x168903u);} s.push(0x168903u,s.reg(3,4,0));
 if(s.services.instruction){s.services.instruction(0x168904u);} s.set(3,r(s.memory,(selected(0x10u,s.image)+s.gp[4]),4),4,0);

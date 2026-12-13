@@ -307,6 +307,18 @@ void self_test() {
     require(result && result->type==6 && result->bits==0x3f000000u,"native device getter is registered");
     result=native_campaign_script_builtin_tu15("device_get_position",{{54,k::none,{}}},services);
     require(result && result->bits==0 && fp_calls==2,"NONE device getter needs no FP state");
+    services.player=Fixture::handle(1);
+    unsigned position_tracks=0;
+    constexpr std::uint32_t track=0x07000533u;
+    services.set_device_position_track=[&](auto device,auto name,auto seconds) {
+      require(device==Fixture::handle(1) && name==track && seconds==0x40000000u,
+              "Native device track World receives resolved evaluator arguments");
+      ++position_tracks;
+      return true;
+    };
+    result=native_campaign_script_builtin_tu15("device_set_position_track",{{54,0,{}},{11,track,{}},{7,2,{}}},services);
+    require(result && result->type==5 && result->bits==1u && position_tracks==1u,
+            "Device track publishes the native World result");
   }
   {
     Fixture f;

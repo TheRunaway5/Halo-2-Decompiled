@@ -33,7 +33,9 @@ SourceEffectLightView source_effect_lights_query(SourceEffectLightDatumPool& poo
     SourceEffectLightCollectionContext context) {
     SourceEffectLightView out;out.epoch=++state.epoch;context.visibility.epoch=out.epoch;
     std::vector<SourceEffectLightVisibilitySource> sources;
-    for(const auto id:pool.identities()) {
+    const auto identities=pool.identities();
+    sources.reserve(identities.size());
+    for(const auto id:identities) {
         const auto& r=pool.record(id);
         sources.push_back({runtime(r,id),r[1]==0xffffffffu?nullptr:&definition(r[1]),r[3]});
     }
@@ -43,6 +45,8 @@ SourceEffectLightView source_effect_lights_query(SourceEffectLightDatumPool& poo
         std::span<SourceBspAdmissionRecord>{state.main_queue}:std::span<SourceBspAdmissionRecord>{state.light_queue};
     SourceEffectLightVisibleQueue queue{std::uint32_t(storage.size()),0,storage};
     source_effect_light_collect_visible(sources,lists,queue,context);
+    out.records.reserve(sources.size());
+    out.visible.reserve(queue.count);
     for(const auto& s:sources) {
         auto& r=pool.record(s.record.identity);r[3]=s.last_seen_epoch;
         out.records.push_back({s.record,s.definition,fades(r),r[1]});

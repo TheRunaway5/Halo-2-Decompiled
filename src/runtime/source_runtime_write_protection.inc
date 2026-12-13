@@ -501,6 +501,23 @@ SourceRuntimeWriteSerial::~SourceRuntimeWriteSerial() {
 std::uint64_t SourceRuntimeWriteSerial::load() const noexcept {
     return counters_->owner.load(std::memory_order_relaxed)+counters_->shared.load(std::memory_order_relaxed)-base_;
 }
+SourceRuntimeNativeWriteWindow::SourceRuntimeNativeWriteWindow(SourceRuntimeMemory &memory,
+    std::span<const SourceRuntimeNativeWriteRange> ranges,const SourceRuntimeWriteSerial &serial,
+    std::span<const void *const> inert) noexcept
+    :lease_(memory,ranges,inert,&serial),serial_(serial) {
+    if(!lease_ || ranges.size()>blocks_.size())return;
+    std::array<Block,2> checked{};
+    for(std::size_t i=0;i<ranges.size();++i) {
+        const auto [address,size]=ranges[i];
+        const auto extent=memory.try_write_extent(address,size);
+        if(!extent)return;
+        checked[i]={address,size,const_cast<std::byte*>(extent->data())};
+    }
+    blocks_=checked;
+}
+SourceRuntimeNativeWriteWindow::~SourceRuntimeNativeWriteWindow() {
+    if(writes_)count_write(*serial_.counters_,dispatch_slot(native_write_guards()).owner,writes_);
+}
 bool source_runtime_try_write_words(SourceRuntimeMemory &memory,std::uint32_t address,std::span<const std::uint32_t> words,
     const SourceRuntimeWriteSerial &serial,std::span<const void *const> inert_observers) noexcept {
     if(std::endian::native!=std::endian::little || words.empty() ||

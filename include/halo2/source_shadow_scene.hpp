@@ -3,9 +3,11 @@
 #include "halo2/source_live_shadow_selection_tu15.hpp"
 #include "halo2/renderer_targets.hpp"
 #include <functional>
+#include <memory>
 
 namespace halo2 {
 class SourceLiveShadowPhaseInputsTu15;
+class SourceLiveShadowPassTu15;
 // Completed caller facts, in Generate/Apply order. The source GPU target,
 // viewport/AA/clip lifecycle owns these values; neither the Mesh nor the
 // Vulkan extent supplies them. constants retains the actual main c0..11.
@@ -33,7 +35,9 @@ private:
     std::uint32_t owner_=0xffffffffu;
     SourceShadowUniforms uniforms_;
     std::array<std::uint32_t,2> command_masks_{};
-    std::vector<std::unique_ptr<SourceShadowMaterial>> materials_;
+    // Immutable passes can be shared with the scene. Retain them here too,
+    // so a completed root keeps its own lifetime and stable draw addresses.
+    std::vector<std::shared_ptr<const SourceShadowMaterial>> materials_;
     std::vector<SourceShadowRawDraw> casters_,receivers_;
     std::vector<SourceShadowModelPartCommand> model_commands_;
     std::size_t empty_descriptors_{};
@@ -70,7 +74,7 @@ public:
         const RendererTargets::Use&) const;
 private:
     using PhaseProvider=std::function<const SourceShadowScenePhaseInput&(
-        SourceShadowPhase,const MenuWorldSourcePass&,unsigned,const SourceShadowMaterial&)>;
+        SourceShadowPhase,const SourceLiveShadowPassTu15&,unsigned,const SourceShadowMaterial&)>;
     using CameraProvider=std::function<std::array<ShaderVector,12>()>;
     SourceShadowSceneRoot draw_with_phase(PhysicsLiveWorldTu15&,const SourceLiveShadowRootTu15&,
         const SourceShadowUniforms&,const PhaseProvider&,const CameraProvider&,

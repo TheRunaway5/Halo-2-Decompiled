@@ -7,6 +7,7 @@
 // the unmodified translated body against it.
 #include "assets/native_tu15_xbox_get_language_systems.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_crt_stack_store.hpp"
 
 namespace halo2::native_xbox_get_language_detail {
 using native_object_tick_detail::Trace;
@@ -24,6 +25,61 @@ enum Branch : unsigned { query_failed, language_in_range, language_fallback_defa
 static_assert(unsigned(Outcome::language_fallback_default) == Branch::language_fallback_default);
 inline std::atomic<std::uint64_t> &coverage() { static std::atomic<std::uint64_t> v{0}; return v; }
 inline VerifySummary &summary() { static VerifySummary v{"Xbox get language"}; return v; }
+
+template<bool Literal, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15,
+         class State, class QueryChild>
+void run(State& state, QueryChild query) {
+    constexpr auto offset = Image == SourcePhysicsContactImage::MapPack11 ? 0x3b7cu : 0u;
+    constexpr auto pc = [](std::uint32_t site) { return site - offset; };
+    Port<State, true, Literal> port{state, nullptr, nullptr, {}};
+    auto& g = port.gp;
+    auto& flags = port.flags;
+    const auto push = [&](std::uint32_t site, std::uint32_t value) {
+        port.at(pc(site));
+        native_crt_stack::push(state, pc(site), value);
+    };
+    const auto push_register = [&](std::uint32_t site, unsigned reg) {
+        port.at(pc(site));
+        native_crt_stack::push(state, pc(site), g[reg]);
+    };
+    const auto leave = [&](std::uint32_t site, std::uint32_t ret) {
+        port.at(pc(site));
+        const auto frame = g[ebp];
+        g[ebp] = physics_step_detail::r(state.memory, frame);
+        g[esp] = frame + 4u;
+        port.ret(pc(ret), 0);
+    };
+
+    push_register(0x33a4a6u, ebp);
+    port.at(pc(0x33a4a7u)); g[ebp] = g[esp];
+    push_register(0x33a4a9u, ecx);
+    push_register(0x33a4aau, ecx);
+    push(0x33a4abu, 0);
+    push(0x33a4adu, logic::value_buffer_bytes);
+    port.at(pc(0x33a4afu)); g[eax] = g[ebp] - 4u;
+    push_register(0x33a4b2u, eax);
+    port.at(pc(0x33a4b3u)); g[eax] = g[ebp] - 8u;
+    push_register(0x33a4b6u, eax);
+    push(0x33a4b7u, logic::setting_id_language);
+    push(0x33a4b9u, pc(0x33a4beu));
+    query(state);
+    port.at(pc(0x33a4beu)); flags.logic(g[eax], 4);
+    port.at(pc(0x33a4c0u));
+    if (flags.sf != flags.of) {
+        port.at(pc(0x33a4cfu)); g[eax] = flags.logic(0, 4);
+    } else {
+        port.at(pc(0x33a4c2u)); g[eax] = physics_step_detail::r(state.memory, g[ebp] - 4u);
+        port.at(pc(0x33a4c5u)); flags.minus(g[eax], logic::max_valid_language, 4);
+        port.at(pc(0x33a4c8u));
+        if (!flags.cf && !flags.zf) {
+            port.at(pc(0x33a4cau)); g[eax] = flags.logic(0, 4);
+            port.at(pc(0x33a4ccu)); g[eax] = flags.increment(g[eax], 4, false);
+            leave(0x33a4cdu, 0x33a4ceu);
+            return;
+        }
+    }
+    leave(0x33a4d1u, 0x33a4d2u);
+}
 
 template<class State, class QueryChild> struct Adapter : Port<State> {
     QueryChild &query_child;

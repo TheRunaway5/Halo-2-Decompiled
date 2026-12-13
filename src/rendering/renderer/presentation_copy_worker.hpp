@@ -12,11 +12,11 @@ class PresentationCopyWorker {
     friend struct PresentationCopyWorkerTestAccess;
     struct Impl;
     std::shared_ptr<Impl> impl_;
-    using Copy=void(*)(const void*,void*,std::size_t);
+    using Copy=void(*)(FrameVertexChunks,void*,std::size_t);
 public:
     struct Result {
         std::thread::id executor;
-        std::size_t vertices{};
+        std::size_t vertices{},uploaded_vertices{};
         std::uint64_t begin_ns{},end_ns{};
     };
     class Ticket {
@@ -39,15 +39,25 @@ public:
     ~PresentationCopyWorker();
     PresentationCopyWorker(const PresentationCopyWorker&)=delete;
     PresentationCopyWorker& operator=(const PresentationCopyWorker&)=delete;
-    template<class Key> Ticket start(const FrameVertexUploadPlan<Key>& plan,
-                                    void *destination,std::size_t prefix) {
+    // A nonzero generation identifies a single destination allocation whose
+    // prior reads have retired. A new allocation requires a new generation,
+    // even for reused handles. Zero always copies and discards the history.
+    // Only finish() commits a prefix. Abandoned tickets invalidate it.
+    template<class Key> Ticket start(FrameVertexUploadPlan<Key>& plan,
+                                    void *destination,std::size_t prefix,std::size_t late_ranges=0,
+                                    std::uint64_t generation=0) {
         if(prefix>plan.size())throw FormatError("worker vertex prefix escapes its plan");
         if(prefix && !destination)throw FormatError("worker vertex prefix lacks its destination");
-        return enqueue(&plan,destination,prefix,[](const void *source,void *out,std::size_t count) {
-            static_cast<const FrameVertexUploadPlan<Key>*>(source)->copy_to(out,0,count);
-        });
+        return enqueue(plan.freeze_chunks(late_ranges),destination,prefix,[](FrameVertexChunks chunks,void *out,std::size_t count) {
+            copy_frame_vertex_chunks(chunks,out,0,count);
+        },generation);
     }
+    // Owner-thread operations between tickets. Report any external writes,
+    // including GPU and fallback CPU skinning, in destination vertex units.
+    void invalidate()noexcept;
+    void invalidate_range(std::size_t first,std::size_t count)noexcept;
+    std::size_t retained_bytes()const noexcept;
 private:
-    Ticket enqueue(const void*,void*,std::size_t,Copy);
+    Ticket enqueue(FrameVertexChunks,void*,std::size_t,Copy,std::uint64_t generation=0);
 };
 }

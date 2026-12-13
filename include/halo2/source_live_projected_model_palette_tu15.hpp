@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -22,4 +23,9 @@ struct SourceLiveProjectedModelPaletteTu15 {
 SourceLiveProjectedModelPaletteTu15 source_live_projected_model_palette_tu15(
     SourceRuntimeMemory&,const SourceCullDrawUnit&,
     const std::function<std::span<const std::array<float,12>>(std::uint32_t,std::uint32_t)>&);
+
+// Validate the selected shadow section against the current resident parts.
+// Only its c50 rows need to survive the read of the live command banks.
+std::vector<std::array<float,12>> source_live_shadow_model_palette_tu15(
+    SourceRuntimeMemory&,const SourceCullDrawUnit&,std::span<const std::array<std::byte,72>> parts);
 }

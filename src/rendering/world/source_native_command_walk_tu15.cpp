@@ -1,7 +1,10 @@
 #include "halo2/native_tu15_command_walk.hpp"
 #include "halo2/native_tu15_command_emit.hpp"
 #include "halo2/native_tu15_command_part_prepare.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include "native_tu15_command_arithmetic.hpp"
+#include "native_tu15_command_publication.hpp"
+#include "native_tu15_command_selection.hpp"
 #include "halo2/native_tu15_material_selection.hpp"
 #include "halo2/native_tu15_render_prepare.hpp"
 #include "halo2/physics_live_world_tu15.hpp"
@@ -39,6 +42,8 @@ struct SiteStats {
 struct Stats {
     SiteStats light_site,shadow_site;
     std::atomic<std::uint64_t> frames{},geometry{},parts{},emits{};
+    std::atomic<std::uint64_t> packet_batches{},bank_batches{};
+    std::atomic<std::uint64_t> material_prefixes{},material_rows{},shader_hits{};
     std::atomic<std::uint64_t> native_parts{},reference_parts{},residual_parts{},model_parts{},plane_hits{},comparisons{},mismatches{};
     std::atomic<std::uint64_t> native_emits{},reference_emits{},residual_emits{},bank_appends{},transparent_appends{};
     std::atomic<std::uint64_t> group_native{},group_reference{},group_residual{},group_comparisons{},group_mismatches{},
@@ -47,6 +52,10 @@ struct Stats {
     std::atomic<std::uint64_t> material_native{},material_reference{},material_residual{},
         material_accepted{},material_class_rejected{},material_post_rejected{};
     ~Stats(){
+        if(const auto* v=std::getenv("HALO2_NATIVE_MATERIAL_PREFIX_STATS");v&&*v)
+            std::cerr<<"Native3BAA0 prefixes: walks="<<material_prefixes<<" candidates="<<material_rows<<" shader_hits="<<shader_hits<<'\n';
+        if(const auto* v=std::getenv("HALO2_NATIVE_COMMAND_STORE_BATCH_STATS");v&&*v)
+            std::cerr<<"Native40E80 store batches: packets="<<packet_batches<<" banks="<<bank_batches<<'\n';
         if(const auto* v=std::getenv("HALO2_NATIVE_COMMAND_SITE_STATS");v&&*v) {
             light_site.report("light");shadow_site.report("shadow");
         }
@@ -76,19 +85,6 @@ struct Stats {
     }
 };
 Stats& stats(){static Stats s;return s;}
-class SeparatedPacketMemory:public SourcePhysicsContactMemory {
-    const SourcePhysicsContactMemory& memory_;std::uint32_t packet_;
-public:
-    SeparatedPacketMemory(const SourcePhysicsContactMemory& m,std::uint32_t p):memory_(m),packet_(p){}
-    void read(std::uint32_t at,std::span<std::byte> out)const override {
-        if(std::uint64_t(at)<std::uint64_t(packet_)+44u&&std::uint64_t(packet_)<std::uint64_t(at)+out.size())
-            throw std::invalid_argument("Native45CD0 input aliases its caller packet");
-        memory_.read(at,out);
-    }
-    void write(std::uint32_t,std::span<const std::byte>)override {
-        throw std::invalid_argument("Native45CD0 has no non-packet store owner");
-    }
-};
 void invoke(PhysicsLiveWorldTu15& world,std::uint32_t entry,SourcePhysicsContactRuntimeAbi& abi,NativeTu15PhysicsFrameFp& arithmetic) {
     abi.x87_status=arithmetic.status;
     abi.floating_point=SourcePhysicsFactoryFloatingPoint{arithmetic.control_word,arithmetic.mxcsr};
@@ -103,14 +99,22 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
     static const bool reference=enabled("HALO2_REFERENCE_COMMAND_SELECTION");
     static const bool oracle=enabled("HALO2_COMMAND_SELECTION_ORACLE");
     static const bool material_reference=enabled("HALO2_REFERENCE_MATERIAL_SELECTION");
+    static const bool reference_prefix=enabled("HALO2_REFERENCE_MATERIAL_PREFIX");
+    static const bool prefix_stats=enabled("HALO2_NATIVE_MATERIAL_PREFIX_STATS");
     auto& counters=stats().selection;
     if(reference) {++counters.reference;return false;}
     const auto residual=[&] {++counters.residual;return false;};
     constexpr auto width=sizeof(SourceOpaqueSortRecord);
     constexpr unsigned capacity=2560;
     auto& memory=world.memory();
-    const auto word=[&](std::uint32_t at){return Bytes(memory.view(at,4)).u32(0);};
+    const auto word=[&](std::uint32_t at) {
+        if(memory.direct_page(at,4))return physics_step_detail::r(memory,at);
+        return Bytes(memory.view(at,4)).u32(0);
+    };
     const auto put=[&]<class T>(std::uint32_t at,T value){memory.write(at,std::as_bytes(std::span(&value,1)));};
+    // Only the leased selector can coalesce consecutive stack pushes.
+    // No intervening read or callback may observe part of an argument block.
+    const auto push=[&](std::uint32_t at,const auto& values){memory.write(at,std::as_bytes(std::span(values)));};
     const auto stack=caller.gp[4];
     if(!caller.floating_point||(stack&3u)||stack<0x3cu||stack>0xffffffe7u||
         !memory.try_write_extent(stack-0x3cu,0x50u))return residual();
@@ -122,13 +126,15 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
     const auto bytes=width*std::size_t(limit-first);
     const auto layer_mask=1u<<(layer&31u);
     if(bytes) {
-        if(!base||std::uint64_t(base)+width*limit>0x100000000ull||
-            !memory.try_read_view(base,std::size_t(limit)*width)||!memory.try_write_extent(output,bytes))return residual();
+        if(!base||std::uint64_t(base)+width*limit>0x100000000ull)return residual();
+        const auto records=memory.try_read_view(base,std::size_t(limit)*width);
+        if(!records||!memory.try_write_extent(output,bytes))return residual();
         const auto end=std::uint64_t(base)+width*limit;
         if(std::uint64_t(base)<std::uint64_t(output)+bytes&&std::uint64_t(stack-0x3cu)<end)return residual();
+        const Bytes inputs(*records);
         for(auto ordinal=first;ordinal<limit;++ordinal) {
-            const auto record=base+24u*ordinal;
-            if((word(record+16u)&layer_mask)&&word(record)!=0x4cbe0u)return residual();
+            const auto offset=width*ordinal;
+            if((inputs.u32(offset+16u)&layer_mask)&&inputs.u32(offset)!=0x4cbe0u)return residual();
         }
     }
     const std::array ranges{SourceRuntimeNativeWriteRange{stack-0x3cu,0x50u},
@@ -139,16 +145,36 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
     const auto select=[&](SourcePhysicsContactRuntimeAbi& result) {
         auto child=result;
         std::uint32_t accepted=0;
-        put(stack-0x10u,result.gp[5]);
-        put(stack-0x14u,result.gp[6]);
         if(first<limit) {
-            put(stack-0x18u,result.gp[3]);
-            put(stack-0x1cu,result.gp[7]);
-            put(stack-4u,layer_mask);
-            put(stack-8u,24u*first);
-        }
+            push(stack-0x1cu,std::array{result.gp[7],result.gp[3],result.gp[6],result.gp[5]});
+            push(stack-8u,std::array{24u*first,layer_mask});
+        } else push(stack-0x14u,std::array{result.gp[6],result.gp[5]});
         auto count=limit;
-        for(auto ordinal=first;ordinal<count;++ordinal) {
+        auto ordinal=first;
+        // The lease admits no mutating observer. The preflight already
+        // excludes the command records from the scratch and output ranges.
+        // Also exclude the bank header before retaining its base and count.
+        if(!reference_prefix && !material_reference && std::endian::native==std::endian::little &&
+           bytes && output>stack && layer!=18u && layer!=19u &&
+           (bank+24u<=stack-0x3cu || bank>=std::uint64_t(output)+bytes)) {
+            const auto prefix=detail::select_material_prefix(memory,memory.view(base,width*limit),
+                first,stack,category,layer);
+            ordinal=prefix.next;accepted=prefix.accepted;
+            if(prefix.candidates()) {
+                // Only ECX and EDX survive the selector epilogue. A later
+                // callback gets its complete register file from its own row.
+                child.gp[1]=category;child.gp[2]=prefix.shader;
+                stats().material_native+=prefix.candidates();
+                stats().material_accepted+=accepted;
+                if(prefix.class_rejected)stats().material_class_rejected+=prefix.class_rejected;
+                if(prefix.post_rejected)stats().material_post_rejected+=prefix.post_rejected;
+            }
+            if(prefix_stats) {
+                ++stats().material_prefixes;stats().material_rows+=prefix.candidates();
+                stats().shader_hits+=prefix.shader_hits;
+            }
+        }
+        for(;ordinal<count;++ordinal) {
             const auto record=word(bank+20u)+word(stack-8u);
             if(word(record+16u)&layer_mask) {
                 const auto slot=output+24u*accepted;
@@ -162,11 +188,7 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
                 const auto token=word(record+12u);
                 put(stack-0x24u,token);
                 const auto pass=std::to_integer<std::uint32_t>(memory.view(record+20u,1)[0]);
-                put(stack-0x28u,pass);
-                put(stack-0x2cu,layer);
-                put(stack-0x30u,lod);
-                put(stack-0x34u,category);
-                put(stack-0x38u,shader);
+                push(stack-0x38u,std::array{shader,category,lod,layer,pass});
                 const auto target=word(record);
                 if(target!=0x4cbe0u)throw FormatError("Native3BAA0 selector changed its admitted callback");
                 put(stack-0x3cu,0x3bb1eu);
@@ -205,10 +227,7 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
             if(count>limit)throw FormatError("Native3BAA0 selector expanded its admitted bank");
             put(stack-8u,offset+24u);
         }
-        put(stack-0x18u,bank);
-        put(stack-0x1cu,layer==5u?0x3bbc0u:0x3bb70u);
-        put(stack-0x20u,24u);
-        put(stack-0x24u,0x3bb63u);
+        push(stack-0x24u,std::array{0x3bb63u,24u,layer==5u?0x3bbc0u:0x3bb70u,bank});
         if(accepted>1) {
             auto rows=std::span(descriptors).first(accepted);
             memory.read(output,std::as_writable_bytes(rows));
@@ -339,16 +358,20 @@ void queue_sections(PhysicsLiveWorldTu15& world,QueueProducer producer,std::uint
 #endif
 }
 using LeafFrame=std::function<SourcePhysicsContactRuntimeAbi(std::uint32_t,std::span<const std::uint32_t>)>;
-void publish_part_store(PhysicsLiveWorldTu15& world,SourceRuntimeMemory* admitted_light_store_memory,
+void publish_part_store(PhysicsLiveWorldTu15& world,SourceRuntimeMemory* admitted_store_memory,
     std::uint32_t address,std::uint32_t value,unsigned width) {
     std::array<std::byte,4> bytes{};
     for(unsigned i=0;i<width;++i)bytes[i]=std::byte(value>>(8*i));
     const auto input=std::span(bytes).first(width);
-    if(admitted_light_store_memory)admitted_light_store_memory->write(address,input);
+    // A policy callback can bind a transcript between stores. Keep its
+    // individual call boundaries even if the frame began without a tape.
+    if(admitted_store_memory && !source_execution_inputs(*admitted_store_memory))
+        admitted_store_memory->write(address,input);
     else world.write_source_call_input(address,input);
 }
 NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uint32_t packet,
-    const LeafFrame& frame,bool group,SourceRuntimeMemory* admitted_light_store_memory=nullptr) {
+    const LeafFrame& frame,bool group,SourceRuntimeMemory* admitted_store_memory=nullptr,
+    detail::CommandPublication* publication=nullptr) {
     NativeTu15CommandPartServices s;s.packet=packet;
     // The bank reference is stable for the world's lifetime; the public
     // accessor only re-checks publication/staging state, which cannot change
@@ -361,6 +384,7 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
     static const bool reference_part=[]{const auto* p=std::getenv("HALO2_REFERENCE_PART_PREPARE");return p&&*p;}();
     static const bool oracle_part=[]{const auto* p=std::getenv("HALO2_PART_PREPARE_ORACLE");return p&&*p;}();
     static const bool reference_emit=[]{const auto* p=std::getenv("HALO2_REFERENCE_COMMAND_EMIT");return p&&*p&&*p!='0';}();
+    static const bool batch_stats=[]{const auto* p=std::getenv("HALO2_NATIVE_COMMAND_STORE_BATCH_STATS");return p&&*p;}();
     // 40E80's pure staging helpers read this exact retained bank. Packet
     // overlays only access staged bytes or this same provider. Every store,
     // callback and residual child remains outside the shorter FP scopes.
@@ -368,12 +392,15 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
     const auto arithmetic_policy=!group && cached_memory && !oracle_part &&
         !detail::reference_command_x87_scope() && !source_execution_inputs(*cached_memory)?
         Arithmetic::RetainedSse:Arithmetic::Full;
-    s.prepare_45cd0=[&world,bank,packet,frame,group,admitted_light_store_memory,arithmetic_policy,
+    if(arithmetic_policy!=Arithmetic::RetainedSse || reference_part || reference_emit)publication=nullptr;
+    if(publication)s.finish_stores=[publication]{publication->release();};
+    s.prepare_45cd0=[&world,bank,packet,frame,group,admitted_store_memory,arithmetic_policy,publication,
         planes=std::optional<SourceLiveShadowStorageTu15>{}]
         (auto unit,auto part,auto matrix,auto& arithmetic) mutable {
         ++stats().parts;
         if(group)++stats().group_parts;
         const auto actual=[&] {
+            if(publication)publication->release();
             ++stats().reference_parts;auto abi=frame(0x45cd0u,std::array{part,matrix});
             abi.gp[0]=packet;abi.gp[1]=unit;invoke(world,0x45cd0u,abi,arithmetic);return (abi.gp[0]&255u)!=0;
         };
@@ -389,11 +416,12 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
             const auto at=0x4c6958u+32u*std::uint32_t(std::bit_cast<std::int16_t>(std::uint16_t(unit)));
             std::uint32_t datum{};bank().read(at+4u,std::as_writable_bytes(std::span(&datum,1)));model=datum!=0xffffffffu;
             if(!model) {
+                // Revalidation runs the active backing and permission guards.
+                if(publication)publication->release();
                 if(!planes)planes=source_live_shadow_storage_frame_tu15(world);
-                else source_live_shadow_storage_validate_tu15(world,*planes);
+                else source_live_shadow_storage_validate_tu15(bank(),*planes);
             }
-            const SeparatedPacketMemory memory(bank(),packet);
-            result=detail::command_part_prepare(memory,unit,part,matrix,initial,arithmetic,arithmetic_policy);
+            result=detail::command_part_prepare(bank(),unit,part,matrix,initial,arithmetic,arithmetic_policy,packet);
         }catch(const std::invalid_argument&) {arithmetic=before_fp;return residual();}
          catch(const std::out_of_range&) {arithmetic=before_fp;return residual();}
         ++stats().native_parts;if(group)++stats().group_native_parts;
@@ -408,16 +436,24 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
             }
             return accepted;
         }
+        if(publication) {
+            if(publication->packet(*result)) {
+                if(batch_stats)++stats().packet_batches;
+                return true;
+            }
+            publication->release();
+        }
         for(const auto& store:result->stores())
-            publish_part_store(world,admitted_light_store_memory,packet+store.offset,store.value,store.bytes);
+            publish_part_store(world,admitted_store_memory,packet+store.offset,store.value,store.bytes);
         return result->accepted;
 #endif
     };
-    s.emit_41030=[&world,bank,frame,group,admitted_light_store_memory,arithmetic_policy]
+    s.emit_41030=[&world,bank,frame,group,admitted_store_memory,arithmetic_policy,publication]
         (const NativeTu15CommandEmitArgs& args,NativeTu15PhysicsFrameFp& arithmetic) {
         ++stats().emits;
         if(group)++stats().group_emits;
         const auto actual=[&] {
+            if(publication)publication->release();
             ++stats().reference_emits;
             auto abi=frame(0x41030u,std::array{args.mode,args.coverage,args.packet,args.shader,args.grouped,args.mask,args.add});
             abi.gp[1]=args.part;abi.gp[2]=args.unit;invoke(world,0x41030u,abi,arithmetic);
@@ -430,11 +466,20 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
             pending=detail::command_emit(bank(),args,pending_fp,arithmetic_policy);
         } catch(const std::invalid_argument&) {residual();return;}
           catch(const std::out_of_range&) {residual();return;}
+        if(publication && !pending->rows().empty()) {
+            if(publication->banks(pending->rows())) {
+                const auto appends=pending->rows().size()/9u;
+                if(batch_stats)stats().bank_batches+=appends;
+                stats().bank_appends+=appends;
+                arithmetic=pending_fp;++stats().native_emits;return;
+            }
+            publication->release();
+        }
         // Check access for the complete append before any of it is visible.
         // Each store still checks the retained bank's policies and runs its observers.
         for(const auto& store:pending->rows())bank().validate_mutable_view(store.address,store.width);
         for(const auto& store:pending->rows()) {
-            publish_part_store(world,admitted_light_store_memory,store.address,store.value,store.width);
+            publish_part_store(world,admitted_store_memory,store.address,store.value,store.width);
             if(store.instruction==0x3ba38u) {++stats().bank_appends;if(group)++stats().group_appends;}
             if(store.instruction==0x1e2d0u)++stats().transparent_appends;
         }
@@ -444,7 +489,8 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
 }
 }
 NativeTu15PhysicsFrameFp source_native_command_frame_tu15(PhysicsLiveWorldTu15& world,std::uint32_t selector,
-    SourceRuntimeMemory* admitted_light_store_memory) {
+    SourceRuntimeMemory* admitted_store_memory,const void* camera_receipts,
+    const detail::EmptyRenderAttachments* empty) {
     const auto initial=world.prepare_source_call();const auto controls=initial.floating_point.value();
     NativeTu15PhysicsFrameFp fp{controls.x87_control_word,initial.x87_status,controls.mxcsr};
     // Keep the packet above the scratch arguments of this frame's children.
@@ -452,11 +498,13 @@ NativeTu15PhysicsFrameFp source_native_command_frame_tu15(PhysicsLiveWorldTu15& 
     std::array<std::uint32_t,42> retained{};
     world.memory().read(initial.gp[4]+4u,std::as_writable_bytes(std::span(retained)));
     world.prepare_source_call(retained);
+    static const bool reference=[]{const auto* p=std::getenv("HALO2_REFERENCE_RENDER_PREPARE");return p&&*p;}();
+    static const bool scalar=[]{const auto* p=std::getenv("HALO2_REFERENCE_COMMAND_STORE_BATCHES");return p&&*p&&*p!='0';}();
+    detail::CommandPublication publication(admitted_store_memory,camera_receipts,packet);
     NativeTu15CommandFrameServices s;
     s.parts=part_services(world,packet,[&world](auto,std::span<const std::uint32_t> args) {
         return world.prepare_source_call(args);
-    },false,admitted_light_store_memory);
-    static const bool reference=[]{const auto* p=std::getenv("HALO2_REFERENCE_RENDER_PREPARE");return p&&*p;}();
+    },false,admitted_store_memory,admitted_store_memory && !reference && !scalar?&publication:nullptr);
     s.parts.geometry_449d0=[&](auto unit,auto owner,auto& arithmetic) {
         ++stats().geometry;
         if(!reference)return source_native_render_geometry_tu15(world,unit,0,std::uint8_t(owner),arithmetic);
@@ -464,7 +512,7 @@ NativeTu15PhysicsFrameFp source_native_command_frame_tu15(PhysicsLiveWorldTu15& 
         abi.gp[0]=unit;abi.gp[2]=0;invoke(world,0x449d0u,abi,arithmetic);return abi.gp[0];
     };
     s.prepare_41c70=[&](auto context,auto mode,auto& arithmetic) {
-        if(!reference){source_native_render_prepare_tu15(world,context,mode,arithmetic);return;}
+        if(!reference){source_native_render_prepare_tu15(world,context,mode,arithmetic,empty);return;}
         auto abi=world.prepare_source_call();abi.gp[7]=context;abi.gp[3]=mode;invoke(world,0x41c70u,abi,arithmetic);
     };
     const auto no_args=[&](auto entry,auto& arithmetic) {auto abi=world.prepare_source_call();invoke(world,entry,abi,arithmetic);};
@@ -483,22 +531,26 @@ void source_command_frame_site_tu15(PhysicsLiveWorldTu15& world,SourcePhysicsCon
     static const bool light_reference=enabled("HALO2_REFERENCE_LIGHT_COMMANDS");
     static const bool shadow_reference=enabled("HALO2_REFERENCE_SHADOW_COMMANDS");
     static const bool reference_light_writes=enabled("HALO2_REFERENCE_PROJECTED_LIGHT_COMMAND_WRITES");
+    static const bool reference_shadow_writes=enabled("HALO2_REFERENCE_SHADOW_COMMAND_WRITES");
     static const bool oracle=enabled("HALO2_SECONDARY_COMMANDS_ORACLE");
     const bool light=site==SourceCommandFrameSiteTu15::light;
-    const bool projected_light_stores=light&&!reference_light_writes;
+    // A projected shadow uses the same secondary command bank as a light.
+    // The World verifies selector zero and that exact published context
+    // before sharing the enclosing write scope. Recording stays per store.
+    const bool share_secondary_stores=light ? !reference_light_writes : !reference_shadow_writes;
     auto& counters=light?stats().light_site:stats().shadow_site;
     const auto selector=call.gp[0];
     if(light?light_reference:shadow_reference) {++counters.reference;world.run_actual(0x40e80u,call);return;}
     const auto publish=[&](const NativeTu15PhysicsFrameFp& fp) {
         call.x87_status=fp.status;call.floating_point=SourcePhysicsFactoryFloatingPoint{fp.control_word,fp.mxcsr};
     };
-    if(!oracle) {++counters.native;publish(world.run_native_command_frame_tu15(selector,projected_light_stores));return;}
+    if(!oracle) {++counters.native;publish(world.run_native_command_frame_tu15(selector,share_secondary_stores));return;}
     // Both runs start from the same fresh caller arithmetic state so their
     // completed FP words are comparable; the original's result persists.
     NativeTu15PhysicsFrameFp native_fp{};
     auto original=world.prepare_source_call();original.gp[0]=selector;
     SourceNativeStoreOracleTu15 compare;
-    compare.run(world.memory(),[&]{native_fp=world.run_native_command_frame_tu15(selector,projected_light_stores);},
+    compare.run(world.memory(),[&]{native_fp=world.run_native_command_frame_tu15(selector,share_secondary_stores);},
         [&]{world.run_actual(0x40e80u,original);});
     ++counters.comparisons;counters.native_bytes+=compare.native_bytes;counters.original_bytes+=compare.original_bytes;
     const auto& controls=original.floating_point.value();
