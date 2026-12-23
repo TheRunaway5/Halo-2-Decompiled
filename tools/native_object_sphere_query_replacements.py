@@ -6,6 +6,8 @@ normalized), every BA970/BAA40 body the unit carries matches its pin, and
 every selected() operand of those bodies is the identity under TU1.5. The
 pin fixes the unit's original 14D0E0 route, which the closure keeps: the
 direct body where the unit has one, else the unit's dispatch (s.required).
+The direct BD114 packet requires the exact Combat or scene-device dispatcher
+and its own matching World scope. The BD080 body alone cannot identify them.
 A changed or missing body keeps its translated route.
 """
 import hashlib
@@ -32,9 +34,32 @@ FLOOD = {
 }
 
 
-def prefix(route):
+# Both the raw installer and the literal-operand preparation are supported.
+# Pin the actual dispatcher as well: 14D0E0 must still reach s.required.
+COMBAT = ('2f716e064af3a72690bbe766be88580a1927daa39319590d18444e94e00114ef',
+          '170b837aa9b0af0f42f11b9efeb23de653e1ed85856ac3de81519c0d5834fe14')
+COMBAT_LITERAL = ('ba92d4566306f2d5010c8f6b8276d209a573f7dfa97835e511faf7bc77644f5d',
+                  'f6b4fa35085cbb5c6e21f5ed2d34712fa771bb9f79f155b56c4bc0e4ea2631bb')
+SCENE = ('1a68d583722bac0a950594a436cbb9f1b28b09624517589c9ee8ad507712f605', COMBAT[1])
+SCENE_LITERAL = ('30d34d2c58b7adae1e2a3132d26e1da47e7278086c1e5ad7904fdfb58626241f', COMBAT_LITERAL[1])
+OWNERS = {
+    'combat': ('void source_run_combat_action_tu15(', COMBAT, COMBAT_LITERAL),
+    'machine': ('void source_run_scene_device_constructor_tu15(', SCENE, SCENE_LITERAL),
+}
+
+
+def owner_pin(text, owner):
+    dispatch = re.search(r'^static void dispatch\(WorldState .*', text, re.M)
+    sphere = body(text, 'bd080')
+    if dispatch and sphere and text.count(OWNERS[owner][0]) == 1:
+        return tuple(hashlib.sha256(match[0].encode()).hexdigest() for match in (dispatch, sphere))
+    return None
+
+
+def prefix(route, owner=None):
+    target = f'bridge<halo2::native_frame_sphere_flood::Caller::{owner}>' if owner else 'bridge'
     return ('\n    // BEGIN native object sphere query bd080\n'
-            '    if(halo2::native_object_sphere_query_detail::bridge(s,[](auto &v){run_bd080(v);},\n'
+            f'    if(halo2::native_object_sphere_query_detail::{target}(s,[](auto &v){{run_bd080(v);}},\n'
             f'        {FLOOD[route]}))return;\n'
             '    // END native object sphere query bd080')
 
@@ -88,9 +113,18 @@ def install(canonical, output):
     if not kind:
         return output, []
     current = body(output, 'bd080')
-    text = prefix(kind)
-    if not current or text in current[0]:
+    if not current or '// BEGIN native object sphere query bd080' in current[0]:
         return output, []
+    owner = None
+    if kind == 'dispatch':
+        matches = [name for name, (marker, _, _) in OWNERS.items() if marker in canonical]
+        if len(matches) != 1:
+            return output, []
+        owner = matches[0]
+        _, raw, literal = OWNERS[owner]
+        if owner_pin(canonical, owner) != raw or owner_pin(output, owner) not in (raw, literal):
+            return output, []
+    text = prefix(kind, owner)
     start = current[0].index('{') + 1
     replaced = current[0][:start] + text + current[0][start:]
     output = output[:current.start()] + replaced + output[current.end():]

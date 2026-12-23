@@ -22,6 +22,9 @@ void stub_dispatch(WorldState &s, std::uint32_t target, std::uint32_t, bool) {
 namespace original {
 using namespace halo2::physics_world_runtime_detail;
 static constexpr std::uint32_t selected(std::uint32_t v, halo2::SourcePhysicsContactImage) { return v; }
+static void run_166a80(WorldState &s) {
+    stub_dispatch(s, 0x166a80u, 0x22c464u, false);
+}
 static void dispatch(WorldState &s, std::uint32_t target, std::uint32_t pc, bool b) {
     stub_dispatch(s, target, pc, b);
 }

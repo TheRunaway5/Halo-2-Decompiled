@@ -15,6 +15,8 @@
 // HALO2_VERIFY_CONTRAILS_UPDATE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "gameplay/objects/native_tu15_object_scalar_transfer.hpp"
+#include "physics/runtime/native_tu15_frame_slots.hpp"
 #include "rendering/effects/native_tu15_contrails_update_systems.hpp"
 
 namespace halo2::native_contrails_update_detail {
@@ -92,7 +94,8 @@ template<class State,class Children,class Dispatch> struct Adapter : Port<State>
     std::uint32_t first_index(Kept &kept) {                                                              // XOR EDX,EDX; MOV ECX,EBP; CALL 16EA60
         auto &gp=this->gp;
         gp[edx]=this->flags.logic(0u,4);gp[ecx]=kept.base;
-        routed(0x17eadfu,0x16ea60u,0u,kept);
+        if(native_frame_slots::next(*this,0x17eae4u))refresh(kept);
+        else routed(0x17eadfu,0x16ea60u,0u,kept);
         return gp[eax];
     }
     std::uint32_t no_handle(){return this->gp[ecx]=this->flags.logic(logic::none,4);}                        // OR ECX,-1
@@ -126,6 +129,11 @@ template<class State,class Children,class Dispatch> struct Adapter : Port<State>
     bool marker(Kept &kept,std::uint32_t name,std::uint32_t object) {                                    // LEA EDI,[ESI+14]; PUSH EDI; PUSH ECX; PUSH EAX; CALL BCB70
         auto &gp=this->gp;
         gp[edi]=kept.contrail_address+logic::contrail::scale;
+        const auto result=native_object_scalar_transfer::attempt<0x17eb76u>(*this,{object,name,gp[edi]});
+        if(result.admitted) {
+            refresh(kept);
+            return result.active;
+        }
         put(0x17eb73u,gp[edi]);put(0x17eb74u,name);put(0x17eb75u,object);
         routed(0x17eb76u,0xbcb70u,12u,kept);
         return low_byte(gp[eax])!=0u;

@@ -15,7 +15,9 @@
 #include "halo2/physics_live_world_tu15.hpp"
 #include <nlohmann/json.hpp>
 #include <bit>
+#include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -191,15 +193,69 @@ void light_native_bank(const SourceRuntimeMemory& memory,const std::filesystem::
     const auto size=std::uint32_t(bytes.size());file.write(reinterpret_cast<const char*>(&address),4);
     file.write(reinterpret_cast<const char*>(&size),4);file.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
   });
-  check(bool(file),"Could not retain untouched native per-light input bank");
+  file.close();check(bool(file),"Could not retain the untouched native input bank");
+}
+// A single committed main camera for the native BSP and model depth
+// checks. The wider light probe below has its own scripted spawn and
+// selection criteria. Neither a successful light nor a caster is required
+// to observe this earlier 40E80 boundary.
+int depth_camera(char** argv,const std::filesystem::path& out) {
+  const char* scratch=std::getenv("HALO2_TEST_SCRATCH");
+  check(scratch && *scratch,"Depth capture requires tools/run_test.py storage");
+  const auto relative=std::filesystem::weakly_canonical(out).lexically_relative(std::filesystem::canonical(scratch));
+  check(!relative.empty() && relative!="." && *relative.begin()!="..",
+        "Depth camera output must be inside the owned test directory");
+  check(std::filesystem::path(argv[1]).filename()=="lockout.map" &&
+        std::string_view(argv[4])=="640" && std::string_view(argv[5])=="480",
+        "Depth camera requires the native Lockout 640x480 view");
+  check(std::filesystem::create_directories(out),"Depth camera output already exists");
+  MultiplayerOptions options;
+  options.map=argv[1];options.shared_maps=argv[2];options.gameplay_xbe=argv[3];
+  options.width=640;options.height=480;options.local_players=1;
+  options.capture_shader_directory=std::filesystem::absolute(argv[7]);
+  options.source_object_world=true;options.source_object_savegame_directory=out/"savegame";
+  options.hidden=true;options.mute=true;options.starting_weapon=5;
+  options.capture_tick=61;options.reference_tick_cadence=true;options.reference_render_fraction=0.f;
+  options.reference_auxiliary_seed=0x12345678u;
+  options.input_script=out/"inputs.txt";options.screenshot=out/"camera.ppm";
+  {
+    std::ofstream script(options.input_script);
+    for(unsigned t=0;t<options.capture_tick;++t)script<<t<<" 0 0 0 0 0 0\n";
+    script.close();check(bool(script),"Could not write neutral Lockout input");
+  }
+  bool captured=false;
+  unsigned samples=0;
+  options.input_observer=[&](unsigned,std::span<const Controls>,const MultiplayerState&){++samples;};
+  options.shadow_admission_observer=[&](bool before,unsigned view,std::uint32_t tick,
+      std::uint32_t owner,std::uint32_t entry,const SourcePhysicsWorldRuntimeAbi& abi,
+      const SourceRuntimeMemory& memory) {
+    if(!before || owner || entry!=0x40e80u || tick!=options.capture_tick || view)return;
+    check(!captured && abi.x87_depth==0 && !abi.active_mmx && abi.floating_point && !abi.gp[0],
+          "Unqualified or duplicate main camera");
+    const auto camera=out/"shadow-admission"/std::to_string(owner)/std::to_string(entry);
+    std::filesystem::create_directories(camera);
+    std::ofstream(camera/"call.json")<<Json{{"entry",entry},{"owner",owner},{"tick",tick},{"view",view},
+        {"authority","OG Xbox TU1.5"},{"boundary","Native Lockout main camera before 40E80"}}.dump(2)<<'\n';
+    std::ofstream(camera/"before-abi.json")<<Json{{"gp",abi.gp},{"xmm",abi.xmm},{"eflags",abi.eflags},
+        {"fs_base",abi.fs_base},{"x87_depth",abi.x87_depth},{"x87_status",abi.x87_status},
+        {"x87_control",abi.floating_point->x87_control_word},{"mxcsr",abi.floating_point->mxcsr}}.dump(2)<<'\n';
+    light_native_bank(memory,camera/"before.bin");
+    captured=true;
+  };
+  check(!run_multiplayer(options) && samples && captured && std::filesystem::is_regular_file(options.screenshot),
+        "Missing actual TU1.5 main-camera submission");
+  return 0;
 }
 }
 int main(int argc,char** argv)try {
-  check(argc==8,"Supply MAP SHARED_MAPS TU15_XBE WIDTH HEIGHT FRESH_OUTPUT PINNED_SHADER_DIRECTORY");
+  const bool camera_only=argc==9 && std::string_view(argv[8])=="--depth-camera";
+  check(argc==8 || camera_only,
+        "Supply MAP SHARED_MAPS TU15_XBE WIDTH HEIGHT FRESH_OUTPUT PINNED_SHADER_DIRECTORY [--depth-camera]");
   const auto original=OriginalData::load_xbe(argv[3]);
   check(original->image==OriginalData::Image::TitleUpdate15,"Unit light capture requires OG Xbox TU1.5");
-  const Cache cache(argv[1],argv[2],original);const auto content=cache.load_content(0,true);
   const auto out=std::filesystem::absolute(argv[6]);
+  if(camera_only)return depth_camera(argv,out);
+  const Cache cache(argv[1],argv[2],original);const auto content=cache.load_content(0,true);
   check(!std::filesystem::exists(out),"Unit capture output already exists");
   std::filesystem::create_directories(out);
   const CollisionWorld terrain(content.collision);

@@ -15,6 +15,7 @@
 // HALO2_REFERENCE_NODE_HIERARCHY=1 restores the translated body.
 // HALO2_VERIFY_NODE_HIERARCHY=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_transform_product.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_node_hierarchy_systems.hpp"
 
@@ -112,7 +113,9 @@ template<class State,class Combine,class Descend> struct Hierarchy : Port<State>
         gp[edi]=this->flags.plus(this->flags.shift(gp[esi]*3u,5u,4),gp[edx],4);
         gp[edx]=this->flags.plus(this->flags.product(gp[esi],logic::matrix_size),gp[ebp],4);
         this->push(0x170773u,gp[edx]);
-        this->call(0x170774u,0x170779u,0x145560u,combine_child);returned(kept);
+        if(!native_frame_transform_product::transfer_port(*this,0x170774u,0x170779u))
+            this->call(0x170774u,0x170779u,0x145560u,combine_child);
+        returned(kept);
     }
     // PUSH EBP, EAX (the limit), ESI, ECX, EBX; CALL 170730.
     void descend(Kept &kept) {

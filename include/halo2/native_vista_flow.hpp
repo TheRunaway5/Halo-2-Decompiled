@@ -29,6 +29,11 @@ public:
   bool launch_ready() const noexcept;
   bool finished() const noexcept;
   FrontendLaunch take_launch();
+  // Bind all four runtime callbacks to this prepared offline world. Copied
+  // options expire when the session releases the world. Replacing any
+  // callback keeps the embedding on its own serial schedule.
+  void bind_runtime(MultiplayerOptions&);
+  static bool owns_loaded_session(const MultiplayerOptions&) noexcept;
   void world_loaded(const MultiplayerMatch&,std::span<const unsigned>);
   std::optional<std::uint32_t> world_view_black(unsigned actual_view);
   void world_audio_update(float actual_master_volume,

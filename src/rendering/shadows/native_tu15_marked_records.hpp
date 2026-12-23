@@ -13,6 +13,8 @@
 // HALO2_VERIFY_MARKED_RECORDS=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_slots.hpp"
+#include "physics/runtime/native_tu15_frame_marked_submission.hpp"
 #include "rendering/shadows/native_tu15_marked_records_systems.hpp"
 
 namespace halo2::native_marked_records_detail {
@@ -47,7 +49,7 @@ inline constexpr Edge marked_edges[]{
 template<class State,class Route,class Finish> struct Marked : Port<State> {
     using Access=logic::marked_records::Access;
     using Kept=logic::marked_records::Kept;
-    Route &route;Finish &finish_child;bool started{};
+    Route &route;Finish &finish_child;bool started{},in_child{};
     Marked(State &s,std::uint32_t *c,Trace<State> *t,Route &r,Finish &f):Port<State>(s,c,t,marked_edges),route(r),finish_child(f){}
     void refresh(Kept &kept){kept={this->gp[ebx],this->gp[ebp],this->gp[edi],this->gp[esi]};}
     std::uint32_t instruction(Access a,std::uint32_t) {
@@ -113,11 +115,22 @@ template<class State,class Route,class Finish> struct Marked : Port<State> {
         }
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
+    // A failing return-address push still belongs to the caller. Once the
+    // child has entered, its own exit (including a fault) is authoritative.
+    template<class Call> void invoke_child(std::uint32_t pc,std::uint32_t resume,
+                                           std::uint32_t target,Call &&call) {
+        this->call(pc,resume,target,[&](State &v) {
+            in_child=true;
+            call(v);
+            in_child=false;
+        });
+    }
     // XOR EDX,EDX; MOV ECX,EBX; CALL 16EA60; OR EBP,-1; CMP EAX,-1.
     std::uint32_t first(Kept &kept) {
         auto &gp=this->gp;
         gp[edx]=this->flags.logic(0,4);gp[ecx]=gp[ebx];
-        this->call_routed(route,0x179a4cu,0x179a51u,0x16ea60u);
+        if(!native_frame_slots::next(*this,0x179a51u))
+            invoke_child(0x179a4cu,0x179a51u,0x16ea60u,[&](State &v){route(v,0x16ea60u,0x179a4cu);});
         gp[ebp]=this->flags.logic(gp[ebp]|0xffffffffu,4);this->compare32(gp[eax],logic::none);
         refresh(kept);
         return gp[eax];
@@ -137,10 +150,14 @@ template<class State,class Route,class Finish> struct Marked : Port<State> {
     // PUSH EBP; PUSH ESI; CALL 17C710; PUSH ESI; CALL 17CD10.
     void visit(Kept &kept) {
         auto &gp=this->gp;
-        this->push(0x179abcu,gp[ebp]);this->push(0x179abdu,gp[esi]);
-        this->call_routed(route,0x179abeu,0x179ac3u,0x17c710u);
+        auto submit=[&](auto &&child) {
+            this->push(0x179abcu,gp[ebp]);this->push(0x179abdu,gp[esi]);
+            invoke_child(0x179abeu,0x179ac3u,0x17c710u,child);
+        };
+        if(!native_frame_marked_submission::visit(*this,submit))
+            submit([&](State &v){route(v,0x17c710u,0x179abeu);});
         this->push(0x179ac3u,gp[esi]);
-        this->call(0x179ac4u,0x179ac9u,0x17cd10u,finish_child);
+        invoke_child(0x179ac4u,0x179ac9u,0x17cd10u,finish_child);
         refresh(kept);
     }
     // CMP EBP,-1; XOR EAX,EAX or LEA EAX,[EDI+1]; OR ESI,-1; TEST EAX,EAX.
@@ -157,13 +174,18 @@ template<class State,class Route,class Finish> struct Marked : Port<State> {
         gp[eax]=this->flags.logic(gp[eax]|0xffffffffu,4);this->compare32(gp[esi],logic::none);
     }
     void run() {
-        auto &gp=this->gp;
-        Memory<Marked> memory{*this};
-        if(logic::marked_records::each(memory,*this)==logic::marked_records::Exit::walked) {
-            gp[edi]=this->pop(0x179b34u);gp[esi]=this->pop(0x179b35u);
+        try {
+            auto &gp=this->gp;
+            Memory<Marked> memory{*this};
+            if(logic::marked_records::each(memory,*this)==logic::marked_records::Exit::walked) {
+                gp[edi]=this->pop(0x179b34u);gp[esi]=this->pop(0x179b35u);
+            }
+            gp[ebp]=this->pop(0x179b36u);gp[ebx]=this->pop(0x179b37u);
+            this->ret(0x179b38u,0);this->publish(0x179b38u);
+        } catch(...) {
+            if(!in_child){this->s.gp=this->gp;this->s.flags=this->flags;}
+            throw;
         }
-        gp[ebp]=this->pop(0x179b36u);gp[ebx]=this->pop(0x179b37u);
-        this->ret(0x179b38u,0);this->publish(0x179b38u);
     }
 };
 template<class State,class Reference,class Route,class Finish>

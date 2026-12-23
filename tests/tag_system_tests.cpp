@@ -83,6 +83,17 @@ int main() {
                     i < 256 ? i * 64 : std::uint32_t(random()), i % 17 ? std::uint32_t(random() % 128) : 0});
             directory.push_back({"bitm", "edge", 512, 0xffffffffu, 0});
             directory.push_back({"bitm", "edge", 513, 0xfffffffeu, 2});
+            directory.push_back({"bit","partial",700,1,8});
+            directory.push_back({"bitmx","long",701,1,8});
+            directory.push_back({std::string("\x81\0ab",4),"binary",702,0,8});
+            for(const auto group:{tag_groups::bitmap,TagGroup(0x81006162u),tag_groups::model_animation_graph})
+                for(bool required:{false,true})for(unsigned size:{0u,8u,64u}) {
+                    TagQuery query{.group=group,.require_address=required,.minimum_size=size};
+                    std::vector<std::uint32_t> expected,selected;
+                    for(const auto& tag:directory)if(query.matches(tag))expected.push_back(tag.datum);
+                    for(const auto& tag:TagRange(directory,query))selected.push_back(tag.datum);
+                    check(expected==selected,"Group-only selection changed its predicates or order");
+                }
             const detail::TagOwnerIndex ownership(directory);
             for (unsigned i = 0; i < 4096; ++i) {
                 TagQuery query{.contains=TagAddressRange{

@@ -86,6 +86,7 @@ if(BUILD_TESTING)
             src/rendering/effects/effect_audio_auxiliary.cpp
             src/ui/vista/native_vista_announcer.cpp
             src/audio/source_announcer_assets_tu15.cpp
+            src/audio/source_announcer_events_tu15.cpp
             src/audio/vista_announcer_assets.cpp
             src/audio/vista_announcer_events.cpp
             src/audio/vista_announcer_queue.cpp)
@@ -184,6 +185,13 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tests/fixtures/multiplayer_sound_requests_tu15.json")
     set(HALO2_MCC_WORLD_AUDIO_MAPS "" CACHE PATH "Prepared MCC maps for captured multiplayer world sound playback")
     if(HALO2_MCC_WORLD_AUDIO_MAPS)
+        if(TARGET native_vista_flow_tests)
+            add_test(NAME multiplayer_session_announcer_tu15 COMMAND native_vista_flow_tests
+                "${HALO2_MCC_WORLD_AUDIO_MAPS}" "${HALO2_MCC_WORLD_AUDIO_MAPS}/mainmenu.map"
+                native-mcc --respawn-audio --two-players)
+            set_tests_properties(multiplayer_session_announcer_tu15 PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE
+                ENVIRONMENT "SDL_AUDIODRIVER=dummy;XDG_CACHE_HOME=@HALO2_TEST_SCRATCH@/cache;XDG_CONFIG_HOME=@HALO2_TEST_SCRATCH@/config;XDG_DATA_HOME=@HALO2_TEST_SCRATCH@/data")
+        endif()
         add_executable(mcc_classic_sound_references_tu15_tests tests/mcc_classic_sound_references_tu15_tests.cpp)
         target_link_libraries(mcc_classic_sound_references_tu15_tests PRIVATE halo2_cache)
         add_test(NAME mcc_classic_sound_references_tu15 COMMAND mcc_classic_sound_references_tu15_tests
@@ -197,6 +205,16 @@ if(BUILD_TESTING)
             "${HALO2_MCC_WORLD_AUDIO_MAPS}" "${CMAKE_CURRENT_BINARY_DIR}/joined-mode-sounds.json"
             "${PROJECT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json")
         set(_joined_sound_env "SDL_AUDIODRIVER=dummy;XDG_CACHE_HOME=@HALO2_TEST_SCRATCH@/cache;XDG_CONFIG_HOME=@HALO2_TEST_SCRATCH@/config;XDG_DATA_HOME=@HALO2_TEST_SCRATCH@/data")
+        add_executable(multiplayer_respawn_sound_network_tu15_tests tests/multiplayer_respawn_sound_network_tu15_tests.cpp)
+        target_link_libraries(multiplayer_respawn_sound_network_tu15_tests PRIVATE halo2_systems nlohmann_json::nlohmann_json)
+        foreach(preset "Slayer" "Team Slayer" "Oddball" "King" "Multi Flag CTF" "Multi Bomb" "3 Plots" "2 on 1")
+            string(MAKE_C_IDENTIFIER "${preset}" variant_id)
+            set(test_name multiplayer_respawn_sound_network_tu15_${variant_id})
+            add_test(NAME ${test_name} COMMAND multiplayer_respawn_sound_network_tu15_tests
+                "${HALO2_MCC_WORLD_AUDIO_MAPS}/lockout.map"
+                "${PROJECT_SOURCE_DIR}/tests/fixtures/multiplayer_engines_original_tu15.json" "${preset}")
+            set_tests_properties(${test_name} PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE ENVIRONMENT "${_joined_sound_env}")
+        endforeach()
         set_tests_properties(multiplayer_world_sound_network_tu15 multiplayer_world_sound_modes_tu15
             PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
             ENVIRONMENT "${_joined_sound_env}")

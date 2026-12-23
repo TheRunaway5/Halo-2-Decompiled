@@ -73,8 +73,7 @@ template<class View> bool native_tu15_simplex_try_support(View& view,NativeTu15S
     }
 }
 
-template<class View> std::uint32_t native_tu15_simplex_owner_kernel(View& view) {
-    view.initialize();
+template<class View> std::uint32_t native_tu15_simplex_after_initialization(View& view) {
     for(;;){
         native_tu15_simplex_reduce_iteration(view);
         const auto projected=view.project();
@@ -82,5 +81,9 @@ template<class View> std::uint32_t native_tu15_simplex_owner_kernel(View& view) 
         if(!native_tu15_simplex_try_support(view,projected))break;
     }
     return view.finalize();
+}
+template<class View> std::uint32_t native_tu15_simplex_owner_kernel(View& view) {
+    view.initialize();
+    return native_tu15_simplex_after_initialization(view);
 }
 } // namespace halo2

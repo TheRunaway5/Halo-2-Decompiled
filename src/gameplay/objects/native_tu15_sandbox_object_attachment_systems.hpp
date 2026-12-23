@@ -128,12 +128,12 @@ void update_attachment(Memory &memory, Frame &frame, std::uint32_t slot_index) {
 
     const auto src_addr = frame.marker_source_addr(kept.slot_ptr);
     memory.store32(save_marker_source, frame.ebp_slot(-0x0c), src_addr);
-    if (!frame.check_b87b0_ok(kept)) { frame.finish_with_edi(); return; }
+    if (!frame.check_b87b0_ok(kept, src_addr)) { frame.finish_with_edi(); return; }
 
     const auto flag81 = memory.load8(sub_flag_81, kept.unit_or_sub + 0x81u);
     if (frame.sub_flag81_zero(flag81)) { frame.finish_with_edi(); return; }
 
-    const auto weight_bits = frame.eval_weight_1e1620(kept);
+    const auto weight_bits = frame.eval_weight_1e1620(kept, flag81);
     memory.store32(store_weight, frame.ebp_slot(-0x10), weight_bits);
     frame.push_abs_weight(memory.load32(load_weight_x87, frame.ebp_slot(-0x10)));
     const auto eps_bits = memory.load32(load_weight_eps, weight_epsilon_addr);
@@ -227,13 +227,10 @@ void update_attachment(Memory &memory, Frame &frame, std::uint32_t slot_index) {
 
         const auto ma = memory.load32(marker_a_ptr, entry_a + 8u);
         const auto mb = memory.load32(marker_b_ptr, entry_b + 8u);
-        frame.build_matrix_a_144cb0(ma, kept);
-        frame.build_matrix_b_144cb0(mb, kept);
+        frame.build_marker_matrices(ma, mb, kept);
 
         const auto parent_nodes = memory.load32(arg_parent_nodes, frame.ebp_slot(0x0c));
-        frame.push_matrix_b();
-        const auto mb_node = memory.load8(marker_b_node_index, mb + 2u);
-        frame.compose_145560(parent_nodes, mb_node, kept);
+        frame.compose_145560(memory, parent_nodes, mb, kept);
 
         const auto def_a_2 = memory.load32(reload_tag_a_def_2, frame.ebp_slot(-0x14));
         const auto field48 = memory.load32(tag_a_field_48, def_a_2 + 0x48u);

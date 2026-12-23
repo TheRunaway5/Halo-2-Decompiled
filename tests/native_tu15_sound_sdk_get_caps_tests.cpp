@@ -43,7 +43,7 @@ Case author(std::mt19937 &rng, unsigned n) {
     const std::uint32_t out = 0x30001000u;
     fill_words(m, out, 0x8u, rng);
     m.put(stack + 8u, out);
-    m.put(0x390becu, (n % 2u == 0u) ? 0u : 1u);
+    m.put(0x390becu, ((n >> 1u) & 1u) ? 0u : 1u);
     m.put(0x390bd0u, std::uint32_t(rng()));
     m.put(0x390bd4u, std::uint32_t(rng()));
     m.put(0x390bd8u, std::uint32_t(rng()));
@@ -74,7 +74,6 @@ int main(int argc, char **argv) try {
     report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
     return 0;
 } catch (const std::exception &e) {
-    std::fprintf(stderr, "%s
-", e.what());
+    std::fprintf(stderr, "%s\n", e.what());
     return 1;
 }

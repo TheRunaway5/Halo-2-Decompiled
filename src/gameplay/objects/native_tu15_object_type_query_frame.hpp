@@ -11,7 +11,10 @@ struct HostIo {
         native_host_fp_io_detail::preserve(std::forward<Function>(function));
     }
 };
-struct Noop {template<class State>void operator()(State&,std::uint32_t)const{}};
+struct Noop {
+    static constexpr bool silent_hook=true;
+    template<class State>void operator()(State&,std::uint32_t)const{}
+};
 
 // Private physical ABI adapter. The typed controller owns inheritance traversal;
 // this view publishes the original live operands and delegates genuine children.

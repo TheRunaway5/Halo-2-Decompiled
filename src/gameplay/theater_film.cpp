@@ -1,6 +1,12 @@
 #include "halo2/theater_film.hpp"
 #include "runtime/continuation_wire.hpp"
 #include <zlib.h>
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
+#include <SDL_filesystem.h>
+#include <cstdlib>
+#include <memory>
+#include <mutex>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -93,12 +99,61 @@ Controls command(Reader &r, TheaterFilm &film) {
   return c;
 }
 
-void validate(const TheaterFilm &film, unsigned ticks) {
+constexpr unsigned snapshot_limit=32u<<20, timeline_limit=512u<<20, start_limit=128u<<20;
+using Hash=std::array<std::byte,32>;
+
+// Native continuations are private accelerators. A film copied from another
+// installation always has enough commands to reconstruct its starting point.
+std::optional<Hash> installation_key(bool create) {
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
+  fs::path root;
+  if(const auto *s=std::getenv("HALO2_TEST_SCRATCH");s && *s)root=s;
+  else {
+    std::unique_ptr<char,decltype(&SDL_free)> pref(SDL_GetPrefPath("Halo2Native","Halo2"),SDL_free);
+    if(!pref)return {};
+    root=pref.get();
+  }
+  const auto file=root/".film-key";
+  std::error_code ec;
+  Hash key{};
+  if(create && !fs::exists(fs::symlink_status(file,ec))) {
+    if(RAND_bytes(reinterpret_cast<unsigned char*>(key.data()),key.size())!=1)return {};
+    const auto temporary=root/".film-key.new";
+    if(!fs::create_directory(temporary,ec))return {};
+    fs::permissions(temporary,fs::perms::owner_all,ec);
+    if(!ec) {
+      std::ofstream out(temporary/"key",std::ios::binary);
+      out.write(reinterpret_cast<const char*>(key.data()),key.size());out.close();
+      if(out) {
+        fs::permissions(temporary/"key",fs::perms::owner_read|fs::perms::owner_write,ec);
+        if(!ec)fs::create_hard_link(temporary/"key",file,ec);
+      }
+      fs::remove(temporary/"key",ec);
+    }
+    fs::remove(temporary,ec);
+  }
+  if(!fs::is_regular_file(fs::symlink_status(file,ec)) || fs::file_size(file,ec)!=key.size())return {};
+  std::ifstream in(file,std::ios::binary);
+  if(!in.read(reinterpret_cast<char*>(key.data()),key.size()))return {};
+  return key;
+}
+Hash signature(const Hash &key,std::span<const std::byte> metadata) {
+  Hash tag{};
+  check(HMAC(EVP_sha256(),key.data(),key.size(),reinterpret_cast<const unsigned char*>(metadata.data()),
+             metadata.size(),reinterpret_cast<unsigned char*>(tag.data()),nullptr)!=nullptr);
+  return tag;
+}
+void validate(const TheaterFilm &film, unsigned ticks,bool network) {
   check(film.map.size() > 4 && film.map.size() <= 132 && film.map.ends_with(".map") &&
         std::string_view(film.map).substr(0, film.map.size() - 4).find_first_not_of(
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string_view::npos);
-  check(film.players >= 1 && film.players <= 4 && (!film.campaign || (film.players == 1 && !film.deferred_spawn)) &&
+  check(film.players >= 1 && film.players <= (network?16u:4u) && (!film.campaign || (film.players == 1 && !film.deferred_spawn)) &&
         film.difficulty <= 3 && film.bsp < 64 && film.start_tick < ticks && ticks <= TheaterFilm::max_ticks);
+  if(network)check(!film.campaign && !film.deferred_spawn && !film.start_tick &&
+      !film.end_match_tick && film.profiles.empty() && film.teams.empty() && film.initial_subject<16 &&
+      film.camera_cycles.empty() && film.team_changes.empty() && film.starting_state.empty());
+  else check(!film.initial_subject);
   check(!film.end_match_tick || (!film.campaign && *film.end_match_tick < ticks));
   check(film.reverts.empty() || (film.campaign && film.reverts.back() < ticks &&
         std::ranges::adjacent_find(film.reverts, std::greater_equal{}) == film.reverts.end()));
@@ -113,7 +168,7 @@ void validate(const TheaterFilm &film, unsigned ticks) {
 void validate_cameras(const TheaterFilm &film) {
   unsigned next = film.start_tick;
   for (const auto &key : film.cameras) {
-    check(key.tick >= next && key.tick <= film.ticks() && key.player < film.players);
+    check(key.tick >= next && key.tick <= film.ticks() && key.player < (film.snapshots.empty()?film.players:16u));
     next = key.tick + 1;
     for (float v : {key.position.x, key.position.y, key.position.z}) check(std::abs(v) <= 1'000'000.f);
     const auto d = key.forward;
@@ -137,7 +192,7 @@ std::vector<std::byte> encode_commands(const TheaterFilm &film) {
   validate_cameras(film);
   validate_team_changes(film);
   Writer commands{film.inputs.size() * command_size + film.cameras.size() * camera_size +
-                      film.team_changes.size() * team_change_size, {}};
+                      film.team_changes.size() * team_change_size + film.camera_cycles.size()*5, {}};
   commands.bytes.reserve(commands.limit);
   auto revert = film.reverts.begin();
   for (unsigned i = 0; i < film.inputs.size(); ++i) {
@@ -157,6 +212,12 @@ std::vector<std::byte> encode_commands(const TheaterFilm &film) {
     commands.u(change.tick, 4);
     commands.u(change.player, 1);
     commands.u(change.team, 1);
+  }
+  unsigned previous=0;
+  for(const auto &cycle:film.camera_cycles) {
+    check(!film.campaign && cycle.tick>=previous && cycle.tick<film.ticks() && cycle.player<film.players);
+    previous=cycle.tick;
+    commands.u(cycle.tick,4);commands.u(cycle.player,1);
   }
   check(commands.bytes.size() == commands.limit);
   uLongf size = compressBound(commands.limit);
@@ -195,6 +256,22 @@ std::vector<std::byte> header(const TheaterFilm &film, std::uint64_t created, bo
   for (const auto &profile : film.profiles) w.octets(profile);
   w.u(compressed.size(), 4);
   w.octets(digest(compressed));
+  if(!film.snapshots.empty() || !film.camera_cycles.empty() || !film.starting_state.empty()) {
+    w.u(film.camera_cycles.size(),4);
+    w.u(film.initial_subject,1);
+    w.u(film.snapshots.size(),4);
+    Writer hashes{film.snapshots.size()*40,{}};
+    std::uint64_t total=0;
+    for(const auto &frame:film.snapshots) {
+      check(!frame.body.empty() && frame.body.size()<=snapshot_limit);
+      total+=8+frame.body.size();
+      check(total<=timeline_limit);
+      hashes.u(frame.tick,4);hashes.u(frame.body.size(),4);hashes.octets(digest(frame.body));
+    }
+    w.u(total,4);w.octets(digest(hashes.bytes));
+    w.u(film.starting_state.size(),4);w.octets(digest(film.starting_state));
+    return continuation_wire::frame("H2FILM02",w.bytes,header_limit);
+  }
   return continuation_wire::frame(magic, w.bytes, header_limit);
 }
 
@@ -202,7 +279,7 @@ struct Description {
   TheaterFilm film;
   std::uint64_t created{};
   bool automatic{};
-  unsigned ticks{}, camera_count{}, team_change_count{}, compressed_size{};
+  unsigned ticks{}, camera_count{}, team_change_count{}, compressed_size{}, frames{};
   std::array<std::byte, 32> checksum{};
 };
 
@@ -223,7 +300,8 @@ Description read_film(const fs::path &path, bool playback) {
   check(length <= header_limit - envelope_size);
   bytes.resize(envelope_size + length);
   read(std::span(bytes).subspan(envelope_size));
-  Reader r{continuation_wire::unframe(bytes, magic, header_limit)};
+  const bool extended=std::string_view(reinterpret_cast<const char*>(bytes.data()),8)=="H2FILM02";
+  Reader r{continuation_wire::unframe(bytes, extended?"H2FILM02":magic, header_limit)};
   Description info;
   auto &film = info.film;
   info.created = r.u(8);
@@ -256,14 +334,26 @@ Description read_film(const fs::path &path, bool playback) {
   for (unsigned i = 0; i < profiles; ++i) r.octets(film.profiles.emplace_back());
   info.compressed_size = r.u(4);
   r.octets(info.checksum);
+  unsigned cycles=0,timeline=0,state=0;
+  Hash snapshot_hash{},state_hash{};
+  if(extended) {
+    cycles=r.u(4);film.initial_subject=r.u(1);info.frames=r.u(4);
+    timeline=r.u(4);r.octets(snapshot_hash);
+    state=r.u(4);r.octets(state_hash);
+    check(cycles<=TheaterFilm::max_ticks*4 && (!cycles || (!film.campaign && !info.frames)) &&
+          info.frames<=info.ticks && timeline<=timeline_limit && timeline>=std::uint64_t(info.frames)*9 &&
+          (bool(timeline)==bool(info.frames)) && (!info.frames || !info.team_change_count) &&
+          state<=start_limit && (!state || !info.frames));
+  }
   r.end();
-  validate(film, info.ticks);
+  validate(film, info.ticks,info.frames!=0);
   check(info.camera_count <= info.ticks - film.start_tick + 1);
   check(!film.campaign || !info.team_change_count);
-  uLongf decoded_size = info.ticks * film.players * command_size + info.camera_count * camera_size +
+  const unsigned commands=info.frames?0:info.ticks*film.players;
+  uLongf decoded_size = commands * command_size + info.camera_count * camera_size + cycles*5 +
                        info.team_change_count * team_change_size;
   check(info.compressed_size && info.compressed_size <= compressBound(decoded_size) &&
-        size == std::streamoff(bytes.size() + info.compressed_size));
+        size == std::streamoff(bytes.size() + info.compressed_size + timeline + state + (state?32:0)));
   if (!playback) return info;
 
   std::vector<std::byte> compressed(info.compressed_size);
@@ -275,8 +365,8 @@ Description read_film(const fs::path &path, bool playback) {
                     reinterpret_cast<const Bytef *>(compressed.data()), &consumed) == Z_OK &&
         consumed == info.compressed_size && decoded_size == decoded.size());
   Reader data{decoded};
-  film.inputs.reserve(info.ticks * film.players);
-  for (unsigned i = 0; i < info.ticks * film.players; ++i) film.inputs.push_back(command(data, film));
+  film.inputs.reserve(commands);
+  for (unsigned i = 0; i < commands; ++i) film.inputs.push_back(command(data, film));
   film.cameras.reserve(info.camera_count);
   for (unsigned i = 0; i < info.camera_count; ++i) {
     auto &key = film.cameras.emplace_back();
@@ -293,7 +383,37 @@ Description read_film(const fs::path &path, bool playback) {
     change.player = data.u(1);
     change.team = std::int16_t(data.u(1));
   }
+  for(unsigned i=0;i<cycles;++i) {
+    const unsigned tick=data.u(4),player=data.u(1);
+    check(tick<info.ticks && player<film.players &&
+          (film.camera_cycles.empty() || tick>=film.camera_cycles.back().tick));
+    film.camera_cycles.push_back({tick,player});
+  }
   data.end();
+  if(info.frames) {
+    Writer hashes{info.frames*40,{}};
+    film.snapshots.reserve(info.frames);
+    for(unsigned i=0;i<info.frames;++i) {
+      std::array<std::byte,8> meta{};
+      check(timeline>=8);read(meta);timeline-=8;
+      Reader values{meta};
+      const unsigned tick=values.u(4),n=values.u(4);
+      check((i?tick>film.snapshots.back().tick:tick==0) && tick<info.ticks &&
+            n && n<=snapshot_limit && n<=timeline);
+      auto &frame=film.snapshots.emplace_back();
+      frame.tick=tick;frame.body.resize(n);read(frame.body);timeline-=n;
+      hashes.raw(meta);hashes.octets(digest(frame.body));
+    }
+    check(!timeline && film.ticks()==info.ticks && digest(hashes.bytes)==snapshot_hash);
+  }
+  if(state) {
+    std::vector<std::byte> world(state);read(world);
+    Hash tag{};read(tag);
+    check(digest(world)==state_hash);
+    if(const auto key=installation_key(false);key &&
+       CRYPTO_memcmp(signature(*key,bytes).data(),tag.data(),tag.size())==0)
+      film.starting_state=std::move(world);
+  }
   validate_cameras(film);
   validate_team_changes(film);
   return info;
@@ -325,13 +445,16 @@ TheaterEntry entry(const fs::path &path, const Description &info) {
     if (name.ends_with(glyph)) name.remove_suffix(glyph.size());
     constexpr std::array engines{"Slayer", "Oddball", "Juggernaut", "King", "CTF", "Assault", "Territories"};
     if (name.empty() || name.size() > 13) name = engines[film.variant.engine];
-    detail << "Local Multiplayer\n" << name
+    detail << (info.frames?"Network Multiplayer\n":"Local Multiplayer\n") << name
            << "  " << film.players << (film.players == 1 ? " player" : " players");
   }
   detail << '\n' << (info.automatic ? "Recent" : (film.start_tick || info.camera_count) ? "Clip" : "Saved") << "   "
          << std::setfill('0') << std::setw(2) << seconds / 60 << ':' << std::setw(2) << seconds % 60
          << '\n' << std::put_time(&local, "%b %d, %Y  %H:%M");
-  return {path, title.str(), detail.str(), film.map};
+  TheaterEntry item{path,title.str(),detail.str(),film.map};
+  item.campaign=film.campaign;item.recent=info.automatic;
+  item.clip=film.start_tick || info.camera_count;
+  return item;
 }
 
 struct Item {
@@ -366,15 +489,26 @@ std::vector<Item> catalog(const fs::path &directory, bool recent_only) {
 } // namespace
 
 bool TheaterFilm::append(std::span<const Controls> tick) {
-  if (!players || players > 4 || tick.size() != players || inputs.size() % players ||
+  if (!snapshots.empty() || !players || players > 4 || tick.size() != players || inputs.size() % players ||
       ticks() >= max_ticks || !std::ranges::all_of(tick, valid_command)) return false;
   inputs.insert(inputs.end(), tick.begin(), tick.end());
   return true;
 }
 
 fs::path save_theater_film(const fs::path &directory, const TheaterFilm &film, bool automatic) {
-  validate(film, film.ticks());
-  check(!directory.empty() && film.inputs.size() == film.ticks() * film.players);
+  const bool network=!film.snapshots.empty();
+  validate(film,film.ticks(),network);
+  check(!directory.empty() && film.inputs.size()==(network?0:film.ticks()*film.players) &&
+        film.camera_cycles.size()<=TheaterFilm::max_ticks*4 && film.starting_state.size()<=start_limit);
+  if(network) {
+    check(film.snapshots.front().tick==0);
+    for(unsigned i=1;i<film.snapshots.size();++i)check(film.snapshots[i-1].tick<film.snapshots[i].tick);
+  }
+  const auto key=film.starting_state.empty()?std::optional<Hash>{}:installation_key(true);
+  if(!film.starting_state.empty() && !key) {
+    auto portable=film;portable.starting_state.clear();
+    return save_theater_film(directory,portable,automatic);
+  }
   const auto compressed = encode_commands(film);
   const auto root = automatic ? directory / "recent" : directory;
   fs::create_directories(directory);
@@ -398,6 +532,17 @@ fs::path save_theater_film(const fs::path &directory, const TheaterFilm &film, b
     std::ofstream out(cleanup.file, std::ios::binary);
     for (const auto *data : {&metadata, &compressed})
       out.write(reinterpret_cast<const char *>(data->data()), std::streamsize(data->size()));
+    for(const auto &frame:film.snapshots) {
+      Writer meta{8,{}};
+      meta.u(frame.tick,4);meta.u(frame.body.size(),4);
+      out.write(reinterpret_cast<const char*>(meta.bytes.data()),8);
+      out.write(reinterpret_cast<const char*>(frame.body.data()),frame.body.size());
+    }
+    if(key) {
+      const auto tag=signature(*key,metadata);
+      out.write(reinterpret_cast<const char*>(film.starting_state.data()),film.starting_state.size());
+      out.write(reinterpret_cast<const char*>(tag.data()),tag.size());
+    }
     out.close();
     if (!out) throw FormatError("Could not write Theater film");
     // Publish a complete file atomically. Unlike rename(), a hard link can
@@ -410,11 +555,40 @@ fs::path save_theater_film(const fs::path &directory, const TheaterFilm &film, b
       const auto recent = catalog(directory, true);
       std::size_t count = recent.size();
       for (auto it = recent.rbegin(); it != recent.rend() && count > recent_limit; ++it)
-        if (it->entry.path != target && fs::remove(it->entry.path, ec)) --count;
+        if (it->entry.path != target && fs::remove(it->entry.path, ec)) {
+          --count;
+          auto info=it->entry.path;
+          info+=".info";
+          if(fs::is_regular_file(fs::symlink_status(info,ec)))fs::remove(info,ec);
+        }
     }
     return target;
   }
   throw FormatError("Could not allocate a unique Theater film name");
+}
+
+TheaterFilm theater_clip(const TheaterFilm &source,unsigned begin,unsigned end,
+                         std::vector<TheaterCameraKey> cameras,const TheaterTrim &trim) {
+  check(begin>=source.start_tick && begin<end && end<=source.ticks());
+  auto cut=source;
+  cut.cameras=std::move(cameras);
+  if(!source.snapshots.empty()) {
+    if(!trim)throw FormatError("No decoder for this network film");
+    trim(cut,begin,end);
+    for(auto &camera:cut.cameras) {check(camera.tick>=begin);camera.tick-=begin;}
+    cut.start_tick=0;
+    check(cut.ticks()==end-begin);
+  } else {
+    if(begin!=source.start_tick)cut.starting_state.clear();
+    cut.start_tick=begin;
+    cut.inputs.resize(std::size_t(end)*source.players);
+    std::erase_if(cut.reverts,[end](unsigned tick){return tick>=end;});
+    std::erase_if(cut.team_changes,[end](const auto &e){return e.tick>end;});
+    std::erase_if(cut.camera_cycles,[end](const auto &e){return e.tick>=end;});
+    if(cut.end_match_tick && *cut.end_match_tick>=end)cut.end_match_tick.reset();
+  }
+  validate_cameras(cut);
+  return cut;
 }
 
 TheaterFilm load_theater_film(const fs::path &path) {

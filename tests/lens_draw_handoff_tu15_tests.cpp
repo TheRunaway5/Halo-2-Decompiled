@@ -4,10 +4,12 @@
 #include "halo2/source_lens_presentation_handoff_tu15.hpp"
 #include "halo2/source_match_authority.hpp"
 #include "halo2/renderer.hpp"
+#include "helpers/await_lens_queries.hpp"
 #include "helpers/vulkan_lens_retirement_observer.hpp"
 #include <nlohmann/json.hpp>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <optional>
 #include <sstream>
@@ -23,6 +25,76 @@ struct Clock final:PhysicsLiveClockSource {
     std::uint64_t cycles()const noexcept override{return 7000000;}
     std::uint64_t utc_filetime()const noexcept override{return 132000000000000000ull;}
 };
+void initial_display(Renderer &renderer,MultiplayerPreparedWorld &first,const MultiplayerOptions &options,
+                     const SourceRuntimeMemory &incoming,std::size_t material_count) {
+    using Handoff=SourceLensPresentationHandoffTu15;
+    Mesh assets;assets.materials.emplace_back();
+    SourceLensDrawFrameTu15 draws(*first.cache,assets);
+    const auto creator=std::this_thread::get_id();
+    {
+        SourceLensQueryFrameTu15 queries(renderer);
+        rejects([&]{Handoff::bind_initial_display(queries,draws,creator);}); // No resident binding.
+        draws.bind(renderer);
+        rejects([&]{Handoff::bind_initial_display(queries,draws,{});});
+        std::async(std::launch::async,[&]{
+            rejects([&]{Handoff::bind_initial_display(queries,draws,creator);});
+        }).get();
+        {
+            auto token=renderer.prepare_lens_query_retirement();
+            rejects([&]{Handoff::bind_initial_display(queries,draws,creator);});
+            check(renderer.lens_query_retirement_ready(token),"Initial selection consumed a standalone GPU retirement");
+        }
+        {
+            auto token=queries.prepare_rebind(incoming);
+            rejects([&]{Handoff::bind_initial_display(queries,draws,creator);});
+            check(queries.rebind_ready(token,incoming),"Initial selection invalidated a pending query rebind");
+        }
+        {
+            auto token=draws.prepare_rebind(incoming);
+            rejects([&]{Handoff::bind_initial_display(queries,draws,creator);});
+            check(draws.rebind_ready(token,incoming),"Initial selection invalidated a pending draw rebind");
+        }
+        SourceLensQueryDraw query;query.id=46;query.generation=1;
+        Camera camera;ModelView view;view.camera=camera;view.width=640;view.height=480;
+        view.full_surface=true;view.lens_queries=std::span{&query,1};
+        check(renderer.draw(camera,{}, {},false,{},{},{},std::span{&view,1}),"Initial GPU guard needs a real submission");
+        rejects([&]{Handoff::bind_initial_display(queries,draws,creator);});
+        const auto results=halo2::test::await_lens_queries(renderer);
+        check(results.size()==1&&results.front().id==46&&results.front().generation==1,
+              "Rejected initial selection consumed the GPU result");
+        rejects([&]{Handoff::bind_initial_display(queries,draws,creator);}); // The GPU ring still exists.
+    }
+    SourceLensQueryFrameTu15 queries(renderer);
+    const auto checkpoint=first.source_objects->authority_checkpoint();
+    const auto folder=std::filesystem::path(std::getenv("HALO2_TEST_SCRATCH"))/"lens-display";
+    std::filesystem::create_directory(folder);
+    std::promise<std::thread::id> id;
+    std::promise<void> start;
+    auto worker=std::async(std::launch::async,[&] {
+        id.set_value(std::this_thread::get_id());
+        start.get_future().get();
+        rejects([&]{Handoff::bind_initial_display(queries,draws,creator);});
+        MultiplayerObjectRuntime display(options.gameplay_xbe,*first.cache,options.bsp,folder,std::make_shared<Clock>());
+        auto prepared=display.prepare_authority(checkpoint);
+        check(display.commit_authority(std::move(prepared)),"Lens display failed to import its private native owner");
+        display.render_model_view([&](auto &source){
+            queries.begin(source);
+            draws.begin();
+            const auto frame=draws.view(source,0,{},{1,0,0},{0,0,1},.75f,SourceViewProjectionBank{},
+                {0,0,480,640},640,480);
+            check(frame.empty(),"Empty display owner invented a flare");
+            queries.finish(source,false);
+            draws.finish(false);
+        });
+    });
+    try {
+        Handoff::bind_initial_display(queries,draws,id.get_future().get());
+        rejects([&]{draws.begin();});
+        first.source_objects->render_model_view([&](auto &source){rejects([&]{queries.begin(source);});});
+    } catch(...) {start.set_exception(std::current_exception());throw;}
+    start.set_value();worker.get();
+    check(assets.materials.size()==material_count,"Initial display duplicated a resident bitmap");
+}
 }
 int main(int argc,char **argv)try{
     check(argc==4,"Supply XBE MAP REPORT");
@@ -53,6 +125,7 @@ int main(int argc,char **argv)try{
         const auto *directory=std::getenv("HALO2_NATIVE_GPU_SHADER_DIR");
         Renderer renderer(window,mesh,true,{},nullptr,{},nullptr,directory?directory:std::filesystem::path{});
         owner.bind(renderer);
+        initial_display(renderer,first,options,incoming,material_count);
         unsigned views{},rebindings{};
         const auto frame=[&](MultiplayerPreparedWorld &world){
             owner.begin();
@@ -88,6 +161,7 @@ int main(int argc,char **argv)try{
         }
         queries=std::make_unique<SourceLensQueryFrameTu15>(renderer);
         using Handoff=SourceLensPresentationHandoffTu15;
+        rejects([&]{Handoff::bind_initial_display(*queries,owner,std::this_thread::get_id());});
         // An empty actual hardware query is a declared rollback control, not
         // a fabricated native flare/result. Keep its completed GPU work pending
         // while a later owner rejects or a prepared transaction is cancelled.
@@ -99,7 +173,7 @@ int main(int argc,char **argv)try{
             check(renderer.draw(camera,{}, {},false,{},{},{},std::span{&view,1}),"Rollback GPU query was not submitted");
         };
         const auto preserved=[&]{
-            const auto results=renderer.take_lens_query_results();
+            const auto results=halo2::test::await_lens_queries(renderer);
             check(results.size()==1&&results[0].id==47&&results[0].generation==gpu_generation&&results[0].samples==0,
                 "Uncommitted paired handoff retired or replaced old actual GPU work");++preserved_gpu;
         };
@@ -206,6 +280,8 @@ int main(int argc,char **argv)try{
             {"wrong_world_rejected",true},{"duplicate_world_rejected",true},{"materials_unchanged",true},
             {"sealed_native_boundary_unchanged",true},
             {"cold_client_binding",true},
+            {"initial_display",{{"private_native_recipient",true},{"pending_gpu_preserved",true},{"pending_retirement_rejected",true},
+                {"pending_rebind_rejected",true},{"repeat_rejected",true},{"original_executor_rejected",true}}},
             {"boundary","Actual original bitmap/header initialization and empty retired rings across distinct native worlds; visible flare/match takeover acceptance is separate"}};
         report["paired_transaction"]={{"partial_prepare_rollback",true},{"cancel_preserves_old_owners",true},
             {"stale_unsubmitted_draw_rejected",true},{"stale_unsubmitted_query_rejected",true},

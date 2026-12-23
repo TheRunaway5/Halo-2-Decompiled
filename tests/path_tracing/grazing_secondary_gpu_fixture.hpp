@@ -18,7 +18,9 @@ int grazing_secondary_gpu(const std::filesystem::path& shaders) {
         // continuation and its unit weight are deterministic. This is an
         // explicit fixture BRDF, not a change to material adaptation policy.
         scene.materials[0].base={1,1,1,scene.materials[0].base[3]};
-        scene.materials[0].response={0,1,1,scene.materials[0].response[3]};
+        // Unit reflection alone leaves an additive diffuse lobe. A pure
+        // mirror must select the roof on every sample, even at one spp.
+        make_mirror(scene.materials[0],0);
         return scene;
     };
     const float u=1000.f/std::sqrt(1000.f*1000.f+20.f*20.f),v=u*.02f;

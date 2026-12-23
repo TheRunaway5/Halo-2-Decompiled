@@ -1,6 +1,8 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
+#include "physics/runtime/native_tu15_frame_fixed_queries.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 #include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 #include "rendering/effects/native_tu15_particle_update_systems.hpp"
@@ -79,7 +81,14 @@ struct BirthInterface {
     }
 
     void call_dispatch(std::uint32_t target, std::uint32_t site, std::uint32_t returned) {
-        auto child = [&](State &state) { dispatch(state, target, site); };
+        auto child = [&](State &state) {
+            if (!port.trace) {
+                if (site == 0x25126eu &&
+                    native_frame_fixed_queries::complete(state, port.publication.cursor, site, target)) return;
+                if (site == 0x251158u && native_frame_integer_queries::complete(state, site, target)) return;
+            }
+            dispatch(state, target, site);
+        };
         call(target, site, returned, child);
     }
 

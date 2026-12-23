@@ -28,7 +28,7 @@ struct alignas(16) GpuMaterial {
     // Source kind, sampler or bump record, border or ambient RGB, and
     // qualified diffuse-energy decode. Fixed default ambient has no texels.
     std::array<std::uint32_t,4> color_guide{};
-    ShaderVector glancing_tint{1,1,1,1}; // Glancing reflection RGB and optional chamber baked-light weight.
+    ShaderVector glancing_tint{1,1,1,1}; // RGB tint and BSP bake weight [0,1] or ModelFinish on models.
     // x: atlas offset of the surface's normal map record (append_normal_map),
     // zero without one; the shader's own bump map for surfaces whose primary
     // pass does not bind it (models). y: atlas offset of its authored
@@ -36,9 +36,9 @@ struct alignas(16) GpuMaterial {
     // z: UNORM8 diffuse retention (T1 normal/grazing, then T2 normal/grazing),
     // zero for identity. w: finish roughness bits for an authored surface
     // category, or zero when its reflection finish is unclassified. With
-    // character_pbr_flag, response.x and detail.w are the rough and smooth
+    // character_pbr_flag or cinematic_pbr_flag, response.x and detail.w are the rough and smooth
     // endpoints respectively, sampled using the original texture alpha.
-    // In that mode z holds the optional rubber profile (undersuit_response).
+    // Only character_pbr_flag repurposes z for the optional rubber profile.
     std::array<std::uint32_t,4> detail{};
 };
 struct alignas(16) GpuLight {
@@ -64,9 +64,14 @@ struct alignas(16) GpuSceneUniform {
     // replaces them with its running calibration; z is 1 when the scene
     // separates static world triangles from dynamic objects.
     ShaderVector calibration{1,1,0,1};
+    // x: a live alias carries scripted lighting absent from the static bake.
+    // y: number of beam-matched downlights at the end of the light bank.
+    // z: one-based index of the sole distant light, zero if none or multiple.
+    // w: live exterior diffuse transport through resident BSP glazing.
+    std::array<std::uint32_t,4> transport{};
 };
 static_assert(sizeof(GpuNode)==48 && sizeof(GpuTriangle)==160);
-static_assert(sizeof(GpuMaterial)==128 && sizeof(GpuLight)==128 && sizeof(GpuSceneUniform)==48);
+static_assert(sizeof(GpuMaterial)==128 && sizeof(GpuLight)==128 && sizeof(GpuSceneUniform)==64);
 struct MaterialAliasKey {
     std::uint64_t owner{};
     std::uint32_t material=0xffffffffu,lightmap=0xffffffffu;
@@ -80,7 +85,7 @@ struct MaterialEnvironmentImage {
     std::array<std::uint64_t,2> key{};
     std::uint32_t offset{},words{},flags{};
 };
-inline constexpr std::uint32_t no_layer_programs=~0u,layer_program_words=60;
+inline constexpr std::uint32_t no_layer_programs=~0u,layer_program_words=61;
 // Emitter table entry flag: the triangle's light is already in the lightmap
 // bake (a triangle with baked_emission_flag and a baked colour guide).
 inline constexpr std::uint32_t emitter_baked_bit=0x80000000u;
@@ -89,6 +94,11 @@ struct Scene {
     std::vector<GpuTriangle> triangles;
     std::vector<GpuMaterial> materials;
     std::vector<GpuLight> lights;
+    // Extracted once from the complete BSP, including off-screen beam cards.
+    std::vector<Light> downlights;
+    std::uint32_t uploaded_downlights{};
+    // Number of clear exterior pane triangles in the complete static bank.
+    std::uint32_t exterior_windows{};
     // Source RGBA8 albedo texels, then the emitter table: emissive triangle
     // indices (bit 31: its light is already in the lightmap bake), then the
     // running sum of their power, the importance distribution of light
@@ -107,9 +117,9 @@ struct Scene {
     // when known.
     std::vector<ShaderVector> material_glow;
     // Where each root material's layer programs start inside its own atlas
-    // record (GpuMaterial::texture[0]), or no_layer_programs: the complete
-    // pixel programs of its world_overlays_after layers, 60 words each in
-    // order. glow_layer.frag reads its combiner control words there, since a
+    // record (GpuMaterial::texture[0]), or no_layer_programs: each layer's
+    // complete 60-word pixel program followed by its emission family for UV
+    // selection. glow_layer.frag reads its combiner control words there, since a
     // layer's per-draw material bank holds only the program's colours.
     std::vector<std::uint32_t> material_layer_programs;
     // The normal map of each root material whose primary pass does not bind
@@ -163,6 +173,10 @@ void update_geometry(Scene &,std::span<const Vertex>,std::span<const Light> = {}
 void update_dynamic_geometry(Scene &,std::span<const Vertex> dynamic,std::span<const Light> = {});
 void refresh_materials(Scene &,std::span<const Material>);
 bool traces_material(const Material &);
+// The transparent pass still draws the pane's reflection. Its empty
+// illumination layer must leave the transmitted ray free to continue.
+bool clear_window(const Material&);
+std::uint32_t bsp_window_triangles(std::span<const Vertex>,std::span<const Material>);
 // Additive glowing transparent world shaders (teleporter fields, gravity
 // lifts, light glows). Their original pass still draws them; the ray scene
 // adds them as light-only emitters that never occlude shadow rays.
@@ -172,7 +186,7 @@ inline bool ray_material(const Material& material){return traces_material(materi
 GpuMaterial material_response(const Material &);
 // Scene::material_normal_maps for a material bank: for each drawn material
 // without a bound bump, the normal map its shader's lighting pass binds.
-std::vector<const Texture*> find_normal_maps(std::span<const Material>);
+std::vector<const Texture*> find_normal_maps(std::span<const Material>,bool bound_object_bumps=false);
 // The pass holding a material's authored reflection (its environment pass,
 // an environment overlay or a combined lighting pass), or null.
 const Material* reflection_pass(const Material &);

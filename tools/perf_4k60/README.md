@@ -113,8 +113,12 @@ admission). The banded cull is opt-in (`HALO2_NATIVE_BANDED_CULL=1`): it is
 frame-identical but measured a net loss at its 0.10–0.16 ms per-view
 granularity (2026-10-31). A cold model uses the full predicate;
 only a repeated immutable bank builds its static summary.
-Opt-in native paths awaiting a frame-parity capture: `HALO2_NATIVE_SHADOW_COMMANDS`,
-`HALO2_GPU_OBJECT_SKINS` (measured slower; kept for reference).
+Secondary shadows normally use the native command walk with shared stores.
+`HALO2_REFERENCE_SHADOW_COMMANDS=1` restores the original call.
+`HALO2_NATIVE_SHADOW_COMMANDS=1` selects the older main-context native override.
+With `HALO2_COMMAND_BANKS_PATH` set, `HALO2_COMMAND_BANKS_TRACE_SHADOW=1`
+includes each completed secondary shadow bank before the next root reuses it.
+`HALO2_GPU_OBJECT_SKINS` remains opt-in for comparison.
 Oracles and censuses (diagnostic, off by default): `HALO2_MAIN_COMMANDS_ORACLE`,
 `HALO2_MAIN_COMMANDS_CENSUS`, `HALO2_MAIN_COMMANDS_CONTAINMENT`,
 `HALO2_SEAT_CANDIDATE_ORACLE`, `HALO2_VERIFY_SKIN_ADMISSION`,

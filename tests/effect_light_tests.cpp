@@ -43,6 +43,12 @@ int main(int argc,char **argv){try{
   f.read(reinterpret_cast<char*>(expected.data()),expected.size());
   if(!f||texture.width!=32||texture.height!=32||texture.depth!=32||texture.layers!=1||texture.mips.size()!=6||texture.pixels!=expected)
    throw FormatError("Authored effect-light I8 volume differs from independent xemu decode");
+  auto edited=cache.load_effect_light_attenuation_bitmap();
+  edited.pixels[0]^=std::byte{0xff};
+  edited.mips.clear();
+  const auto again=cache.load_effect_light_attenuation_bitmap();
+  if(again.pixels!=expected || again.mips.size()!=6 || texture.pixels!=expected)
+    throw FormatError("Retained attenuation lookup exposed caller changes");
   std::size_t offset=0;unsigned n=32;
   for(const auto& mip:texture.mips){const auto size=std::size_t(n)*n*n*4;
    if(mip.width!=n||mip.height!=n||mip.depth!=n||mip.offset!=offset||mip.size!=size)throw FormatError("I8 volume mip layout differs");

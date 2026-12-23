@@ -344,6 +344,66 @@ bool native(WorldState &s) {
 }
 
 void reference(WorldState &s) { original::run_17c710(s); }
+
+// Stop the actual memory operand before completion. The original state
+// includes preceding register copies, even if a later load faults before
+// its scalar arithmetic, and any changes made by a failing child.
+struct FaultMemory : Memory {
+    unsigned fail;
+    mutable unsigned count{};
+    FaultMemory(const Memory &memory, unsigned index) : Memory(memory.clone()), fail(index) {}
+    void access() const {
+        if (++count == fail) throw std::runtime_error("injected attachment memory fault");
+    }
+    void read(std::uint32_t at, std::span<std::byte> out) const override {
+        access();
+        Memory::read(at, out);
+    }
+    void write(std::uint32_t at, std::span<const std::byte> in) override {
+        access();
+        Memory::write(at, in);
+    }
+};
+
+bool compare_faults() {
+    std::mt19937 rng(0x17c710u);
+    Totals stops;
+    std::set<std::uint32_t> sites;
+    unsigned prefixes = 0;
+    for (unsigned shape = 0; shape < 23; ++shape) {
+        auto c = author(rng, shape);
+        // Bound repeated locations and the 64-lens saturation case. Other
+        // shapes cover the loop exit and every epilogue access.
+        for (unsigned n = 1; n <= 300; ++n) {
+            FaultMemory mine(c.memory, n), source(c.memory, n);
+            const auto b = execute(source, c, false, native, reference);
+            if (b.fault.empty()) break;
+            const auto a = execute(mine, c, true, native, reference);
+            if (a.fault != b.fault || a.cursor != b.cursor || a.mxcsr != b.mxcsr ||
+                a.stores != b.stores || a.calls != b.calls || !same_abi(a.abi, b.abi) || !mine.same(source)) {
+                std::fprintf(stderr, "17C710 fault mismatch shape %u operand %u PC %x\n", shape, n, b.cursor);
+                return false;
+            }
+            ++prefixes;
+            sites.insert(b.cursor);
+        }
+        // Also test a throwing observer after a successful store, including
+        // CALL return words and writes performed by the dispatched children.
+        auto memory = c.memory.clone();
+        std::set<std::uint32_t> stores;
+        for (const auto &event : execute(memory, c, false, native, reference).stores) {
+            if (!stores.insert(event.instruction).second) continue;
+            c.reject_after_store_pc = event.instruction;
+            if (!compare(shape, c, native, reference, stops, false, {}, true)) return false;
+        }
+    }
+    for (auto pc : {0x17c716u, 0x17c71cu, 0x17c779u, 0x17c9e6u, 0x17ca08u, 0x17ca3eu,
+                    0x17ca83u, 0x17ca9du, 0x17cb84u, 0x17cba3u, 0x17cc31u, 0x17cc40u})
+        if (!sites.contains(pc)) throw std::runtime_error("missing attachment fault site");
+    std::fprintf(stderr, "17C710 checked %u operand faults at %zu sites and %llu observer stops\n",
+                 prefixes, sites.size(), (unsigned long long)stops.faults);
+    return stops.faults && stops.faults == stops.compared;
+}
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -354,9 +414,10 @@ int main(int argc, char **argv) try {
     Totals t;
     for (unsigned n = 0; n < cases; ++n) {
         const auto c = author(rng, n);
-        if (!compare(n, c, native, reference, t)) return 1;
+        if (!compare(n, c, native, reference, t, false, {}, true)) return 1;
     }
     if (!census_mode) check_refusals(author(rng, 9u), native);
+    if (mode.empty() && !compare_faults()) return 1;
     report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
     return 0;
 } catch (const std::exception &e) {

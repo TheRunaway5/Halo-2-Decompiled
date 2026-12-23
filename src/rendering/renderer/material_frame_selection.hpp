@@ -95,6 +95,18 @@ public:
             candidates_.insert(candidates_.end(),groups_[group].begin(),groups_[group].end());
         }
     }
+    // Only a singleton can move across another root's animation. A
+    // detached child can leave a larger group here, which is conservative.
+    bool independent(unsigned material) const {
+        return parent_.at(material)==material && groups_[material].size()==1;
+    }
+    static bool has_forward_work(const Material& material) {
+        // Both animation functions return before touching an empty overlay
+        // bank. A child may still animate when its parent has no overlays.
+        return material.forward_pass && (!material.animation.overlays.empty() ||
+            material.environment_pass || !material.world_overlays_before.empty() ||
+            !material.world_overlays_after.empty() || !material.world_bloom_passes.empty());
+    }
     void add(std::span<const Vertex> vertices) {
         unsigned previous=absent;
         for(const auto &v:vertices)if(v.material!=previous) {add(v.material);previous=v.material;}

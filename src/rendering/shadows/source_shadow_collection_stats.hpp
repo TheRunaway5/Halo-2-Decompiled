@@ -11,6 +11,8 @@ struct ShadowCollectionStats {
     Count geometry_hits{},object_hits{},pass_hits{},phase_hits{},source_calls{};
     Count constant_hits{},prior_hits{},shared_passes{};
     Count native_queues{},reference_queues{};
+    Count eligibility{},lighting{},projection{},direct_queues{};
+    Count planned_models{},model_reuses{},planned_draws{},draw_reuses{},range_reuses{};
     ~ShadowCollectionStats() {
         std::fprintf(stderr,"Native320A0 stats: calls=%llu admitted=%llu\n",views.load(),admitted.load());
         std::fprintf(stderr,"Native shadow collection stats: class_checks=%llu class_hits=%llu "
@@ -24,6 +26,10 @@ struct ShadowCollectionStats {
             constant_hits.load(),prior_hits.load(),shared_passes.load());
         std::fprintf(stderr,"Shadow queue classifier native=%llu reference=%llu\n",
             native_queues.load(),reference_queues.load());
+        std::fprintf(stderr,"Native shadow dispatch eligibility=%llu lighting=%llu projection=%llu queues=%llu\n",
+            eligibility.load(),lighting.load(),projection.load(),direct_queues.load());
+        std::fprintf(stderr,"Shadow ordered plans models=%llu reused_models=%llu draws=%llu reused_draws=%llu reused_ranges=%llu\n",
+            planned_models.load(),model_reuses.load(),planned_draws.load(),draw_reuses.load(),range_reuses.load());
     }
 };
 inline ShadowCollectionStats* shadow_collection_stats() {

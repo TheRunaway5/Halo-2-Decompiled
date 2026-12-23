@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_unit_direction_table.hpp"
 #include "rendering/effects/native_tu15_particle_velocity_properties.hpp"
 
 namespace halo2::native_particle_velocity_direction_detail {
@@ -43,6 +44,7 @@ struct Direction {
     decltype(port.s.xmm) &x = frame.x;
 
     void generate(std::uint32_t site, std::uint32_t returned) {
+        if (native_frame_unit_direction_table::transfer_port(port, site, returned)) return;
         auto child = [&](State &s) { dispatch(s, random_direction, site); };
         frame.calls.call(random_direction, site, returned, child);
     }

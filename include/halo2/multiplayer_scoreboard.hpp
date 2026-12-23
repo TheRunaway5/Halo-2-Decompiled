@@ -5,6 +5,7 @@
 #include <memory>
 
 namespace halo2 {
+namespace detail { class LocalPresentationAdapters; }
 // Deliver published native match fields to the original roster leaf. Static
 // variant comparison flags remain in the supplied base options.
 FullScoreboardOptions multiplayer_scoreboard_options(FullScoreboardOptions,
@@ -58,6 +59,8 @@ public:
   Draw draw(const MultiplayerState &,std::span<const unsigned> local_ids,
       unsigned view,unsigned width,unsigned height,std::optional<TwoPlayerSplit> split = {});
 private:
+    friend class detail::LocalPresentationAdapters;
+    void attach_presentation(detail::LocalPresentationAdapters&);
   struct Continuity;class Call;
   std::shared_ptr<const OriginalData> original_;
   FullScoreboardAssets assets_;

@@ -1,5 +1,6 @@
 #pragma once
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_committed_store.hpp"
 #include "physics/runtime/native_tu15_live_support_systems.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
@@ -21,24 +22,8 @@ enum Stack : std::uint32_t {
 constexpr std::uint32_t lateral_axis=0x10u, vertical_axis=0x1cu, translation=0x28u;
 constexpr std::uint32_t minimum_length_squared=0x46a0ecu;
 
-template<class State,class Commit>
-void store_and_commit(State &s,std::uint32_t pc,std::uint32_t address,std::uint32_t value,Commit commit) {
-    if(s.observe) {
-        const SourcePhysicsContactRecordObserver observe=[&](const SourcePhysicsContactRecordStore &event) {
-            commit();
-            s.observe(event);
-        };
-        physics_step_detail::w(s.memory,observe,pc,address,4,value);
-    } else {
-        physics_step_detail::w(s.memory,{},pc,address,4,value);
-        commit();
-    }
-}
-template<class State>
-void push_word(State &s,std::uint32_t pc,std::uint32_t value) {
-    const auto address=s.gp[esp]-4u;
-    store_and_commit(s,pc,address,value,[&]{s.gp[esp]=address;});
-}
+using native_committed_store::store_and_commit;
+using native_committed_store::push_word;
 template<class State>
 void copy_matrix_word(State &s) {
     const auto value=physics_step_detail::r(s.memory,s.gp[esi],4);

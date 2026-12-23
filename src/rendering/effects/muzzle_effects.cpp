@@ -1,5 +1,7 @@
 #include "halo2/muzzle_effects.hpp"
+#include "particle_material_owner.hpp"
 #include "halo2/source_particle_sprite_context.hpp"
+#include "halo2/source_effect_location_admission.hpp"
 #include "halo2/particle_presentation.hpp"
 #include "halo2/particle_material_validation.hpp"
 #include "halo2/particle_draw_resource_validation.hpp"
@@ -82,7 +84,7 @@ AuthoredMuzzleEffect Cache::load_muzzle_effect(std::uint32_t datum) const try {
         auto sprite=load_particle_sprite(system.particle_datum);
         if(const auto context=source_particle_sprite_context(*this,system.particle_datum,sprite))
           validate_particle_draw_resource(sprite,*context);
-        auto material=std::make_shared<const ParticleMaterial>(load_particle_material(system.particle_datum,15,0,0));
+        auto material=particle_material_owner(*this,system.particle_datum,15,0,0);
         validate_particle_material(*material);
         // 224DB0 selects billboard style+7. The renderer already executes
         // the original perpendicular (style2/class9) vertex program too.
@@ -154,8 +156,13 @@ struct NativeMuzzleEffects::Impl {
     std::optional<Pose> pose;
     bool attachment{};
     std::uint32_t marker_alias{};
+    std::uint32_t marker(std::uint32_t authored,const Cache &cache) const {
+      return attachment?source_effect_attachment_marker_tu15(authored,marker_alias,cache.is_mcc()):authored;
+    }
   };
-  std::map<std::uint32_t,Definition> definitions;
+  // An admitted definition is immutable after sprite validation. A draw can
+  // pin one authored system without keeping the simulation or Cache alive.
+  std::map<std::uint32_t,std::shared_ptr<const Definition>> definitions;
   std::map<std::uint32_t,std::optional<SourceParticleSpriteContext>> sprite_contexts;
   std::map<std::uint32_t,Effect> effects;
   struct SourceBinding {std::uint32_t source=DatumPool::none,presentation=DatumPool::none;};
@@ -178,8 +185,8 @@ struct NativeMuzzleEffects::Impl {
        previous_particles(o.previous_particles),advanced(o.advanced),sounds(o.sounds),collision(std::move(query)){}
   std::uint32_t next_random(){seed=seed*1664525u+1013904223u;return seed;}
   float random_fraction(){return float(double(next_random()>>16)*double(1.f/65535.f));}
-  Definition &definition(std::uint32_t datum) {
-    if(auto i=definitions.find(datum);i!=definitions.end())return i->second;
+  const Definition &definition(std::uint32_t datum) {
+    if(auto i=definitions.find(datum);i!=definitions.end())return *i->second;
     auto loaded=cache.load_muzzle_effect(datum);
     decltype(sprite_contexts) staged_contexts;
     for(auto &system:loaded.systems) {
@@ -191,11 +198,11 @@ struct NativeMuzzleEffects::Impl {
       if(context && !context->has_bitmap)system.sprite.bitmap_type=-1;
     }
     decltype(definitions) staged;
-    staged.emplace(datum,std::move(loaded));
+    staged.emplace(datum,std::make_shared<const Definition>(std::move(loaded)));
     sprite_contexts.merge(staged_contexts);definitions.merge(staged);
-    return definitions.at(datum);
+    return *definitions.at(datum);
   }
-  ParticleValueSources sources(const Effect &effect,const System &s,const Location &location,const MuzzleEffectView &view,std::uint32_t tick,float seconds) {
+  static ParticleValueSources sources(const Effect &effect,const System &s,const Location &location,const MuzzleEffectView &view,std::uint32_t tick,float seconds) {
     ParticleValueSources out;
     out.system=ParticleSystemValueState{s.fraction,s.random_a,s.random_b,
         std::array<float,2>{std::bit_cast<float>(effect.a),std::bit_cast<float>(effect.b)}};
@@ -203,6 +210,35 @@ struct NativeMuzzleEffects::Impl {
     out.game_tick=std::int32_t(tick);out.game_rate=seconds;
     out.camera_position=view.position;out.camera_forward=view.forward;out.camera_up=view.up;
     return out;
+  }
+  template<class Visit>
+  void presentation_locations(std::uint32_t weapon,const MuzzleEffectView &view,
+      std::uint32_t tick,float fraction,float seconds,Visit &&visit) const {
+    for(const auto &[handle,e]:effects)if(e.weapon==weapon) {
+      const auto &owner=definitions.at(e.definition);
+      for(const auto &s:e.systems) {
+        const auto &authored=owner->systems.at(s.definition_index);
+        for(const auto &location:s.locations) {
+          ParticleRenderState state;
+          state.system_identity=s.handle;state.location_identity=location.handle;
+          state.sources=sources(e,s,location,view,tick,seconds);state.first_person=true;
+          state.emitters.reserve(location.emitters.size());
+          for(const auto &emitter:location.emitters) {
+            auto &out=state.emitters.emplace_back();
+            out.rotation=emitter.state.rotation;out.position=emitter.state.position;
+            for(auto datum=emitter.state.first_particle;datum!=DatumPool::none;) {
+              const auto identity=datum;const auto &current=particles.at(datum);datum=current.next_particle;
+              const auto old=previous_particles.find(identity);
+              const auto p=particle_presentation(old==previous_particles.end()?nullptr:&old->second,current,fraction);
+              if(p.age>1.f)continue;
+              out.particles.push_back({identity,
+                  {p.age,p.system_fraction,p.phase,p.position,p.random},p.velocity,p.seed_color});
+            }
+          }
+          visit(e,owner,authored,sprite_contexts.at(authored.definition.particle_datum),std::move(state));
+        }
+      }
+    }
   }
   void event_step(Effect &effect,float seconds) {
     const auto &d=definition(effect.definition);
@@ -229,7 +265,7 @@ struct NativeMuzzleEffects::Impl {
       //173FD0 owns two RNG fields once per system;248620 owns a separate
       //byte and emitter bank for each actual marker location.
       s.random_a=random_fraction();s.random_b=random_fraction();
-      const auto placements=marker(effect.attachment && effect.marker_alias?effect.marker_alias:authored.marker);
+      const auto placements=marker(effect.marker(authored.marker,cache));
       for(unsigned n=0;n<placements.size();++n) {
         const auto location=location_pool.allocate();
         if(location==DatumPool::none)throw FormatError("native muzzle location pool exhausted");
@@ -247,7 +283,7 @@ struct NativeMuzzleEffects::Impl {
     for(unsigned n=0;n<effect.systems.size();++n) {
       auto &s=effect.systems[n];const auto &authored=d.systems[s.definition_index];
       if(authored.event!=slice.event)continue;
-      const auto placements=marker(effect.attachment && effect.marker_alias?effect.marker_alias:authored.marker);
+      const auto placements=marker(effect.marker(authored.marker,cache));
       for(auto &location:s.locations) {
       if(location.marker_index>=placements.size())throw FormatError("Muzzle location lost its original marker ordinal");
       auto placement=placements[location.marker_index];
@@ -395,6 +431,10 @@ std::vector<std::uint32_t> NativeMuzzleEffects::marker_names(std::uint32_t effec
 }
 std::vector<NativeMuzzleEffects::Sound> NativeMuzzleEffects::take_sounds(){return std::exchange(impl_->sounds,{});}
 void NativeMuzzleEffects::collision_query(ParticleCollisionQuery query){impl_->collision=std::move(query);}
+bool NativeMuzzleEffects::attachment_requires_gameplay(std::uint32_t effect) const {
+  const auto &d=impl_->definition(effect);
+  return d.damage_parts || d.acceleration_parts;
+}
 std::uint32_t NativeMuzzleEffects::attachment(std::uint32_t definition,std::uint32_t weapon,
     std::uint32_t tick,SourceEffectControls controls,bool enabled) {
   return attachment(definition,weapon,tick,controls,enabled,0);
@@ -406,7 +446,7 @@ std::uint32_t NativeMuzzleEffects::attachment(std::uint32_t definition,std::uint
 std::uint32_t NativeMuzzleEffects::attachment(std::uint32_t definition,std::uint32_t weapon,
     std::uint32_t tick,SourceEffectControls controls,bool enabled,std::uint32_t marker_alias,bool source_gameplay_parts_owned) {
   auto &i=*impl_;const auto &d=i.definition(definition);
-  if((d.damage_parts || d.acceleration_parts) && !source_gameplay_parts_owned)throw FormatError("FP attachment requires its original gameplay-part owner");
+  if(!source_gameplay_parts_owned && attachment_requires_gameplay(definition))throw FormatError("FP attachment requires its original gameplay-part owner");
   if(d.flags&0x18u || d.light_parts)throw FormatError("FP attachment requires its completed lighting owner");
   for(auto &[handle,e]:i.effects)if(e.attachment && !e.retiring && e.weapon==weapon && e.definition==definition && e.marker_alias==marker_alias) {
     e.a=std::bit_cast<std::uint32_t>(controls.a);e.b=std::bit_cast<std::uint32_t>(controls.b);
@@ -461,8 +501,8 @@ void NativeMuzzleEffects::stage_pose(std::uint32_t weapon,const Markers &marker,
   for(auto &[handle,e]:i.effects)if(e.weapon==weapon) {
     e.pose.emplace();e.pose->view=view;
     for(const auto &system:i.definition(e.definition).systems) {
-      const auto name=e.attachment && e.marker_alias?e.marker_alias:system.marker;
-      e.pose->markers.try_emplace(name,marker(name));
+      const auto name=e.marker(system.marker,i.cache);
+      if(!e.pose->markers.contains(name))e.pose->markers.emplace(name,marker(name));
     }
   }
 }
@@ -582,55 +622,104 @@ std::vector<ParticleDraw> NativeMuzzleEffects::draw(std::uint32_t weapon,const M
     const MuzzleEffectView &view,std::uint32_t tick,float fraction,float seconds) {
   return draw(weapon,view,tick,fraction,seconds);
 }
-std::vector<ParticleDraw> NativeMuzzleEffects::draw(std::uint32_t weapon,const MuzzleEffectView &view,
-    std::uint32_t tick,float fraction,float seconds) {
-  auto &i=*impl_;std::vector<ParticleDraw> result;
-  for(auto &[handle,e]:i.effects)if(e.weapon==weapon) {
-    const auto &d=i.definition(e.definition);
-    for(unsigned n=0;n<e.systems.size();++n) {
-      auto &s=e.systems[n];const auto &a=d.systems[s.definition_index];
-      for(auto &location:s.locations) {
-      ParticleRenderState state;state.system_identity=s.handle;state.location_identity=location.handle;
-      state.sources=i.sources(e,s,location,view,tick,seconds);state.first_person=true;
-      for(const auto &emitter:location.emitters) {
-        auto &out=state.emitters.emplace_back();out.rotation=emitter.state.rotation;out.position=emitter.state.position;
-        for(auto datum=emitter.state.first_particle;datum!=DatumPool::none;) {
-          const auto identity=datum;const auto &current=i.particles.at(datum);datum=current.next_particle;
-          const auto old=i.previous_particles.find(identity);
-          const auto p=particle_presentation(old==i.previous_particles.end()?nullptr:&old->second,current,fraction);
-          const float age=p.age;if(age>1.f)continue;
-          out.particles.push_back({identity,
-              {age,p.system_fraction,p.phase,p.position,p.random},p.velocity,p.seed_color});
-        }
-      }
-      ParticleRenderValueCache values; // Re-evaluate actual interpolated render state each frame.
-      const auto &context=i.sprite_contexts.at(a.definition.particle_datum);
-      if(!context || !context->has_bitmap)continue;
-      values.system_identity=state.system_identity;
-      values.location_identity=state.location_identity;
-      complete_particle_values(values.values,a.sprite.required_values&0x107f0u,state.sources);
-      for_each_particle_render_input(a.definition,state,values,*i.cache.shader_function_tables(),
-          [&](std::uint64_t,const ParticleSpriteInput &input,ParticleValueCache &cache,const ParticleValueSources &sources) {
-        auto completed=input;completed.width=context->width;
-        completed.selected_sequence=context->selected_sequence;
-        const auto sprite=particle_sprite_submission(a.sprite,completed,cache,sources,*i.cache.shader_function_tables());
-        ParticleDraw draw;draw.material=a.material;draw.effect_definition=e.definition;draw.effect_owner=e.weapon;
-        std::copy(a.material->pass.constants[1].begin(),a.material->pass.constants[1].end(),draw.vertex.constants.begin()+18);
-        std::copy(view.camera.begin(),view.camera.end(),draw.vertex.constants.begin());
-        std::copy(view.fog.begin(),view.fog.end(),draw.vertex.constants.begin()+12);
-        const auto orientation=particle_view_constants(view.orientation);
-        std::copy(orientation.begin(),orientation.end(),draw.vertex.constants.begin()+148);
-        // 240B80 submits the current particle rendering identity frame here;
-        // 177090 has already placed this sprite in world coordinates.
-        draw.vertex.constants[174]={1,0,0,0};draw.vertex.constants[175]={0,1,0,0};draw.vertex.constants[176]={0,0,1,0};
-        draw.vertex.attributes=particle_sprite_vertex_attributes(sprite);
-        draw.vertex.clip_range=view.clip_range;draw.vertex.surface_fog={float(view.width),float(view.height),1,1};
-        draw.depth={view.clip_range,{0,0,1,1}};
-        result.push_back(std::move(draw));
-      });
-      }
+namespace {
+void append_muzzle_particles(std::vector<ParticleDraw> &result,
+    std::uint32_t weapon,std::uint32_t effect,const MuzzleEffectView &view,
+    const AuthoredMuzzleEffect::System &a,const SourceParticleSpriteContext &context,
+    const ParticleRenderState &state,const ShaderFunctionTables &tables) {
+  ParticleRenderValueCache values; // Re-evaluate actual interpolated render state each draw.
+  values.system_identity=state.system_identity;
+  values.location_identity=state.location_identity;
+  complete_particle_values(values.values,a.sprite.required_values&0x107f0u,state.sources);
+  for_each_particle_render_input(a.definition,state,values,tables,
+      [&](std::uint64_t,const ParticleSpriteInput &input,ParticleValueCache &cache,const ParticleValueSources &sources) {
+    auto completed=input;completed.width=context.width;
+    completed.selected_sequence=context.selected_sequence;
+    const auto sprite=particle_sprite_submission(a.sprite,completed,cache,sources,tables);
+    ParticleDraw draw;draw.material=a.material;draw.effect_definition=effect;draw.effect_owner=weapon;
+    std::copy(a.material->pass.constants[1].begin(),a.material->pass.constants[1].end(),draw.vertex.constants.begin()+18);
+    std::copy(view.camera.begin(),view.camera.end(),draw.vertex.constants.begin());
+    std::copy(view.fog.begin(),view.fog.end(),draw.vertex.constants.begin()+12);
+    const auto orientation=particle_view_constants(view.orientation);
+    std::copy(orientation.begin(),orientation.end(),draw.vertex.constants.begin()+148);
+    // 240B80 submits the current particle rendering identity frame here;
+    // 177090 has already placed this sprite in world coordinates.
+    draw.vertex.constants[174]={1,0,0,0};draw.vertex.constants[175]={0,1,0,0};draw.vertex.constants[176]={0,0,1,0};
+    draw.vertex.attributes=particle_sprite_vertex_attributes(sprite);
+    draw.vertex.clip_range=view.clip_range;draw.vertex.surface_fog={float(view.width),float(view.height),1,1};
+    draw.depth={view.clip_range,{0,0,1,1}};
+    result.push_back(std::move(draw));
+  });
+}
+}
+
+struct NativeMuzzleEffects::PresentationInput::Data {
+  struct Location {
+    std::uint32_t effect;
+    bool retiring;
+    std::shared_ptr<const AuthoredMuzzleEffect::System> authored;
+    std::optional<SourceParticleSpriteContext> context;
+    ParticleRenderState state;
+  };
+  std::uint32_t weapon;
+  MuzzleEffectView view;
+  std::shared_ptr<const ShaderFunctionTables> tables;
+  std::vector<Location> locations;
+  Data(std::uint32_t weapon,const MuzzleEffectView &view):weapon(weapon),view(view){}
+};
+
+NativeMuzzleEffects::PresentationInput::PresentationInput(std::unique_ptr<const Data> data) noexcept
+    :data_(std::move(data)){}
+NativeMuzzleEffects::PresentationInput::~PresentationInput()=default;
+NativeMuzzleEffects::PresentationInput::PresentationInput(PresentationInput &&) noexcept=default;
+NativeMuzzleEffects::PresentationInput &NativeMuzzleEffects::PresentationInput::operator=(PresentationInput &&) noexcept=default;
+
+NativeMuzzleEffects::PresentationInput NativeMuzzleEffects::acquire_presentation(
+    std::uint32_t weapon,const MuzzleEffectView &view,std::uint32_t tick,float fraction,float seconds) const {
+  std::unique_ptr<PresentationInput::Data> data;
+  impl_->presentation_locations(weapon,view,tick,fraction,seconds,
+      [&](const auto &effect,const auto &owner,const auto &authored,const auto &context,ParticleRenderState state) {
+    if(!data)data=std::make_unique<PresentationInput::Data>(weapon,view);
+    if(!data->tables && context && context->has_bitmap)data->tables=impl_->cache.shader_function_tables();
+    data->locations.push_back({effect.definition,effect.retiring,
+        {owner,&authored},context,std::move(state)});
+  });
+  return PresentationInput(std::move(data));
+}
+
+std::vector<ParticleDraw> NativeMuzzleEffects::PresentationInput::draw(
+    std::span<const FirstPersonParticlePose> poses) const {
+  std::vector<ParticleDraw> result;
+  if(!data_)return result;
+  for(const auto &location:data_->locations) {
+    const auto &a=*location.authored;
+    // A repeated interpolation starts from the original emitter frame. A
+    // detached system retains the final pose it had at retirement.
+    const ParticleRenderState *state=&location.state;
+    std::optional<ParticleRenderState> posed;
+    if(!location.retiring && a.definition.coordinates==1 &&
+       std::ranges::any_of(poses,[&](const auto &pose) {
+         return pose.weapon==data_->weapon && pose.effect==location.effect;
+       })) {
+      posed.emplace(location.state);
+      present_first_person_emitters(*posed,a.definition,data_->weapon,location.effect,poses);
+      state=&*posed;
     }
+    if(!location.context || !location.context->has_bitmap)continue;
+    append_muzzle_particles(result,data_->weapon,location.effect,data_->view,a,*location.context,*state,*data_->tables);
   }
+  return result;
+}
+
+std::vector<ParticleDraw> NativeMuzzleEffects::draw(std::uint32_t weapon,const MuzzleEffectView &view,
+    std::uint32_t tick,float fraction,float seconds,std::span<const FirstPersonParticlePose> poses) {
+  std::vector<ParticleDraw> result;
+  impl_->presentation_locations(weapon,view,tick,fraction,seconds,
+      [&](const auto &effect,const auto &,const auto &a,const auto &context,ParticleRenderState state) {
+    if(!effect.retiring)present_first_person_emitters(state,a.definition,weapon,effect.definition,poses);
+    if(!context || !context->has_bitmap)return;
+    append_muzzle_particles(result,weapon,effect.definition,view,a,*context,state,*impl_->cache.shader_function_tables());
+  });
   return result;
 }
 std::size_t NativeMuzzleEffects::particle_count() const {return impl_->particles.size();}

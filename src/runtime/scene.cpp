@@ -74,6 +74,20 @@ SceneObjects::SceneObjects(const LevelContent &content, std::size_t bsp,
   }
   switch_bsp(bsp);
 }
+SceneObjects SceneObjects::presentation_copy() const {
+  if(authority_calls_.staging || authority_calls_.depth || authority_calls_.fault)
+    throw FormatError("Scene display requires a completed native step");
+  // The replica resolves by full datum. Check each live slot against its
+  // actual lifetime owner before dropping the native pool and callbacks.
+  for(const auto& [handle,index]:slots_)
+    if(index>=objects_.size() || &get(handle)!=&objects_[index])
+      throw FormatError("Scene display lost a completed object lifetime");
+  return SceneObjects(*this,DisplayCopy{});
+}
+SceneObjects::SceneObjects(const SceneObjects& source,DisplayCopy)
+    : content_(source.content_), bsp_(source.bsp_), game_context_(source.game_context_),
+      source_replica_(true), local_lifetimes_(std::in_place), objects_(source.objects_),
+      slots_(source.slots_), names_(source.names_), functions_(source.functions_) {}
 bool SceneObjects::retains(int previous, int next, Vec3 point) const {
   if (next < 0) return false;
   if (previous == next || previous < 0) return true;
@@ -155,18 +169,22 @@ const NativeObjectLifetimes &SceneObjects::object_lifetimes() const {
 }
 std::uint32_t SceneObjects::place(std::size_t placement,
                                   std::uint64_t creation_tick,SourceScenarioBirth birth,
-                                  std::uint32_t attachment_parent,std::uint32_t existing) {
+                                  std::uint32_t attachment_parent,std::uint32_t existing,bool forge_copy) {
   AuthorityCalls::Scope call(authority_calls_);
   if(source_replica_)throw FormatError("Source scene replica cannot construct an authoritative object");
   if (placement >= content_.objects.size())
     throw FormatError("object placement outside scenario");
   const auto &p = content_.objects[placement];
-  if(existing!=null_datum && (!source_owner_.create || p.netgame_row<0 || p.model_attachment ||
+  if(forge_copy && (existing==null_datum || !source_owner_.create || (p.type!=1 && p.type!=11) ||
+      bool(p.model_attachment)!=(attachment_parent!=null_datum) ||
+      (attachment_parent!=null_datum && !get(attachment_parent).forge_copy)))
+    throw FormatError("Forge adoption requires an independent native vehicle or prop generation");
+  if(!forge_copy && existing!=null_datum && (!source_owner_.create || p.netgame_row<0 || p.model_attachment ||
       p.name>=0 || attachment_parent!=null_datum))
     throw FormatError("Only an unattached source netgame generation can be adopted");
   if (p.definition == null_datum)
     throw FormatError("object placement has no definition");
-  if (p.name >= 0) {
+  if (!forge_copy && p.name >= 0) {
     if (std::size_t(p.name) >= names_.size())
       throw FormatError("object name outside scenario");
     if (names_[p.name] != null_datum)
@@ -181,7 +199,7 @@ std::uint32_t SceneObjects::place(std::size_t placement,
     throw FormatError("An unattached scene placement cannot adopt a parent generation");
   if(p.model_attachment && (attachment_parent!=null_datum || source_owner_.adopt_child)) {
     if(attachment_parent==null_datum) {
-      for(const auto &parent:objects_)if(parent.handle!=null_datum && parent.placement==p.model_attachment->parent) {
+      for(const auto &parent:objects_)if(parent.handle!=null_datum && !parent.forge_copy && parent.placement==p.model_attachment->parent) {
         if(attachment_parent!=null_datum)throw FormatError("Model child has multiple live parent generations; bind the actual parent explicitly");
         attachment_parent=parent.handle;
       }
@@ -200,7 +218,7 @@ std::uint32_t SceneObjects::place(std::size_t placement,
       " ordinal="+std::to_string(p.placement)+" definition="+std::to_string(p.definition)+
       " netgame_row="+std::to_string(p.netgame_row) : "shared native object capacity exhausted");
   if(slots_.contains(handle))throw FormatError("source object generation already belongs to another scene placement");
-  if(source_owner_.birth_placement) {
+  if(!forge_copy && source_owner_.birth_placement) {
     const auto selected=source_owner_.birth_placement(p,placement,handle);
     if(selected>=content_.objects.size())throw FormatError("Source birth selected an absent cold template");
     const auto& actual=content_.objects[selected];
@@ -225,9 +243,10 @@ std::uint32_t SceneObjects::place(std::size_t placement,
   objects_[slot] = {handle, placement, actual.position, actual.rotation, actual.scale, true, false, false, false, int(bsp_)};
   objects_[slot].created_tick = creation_tick;
   objects_[slot].attachment_parent=attachment_parent;
+  objects_[slot].forge_copy=forge_copy;
   objects_[slot].render_attribution_at_birth = render_attribution_at_birth;
   slots_.emplace(handle,slot);
-  if (p.name >= 0) {
+  if (!forge_copy && p.name >= 0) {
     names_[p.name] = handle;
   }
   if(!source_owner_.create)lifetime_owner().publish_native(handle,p.definition);

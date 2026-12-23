@@ -38,6 +38,7 @@
 // same ordered accesses, stores, child entry ABI and final registers, flags,
 // XMM and x87 state. A summary is printed at exit.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "rendering/effects/native_tu15_frame_particle_direction.hpp"
 #include "rendering/effects/native_tu15_effect_owners_systems.hpp"
 #include <array>
 #include <atomic>
@@ -607,8 +608,13 @@ template<class State,class Normalize> struct ParticleInputs : Port<State> {
         gp[ebx]=kept.remaining;gp[ebp]=kept.outputs;gp[edi]=kept.input;gp[esi]=kept.particle;
         gp[ecx]=vector;this->test32(gp[edx]);
         const auto site=animation()?0x252289u:0x2523afu;
-        this->push(site,animation()?0x25228eu:0x2523b4u);
-        this->enter(0x4efa0u,[&](State &v){child(v,site);});
+        const auto next=animation()?0x25228eu:0x2523b4u;
+        if constexpr(requires { child.direction(*this,site); }) {
+            child.direction(*this,site);
+        } else if(!native_frame_particle_direction::normalize(*this,site,next)) {
+            this->push(site,next);
+            this->enter(0x4efa0u,[&](State &v){child(v,site);});
+        }
         kept.remaining=gp[ebx];kept.outputs=gp[ebp];kept.input=gp[edi];kept.particle=gp[esi];
     }
     void normalize(std::uint32_t vector,logic::particle_inputs::Kept &kept,const logic::particle_inputs::AnimationScratch &scratch) {
@@ -623,7 +629,7 @@ template<class State,class Normalize> struct ParticleInputs : Port<State> {
     }
     // ADD ESP,1C; RET, at the input's own return. EAX = the truncated
     // fraction; XMM0 = the value, XMM1 = 0; the rotation's CVTSI2SS XMM2.
-    void return_from_value(const logic::particle_inputs::InputResult &result) {
+    std::uint32_t finish_value(const logic::particle_inputs::InputResult &result) {
         using logic::particle_inputs::Exit;
         auto &gp=this->gp;auto &x=this->s.xmm;
         if(result.truncated)gp[eax]=std::uint32_t(*result.truncated);
@@ -658,7 +664,10 @@ template<class State,class Normalize> struct ParticleInputs : Port<State> {
                 this->reached(sv_wrapped);exit=*result.reader==Reader::explosion_animation?0x2522f5u:0x252414u;
             } else if(result.exit==Exit::unwrapped)this->reached(sv_unwrapped);
         }
-        this->ret(exit,0);
+        return exit;
+    }
+    void return_from_value(const logic::particle_inputs::InputResult &result) {
+        this->ret(finish_value(result),0);
     }
 
     void run() {

@@ -344,7 +344,8 @@ void native_tu15_step_physics_world_with_residuals(SourcePhysicsContactMemory&m,
   const NativeTu15PhysicsFrameResidualCall&invoke,const SourcePhysicsContactRecordObserver&observe,
   NativeTu15WorldIntegrationStats*stats,std::uint64_t*residual_calls,
   const std::function<std::uint64_t()>&timestamp_counter,
-  const std::function<std::uint64_t()>&actual_filetime){
+  const std::function<std::uint64_t()>&actual_filetime,
+  const NativeTu15CollectionCall&collection_call){
   valid(state);const auto end=std::uint64_t(scratch.first)+scratch.bytes;
   check(scratch.bytes>=0x800u&&end<=std::numeric_limits<std::uint32_t>::max()&&end<=state.gp[4],"Native TU1.5 world requires owned retained scratch below the active frame");
   // Residuals grow their private frames downward from call_stack. Every
@@ -354,7 +355,8 @@ void native_tu15_step_physics_world_with_residuals(SourcePhysicsContactMemory&m,
   auto sync_fp=[&]{if(state.floating_point){fp.control_word=state.floating_point->x87_control_word;fp.mxcsr=state.floating_point->mxcsr;fp.status=state.x87_status;}};
   NativeTu15PairDeletionNativeScope pair_deletion_scope;
   bool native_merge_scope=false,native_regroup_scope=false;
-  auto call_at=[&](std::uint32_t service_stack,std::uint32_t target,std::span<const std::uint32_t>args,std::optional<std::uint32_t>ecx,unsigned pop){
+  auto call_at=[&](std::uint32_t service_stack,std::uint32_t target,std::span<const std::uint32_t>args,
+                   std::optional<std::uint32_t>ecx,unsigned pop,const NativeTu15CollectionInputs* collection=nullptr){
     if(pair_deletion_scope.active())
       native_tu15_observe_pair_deletion_child_input(m,{target,ecx,
         std::vector<std::uint32_t>(args.begin(),args.end()),pop,fp,state.x87_depth});
@@ -367,7 +369,11 @@ void native_tu15_step_physics_world_with_residuals(SourcePhysicsContactMemory&m,
     state.gp[4]=service_stack;if(ecx)state.gp[1]=*ecx;state.x87_status=fp.status;state.floating_point=SourcePhysicsFactoryFloatingPoint{fp.control_word,fp.mxcsr};
     put(m,service_stack,continuation);for(unsigned n=0;n<args.size();++n)put(m,service_stack+4u+n*4u,args[n]);if(residual_calls)++*residual_calls;
     if(stats)++stats->residual_owner_calls[target];
-    try{invoke(target,state,observe);}catch(...){sync_fp();throw;}
+    try{
+      if(collection && collection_call && target==NativeTu15CollectionInputs::entry && !observe)
+        collection_call(*collection,state);
+      else invoke(target,state,observe);
+    }catch(...){sync_fp();throw;}
     check(bool(state.floating_point),"Native TU1.5 world residual lost actual FP policy");sync_fp();valid(state);
     check(state.x87_depth==depth,"Native TU1.5 world void residual changed live x87 depth");
     check(state.gp[4]==service_stack+4u+pop,"Native TU1.5 world residual return stack differs from original ABI");
@@ -1115,13 +1121,18 @@ void native_tu15_step_physics_world_with_residuals(SourcePhysicsContactMemory&m,
   island_agents.release_owned_contacts=[&](auto allocator,auto owner,auto data,auto bytes,auto memory_class,auto&context){
     array_services.release({allocator.identity,owner.identity,data,bytes,memory_class},context);
   };
+  const auto contact_child=[&](std::uint32_t stack,auto owner,auto receiver,auto first,auto second,auto input,auto output){
+    const NativeTu15CollectionInputs packet{stack,receiver.identity,first.identity,second.identity,
+                                          input.identity,output.identity};
+    const std::array args{packet.body_a,packet.body_b,packet.input,packet.output};
+    call_at(stack,owner.identity,args,packet.receiver,16,&packet);
+  };
   NativeTu15CompoundProcessServices remaining_contact_process;
   remaining_contact_process.process_child=[&](const auto&child,auto&){
-    const std::array args{child.first.identity,child.second.identity,
-      child.configuration.identity,child.output.identity};
     // All retained native descriptors and geometry stay above this genuine
     // child's arguments and downward-growing private control frame.
-    call_at(std::uint32_t(end)-0x1200u,child.owner.identity,args,child.receiver.identity,16);
+    contact_child(std::uint32_t(end)-0x1200u,child.owner,child.receiver,child.first,child.second,
+                  child.configuration,child.output);
   };
   NativeTu15ContactProcessBinding native_contact_process(m,
     {std::uint32_t(end)-0x1000u,0x600u},remaining_contact_process,observe,
@@ -1132,8 +1143,7 @@ void native_tu15_step_physics_world_with_residuals(SourcePhysicsContactMemory&m,
       native_contact_process.process({agent,owner,{first.identity},second,configuration,output},context);
       return;
     }
-    const std::array args{first.identity,second.identity,configuration.identity,output.identity};
-    call(owner.identity,args,agent.identity,16);
+    contact_child(call_stack,owner,agent,first,second,configuration,output);
   };
   island_agents.process_agent=agent_call;
   NativeTu15ContactCompletionServices completion;

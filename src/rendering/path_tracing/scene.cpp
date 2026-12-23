@@ -1,4 +1,5 @@
 #include "halo2/path_tracing/scene.hpp"
+#include "halo2/path_tracing/material_alias.hpp"
 #include "material_atlas.hpp"
 #include "halo2/path_tracing/material_residency.hpp"
 #include "halo2/path_tracing/material_emission.hpp"
@@ -367,7 +368,9 @@ void append_emission(Scene& image,GpuMaterial& target,const Material& material) 
     image.pixels.resize(image.pixels.size()+passes.size()*emission_record_words);
     for(unsigned n=0;n<passes.size();++n) {
         const auto& pass=*passes[n];const auto record=start+2+n*emission_record_words;
-        image.pixels[record]=unsigned(emission_family(pass));image.pixels[record+1]=pass.forward_program.words[54];
+        const auto family=emission_family(pass);
+        const auto transforms=emission_stage_transforms(pass,family);
+        image.pixels[record]=unsigned(family);image.pixels[record+1]=pass.forward_program.words[54];
         constexpr unsigned constants[]{10,18,11,19,43,12};
         for(unsigned c=0;c<6;++c)image.pixels[record+2+c]=pass.forward_program.words[constants[c]];
         const auto& base=pass.forward_transforms[0];
@@ -393,7 +396,7 @@ void append_emission(Scene& image,GpuMaterial& target,const Material& material) 
             if(!count || count>maximum_texels || image.pixels.size()>maximum_texels-count ||
                offset>texture.pixels.size() || count*4>texture.pixels.size()-offset)
                 throw FormatError("Path Tracing emissive image exceeds bounded scene storage");
-            const auto at=record+8+stage*10;const auto& transform=pass.forward_transforms[stage+1];
+            const auto at=record+8+stage*10;const auto& transform=transforms[stage];
             image.pixels[at]=std::uint32_t(image.pixels.size())-record;
             image.pixels[at+1]=width;image.pixels[at+2]=height;
             image.pixels[at+3]=sampler.address_u|(sampler.address_v<<4)|
@@ -469,6 +472,11 @@ std::array<std::uint64_t,2> material_image_key(const Material &material) {
             add(sampler.anisotropy);add(sampler.max_mip);add(sampler.border_color);add(sampler.alpha_kill);
         }
     }
+    // Layer programs are indexed by overlay ordinal, even if a layer
+    // doesn't supply an exact emission record for secondary hits.
+    add(material.world_overlays_after.size());
+    for(const auto& layer:material.world_overlays_after)
+        add(layer?unsigned(emission_family(*layer)):0u);
     const auto passes=emission_passes(material);add(passes.size());
     for(const auto* pass:passes) {
         add(unsigned(emission_family(*pass)));
@@ -509,8 +517,10 @@ std::uint32_t append_layer_programs(Scene& image,const Material& material) {
     if(!glowing)return no_layer_programs;
     const auto at=std::uint32_t(image.pixels.size());
     for(const auto& layer:material.world_overlays_after) {
-        const auto words=layer?layer->forward_program.words:std::array<std::uint32_t,layer_program_words>{};
+        const auto words=layer?layer->forward_program.words:PixelProgram{}.words;
+        static_assert(words.size()+1==layer_program_words);
         image.pixels.insert(image.pixels.end(),words.begin(),words.end());
+        image.pixels.push_back(layer?unsigned(emission_family(*layer)):0u);
     }
     return at;
 }
@@ -605,7 +615,7 @@ const Material* reflection_pass(const Material &material) {
     };
     find_environment(material.world_overlays_before);find_environment(material.world_overlays_after);
     if(!environment)environment=pstencil::combined_visor_environment(material);
-    if(!environment && arbiter_finish(character_finish(material.name)) &&
+    if(!environment && cinematic_clamped_texture(material.name) &&
        pstencil::supports_clamped_texture_environment(material))environment=&material;
     const auto find_combined=[&](const Material* pass) {
         if(!environment && pass && pstencil::supports_combined_environment_program(*pass))environment=pass;
@@ -667,6 +677,20 @@ GpuMaterial material_response(const Material &material) {
     }
     if(chamber)flags|=chamber_baked_reflection_flag;
     const auto surface=qualified_surface(material);
+    if(surface && !chamber) {
+        const auto finish=model_finish(material.name);
+        // Carapace and undersuit share the two original change-color masks.
+        // Do not reinterpret a single-texture LOD or an alpha-tested card.
+        if(finish==ModelFinish::HumanFace) {
+            // Only the opaque dynamic-detail face pass has independent T0
+            // gloss. Keep the ordinary skin response on other permutations.
+            const bool face=surface->family==SurfaceFamily::DynamicDetail &&
+                !material.forward_raster.alpha_test && !material.forward_blend && !(flags&9u);
+            result.glancing_tint[3]=float(face?finish:ModelFinish::HumanSkin);
+        } else if((finish!=ModelFinish::Carapace || surface->family==SurfaceFamily::TextureTwoChangeColor) &&
+           (finish!=ModelFinish::Medal || bump_gloss_cutout(surface->family)))
+            result.glancing_tint[3]=float(finish);
+    }
     CharacterFinish character=CharacterFinish::None;
     if(!(flags&(16u|32u))) {
         const auto family=surface?surface->family:SurfaceFamily{};
@@ -708,7 +732,6 @@ GpuMaterial material_response(const Material &material) {
                 result.response[1]=.24f;result.response[2]=.55f;
             }
         }
-        apply_surface_material_response(material,family,result.detail,result.response,character);
     }
     if(chamber || (environment && environment->forward_vertex==4 && environment->forward_blend==8 && surface &&
        ((unsigned(surface->family)>=8u && unsigned(surface->family)<=10u) ||
@@ -723,6 +746,40 @@ GpuMaterial material_response(const Material &material) {
     // specular mask, unless alpha is the surface's coverage.
     if(environment && environment->forward_blend==8 && !(flags&destination_alpha_flag) && !material.forward_raster.alpha_test)
         flags|=environment_mask_flag;
+    if(!(flags&(16u|32u))) {
+        const auto family=surface?surface->family:SurfaceFamily{};
+        // lightmap_env samples the accumulated texture pass in T0, while
+        // lightmap_tex_env samples the base image there. Both multiply
+        // the cube by T0.a. Keep that mask out of coverage programs.
+        if(environment && environment->forward_vertex==6 && !chamber && !(flags&9u) &&
+           character==CharacterFinish::None && cinematic_response(material).polished) {
+            if(environment==material.environment_pass.get() && (flags&source_ambient_flag) &&
+               pstencil::supports_combined_environment_program(*environment))
+                flags|=destination_alpha_flag;
+            else if(environment==&material && !material.accumulation_texture &&
+                    (pstencil::supports_combined_environment_program(material) ||
+                     pstencil::supports_clamped_texture_environment(material)))
+                flags|=environment_mask_flag;
+        }
+        apply_surface_material_response(material,family,result.detail,result.response,character,flags);
+        if((flags&cinematic_pbr_flag) && material.source_surface_material==SourceSurfaceMaterial::Skin &&
+           material.name.starts_with("objects\\characters\\dervish\\shaders\\dervish_nude_"))
+            flags|=arbiter_skin_flag; // Same black legacy cube tint as the armored character's exposed skin.
+        if((flags&cinematic_pbr_flag) && !environment) {
+            // Without a cube, the ordinary fallback gives every surface the
+            // same .04 dielectric lobe. Keep the source specular gain (even
+            // zero) and let these metals reflect the actual traced room.
+            using Class=SourceSurfaceMaterial;
+            const auto finish=material.source_surface_material;
+            const float gain=unit(material.specular_brightness);
+            if(finish==Class::Metal || finish==Class::Polished) {
+                result.response[1]=gain*(finish==Class::Polished?.32f:.19f);
+                result.response[2]=gain*.52f;
+            } else if(finish==Class::CoatedMetal) {
+                result.response[1]=gain*.075f;result.response[2]=gain*.38f;
+            }
+        }
+    }
     const bool local=character==CharacterFinish::Paint || character==CharacterFinish::Plate ||
         character==CharacterFinish::Iridescent || character==CharacterFinish::Glass ||
         character==CharacterFinish::RedShell || character==CharacterFinish::DullMetal ||
@@ -752,7 +809,9 @@ GpuMaterial material_response(const Material &material) {
         const auto& name=material.passes[0].name;
         const auto leaf=std::string_view(name).substr(name.find_last_of('\\')+1);
         if(leaf=="lightmap_tex_detail") {
-            if(real(material.detail))flags|=surface_detail_stage1_flag;
+            // Qualified surface programs already combine T0 and T1 on
+            // both primary and ray hits. Only the fallback needs detail.
+            if(!surface && real(material.detail))flags|=surface_detail_stage1_flag;
             if(real(material.bump))flags|=surface_bump_stage2_flag;
         } else if(leaf=="lightmap_tex" && real(material.detail))flags|=surface_bump_stage1_flag;
     }
@@ -812,7 +871,7 @@ std::vector<const Texture*> find_environment_maps(std::span<const Material> mate
     }
     return result;
 }
-std::vector<const Texture*> find_normal_maps(std::span<const Material> materials) {
+std::vector<const Texture*> find_normal_maps(std::span<const Material> materials,bool bound_object_bumps) {
     // A model shader's normal map is bound by its lighting pass (the
     // lightmap passes put it on stage 2), a separate material of the same
     // shader from the one the path tracer draws. Accept an image only if it
@@ -840,8 +899,15 @@ std::vector<const Texture*> find_normal_maps(std::span<const Material> materials
             if(normal_map(bump))result[n]=&bump;
             continue;
         }
-        // Static lightmap passes already bind their own bump (source_detail.glsl).
+        // traceSampleBump reads a bound map before considering the atlas.
+        // Full-surface object draws already have the lighting owner's T2
+        // (including its live frame and UVs). Keep the bounded ray copy
+        // for ambient/coverage, but don't duplicate the primary mip chain.
         if(material.static_lightmap_pass)continue;
+        if(bound_object_bumps) {
+            const auto surface=qualified_surface(material);
+            if(surface && (surface->default_object_ambient || source_ambient_owner(material)))continue;
+        }
         if(const auto found=by_shader.find(material.source_shader_datum);found!=by_shader.end())result[n]=found->second;
     }
     return result;
@@ -849,14 +915,64 @@ std::vector<const Texture*> find_normal_maps(std::span<const Material> materials
 GpuSceneUniform Scene::uniform(Vec3 environment) const {
     if(!finite(environment) || environment.x<0 || environment.y<0 || environment.z<0)
         throw FormatError("Path Tracing source environment is non-finite or negative");
+    const bool cinematic=std::any_of(materials.begin(),materials.end(),[](const GpuMaterial& material) {
+        return (material.texture[3]&cinematic_lighting_flag)!=0;
+    });
+    std::uint32_t sun=0;
+    bool multiple=false,exterior=false;
+    for(std::uint32_t i=0;i<lights.size();++i) {
+        if(lights[i].position_radius[3]>=0)continue;
+        const auto& energy=lights[i].color_intensity;
+        exterior|=exterior_windows && energy[3]>0 && (energy[0]>0 || energy[1]>0 || energy[2]>0);
+        multiple|=sun!=0;
+        sun=i+1;
+    }
     return {{std::uint32_t(nodes.size()),std::uint32_t(triangles.size()),std::uint32_t(lights.size()),emissive_count},
-        {environment.x,environment.y,environment.z,std::bit_cast<float>(texture_texel_count)},{1,1,0,1}};
+        {environment.x,environment.y,environment.z,std::bit_cast<float>(texture_texel_count)},{1,1,0,1},
+        {cinematic,uploaded_downlights,multiple?0u:sun,exterior}};
+}
+namespace {
+constexpr std::string_view interior_glass="scenarios\\shaders\\human\\military\\glass\\glass_interior";
+}
+bool clear_window(const Material& m) {
+    // These panes bind an environment cube and an empty illumination map.
+    // The matching holoscreen, breach effects and stained glass have their
+    // own passes. Never infer transmission from a name substring.
+    return m.forward_pass && m.forward_vertex==1 && m.forward_blend==2 &&
+        !m.forward_raster.depth_write && !m.forward_raster.alpha_test &&
+        (m.name=="scenarios\\shaders\\human\\military\\glass\\glass_basic_bridge" ||
+         m.name=="scenarios\\shaders\\human\\military\\glass\\glass_basic" || m.name==interior_glass) &&
+        m.template_name=="shaders\\shader_templates\\transparent\\two_alpha_env_illum" &&
+        m.forward_pass_index<m.passes.size() &&
+        m.passes[m.forward_pass_index].name=="shaders\\shader_passes\\transparent\\default_transparent" &&
+        m.passes[m.forward_pass_index].vertex_shader=="rasterizer\\vertex_shaders_xbox\\transparent_generic_reflection" &&
+        m.diffuse.layers==6 && m.bump.width==4 && m.bump.height==4;
+}
+std::uint32_t bsp_window_triangles(std::span<const Vertex> vertices,std::span<const Material> materials) {
+    std::vector<bool> exterior;
+    exterior.reserve(materials.size());
+    for(const auto& m:materials)exterior.push_back(m.name!=interior_glass && clear_window(m));
+    if(std::ranges::find(exterior,true)==exterior.end())return 0;
+    std::uint32_t count=0;
+    for(std::size_t i=0;i+2<vertices.size();i+=3) {
+        const auto& v=vertices[i];
+        if(v.bsp_cluster!=-1 && v.material<exterior.size() && exterior[v.material] &&
+           vertices[i+1].material==v.material && vertices[i+2].material==v.material)++count;
+    }
+    return count;
 }
 bool glow_material(const Material &material) {
+    // A light-only card passes shadow queries but ends closest-hit paths.
+    // Leave the entire optical pass in raster so both ray types continue
+    // through the opening and can still hit a frame or an exterior hull.
+    if(clear_window(material))return false;
     // The eye pass blends the iris atlas (T3) and reflected optics cube
     // (T0) over the face. Its template name includes "illum", but the eye
     // must stay in the transparent draw without becoming an area light.
-    if(material.name=="objects\\characters\\dervish\\shaders\\dervish_eyes" && character_pbr_enabled() &&
+    if(((material.name=="objects\\characters\\dervish\\shaders\\dervish_eyes" && character_pbr_enabled()) ||
+        material.name=="objects\\characters\\dervish\\shaders\\dervish_nude_eyes" ||
+        material.name=="objects\\characters\\elite\\shaders\\soc_eyes" ||
+        material.name=="objects\\characters\\brute\\shaders\\tartarus_eyes") &&
        material.template_name=="shaders\\shader_templates\\transparent\\two_alpha_env_illum" &&
        material.forward_blend==2 && material.forward_vertex==1 &&
        material.forward_pass_index<material.passes.size() &&
@@ -992,6 +1108,7 @@ Scene build_scene(std::span<const Vertex> vertices,std::span<const Material> mat
     if(vertices.size()%3 || vertices.size()/3>maximum_triangles || materials.size()>maximum_materials || lights.size()>65536)
         throw FormatError("Path Tracing scene exceeds finite geometry/material/light limits");
     Scene scene;scene.materials.reserve(materials.size());
+    if(!vertices.empty())scene.exterior_windows=bsp_window_triangles(vertices,materials);
     // Unreferenced slots share one white placeholder. In particular, the
     // source bank also contains UI images/fonts that have no WORLD triangles.
     scene.pixels.push_back(0xffffffffu);scene.texture_texel_count=1;
@@ -1163,24 +1280,30 @@ void append_triangles(Scene &scene,std::span<const Vertex> vertices) {
 }
 void set_lights(Scene &scene,std::span<const Light> lights) {
     scene.lights.clear();
-    for(const auto &light:lights) {
+    scene.uploaded_downlights=0;
+    if(scene.downlights.size()>65536-lights.size())throw FormatError("Path Tracing light bank overflow");
+    const auto append=[&](const Light& light) {
         if(!finite(light.position) || !finite(light.color) || !std::isfinite(light.radius) ||
            !std::isfinite(light.intensity) || light.radius<0 || light.intensity<0 ||
            light.color.x<0 || light.color.y<0 || light.color.z<0)
             throw FormatError("Path Tracing light lacks finite authored source values");
         for(const auto &plane:light.planes)for(const auto value:plane)
             if(!std::isfinite(value))throw FormatError("Path Tracing influence plane is non-finite");
-        if(light.intensity<=0)continue;
+        if(light.intensity<=0)return;
         auto position=light.position;float radius=light.radius;
         if(light.direction) {
             const auto direction=*light.direction;const auto squared=dot(direction,direction);
             if(!finite(direction) || !std::isfinite(squared) || squared<=1.e-18f)
                 throw FormatError("Path Tracing distant light lacks a finite nonzero source direction");
             position=mul(direction,1.f/std::sqrt(squared));radius=-1;
-        } else if(radius<=0)continue;
+        } else if(radius<=0)return;
         scene.lights.push_back({{position.x,position.y,position.z,radius},
             {light.color.x,light.color.y,light.color.z,light.intensity},light.planes});
-    }
+    };
+    for(const auto& light:lights)append(light);
+    const auto first_downlight=scene.lights.size();
+    for(const auto& lamp:scene.downlights)append(lamp);
+    scene.uploaded_downlights=std::uint32_t(scene.lights.size()-first_downlight);
 }
 }
 void update_geometry(Scene &scene,std::span<const Vertex> vertices,std::span<const Light> lights,std::size_t static_vertices) {
@@ -1369,6 +1492,8 @@ Vec3 material_emission(const Scene& scene,std::uint32_t material,Vec2 uv) {
         } else if(word(record)==unsigned(EmissionFamily::Detail)) {
             const auto tint=color(7);
             for(unsigned c=0;c<3;++c)value[c]=unit(unit(unit(positive(samples[0][c])+positive(samples[1][c]))*positive(samples[2][c]))*tint[c]);
+        } else if(word(record)==unsigned(EmissionFamily::TextureDetail)) {
+            value=emission_detail::texture_detail_rgb(samples[1],samples[2],color(2),color(4)[3]);
         } else throw FormatError("Path Tracing emissive payload has an unknown native family");
         result.x+=value[0];result.y+=value[1];result.z+=value[2];
     }

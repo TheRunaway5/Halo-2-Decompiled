@@ -30,8 +30,11 @@ int main(int argc,char **argv)try {
     if(argc!=3||!std::filesystem::exists(argv[1])||!std::filesystem::exists(argv[2]))return 77;
     using K=SourceExecutionInputKind;std::uint32_t host_wall=1,replica_wall=906;bool unavailable=false;
     const std::array<unsigned,4> locals{0,1,2,3};
-    Owner host(argv[1],argv[2],locals,1000,{},[&]{return host_wall;}),replica(argv[1],argv[2],locals,900000,{},[&]{
+    unsigned result_reads{};
+    Owner host(argv[1],argv[2],locals,1000,{},[&]{++result_reads;return host_wall;}),replica(argv[1],argv[2],locals,900000,{},[&]{
         if(unavailable)throw FormatError("Actual result clock unavailable");return replica_wall;});
+    check(host.match->source_engine_owned() && replica.match->source_engine_owned(),
+        "Replay fixture requires the original TU1.5 Slayer engine");
     replica.clock->filetime+=600000000;
     const auto cut=host.authority->checkpoint(binding);auto prepared=replica.authority->prepare(cut,binding);
     check(replica.authority->commit(std::move(prepared)),"Native execution-input import failed");
@@ -42,12 +45,21 @@ int main(int argc,char **argv)try {
         host.clock->filetime+=10000;replica.clock->filetime+=50000;
         std::array<Controls,16> controls{};for(unsigned id=0;id<8;++id)controls[id].yaw=host.match->unit(id).yaw;
         controls[0].fire=tick<4;controls[0].grenade=tick==5;
+        const auto before=result_reads;
         const auto phase=host.authority->capture_execution_phase([&]{host.step(controls);host.world->advance_effect_frame(1.f/60.f);});
+        // The stock engine owns 19A830. Only the non-engine path starts a
+        // second result clock in MatchStep. This producer samples the host
+        // result clock once, after unbinding the tape, as the phase anchor.
+        check(result_reads==before+1 && phase.result_seconds==host_wall &&
+              phase.clocks.milliseconds==host.clock->time && phase.clocks.utc_filetime==host.clock->filetime,
+              "Native replay lost its producer's end-of-phase clock anchors");
         for(const auto &value:phase.inputs)kinds.insert(value.kind);readings+=phase.inputs.size();
         replica.authority->replay_execution_phase(phase,[&]{replica.step(controls);replica.world->advance_effect_frame(1.f/60.f);});
         same(host,replica);
     }
-    check(kinds.contains(K::ResultWallSeconds)&&kinds.contains(K::ReciprocalSquareRoot),"Native fixture did not consume actual result/CPU inputs");
+    check(kinds.contains(K::Milliseconds) && kinds.contains(K::ReciprocalSquareRoot) &&
+          !kinds.contains(K::ResultWallSeconds),
+          "Native replay omitted timer or CPU inputs or sampled the host result clock within a stock step");
     // After replay, ordinary providers advance in the producer's anchored
     // domains without any tape or source function return substitution.
     for(unsigned tick=0;tick<40;++tick){

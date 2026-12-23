@@ -3,6 +3,7 @@
 // may then defer to the genuine whole-owner entry without executing early.
 #define HALO2_NATIVE_CLOSEST_SEGMENTS_SOURCE_OWNER 1
 #include "physics/runtime/native_tu15_closest_segments_frame.hpp"
+#include "physics/runtime/native_tu15_collection_segments.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <thread>
@@ -34,6 +35,8 @@ template<bool Actual,class State>bool bridge_mode(State&s){
 #else
     if(!admitted(s))return false;
     if constexpr(Actual)++activity().actual_calls;else ++activity().canonical_calls;
+    if constexpr(Actual && requires{s.selected_observation_pcs;s.active_mmx;s.live_instruction_cursor();})
+        if(native_collection_segments::run(s))return true;
     native_closest_segments_detail::run_private_owner<Actual>(s);return true;
 #endif
 }

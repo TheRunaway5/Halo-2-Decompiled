@@ -43,6 +43,9 @@ analysis pseudocode, not application source.
 
 ### Still to finish
 
+- **[Native CPU execution and frame preparation](docs/NATIVE_FRAME_ARCHITECTURE_GOAL.md)**
+  tracks native calls, direct memory access, simulation and rendering
+  separation, object visibility and multithreading.
 - **MCC-only gameplay:** complete native world startup, physics/collision and
   gameplay-tag conversion, and remaining runtime consumers so the normal
   launcher can start a TU1.5-equivalent game without an Xbox executable.
@@ -218,6 +221,21 @@ and local multiplayer matches. Press **Space** to pause, **C** to fly,
 **R** to mark the start and end of a clip, or **F5** to keep a recording.
 See [Theater controls and film storage](docs/THEATER_MODE.md) for controller
 bindings, recording limits and supported sessions.
+
+## Forge
+
+Choose **Forge** on the home screen, pick a stock multiplayer map and
+select an empty slot. Press **X** to create a piece, **Enter** to place
+it, **F1** to playtest and **F5** to save. On a piece, use **X → Physics**
+to switch between Normal, Fixed and Phased. Use **Insert → New vehicles
+and props → Source map** to pick shared vehicle and prop templates from
+other installed maps. Enable **X → Breakable** on a structure to let an
+explosion remove it during play. These controls work in shared Forge
+sessions. Reopen a saved slot for local
+Slayer or split-screen play. For shared editing or a match on the host's
+layout, choose a Forge playlist in **ONLINE → Optimatch** on a service
+that offers one. See [Forge controls and map variants](docs/FORGE.md)
+for the controller layout, playlist setup and current limitations.
 
 ## Multiplayer and online services
 

@@ -118,7 +118,22 @@ int main(int argc,char** argv)try {
       "MCC scenario lost its actual announcer response banks");
   std::cout<<"MCC announcer banks="<<responses.general.size()<<','<<responses.slayer.size()<<','<<responses.king.size()<<std::endl;
   (void)flow.take_launch();
-  flow.world_loaded(world->match,world->local_slots);
+  auto live=defaults;
+  flow.bind_runtime(live);
+  check(live.prepared_world==world && live.session_random_seed==world->rules.random_seed &&
+      !NativeVistaOfflineFlow::owns_loaded_session(live),"Offline owner admitted an unloaded or different world");
+  live.session_world_loaded(world->match,world->local_slots);
+  check(NativeVistaOfflineFlow::owns_loaded_session(live),"Offline owner lost the prepared launch");
+  auto modified=live;modified.prepared_world.reset();
+  check(!NativeVistaOfflineFlow::owns_loaded_session(modified),"Detached world retained presentation ownership");
+  modified=live;modified.session_world_update=[fn=live.session_world_update](const auto& match){return fn(match);};
+  check(!NativeVistaOfflineFlow::owns_loaded_session(modified),"Arbitrary session callback acquired the offline schedule");
+  modified=live;modified.session_world_loaded={};
+  check(!NativeVistaOfflineFlow::owns_loaded_session(modified),"Missing load owner retained the offline schedule");
+  modified=live;modified.session_view_black={};
+  check(!NativeVistaOfflineFlow::owns_loaded_session(modified),"Missing view owner retained the offline schedule");
+  modified=live;modified.session_audio_update={};
+  check(!NativeVistaOfflineFlow::owns_loaded_session(modified),"Missing audio owner retained the offline schedule");
   world->bind_source_local_views(world->local_slots);
   const auto local=world->local_slots.at(0);
   NativeVehicleCamera camera(*world->source_objects,*world->cache->original_data());
@@ -127,7 +142,7 @@ int main(int argc,char** argv)try {
   (void)camera.update_player(0,world->match.player(local).source_datum,
       world->match.player(local).source_flags,1.f/60.f);
   world->match.step({});
-  check(!flow.world_update(world->match),"Fresh match requested an immediate return");
+  check(!live.session_world_update(world->match),"Fresh match requested an immediate return");
   check(flow.player_activation_count()==1 && world->match.player(local).source_current_object!=null_datum,
       "First native tick did not activate and spawn the selected player");
   check(world->match.first_person_view(0).hands[0].weapon!=null_datum,

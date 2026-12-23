@@ -13,6 +13,7 @@ class Frame {
     const Observer &observer;
     const Services &services;
     std::uint32_t *position;
+    const native_frame_effect_systems::Inputs *input;
 
     // A synchronous memory policy can open a trace after an operand has
     // completed. Continue at its successor with the original frame intact.
@@ -40,6 +41,11 @@ class Frame {
 
     void save(std::uint32_t pc, std::uint32_t value) {
         at(pc);
+        const auto address = registers.gp[4] - 4u;
+        if (native_frame_effect_systems::write(memory, input, address, value)) {
+            registers.gp[4] = address;
+            return;
+        }
         push(memory, registers, observer, pc, value);
     }
 
@@ -52,7 +58,8 @@ class Frame {
         auto &gp = registers.gp;
         save(0x17dce0u, gp[6]);
         recheck(Resume::cursor_argument);
-        gp[6] = load(0x17dce1u, gp[4] + 12u);
+        at(0x17dce1u);
+        gp[6] = input ? input->cursor_address() : read(memory, gp[4] + 12u);
         recheck(Resume::cursor_head);
         gp[1] = load(0x17dce5u, gp[6]);
         recheck(Resume::clear_result);
@@ -80,7 +87,8 @@ class Frame {
         gp[1] = load(0x17dd03u, gp[0] + 4u);
         recheck(Resume::publish_cursor);
         at(0x17dd06u);
-        store(memory, observer, 0x17dd06u, gp[6], gp[1]);
+        if (!native_frame_effect_systems::write(memory, input, gp[6], gp[1]))
+            store(memory, observer, 0x17dd06u, gp[6], gp[1]);
         recheck(Resume::node);
         // The cursor may alias the record, including its node word.
         const auto node = load(0x17dd08u, gp[0] + 2u, 2);
@@ -90,7 +98,8 @@ class Frame {
         gp[3] = (gp[3] & 0xffffff00u) | unsigned(first_person);
         iterator_logic_flags(registers, first_person ? node >> 8u : 0u, 1);
 
-        gp[7] = load(0x17dd1cu, gp[4] + 24u);
+        at(0x17dd1cu);
+        gp[7] = input ? input->filter() : read(memory, gp[4] + 24u);
         recheck(Resume::filter);
         const auto mode = std::uint32_t(std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(gp[7]))));
         gp[2] &= 0xffffff00u;
@@ -107,16 +116,19 @@ class Frame {
     }
 
 public:
-    Frame(Memory &memory, IteratorRegisters &registers, const Observer &observer, const Services &services)
+    Frame(Memory &memory, IteratorRegisters &registers, const Observer &observer, const Services &services,
+          const native_frame_effect_systems::Inputs *arguments)
         : memory(memory), registers(registers), observer(observer), services(services),
-          position(services.instruction ? services.instruction_cursor.position : nullptr) {}
+          position(services.instruction ? services.instruction_cursor.position : nullptr), input(arguments) {}
 
     template <class Continue>
     void run(Continue next) {
         auto &gp = registers.gp;
         if (open()) {
             if (!select_node()) {
-                gp[2] = load(0x17dd35u, gp[4] + 16u);
+                at(0x17dd35u);
+                gp[2] = input ? input->forwarded() : read(memory, gp[4] + 16u);
+                input = nullptr;
                 recheck(Resume::push_mode);
                 save(0x17dd39u, gp[7]);
                 recheck(Resume::push_cursor);

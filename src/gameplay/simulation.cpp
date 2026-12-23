@@ -125,13 +125,19 @@ std::optional<std::uint64_t> Simulation::ReplicaCheckpoint::tick()const noexcept
   return valid()?std::optional<std::uint64_t>(data_->origin.tick()):std::nullopt;
 }
 bool Simulation::ReplicaCheckpoint::matches(const MultiplayerSnapshotOrigin &origin)const noexcept {
-  return valid()&&data_->origin.same(origin);
+  return valid()&&data_->origin.tick()&&data_->origin.same(origin);
 }
 bool Simulation::owns_replica_checkpoint(const ReplicaCheckpoint &saved)const noexcept {
   return saved.valid()&&saved.data_->owner==this&&saved.data_->identity.lock()==checkpoint_identity_&&
       replica_executor_&&*replica_executor_==std::this_thread::get_id();
 }
 Simulation::ReplicaCheckpoint Simulation::replica_checkpoint(const MultiplayerSnapshotOrigin &origin)const {
+  if(!origin.context()||origin.local_slots().empty()||origin.local_slots().size()>4||!origin.tick())
+    throw FormatError("Replica checkpoint requires an accepted display receipt");
+  return capture_replica(origin.accepted_state(),&origin);
+}
+Simulation::ReplicaCheckpoint Simulation::capture_replica(const MultiplayerState &accepted,
+    const MultiplayerSnapshotOrigin *origin)const {
   if(replica_executor_&&*replica_executor_!=std::this_thread::get_id())
     throw FormatError("Replica checkpoint belongs to another executor");
   authority_calls_.capture();devices_.authority_.capture();props_.authority_.capture();scenery_collision_.authority_.capture();
@@ -139,10 +145,9 @@ Simulation::ReplicaCheckpoint Simulation::replica_checkpoint(const MultiplayerSn
   if(scene_calls.depth||scene_calls.staging||scene_calls.fault||source_physics_movement_||
       object_lifetimes_.pool().source_memory()||!scene_.source_replica_||scene_.source_owner_.create||
       !devices_.replica_tick_||!props_.replica_||devices_.collision_dirty_||props_.collision_dirty_||
-      !world_||!static_collision_||!prop_collision_||!origin.context()||origin.local_slots().empty()||origin.local_slots().size()>4)
+      !world_||!static_collision_||!prop_collision_)
     throw FormatError("Replica checkpoint requires a completed accepted display world and composed collision");
-  const auto &accepted=origin.accepted_state();
-  if(!origin.tick()||*origin.tick()!=accepted.tick||*devices_.replica_tick_!=accepted.devices.tick||
+  if((origin&&origin->tick()!=accepted.tick)||*devices_.replica_tick_!=accepted.devices.tick||
       accepted.devices.tick!=accepted.tick||!accepted.source_scene_roots_authoritative||
       devices_.groups_.size()!=accepted.devices.groups.size()||devices_.owners_.size()!=accepted.devices.owners.size()||
       props_.props_.size()!=accepted.prop_regions.size()||prop_removals_.size()!=accepted.prop_removals.size())
@@ -186,7 +191,8 @@ Simulation::ReplicaCheckpoint Simulation::replica_checkpoint(const MultiplayerSn
     }else if(!object.solved_nodes->empty())throw FormatError("Replica checkpoint invented an accepted WORLD hierarchy");
   }
   if(scene_ids.size()!=scene_.slots_.size())throw FormatError("Replica checkpoint retained an unaccepted scene generation");
-  ReplicaCheckpoint result;result.data_=std::make_shared<const ReplicaCheckpoint::Data>(*this,origin);
+  ReplicaCheckpoint result;
+  result.data_=std::make_shared<const ReplicaCheckpoint::Data>(*this,origin?*origin:MultiplayerSnapshotOrigin{});
   replica_executor_=std::this_thread::get_id();return result;
 }
 struct Simulation::PreparedReplica::Impl {
@@ -288,6 +294,7 @@ float direct_damage_amount(const WeaponDefinition &weapon) {
 }
 const CollisionWorld &Simulation::collision() const { return prop_collision_?*prop_collision_:*world_->collision; }
 const CollisionWorld &Simulation::structure_collision() const { return *world_->collision; }
+const CollisionWorld *Simulation::forge_collision() const { return world_->forge.get(); }
 void Simulation::replicate_source_scene(std::span<const SourceSceneRoot> roots,
     std::span<const SourceWorldPose> poses) {
   NativeAuthorityBoundary::Call active(authority_calls_);++authority_calls_.mutations;
@@ -319,13 +326,26 @@ void Simulation::synchronize_props(bool force){
     // Loading and checkpoint publication can retain two worlds. Release dead
     // loader/layer buffers before allocating the newly composed collision bank.
     if (force) reclaim_unused_host_heap_pages();
-    const auto layers = CollisionWorld::compose(world_->collision,
-        {scenery_collision_.triangles(), devices_.triangles(), props_.triangles()},
-        {std::move(static_collision_), std::move(prop_collision_), fixed_changed});
-    world_ = std::make_shared<BspWorld>(world_->sectors, layers.bsp);
-    static_collision_ = layers.fixed;
-    prop_collision_ = layers.all;
+    compose_collision(fixed_changed, world_->forge);
   }
+}
+void Simulation::set_forge_collision(std::shared_ptr<const CollisionWorld> forge) {
+  NativeAuthorityBoundary::Call active(authority_calls_);
+  if (!forge || !forge->size()) forge.reset();
+  if (forge == world_->forge) return;
+  ++authority_calls_.mutations;
+  compose_collision(true, std::move(forge));
+}
+void Simulation::compose_collision(bool fixed_changed, std::shared_ptr<const CollisionWorld> forge) {
+  // Fixed rays see the same placed solids as the full collision view. Keep
+  // the original BSP prefix intact for the separate movement solver.
+  const auto placed = forge ? forge->triangles() : std::span<const CollisionTriangle>{};
+  const auto layers = CollisionWorld::compose(world_->collision,
+      {scenery_collision_.triangles(), devices_.triangles(), props_.triangles(), placed},
+      {std::move(static_collision_), std::move(prop_collision_), fixed_changed});
+  world_ = std::make_shared<BspWorld>(world_->sectors, layers.bsp, std::move(forge));
+  static_collision_ = layers.fixed;
+  prop_collision_ = layers.all;
 }
 void Simulation::replicate_prop_removals(std::span<const PropRemoval> rows){
   NativeAuthorityBoundary::Call active(authority_calls_);

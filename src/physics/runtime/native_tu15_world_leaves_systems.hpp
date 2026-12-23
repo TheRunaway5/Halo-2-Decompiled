@@ -812,11 +812,12 @@ template<class Memory,class Frame> void record_contact(Memory &memory,Frame &fra
     memory.store8(state_store,at(record,offsetof(ContactRecord,state)),kind==1u || kind==2u?1u:0u);
 }
 
-// 1-2. Update the child agents, then gather or process each child. Returns
-// this, as last reloaded.
-template<class Memory,class Frame> std::uint32_t gather(Memory &memory,Frame &frame,const Locals &local,std::uint32_t agent) {
+// 1. Carry body B through the child update. The timed entry and all later
+// reloads of the caller's arguments remain outside the prepared prefix.
+template<class Memory,class Frame> std::uint32_t update_children(Memory &memory,Frame &frame,const Locals &local) {
     using enum Access;
-    using contact_array::HavokArray;
+    if constexpr(requires{frame.try_update_children();})
+        if(const auto body=frame.try_update_children())return *body;
     // The collection's body: body B, with its shape replaced by the
     // collection shape body B's shape wraps.
     const auto body_b=memory.load32(body_b_argument,local.body_b);
@@ -831,6 +832,15 @@ template<class Memory,class Frame> std::uint32_t gather(Memory &memory,Frame &fr
     const auto input=memory.load32(input_argument,local.input);
     memory.store32(wrapper_key,at(wrapper,offsetof(CdBody,shape_key)),key);
     frame.update_child_agents(memory.load32(body_a_argument,local.body_a),wrapper,input);  // 2F36F0
+    return body_b;
+}
+
+// 2. Gather or process each child. Returns this, as last reloaded.
+template<class Memory,class Frame> std::uint32_t gather(Memory &memory,Frame &frame,const Locals &local,std::uint32_t agent) {
+    using enum Access;
+    using contact_array::HavokArray;
+    const auto body_b=update_children(memory,frame,local);
+    const auto wrapper=local.wrapper_body;
 
     // The records: an hkInplaceArray of four, in the frame.
     memory.store32(records_data_init,at(local.records,offsetof(HavokArray,data)),local.record_storage);
@@ -1034,7 +1044,11 @@ template<class Memory,class Frame> Sorted sort_and_weld(Memory &memory,Frame &fr
             } while(std::int32_t(candidate)<std::int32_t(n));
         }
         const auto best_record=(best<<7)+data_of(swap_data);
-        const auto offset=swap_records(memory,local,first,best_record);
+        const auto offset=[&] {
+            if constexpr(requires{frame.try_exchange(first,best_record);})
+                if(const auto direct=frame.try_exchange(first,best_record))return *direct;
+            return swap_records(memory,local,first,best_record);
+        }();
         // A record with a contact is welded (304130) against the records
         // after it; the weld returns the new count.
         const auto sorted=data_of(sorted_data)+offset;
@@ -1823,9 +1837,15 @@ template<class Memory,class Frame> std::uint32_t weld(Memory &memory,Frame &fram
         if(memory.load8(record_state,at(record,offsetof(ContactRecord,state)))==tested_state) {
             const auto parameter=memory.load32(parameter_argument,local.parameter);
             const auto contact=memory.load32(contact_argument,local.contact);
-            const auto verdict_at=frame.test(memory.load32(self_reload,local.self),local.verdict,contact,
-                at(record,offsetof(ContactRecord,second_contact)),parameter);
-            if(memory.load8(verdict,verdict_at)==0) {
+            const auto second=at(record,offsetof(ContactRecord,second_contact));
+            const auto rejected=[&] {
+                if constexpr(requires { frame.try_verdict(contact,second,parameter); })
+                    if(const auto result=frame.try_verdict(contact,second,parameter))return *result;
+                const auto verdict_at=frame.test(memory.load32(self_reload,local.self),local.verdict,contact,
+                    second,parameter);
+                return memory.load8(verdict,verdict_at)!=0;
+            }();
+            if(!rejected) {
                 // Rejected: the last of the first n takes its place.
                 const auto held=swap_with_last(memory,local,record,data+end_offset-std::uint32_t(sizeof(ContactRecord)));
                 frame.swapped(held);
@@ -1903,26 +1923,22 @@ template<class Memory,class Frame> void sort(Memory &memory,Frame &frame) {
 // BSP and mesh collision agents 1F6D10/1F7C10 skip the others). A key packs
 // its kind in bits 29-31, a secondary index in bits 16-28 and an index in
 // bits 0-15:
-//   1  a surface of an instanced geometry definition (index: the instance,
-//      secondary: the surface): it collides unless it is breakable and 185AA0
-//      reports its breakable surface gone;
-//   2  a surface of the structure's collision BSP (index: the surface): it
-//      collides unless it is breakable and its bit in the breakable surfaces'
-//      state bit vector is clear;
-//   3  a region of an object (index: the object's slot in a handle table,
-//      secondary: the region in bits 0-4 and a permutation above): it
-//      collides when the object exists and is not flagged (header bit 4), and
-//      the region's current permutation is the key's;
-//   4  always collides.
-// The original selects the kind through a jump table (the adapter's); other
-// kinds have no case there.
+// English TU1.5 at 1F77AC contains these five jump targets:
+//   1  a structure BSP surface. A breakable surface needs its bit set.
+//   2  always collides.
+//   3 and 4  an object region. Check the handle and header bit 4, then
+//      compare the current permutation for the selected region.
+//   5  an instanced geometry surface. The low index selects the instance
+//      and the secondary index selects the surface. A breakable surface
+//      requires the state query at 186E70.
+// The adapter reads the live jump table. Its target selects the case.
 namespace shape_key_filter {
 namespace globals {
 inline constexpr std::uint32_t instanced_structure=0x4ecc18u;  // the structure: instances +144, definitions +13C
 inline constexpr std::uint32_t collision_structure=0x4ecc10u;  // the structure: collision surfaces +2C
 inline constexpr std::uint32_t breakable_set=0x474c24u;        // int16: which 8-dword set of the bit vector
 inline constexpr std::uint32_t breakable_state=0x4f9b50u;      // the bit vector (its words start at +1)
-inline constexpr std::uint32_t object_handles=0x52be70u;       // the handle table for kind 3 indices
+inline constexpr std::uint32_t object_handles=0x52be70u;       // handle table for object regions
 inline constexpr std::uint32_t object_headers=0x4ecbd0u;       // the object data array (its headers at +44)
 }
 inline constexpr std::uint32_t instance_size=0x58u,instance_definition=0x34u;
@@ -2515,10 +2531,11 @@ template<class Memory,class Frame> void sweep_a(Memory &memory,Frame &frame,cons
     const auto owner=memory.load32(a_owner,at(collidable(memory,body,parent,a_parent_next),convex_pair::collidable_owner));
     const auto moving=memory.load32(a_owner_motion,at(owner,convex_pair::owner_motion));
     const auto speed=speed_of(memory.load_vector(a_velocity,at(moving,convex_pair::motion_velocity)));
+    frame.measured(speed);  // Both ADDSS retire before the stack store and x87 load.
     memory.store_float(a_speed_store,local.speed,speed.value);
     const auto squared=x87::load(memory.load_float(a_speed_load,local.speed));
     const bool fast=x87::greater(squared,memory.load_float(a_threshold,at(shape,offsetof(SweptShape,speed_squared_threshold))));
-    frame.measured(Side::a,speed);
+    frame.classified(Side::a);
     if(!fast || !frame.may_sweep(Side::a,owner)) {
         memory.store_vector(a_sweep_zero,at(shape,offsetof(SweptShape,sweep)),_mm_setzero_ps());
         return;
@@ -2548,11 +2565,12 @@ template<class Memory,class Frame> void sweep_b(Memory &memory,Frame &frame,cons
     const auto owner=memory.load32(b_owner,at(collidable(memory,body,parent,b_parent_next),convex_pair::collidable_owner));
     const auto moving=memory.load32(b_owner_motion,at(owner,convex_pair::owner_motion));
     const auto speed=speed_of(memory.load_vector(b_velocity,at(moving,convex_pair::motion_velocity)));
+    frame.measured(speed);
     memory.store_float(b_speed_store,local.speed,speed.value);
     const auto squared=x87::load(memory.load_float(b_speed_load,local.speed));
     const bool fast=x87::greater(squared,memory.load_float(b_threshold,at(shape,offsetof(SweptShape,speed_squared_threshold))));
     memory.store32(b_owner_keep,local.owner_b,owner);
-    frame.measured(Side::b,speed);
+    frame.classified(Side::b);
     if(!fast || !frame.may_sweep(Side::b,owner)) {
         memory.store_vector(b_sweep_zero,at(shape,offsetof(SweptShape,sweep)),_mm_setzero_ps());
         return;
@@ -2735,10 +2753,10 @@ template<class Memory,class Frame> std::uint32_t instance_shape(Memory &memory,F
 // (the object's virtual destructor), place_at_instance() (184E20),
 // instance_surface_polygon() (1F67C0) and other_shape() (1F7330). Each
 // returns what the original's EAX holds after the call.
-template<class Memory,class Frame> std::uint32_t child_shape(Memory &memory,Frame &frame) {
+template<class Memory,class Frame>
+std::uint32_t child_shape_with_key(Memory &memory,Frame &frame,std::uint32_t key) {
     using enum Access;
     const auto &local=frame.locals();
-    const auto key=memory.load32(key_argument,local.key);
     if(!frame.may_collide(key)) {
         const auto buffer=memory.load32(rejected_buffer,local.buffer);
         if(!buffer)return 0;
@@ -2768,6 +2786,9 @@ template<class Memory,class Frame> std::uint32_t child_shape(Memory &memory,Fram
     default:break;
     }
     return frame.other_shape(key,memory.load32(other_buffer,local.buffer));  // 1F7330
+}
+template<class Memory,class Frame> std::uint32_t child_shape(Memory &memory,Frame &frame) {
+    return child_shape_with_key(memory,frame,memory.load32(Access::key_argument,frame.locals().key));
 }
 } // namespace bsp_child_shape
 // --------------------------------------------------- structure AABB query
@@ -2921,6 +2942,17 @@ template<class Memory> std::uint32_t build_box(Memory &memory,const Locals &loca
     return collision;
 }
 
+template<class Memory,class Frame>
+void dispatch_instance(Memory &memory,Frame &frame,const Locals &local,std::uint32_t vtable,
+                       std::uint32_t query_shape,std::uint32_t hits,std::uint32_t resume) {
+    using enum Access;
+    if constexpr(requires{frame.try_instance_query(vtable,query_shape,hits,resume);})
+        if(frame.try_instance_query(vtable,query_shape,hits,resume))return;
+    memory.store32(resume_store,local.resume_index,resume);
+    frame.query_instance(memory.load32(query_function,at(vtable,query_obb)),query_shape,local.query_transform,local.half_extents,
+        query_tolerance,hits);
+}
+
 // Expands the instance key at index (see the namespace comment). Returns the
 // walk's index for the next step (the removed key's predecessor).
 template<class Memory,class Frame> std::uint32_t expand_instance(Memory &memory,Frame &frame,const Locals &local,
@@ -2941,9 +2973,7 @@ template<class Memory,class Frame> std::uint32_t expand_instance(Memory &memory,
     const auto vtable=memory.load32(query_vtable,query_shape);
     const auto first_new=memory.load32(query_first_new,at(hits,offsetof(KeyArray,size)));
     const auto resume=index-1u;
-    memory.store32(resume_store,local.resume_index,resume);
-    frame.query_instance(memory.load32(query_function,at(vtable,query_obb)),query_shape,local.query_transform,local.half_extents,
-        query_tolerance,hits);
+    dispatch_instance(memory,frame,local,vtable,query_shape,hits,resume);
     const auto size_address=at(hits,offsetof(KeyArray,size));
     if(!(std::int32_t(first_new)<std::int32_t(memory.load32(query_size,size_address))))return resume;
     memory.store32(subobject_store,local.collision,memory.load32(shape_reload,local.shape)+filter_subobject);
@@ -2963,11 +2993,10 @@ template<class Memory,class Frame> std::uint32_t expand_instance(Memory &memory,
 // Frame (the adapter's): locals(), query_structure() (2E5BC0),
 // filter_structure_keys() (1F26B0), relative_transform() (2E4550),
 // query_instance() (the definition's queryObb) and may_collide() (1F76A0).
-template<class Memory,class Frame> void query_aabb(Memory &memory,Frame &frame,std::uint32_t shape) {
+template<class Memory,class Frame> void query_aabb(Memory &memory,Frame &frame,std::uint32_t shape,
+    std::uint32_t aabb,std::uint32_t hits) {
     using enum Access;
     const auto &local=frame.locals();
-    auto aabb=memory.load32(aabb_argument,local.aabb_argument);
-    const auto hits=memory.load32(hits_argument,local.hits_argument);
     memory.store32(shape_store,local.shape,shape);
     frame.query_structure(shape,aabb,hits);  // 2E5BC0
     frame.filter_structure_keys(shape,hits);  // 1F26B0
@@ -2979,8 +3008,16 @@ template<class Memory,class Frame> void query_aabb(Memory &memory,Frame &frame,s
         if((key&kind_mask)==instance_kind_bits)index=expand_instance(memory,frame,local,aabb,hits,index,key&index_mask);
         ++index;
         if(!(std::int32_t(index)<std::int32_t(memory.load32(walk_size_next,size_address))))return;
+        // Either child may have replaced the argument in the caller's frame.
         aabb=memory.load32(aabb_reload,local.aabb_argument);
     }
+}
+template<class Memory,class Frame> void query_aabb(Memory &memory,Frame &frame,std::uint32_t shape) {
+    using enum Access;
+    const auto &local=frame.locals();
+    const auto aabb=memory.load32(aabb_argument,local.aabb_argument);
+    const auto hits=memory.load32(hits_argument,local.hits_argument);
+    query_aabb(memory,frame,shape,aabb,hits);
 }
 } // namespace structure_aabb_query
 

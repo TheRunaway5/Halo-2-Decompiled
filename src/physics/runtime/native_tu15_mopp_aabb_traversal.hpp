@@ -1,10 +1,15 @@
 #pragma once
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+#include "halo2/detail/native_frame_accounting.hpp"
+#endif
 #include "physics/runtime/native_tu15_census_admission.hpp"
+#include "physics/runtime/native_tu15_collection_mopp.hpp"
 #include "halo2/native_tu15_mopp_aabb_traversal_kernel.hpp"
 #include "halo2/physics_contact_runtime.hpp"
 #include <bit>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 
 namespace halo2::native_mopp_aabb_abi_detail {
 using namespace native_mopp_aabb_detail;
@@ -74,6 +79,16 @@ template<unsigned Count,class State>std::uint32_t shifted_immediate(State&s,std:
 }
 template<class State,class Call,class Before,bool DirectReads>class Frame {
     State&s_;Call&call_;Before&before_;bool first_{true};
+    const native_collection_mopp::Child *child_{};
+    static constexpr bool collection=DirectReads && std::endian::native==std::endian::little &&
+        std::is_same_v<Before,Noop> && requires(State &s){
+            s.selected_observation_pcs;s.active_mmx;s.live_instruction_cursor();
+        };
+    const native_collection_exchange::Scope *active_scope() const requires(collection) {
+        if(native_collection_mopp::reference())return nullptr;
+        using Scope=native_collection_exchange::Scope;
+        return Scope::for_child(s_,Scope::Access::traversal);
+    }
     std::uint32_t word(std::uint32_t address,unsigned width=4)const{
         if constexpr(DirectReads&&std::endian::native==std::endian::little) {
             // A complete ordinary page has no read side effects. Look it up
@@ -81,6 +96,10 @@ template<class State,class Call,class Before,bool DirectReads>class Frame {
             // access for crossings, unpublished pages and other providers.
             if(const auto*page=s_.memory.direct_page(address,width)) {
                 const auto*bytes=page->bytes+(address&4095u);
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+                if(width==1u || width==4u)
+                    execution_accounting::RequiredCall::copied(s_.memory,address,width);
+#endif
                 if(width==1u)return std::to_integer<std::uint32_t>(*bytes);
                 if(width==4u) {
                     std::uint32_t value;
@@ -97,6 +116,9 @@ template<class State,class Call,class Before,bool DirectReads>class Frame {
     void push(std::uint32_t pc,std::uint32_t value,bool positioned=false){const auto address=s_.gp[4]-4u;committed_store(pc,address,value,[&]{s_.gp[4]=address;},positioned);}
     std::uint32_t pop(std::uint32_t pc){at(pc);return s_.pop();}
     template<class Commit>void committed_store(std::uint32_t pc,std::uint32_t address,std::uint32_t value,Commit commit,bool positioned=false){
+        // An ordinary store can involve an observer or alias the saved
+        // registers. Resume the original return reads from this point on.
+        if constexpr(collection)child_=nullptr;
         if(!positioned)at(pc);SourcePhysicsContactRecordStore event{observation_pc(s_,pc),address,{},{}};
         if(s_.observe){event.before.resize(4);s_.memory.read(address,event.before);}
         std::array<std::byte,4>bytes{};for(unsigned n=0;n<4;++n)bytes[n]=std::byte(value>>(8u*n));s_.memory.write(address,bytes);
@@ -112,8 +134,21 @@ template<class State,class Call,class Before,bool DirectReads>class Frame {
             committed_store(pc,g[7],value,[&]{const auto delta=(s_.other_flags&1024u)?0xfffffffcu:4u;g[6]+=delta;g[7]+=delta;--g[1];},true);
         }
     }
+    void return_child(bool leaf) requires(collection) {
+        auto &g=s_.gp;
+        const auto &saved=child_->saved;
+        g[7]=saved[0];g[6]=saved[1];g[5]=saved[2];g[3]=saved[3];
+        g[4]=s_.flags.plus(child_->stack+16u,0x38u,4);
+        at(leaf?0x309f2cu:0x309e9eu);
+        g[4]+=12u;
+        if(auto *stats=native_collection_mopp::child_counts()) {
+            ++stats->returned;
+            if(leaf)++stats->appended;
+        }
+    }
     void finish(bool leaf){
         auto&g=s_.gp;
+        if constexpr(collection)if(child_ && !leaf && g[4]==child_->stack)return return_child(false);
         if(leaf){g[5]=pop(0x309f27u);g[3]=pop(0x309f28u);g[4]=s_.flags.plus(g[4],0x38u,4);at(0x309f2cu);}
         else{g[7]=pop(0x309e97u);g[6]=pop(0x309e98u);g[5]=pop(0x309e99u);g[3]=pop(0x309e9au);g[4]=s_.flags.plus(g[4],0x38u,4);at(0x309e9eu);}
         s_.pop();g[4]+=8u;
@@ -218,12 +253,37 @@ template<class State,class Call,class Before,bool DirectReads>class Frame {
     }
 public:
     Frame(State&s,Call&call,Before&before):s_(s),call_(call),before_(before){}
-    void begin(Progress&){at(0x309940u);}
+    bool try_scale(Progress &d) requires(collection) {
+        const auto *scope=active_scope();
+        return scope && native_collection_mopp::scale(s_,*scope,d);
+    }
+    bool try_append(const Progress &d) requires(collection) {
+        if(!child_ || s_.gp[4]!=child_->stack)return false;
+        const auto *scope=active_scope();
+        if(!scope || !native_collection_mopp::append_child(s_,*scope,*child_,d))return false;
+        return_child(true);
+        return true;
+    }
+    void begin(Progress&){if(!child_)at(0x309940u);}
     std::uint32_t read(Read phase,Progress&d,unsigned axis){
         auto&g=s_.gp;
         switch(phase){
         case Read::opcode:{
             if(first_){
+                if constexpr(collection) {
+                    if(child_) {
+                        first_=false;
+                        g[3]=d.program=child_->program;g[4]=child_->stack;g[5]=d.cache=child_->cache;
+                        g[1]=child_->opcode;g[6]=d.variables=child_->variables;
+                        s_.flags.minus(g[1],0x6bu,4);
+                        at(0x309959u);
+                        return child_->opcode;
+                    }
+                    if(const auto *scope=active_scope();scope && native_collection_mopp::enter(s_,*scope)){
+                        first_=false;
+                        d.program=g[3];d.cache=g[5];d.variables=g[6];return g[1];
+                    }
+                }
                 first_=false;g[4]=s_.flags.minus(g[4],0x38u,4);push(0x309943u,g[3]);load(3,0x309944u,g[4]+0x44u);
                 push(0x309948u,g[5]);g[5]=g[1];load(1,0x30994bu,g[3],1);s_.flags.minus(g[1],0x6bu,4);
                 push(0x309951u,g[6]);push(0x309952u,g[7]);if(g[1]<=0x6bu)load(6,0x309959u,g[4]+0x4cu);
@@ -352,13 +412,40 @@ public:
     Continuation recurse(Progress&d){
         auto&g=s_.gp;std::uint32_t pc{},continuation{},argument{};
         switch(d.flow){
-        case Flow::project_recursed:pc=0x309b09u;continuation=0x309b0eu;argument=g[3];push(0x309b05u,argument);push(0x309b06u,g[6]);break;
-        case Flow::project_axis_recursed:g[1]=s_.flags.minus(g[3],g[0],4);pc=0x309b4du;continuation=0x309b52u;push(0x309b49u,g[1]);push(0x309b4au,g[6]);break;
-        case Flow::single_recursed:g[2]=s_.flags.minus(g[3],g[0],4);pc=0x309b84u;continuation=0x309b89u;push(0x309b80u,g[2]);push(0x309b81u,g[6]);break;
-        case Flow::offset_recursed:g[0]=s_.flags.minus(g[0],g[1],4);g[0]=s_.flags.plus(g[0],g[3],4);pc=0x309bf9u;continuation=0x309bfeu;push(0x309bf5u,g[0]);push(0x309bf6u,g[6]);break;
+        case Flow::project_recursed:pc=0x309b09u;continuation=0x309b0eu;argument=g[3];break;
+        case Flow::project_axis_recursed:argument=g[1]=s_.flags.minus(g[3],g[0],4);pc=0x309b4du;continuation=0x309b52u;break;
+        case Flow::single_recursed:argument=g[2]=s_.flags.minus(g[3],g[0],4);pc=0x309b84u;continuation=0x309b89u;break;
+        case Flow::offset_recursed:g[0]=s_.flags.minus(g[0],g[1],4);argument=g[0]=s_.flags.plus(g[0],g[3],4);pc=0x309bf9u;continuation=0x309bfeu;break;
         default:throw std::runtime_error("Invalid native MOPP recursive boundary");
         }
-        g[1]=g[5];push(pc,image_operand(s_,continuation,continuation-0x3b00u));++activity().recursive_calls;call_(s_,image_operand(s_,0x309940u,0x305e40u),pc-0x3b00u,false);
+        bool prepared=false;
+        if constexpr(collection) {
+            // A deeper traversal can modify the enclosing frame, including
+            // through an array growth call. Do not reuse its saved words.
+            child_=nullptr;
+            if(const auto *scope=active_scope()) {
+                if(scope->world_traversal() && retained_world_self_call(s_,0x309940u,pc-0x3b00u,false)) {
+                    auto *stats=native_collection_mopp::child_counts();
+                    if(stats)++stats->calls;
+                    native_collection_mopp::Child incoming;
+                    if(!native_collection_mopp::reference_children() &&
+                       native_collection_mopp::prepare_child(s_,*scope,argument,continuation,incoming)) {
+                        if(stats)++stats->direct;
+                        ++activity().recursive_calls;++activity().calls;
+                        Frame child(s_,call_,before_);
+                        child.child_=&incoming;
+                        native_mopp_aabb_detail::Traversal<Frame>(child).run();
+                        return {g[5],g[6],g[3],g[7]};
+                    }
+                }
+                prepared=native_collection_mopp::push_call(s_,*scope,pc,argument,continuation);
+            }
+        }
+        if(!prepared) {
+            push(pc-4u,argument);push(pc-3u,g[6]);g[1]=g[5];
+            push(pc,image_operand(s_,continuation,continuation-0x3b00u));
+        }
+        ++activity().recursive_calls;call_(s_,image_operand(s_,0x309940u,0x305e40u),pc-0x3b00u,false);
         return{g[5],g[6],g[3],g[7]};
     }
     Continuation grow(Progress&){

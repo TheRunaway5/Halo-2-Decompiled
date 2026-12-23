@@ -1,6 +1,7 @@
 #pragma once
 #include "halo2/physics_contact_runtime.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
+#include "physics/runtime/native_tu15_frame_search.hpp"
 #include <bit>
 #include <cstdlib>
 
@@ -57,6 +58,7 @@ inline bool reference_mode() {
     static const bool enabled=[]{const auto*p=std::getenv("HALO2_REFERENCE_RECORD_SEARCH");return p&&*p;}();return enabled;
 }
 template<class State>bool bridge(State&state) {
+    native_frame_search::indirect(state);
     if(reference_mode()||state.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
     if constexpr(requires{state.selected_observation_pcs;})if(!state.selected_observation_pcs)return false;
     if(native_census_detail::uncursored(state,0x1e5810u,0x1e5870u)) {

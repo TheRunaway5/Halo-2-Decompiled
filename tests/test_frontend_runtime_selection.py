@@ -1,4 +1,5 @@
 """Independent local frontend owner admission; no game or renderer execution."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -56,6 +57,46 @@ class FrontendRuntimeSelectionTests(unittest.TestCase):
             self.assertEqual(self.selected(), self.frontend)
         # Rechecking selection identities must not repeat the full shader audit.
         self.assertEqual(audit.call_count + owner_audit.call_count, 1)
+
+    def test_executable_hashed_once_for_owner_and_once_after_resources(self):
+        self.publish()
+        original = hashlib.file_digest
+        reads = []
+
+        def count(stream, *args, **kwargs):
+            if Path(stream.name) == self.frontend:
+                reads.append(stream.name)
+            return original(stream, *args, **kwargs)
+
+        with patch.object(hashlib, 'file_digest', side_effect=count):
+            self.assertEqual(self.selected(), self.frontend)
+        self.assertEqual(len(reads), 2)
+
+    def test_executable_replacement_during_owner_check_is_rejected(self):
+        self.publish()
+        original = selection._runtime_owner
+
+        def replace(*args, **kwargs):
+            owner = original(*args, **kwargs)
+            replacement = self.frontend.with_suffix('.new')
+            replacement.write_bytes(self.frontend.read_bytes())
+            replacement.chmod(0o700)
+            replacement.replace(self.frontend)
+            return owner
+
+        with patch.object(selection, '_runtime_owner', side_effect=replace):
+            self.assertIsNone(self.selected())
+
+    def test_runtime_change_after_resource_check_is_rejected(self):
+        self.publish()
+        original = selection._check
+
+        def change(*args, **kwargs):
+            original(*args, **kwargs)
+            self.frontend.write_bytes(b'changed')
+
+        with patch.object(selection, '_check', side_effect=change):
+            self.assertIsNone(self.selected())
 
     def test_missing_stale_runtime_or_sidecar_does_not_fall_back(self):
         for path in (self.frontend,self.fixture.sidecar):

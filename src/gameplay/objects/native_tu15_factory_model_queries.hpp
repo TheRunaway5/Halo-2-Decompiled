@@ -58,9 +58,11 @@ void physics_capacity(State& state) {
 
 // Resolve render/collision model references. When both references exist
 // the output words are written even if the render model has empty lists.
-template<class State>
+// The factory commits ESP on a successful push. The World probe caller
+// decrements it before the store, which is visible on a rejected write.
+template<class State,class QueryFrame=Frame<State>>
 void model_pair(State& state) {
-    Frame frame{state};
+    QueryFrame frame{state};
     auto& [accepted, model, instances, unused, stack, base, render_tag, end] = frame.gp;
     auto& flags = frame.flags;
     instances = frame.read(0xc19d0u,object_pool);

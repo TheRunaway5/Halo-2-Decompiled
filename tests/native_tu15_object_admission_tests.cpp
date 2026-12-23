@@ -23,6 +23,55 @@ namespace {
 struct Fault{};
 void check(bool value,const std::string&why){if(!value)throw std::runtime_error(why);}
 std::vector<std::byte>unhex(const std::string&s){std::vector<std::byte>v;for(unsigned n=0;n<s.size();n+=2)v.push_back(std::byte(std::stoul(s.substr(n,2),nullptr,16)));return v;}
+using Visibility=detail::RenderVisibilityStats;
+// Reconstruct each decision from the physical branch and store trace. Do
+// not re-read the object after a queue or stamp alias has overwritten it.
+void check_visibility(const J& row,const Visibility::Ledger& prior,const Visibility::Ledger& actual,
+                      const std::string& name) {
+    using Word=std::uint32_t;
+    const auto& calls=row.at("calls");
+    const auto at=[&](Word pc) {
+        return std::find_if(calls.begin(),calls.end(),[&](const auto& call){return call.at("entry")==pc;});
+    };
+    const bool merged=at(0x135ccau)!=calls.end(),accepted=at(0x135c45u)!=calls.end();
+    const auto owner=row.at("matrix").get<Word>();
+    auto order=prior.decision_order,legacy=prior.order;
+    const auto append=[](std::uint64_t& hash,Word value){hash=(hash^value)*1099511628211ull;};
+    append(order,merged?3u:accepted?2u:1u);append(order,owner);
+    if(!merged){append(legacy,owner);append(legacy,accepted);}
+    unsigned fields{},associations{},primary{},secondary{};
+    for(const auto& store:row.at("writes")) {
+        const Word pc=store.at("instruction");
+        unsigned index_reg;
+        switch(pc) {
+        case 0x135d34u: ++associations;index_reg=0;break;
+        case 0x135d65u: ++primary;index_reg=0;break;
+        case 0x135da2u: ++secondary;index_reg=2;break;
+        case 0x166b75u: case 0x166b84u: case 0x166b93u: case 0x166ba2u:
+            ++fields;index_reg=2;break;
+        default: continue;
+        }
+        const auto call=at(pc);
+        check(call!=calls.end(),name+" missing physical product");
+        const auto gp=call->at("gp").get<std::array<Word,8>>();
+        Word value{};
+        const auto bytes=unhex(store.at("written"));
+        check(!bytes.empty()&&bytes.size()<=sizeof(value),name+" invalid physical product size");
+        std::memcpy(&value,bytes.data(),bytes.size());
+        append(order,pc);
+        append(order,pc==0x135d34u?store.at("address").get<Word>()-gp[7]:gp[index_reg]);
+        append(order,value);append(order,pc==0x135d34u?gp[2]:0);
+    }
+    if(fields)append(legacy,owner);
+    check(actual.queries==prior.queries+1 && actual.decisions==prior.decisions+1 &&
+          actual.tested==prior.tested+!merged && actual.merged==prior.merged+merged &&
+          actual.accepted==prior.accepted+accepted && actual.rejected==prior.rejected+(!merged&&!accepted) &&
+          actual.queue_fields==prior.queue_fields+fields && fields==4*(actual.queued-prior.queued) &&
+          actual.merge_associations==prior.merge_associations+associations && associations<=merged &&
+          actual.merge_primary==prior.merge_primary+primary && primary<=merged &&
+          actual.merge_secondary==prior.merge_secondary+secondary && secondary<=merged &&
+          actual.decision_order==order && actual.order==legacy,name+" secondary decision or product order differs");
+}
 std::string hex(std::span<const std::byte>v){constexpr char d[]="0123456789abcdef";std::string s;for(auto b:v){const auto n=std::to_integer<unsigned>(b);s+=d[n>>4];s+=d[n&15];}return s;}
 J packet(State&s,std::uint32_t pc){const auto a=s.save();J live=J::array();for(unsigned n=0;n<a.x87_depth;++n)live.push_back(hex(std::span(reinterpret_cast<const std::byte*>(&a.x87[n]),10)));J result{{"entry",pc},{"gp",a.gp},{"eflags",a.eflags},{"xmm",a.xmm},{"fp",J::array({a.floating_point->x87_control_word,a.x87_status,a.floating_point->mxcsr})},{"live_x87",live}};if(a.active_mmx){J physical=J::array();unsigned tag{};for(unsigned n=0;n<8;++n){const auto&raw=a.active_mmx->physical[n];physical.push_back(hex(raw));tag|=native_raw_x87_detail::value_tag(raw.data())<<(n*2u);}result["active_mmx"]=J{{"tag_word",tag},{"physical",physical},{"known_mask",a.active_mmx->known_mask}};}return result;}
 void hostile(){const std::uint16_t unmasked=0x37e;asm volatile("fninit;fldz;fldz;fdivp;fldcw %0"::"m"(unmasked):"memory","st","st(1)");_mm_setcsr(0x8065);}
@@ -78,6 +127,9 @@ int main(int argc,char**argv)try{
  if(argc==2&&std::string_view(argv[1])=="--census-guards"){setenv("HALO2_CENSUS_NATIVE_BRIDGES","1",1);std::cout<<J{{"census_policies",census_guards()}}.dump()<<'\n';return 0;}
 #endif
  check(argc==2,"Supply original object admission fixture");std::ifstream file(argv[1]);const auto fixture=J::parse(file);
+ if(!std::getenv("HALO2_RENDER_VISIBILITY_STATS"))setenv("HALO2_RENDER_VISIBILITY_STATS","1",1);
+ auto* visibility=Visibility::get(Visibility::Secondary);
+ unsigned decisions{},merges{},queue_fields{},merge_associations{},merge_primary{},merge_secondary{};
  unsigned comparisons{},packets{},full{},reference{},children{},default_calls{},direct_comparisons{},direct_reads{},provider_reads{},view_reads{},census_comparisons{};
  const bool forced=std::getenv("HALO2_OBJECT_ADMISSION_REFERENCE_TEST");constexpr unsigned direct_mode=9,census_mode=10;
  // The census route is a separate process: the switch is sampled once.
@@ -120,6 +172,7 @@ int main(int argc,char**argv)try{
    if(mode==census_mode)std::swap(parked,services.instruction);
    check(accepted,"Genuine native child refused");
   };
+  const auto prior=visibility?*visibility:Visibility::Ledger{};
   bool faulted{};
   try{
 #ifndef HALO2_OBJECT_MUTATION_CORE_ONLY
@@ -129,6 +182,12 @@ int main(int argc,char**argv)try{
    else check(native_object_admission_detail::run_with(state,call,before),"Object admission candidate refused");
   }catch(const Fault&){faulted=true;}
   capture_child={};const auto name=row.at("name").get<std::string>()+" mode="+std::to_string(mode);check(faulted==faulting,name+": completion differs");
+  if(visibility&&!retained&&!faulted) {
+   check_visibility(row,prior,*visibility,name);
+   ++decisions;merges+=visibility->merged-prior.merged;queue_fields+=visibility->queue_fields-prior.queue_fields;
+   merge_associations+=visibility->merge_associations-prior.merge_associations;
+   merge_primary+=visibility->merge_primary-prior.merge_primary;merge_secondary+=visibility->merge_secondary-prior.merge_secondary;
+  }
   if(!retained)check(!callbacks&&!state.literal_calls&&!retained_statements,name+": native route evaluated retained instructions");
   else{check(retained_statements>0,name+": original parent was skipped");reference+=retained_statements;}
   auto expected=J{{"entry",row.at("expected_pc")},{"gp",row.at("boundary_gp")},{"eflags",row.at("boundary_eflags")},{"xmm",row.at("boundary_xmm")},{"fp",row.at("after_fp")},{"live_x87",row.at("after_live_x87")}};
@@ -158,5 +217,7 @@ int main(int argc,char**argv)try{
   if(!retained)for(unsigned n=0;n<memory.packets.size();++n){const auto&a=packets_actual[n];const auto&e=packets_expected[n];check(a==e,name+": I/O packet"+std::to_string(n)+" differs actual="+a.dump()+" expected="+e.dump());++full;}
   ++comparisons;packets+=memory.packets.size();census_comparisons+=mode==census_mode;
  }
- std::cout<<J{{"passed",true},{"comparisons",comparisons},{"observed_pre_io_packets",packets},{"fully_compared_native_pre_io_packets",full},{"genuine_callee_entries",children},{"reference_parent_statements",reference},{"source_default_calls",default_calls},{"direct_route_comparisons",direct_comparisons},{"direct_page_reads",direct_reads},{"direct_route_provider_reads",provider_reads},{"direct_route_view_reads",view_reads},{"census_route_comparisons",census_comparisons}}.dump()<<'\n';return 0;
+ std::cout<<J{{"passed",true},{"decisions",decisions},{"merges",merges},{"queue_fields",queue_fields},
+  {"merge_associations",merge_associations},{"merge_primary",merge_primary},{"merge_secondary",merge_secondary},
+  {"comparisons",comparisons},{"observed_pre_io_packets",packets},{"fully_compared_native_pre_io_packets",full},{"genuine_callee_entries",children},{"reference_parent_statements",reference},{"source_default_calls",default_calls},{"direct_route_comparisons",direct_comparisons},{"direct_page_reads",direct_reads},{"direct_route_provider_reads",provider_reads},{"direct_route_view_reads",view_reads},{"census_route_comparisons",census_comparisons}}.dump()<<'\n';return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

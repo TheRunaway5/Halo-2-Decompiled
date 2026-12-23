@@ -51,7 +51,7 @@ if(BUILD_TESTING)
     halo2_observe_vulkan_lens_retirement(lens_draw_handoff_tu15_tests)
     target_link_libraries(lens_draw_handoff_tu15_tests PRIVATE halo2_renderer halo2_systems nlohmann_json::nlohmann_json)
     add_test(NAME original_tu15_lens_draw_handoff COMMAND lens_draw_handoff_tu15_tests
-        "${HALO2_TU15_GAMEPLAY_XBE}" "${CMAKE_CURRENT_SOURCE_DIR}/assets/disc/maps/lockout.map"
+        "${HALO2_TU15_GAMEPLAY_XBE}" "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map"
         "${CMAKE_CURRENT_BINARY_DIR}/lens-draw-handoff.json")
     set_tests_properties(original_tu15_lens_draw_handoff PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240 RUN_SERIAL TRUE)
     add_executable(mcc_lens_bitmap_layout_tests tests/mcc_lens_bitmap_layout_tests.cpp)

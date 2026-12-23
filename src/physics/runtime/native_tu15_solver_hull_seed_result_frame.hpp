@@ -40,7 +40,8 @@ public:
         io_.vector(0x314243u,1u,g[3]);x[0]=x[1];multiply(x[0],x[1]);
         x[2]=_mm_shuffle_ps(x[0],x[0],0x55);add_scalar(x[2],x[0]);x[3]=_mm_shuffle_ps(x[0],x[0],0xaa);
         x[0]=x[3];add_scalar(x[0],x[2]);io_.store_vector(0x314265u,g[4]+0x40u,x[0]);
-        asm volatile("rsqrtss %1,%0":"+x"(x[2]):"x"(x[0]):"memory");
+        if constexpr (requires { io_.estimate(0x31426au,2u); }) io_.estimate(0x31426au,2u);
+        else asm volatile("rsqrtss %1,%0":"+x"(x[2]):"x"(x[0]):"memory");
         io_.store(0x31426eu,g[4]+0x40u,low(x[2]));io_.vector(0x314274u,2u,g[4]+0x40u);
         multiply_scalar(x[0],x[2]);multiply_scalar(x[0],x[2]);
         io_.store(0x314281u,g[4]+0xcu,0x40400000u);io_.scalar(0x314289u,3u,g[4]+0xcu);

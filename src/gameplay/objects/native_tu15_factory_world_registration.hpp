@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/objects/native_tu15_factory_reservation.hpp"
+#include "halo2/source_lens_retirement_tu15.hpp"
 
 namespace halo2::native_tu15_factory_world_registration {
 using native_tu15_weapon_reload::Frame;
@@ -106,6 +107,7 @@ void retire_lens_queries(State& state,Retire&& retire) {
     frame.at(0x2e1c0u); flags.minus(value,none,4);
     frame.at(0x2e1c3u);
     if (value == none) { frame.finish(0x2e20eu,0); return; }
+    const auto datum = value;
     frame.at(0x2e1c5u); value = flags.logic(value & 0xffffu,4);
     frame.push(0x2e1cau,object);
     frame.at(0x2e1cbu); object = value;
@@ -146,6 +148,7 @@ void retire_lens_queries(State& state,Retire&& retire) {
     }
     frame.pop(0x2e20cu,esi); frame.pop(0x2e20du,ebx);
     frame.finish(0x2e20eu,0);
+    SourceLensRetirementTu15::completed(state.memory,datum);
 }
 
 template<class State>

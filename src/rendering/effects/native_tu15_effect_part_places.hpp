@@ -12,6 +12,7 @@
 // HALO2_VERIFY_EFFECT_PART_PLACES=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_transform_product.hpp"
 #include "rendering/effects/native_tu15_effect_part_places_systems.hpp"
 
 namespace halo2::native_effect_part_places_detail {
@@ -109,7 +110,9 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     void compose(std::uint32_t transform,Kept &kept) {                                                 // LEA EAX,[ESP+58]; PUSH EAX; LEA EDX,[ESI+8]; LEA ECX,[ESP+28]; CALL 145560
         auto &gp=this->gp;
         gp[eax]=local(logic::local::composed);put(0x17cdd1u,gp[eax]);gp[edx]=transform;gp[ecx]=local(logic::local::node_frame);
-        call_through(0x17cdd9u,0x145560u);depth-=4u;
+        if(!native_frame_transform_product::transfer_port(*this,0x17cdd9u,0x17cddeu))
+            call_through(0x17cdd9u,0x145560u);
+        depth-=4u;
         refresh(kept);
     }
     void place(std::uint32_t transform,Kept &kept) {                                                   // PUSH transform; PUSH EBX; PUSH EDI; CALL 159690

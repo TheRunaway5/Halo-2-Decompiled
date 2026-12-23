@@ -60,7 +60,7 @@ template<class State> struct SlotHandle : Port<State> {
         }
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
-    void run() {
+    std::uint32_t evaluate() {
         auto &gp=this->gp;
         // OR EDX,-1; CMP CX,-1.
         gp[edx]=this->flags.logic(gp[edx]|logic::none,4);this->flags.minus(gp[ecx]&0xffffu,logic::no_index16,2);
@@ -70,6 +70,10 @@ template<class State> struct SlotHandle : Port<State> {
         std::uint32_t exit=0xce258u;
         if(no_index){this->reached(Branch::no_index);gp[eax]=result;exit=0xce25bu;}                // MOV EAX,EDX (NONE)
         else this->reached(Branch::slotted);
+        return exit;
+    }
+    void run() {
+        const auto exit=evaluate();
         this->ret(exit,0);this->publish(exit);
     }
 };

@@ -189,15 +189,27 @@ class ClusterFloodTests(unittest.TestCase):
         spec.loader.exec_module(specializer)
         canonical = SOURCE.read_text()
         specialized, receipt = specializer.specialize(canonical)
+        # The command-line preparation now binds 123210 as a complete
+        # dominant-axis owner after the operand and leaf passes.
+        import native_tu15_dominant_axis_replacements as axis
+        specialized, axis_entries = axis.install(canonical, specialized, axis.LIVE_SUPPORT, literal=True)
+        self.assertEqual(axis_entries['123210'], dict(owner=axis.LIVE_SUPPORT,
+                         original_body_sha256=axis.LIVE_PIN, observation_sites=31,
+                         literal_callbacks=True, reference_body_retained=False))
+        self.assertEqual(specializer.leaf_body(specialized, '123210')[0],
+                         'static void run_123210(WorldState &s) {\n'
+                         '    halo2::native_tu15_dominant_axis::select<true, 0x123210u>(s);\n}')
         names = ('123210', '243450', '14cea0', '14d0e0')
-        for name in names[:-1]:
+        for name in ('243450', '14cea0'):
             self.assertIn(name, receipt['native_leaves'])
         bodies = [f'static void reference_run_{name}(WorldState &);' for name in names]
         for name in names:
-            reference = specializer.leaf_body(canonical, name)[0].replace(self.helper.PREFIX, '')
+            reference = axis.owner_body(canonical, name, 'WorldState').replace(self.helper.PREFIX, '')
             bodies.append(re.sub(r'\brun_([0-9a-f]+)', r'reference_run_\1', reference))
-            bodies.append(specializer.leaf_body(specialized, name)[0])
-        harness = '#include "physics/runtime/native_tu15_portal_predicate_leaves.hpp"\n' + HARNESS
+            bodies.append(specializer.leaf_body(specialized, name)[0] if name == '123210'
+                          else axis.owner_body(specialized, name, 'WorldState'))
+        harness = ('#include "physics/runtime/native_tu15_portal_predicate_leaves.hpp"\n'
+                   '#include "physics/runtime/native_tu15_dominant_axis.hpp"\n' + HARNESS)
         harness = harness.replace('reference_14d0e0(x)', 'reference_run_14d0e0(x)')
         harness = harness.replace('if(iteration==1)fault_limit=a.operations;', '')
         harness = harness.replace('std::uint64_t cases=0,', 'std::uint64_t all_native_callbacks=0,reference_predicates=0,cases=0,')

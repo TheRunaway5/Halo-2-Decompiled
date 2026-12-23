@@ -1,4 +1,5 @@
 #include "halo2/world_material.hpp"
+#include "../bitmap_cache_internal.hpp"
 #include "halo2/source_shader_texture.hpp"
 #include "halo2/source_vertex_extern.hpp"
 #include "halo2/source_shader_state.hpp"
@@ -11,12 +12,14 @@
 #include "halo2/source_hologram_material.hpp"
 #include "halo2/source_camouflage_material.hpp"
 #include "halo2/effect_light.hpp"
+#include "halo2/resident_sphere_pass.hpp"
 #include "halo2/path_tracing/surface_material.hpp"
 #include "halo2/pstencil/material.hpp"
 #include "halo2/pstencil/projected_light_material.hpp"
 #include "halo2/pstencil/reference_light_materials.hpp"
 #include "halo2/pstencil/texture_accumulation_2003.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 
@@ -556,6 +559,21 @@ Texture Cache::load_scope_default_bitmap()const {
 }
 
 Texture Cache::load_effect_light_attenuation_bitmap()const {
+  const bool retain=bitmap_cache_->published(vista_,mcc_);
+  std::optional<std::uint32_t> resolved;
+  if(retain) {
+    std::lock_guard lock(bitmap_cache_->mutex);
+    resolved=bitmap_cache_->attenuation_bitmap;
+    if(resolved && bitmap_cache_->lookup_stats)++bitmap_cache_->attenuation_hits;
+  }
+  // load_bitmap takes the same residency lock. Retain only the validated
+  // handle, leaving memory budgeting and volume ownership with that loader.
+  const auto volume=[&](std::uint32_t datum) {
+    auto texture=load_bitmap(datum,0);
+    if(!texture.depth || texture.layers!=1)throw FormatError("effect-light attenuation is not a volume");
+    return texture;
+  };
+  if(resolved)return volume(*resolved);
   const auto globals=query_tag({.group=tag_groups::globals});
   if(!globals)throw FormatError("effect-light rasterizer globals missing");
   const Bytes data(cache_bytes());const auto root=metadata_offset(globals->address,globals->size);
@@ -563,8 +581,12 @@ Texture Cache::load_effect_light_attenuation_bitmap()const {
   if(data.u32(root+0x108)!=1)throw FormatError("effect-light rasterizer globals block count changed");
   const auto rasterizer=metadata_offset(data.u32(root+0x10c),8);
   if(data.u32(rasterizer)!=0x6269746du)throw FormatError("effect-light attenuation reference is not bitmap");
-  auto texture=load_bitmap(data.u32(rasterizer+4),0);
-  if(!texture.depth || texture.layers!=1)throw FormatError("effect-light attenuation is not a volume");
+  const auto datum=data.u32(rasterizer+4);
+  auto texture=volume(datum);
+  if(retain) {
+    std::lock_guard lock(bitmap_cache_->mutex);
+    bitmap_cache_->attenuation_bitmap=datum;
+  }
   return texture;
 }
 
@@ -622,9 +644,9 @@ SourceHologramMaterial prepare_hologram_material(const Cache &cache,const Materi
   return {std::move(*material),std::move(selected),{19,0,0,0}};
 }
 
-std::vector<Material> prepare_effect_light_diffuse_material(const Cache &cache,
+static std::vector<Material> prepare_sphere_passes(const Cache &cache,
     const Material &authored,const EffectLightDefinition &definition,
-    const EffectLightUniforms &uniforms) {
+    const EffectLightUniforms &uniforms,std::vector<ResidentSpherePass> *resident) {
   const Bytes light(definition.bytes);
   //497A0 only takes its alternate projection branch for authored kind1.
   //The actual frag definition is kind2; rejecting every nonzero kind dropped
@@ -654,9 +676,57 @@ std::vector<Material> prepare_effect_light_diffuse_material(const Cache &cache,
     remap_pixel_externs(source.program,scalars,{},brightness,source.fragments,context.shader_switches);
     auto material=bind_pass(cache,context,index,6,false,nullptr,true,nullptr,nullptr,&uniforms);
     if(!material)throw FormatError("Unresolved effect-light diffuse material binding");
+    if(resident)resident->push_back({index,unsigned(result.size()),context.shader_switches,source.program,
+        authored.source_shader_datum,authored.selected_shader_lod,std::bit_cast<std::uint32_t>(authored.specular_brightness)});
     result.push_back(std::move(*material));
   }
   return result;
+}
+
+std::vector<Material> prepare_effect_light_diffuse_material(const Cache &cache,
+    const Material &authored,const EffectLightDefinition &definition,const EffectLightUniforms &uniforms) {
+  return prepare_sphere_passes(cache,authored,definition,uniforms,nullptr);
+}
+
+std::vector<Material> preload_sphere_passes(const Cache &cache,const Material &authored,
+    const EffectLightDefinition &definition,const EffectLightUniforms &uniforms,
+    std::vector<ResidentSpherePass> &resident) {
+  std::vector<ResidentSpherePass> admitted;
+  auto result=prepare_sphere_passes(cache,authored,definition,uniforms,&admitted);
+  resident=std::move(admitted);
+  return result;
+}
+
+bool ResidentSpherePass::matches(const Material &authored,
+    const EffectLightDefinition &definition,const EffectLightUniforms &uniforms) const {
+  static const bool reference=[] {
+    const auto *p=std::getenv("HALO2_REFERENCE_SPHERE_PASSES");
+    return p && *p;
+  }();
+  // The slot owns immutable shader resources. A different light or shader
+  // selection can change the permutation even when the color shift matches.
+  const Bytes light(definition.bytes);
+  auto current=authored.shader_switches;
+  current[0]=current[1]=std::int32_t(uniforms.color_shift);
+  current[2]=light.u16(0x8a);current[3]=light.u16(0x80);
+  current[7]=!(definition.flags&2);
+  return !reference && light.u16(4)==0 && (light.u16(0x8e)==0 || light.u16(0x8e)==2) &&
+     shader==authored.source_shader_datum && lod==authored.selected_shader_lod &&
+     brightness==std::bit_cast<std::uint32_t>(authored.specular_brightness) && current==switches;
+}
+
+Material ResidentSpherePass::complete(const Cache &cache,const Material &authored,
+    const EffectLightDefinition &definition,const EffectLightUniforms &uniforms) const {
+  if(!matches(authored,definition,uniforms)) {
+    auto passes=prepare_effect_light_diffuse_material(cache,authored,definition,uniforms);
+    if(ordinal>=passes.size())throw FormatError("Selected sphere pass disappeared");
+    return std::move(passes[ordinal]);
+  }
+  const SpecializedPassProgram specialized{switches,program};
+  auto packet=bind_pass(cache,authored,selected,6,false,nullptr,true,nullptr,nullptr,
+      &uniforms,nullptr,false,false,nullptr,false,&specialized,true);
+  if(!packet)throw FormatError("Unresolved resident sphere material binding");
+  return std::move(*packet);
 }
 
 static bool copy_projected_material(bool load_images) {

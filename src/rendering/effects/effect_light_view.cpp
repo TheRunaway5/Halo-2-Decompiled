@@ -1,4 +1,5 @@
 #include "halo2/effect_light_view.hpp"
+#include "halo2/source_native_light_snapshot_tu15.hpp"
 #include <algorithm>
 #include <bit>
 
@@ -53,6 +54,36 @@ SourceEffectLightView source_effect_lights_query(SourceEffectLightDatumPool& poo
     }
     for(unsigned i=0;i<queue.count;++i)out.visible.push_back(storage[i].id);
     return out;
+}
+SourceEffectLightView SourceNativeLightQueryTu15::query(const SourceRuntimeMemory& memory,
+    std::size_t clusters,const SourceEffectLightDefinitions& definition,
+    SourceEffectLightQueryState& state,SourceEffectLightCollectionContext context) {
+    refresh(memory,clusters);
+    const auto unvisited=state.epoch;
+    SourceEffectLightView out;out.epoch=++state.epoch;context.visibility.epoch=out.epoch;
+    std::vector<SourceEffectLightVisibilitySource> sources;
+    sources.reserve(rows_.size());
+    out.records.reserve(rows_.size());
+    for(const auto& [id,r]:rows_) {
+        const auto* tag=r[1]==0xffffffffu?nullptr:&definition(r[1]);
+        auto& source=sources.emplace_back(SourceEffectLightVisibilitySource{runtime(r,id),tag,unvisited});
+        out.records.push_back({source.record,tag,fades(r),r[1]});
+    }
+    // The native simulation has a different query domain. Per-query stamps
+    // stay on these private sources, including across uint32 epoch wrap.
+    SourceEffectLightVisibleQueue queue{std::uint32_t(state.main_queue.size()),0,state.main_queue};
+    source_effect_light_collect_visible(sources,clusters_,queue,context);
+    out.visible.reserve(queue.count);
+    for(unsigned i=0;i<queue.count;++i)out.visible.push_back(state.main_queue[i].id);
+    return out;
+}
+std::uint32_t SourceNativeLightQueryTu15::receiver_epoch(const SourceRuntimeMemory& memory,
+    std::size_t clusters,const SourceEffectLightDefinitions& definition,SourceEffectLightQueryState& state) {
+    refresh(memory,clusters);
+    const auto epoch=++state.epoch;
+    for(const auto& row:rows_)if(row.fields[1]!=0xffffffffu)(void)definition(row.fields[1]);
+    ++receivers_;
+    return epoch;
 }
 void source_effect_lights_select(SourceEffectLightView& view,
     std::array<SourceShadowSelectionCache,4>& caches,std::int32_t local_player,

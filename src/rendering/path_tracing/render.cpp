@@ -117,6 +117,7 @@ std::uint64_t temporal_lighting_key(const Scene& scene,const GpuSceneUniform& un
         add(std::as_bytes(std::span(scene.materials[n].color_guide)));
     }
     add(std::as_bytes(std::span(uniform.environment).first(3)));
+    add(std::as_bytes(std::span(uniform.transport).last(1)));
     // Emitters are deliberately absent. The ray scene holds the objects of the
     // current view, so emissive triangles appear, disappear and change LOD
     // every few frames as the camera moves: keying on them reset every cell's
@@ -320,6 +321,7 @@ struct Render::Impl {
     bool direct_history_reset=true,area_history_reset=true;
     static constexpr unsigned history_words=lighting_history_words;
     const Scene* uploaded_source{};
+    bool window_gi{};
     unsigned lighting_scale=2;
     unsigned samples=1,bounces=1;
     bool update_shadow_changes(const Scene& scene) {
@@ -1488,8 +1490,12 @@ void Render::upload(const Scene& scene,const GpuSceneUniform& uniform) {
     p.current_history_camera_mask=0;p.previous_history_prepared=false;
     p.visibility_ready=p.lighting_ready=false;
     p.source_depth_prepared=false;
-    if(p.uploaded_source!=&scene){p.calibration={1.f,1.f,1.f};p.calibration_frames=0;p.calibration_sums={};}
-    p.update_calibration();
+    const bool window_gi=uniform.transport[3]!=0;
+    const bool reset_transport=p.uploaded_source!=&scene || p.window_gi!=window_gi;
+    if(reset_transport) {
+        p.calibration={1.f,1.f,1.f};p.calibration_frames=0;p.calibration_sums={};
+        p.window_gi=window_gi;
+    } else p.update_calibration();
     auto calibrated=uniform;
     if(const auto* fixed=std::getenv("HALO2_PATH_TRACING_CALIBRATION");fixed && *fixed && std::strcmp(fixed,"0")==0)
         calibrated.calibration={1,1,0,1};
@@ -1570,7 +1576,7 @@ void Render::upload(const Scene& scene,const GpuSceneUniform& uniform) {
     const auto direct_key=direct_lighting_key(scene);
     const auto area_key=area_lighting_key(scene);
     if(p.context.hardware_rays)p.prepare_acceleration(scene);
-    p.direct_history_reset=p.uploaded_source!=&scene || !p.lighting_key_valid || p.direct_key!=direct_key || distant_changed;
+    p.direct_history_reset=reset_transport || !p.lighting_key_valid || p.direct_key!=direct_key || distant_changed;
     p.area_history_reset=p.area_key!=area_key;
     if(p.uploaded_source!=&scene || !p.lighting_key_valid || p.lighting_key!=key)p.history_reset_pending=true;
     p.uploaded_source=&scene;p.lighting_key=key;p.direct_key=direct_key;p.area_key=area_key;p.lighting_key_valid=true;
@@ -1690,6 +1696,7 @@ void Render::end_lighting(VkCommandBuffer command) {
         // alternate banks 1/2 and the last writes the records' lighting lanes.
         struct {std::array<float,4> eye;std::array<std::uint32_t,4> control;} filter{};
         std::memcpy(filter.eye.data(),p.lighting_push.data()+20*sizeof(float),3*sizeof(float));
+        filter.eye[3]=p.window_gi?1.f:0.f;
         vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_COMPUTE,p.denoise_pipeline);
         std::uint32_t source=1;
         for(unsigned pass=0;pass<p.denoise_passes;++pass) {

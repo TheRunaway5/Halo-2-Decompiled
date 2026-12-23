@@ -24,6 +24,7 @@ struct PropAreaDamageDefinition;
 struct SourceDeviceWorldDefinition;
 constexpr std::uint32_t null_datum = 0xffffffffu;
 struct CollisionSurfaceIdentity {
+  static constexpr std::int32_t forge_record = -2;
   std::int32_t bsp=-1, record=-1, surface=-1, instance=-1;
   std::uint16_t plane=0xffff;
 };
@@ -258,6 +259,7 @@ struct ScenarioObject {
   struct WeaponDatum {std::int16_t rounds_total{},rounds_loaded{};std::uint32_t flags{};};
   std::optional<WeaponDatum> weapon; // Actual scenario weapon+4C/+4E/+50, FDA00.
   float bounding_radius{}; // Original object tag+4, before current instance scale.
+  std::string forge_source_map; // Nonempty only on disabled cross-map copy templates.
 };
 struct ObjectName {
   std::string name;

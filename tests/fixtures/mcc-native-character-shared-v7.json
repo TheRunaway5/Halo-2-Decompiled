@@ -1,0 +1,11 @@
+{
+  "schema": "H2_MCC_NATIVE_CHARACTER_SHARED_REGRESSION_V1",
+  "compressed_file": "mcc-native-character-shared-v7.json.zlib",
+  "compressed_bytes": 82021,
+  "compressed_sha256": "b862e2303415edda9077747105f8d27e159f382bdd0c7c799eb600989dbcd717",
+  "decoded_bytes": 954658,
+  "decoded_sha256": "17089f62a5198720c066b893452be978d1c389d6134e0413374bee1f33553bbf",
+  "source_policy_sha256": "bf5f6434aa004ce83272afeff80e021208e1de6ec74e8c8bfc523016a0a93934",
+  "source_fixture_sha256": "ef89ca73e5530a71b54ef386574d9a0506404b0b20b2b92cae0db8856c4b6c25",
+  "source": "101 shared material setups from export_mcc_native_character_shared.py --check --fixture. The original 97 cases match v6. Four additional cases cover active camouflage, its edge and glass, and the glow material. Fixture V2 stores the identical 788 bitmap frame counts once at the root. Serialize with sorted keys, compact separators, UTF-8 and zlib level 9."
+}

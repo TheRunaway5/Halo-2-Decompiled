@@ -36,13 +36,12 @@ std::uint32_t part_geometry(const SourcePhysicsContactMemory& m,std::uint32_t at
     }
     return read(m,read(m,bsp+0xa0u)+176u*((packed>>9)&511u)+0x50u);
 }
-}
-bool native_tu15_command_part_visible_460c0(const SourcePhysicsContactMemory& m,
-    std::uint32_t unit,std::uint32_t part,std::uint32_t mask) {
+bool part_visible(const SourcePhysicsContactMemory& m,std::uint32_t unit,std::uint32_t part,
+    std::uint32_t mask,const std::optional<std::uint32_t>* prepared_parts) {
     const auto at=unit_address(unit),flags=read(m,at);
     if(!(flags&0x40u))return true;
-    const auto geometry=part_geometry(m,at,flags);
-    const auto parts=read(m,geometry+4u),p=parts+72u*part;
+    const auto parts=prepared_parts && *prepared_parts?**prepared_parts:read(m,part_geometry(m,at,flags)+4u);
+    const auto p=parts+72u*part;
     const auto first=signed_half(read(m,p+0xau,2)),count=signed_half(read(m,p+0xcu,2));
     for(auto bit=first;bit<first+count;) {
         const auto address=mask+4u*std::uint32_t(bit>>5);
@@ -60,6 +59,11 @@ bool native_tu15_command_part_visible_460c0(const SourcePhysicsContactMemory& m,
         }
     }
     return false;
+}
+}
+bool native_tu15_command_part_visible_460c0(const SourcePhysicsContactMemory& m,
+    std::uint32_t unit,std::uint32_t part,std::uint32_t mask) {
+    return part_visible(m,unit,part,mask,nullptr);
 }
 void native_tu15_command_parts_44ab0(SourcePhysicsContactMemory& m,std::uint32_t mode,
     std::uint32_t flag_mask,std::uint32_t group,NativeTu15PhysicsFrameFp& fp,const NativeTu15CommandPartServices& s) {
@@ -97,7 +101,7 @@ void native_tu15_command_parts_44ab0(SourcePhysicsContactMemory& m,std::uint32_t
         if(!geometry || signed_word(read(m,geometry))<=0)continue;
         for(std::uint32_t part=0;;) {
             if(s.prepare_45cd0(unit,part,matrix,fp) &&
-                native_tu15_command_part_visible_460c0(m,unit,part,read(m,at+0x14u))) {
+                part_visible(m,unit,part,read(m,at+0x14u),s.prepared_parts)) {
                 // Source reads the packet even when the pinned override wins.
                 auto shader=read(m,s.packet);
                 if(override_shader!=0xffffffffu)shader=override_shader;

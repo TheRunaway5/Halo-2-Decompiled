@@ -1,4 +1,5 @@
 #include "halo2/source_scene_physics.hpp"
+#include "rendering/shadows/presented_read_fields.hpp"
 #include "halo2/source_runtime_memory.hpp"
 #include "halo2/render_interpolation.hpp"
 #include "halo2/native_object_lifetimes.hpp"
@@ -138,6 +139,100 @@ void body_wire_checks() {
 }
 void checks(){
     body_history_checks();body_wire_checks();
+    {
+        Fixture table;
+        const auto lookup=[&](std::uint32_t object) {
+            return detail::try_presented_body(table.memory,pool,object);
+        };
+        const bool mapped=std::endian::native==std::endian::little &&
+            table.memory.direct_page(pool+0x24u,0x24u) && table.memory.direct_page(headers,24);
+        using Row=std::pair<std::uint32_t,std::uint32_t>;
+        check(lookup(child_id)==(mapped?Row{headers,child}:Row{}) && lookup(~0u)==Row{},
+              "Presented lookup lost its exact page or null datum policy");
+        put(table.memory,headers+8u,parent);
+        check(lookup(child_id)==(mapped?Row{headers,parent}:Row{}),
+              "Presented lookup retained an earlier object body");
+        put(table.memory,headers+8u,0u);
+        check(lookup(child_id)==Row{},"Presented lookup admitted an unavailable body");
+        put(table.memory,headers+8u,child);
+        for(bool individual:{false,true}) {
+            const detail::PresentedReadFields row(table.memory,headers,12,individual);
+            check(row.half(0)==child_id>>16 && row.half(6)==0x300u && row(8)==child &&
+                  row(20)==parent,"Presented header view did not respect field extents");
+            check(!std::memcmp(row.field(3,9),table.memory.view(headers+3u,9).data(),9),
+                  "Unaligned field borrowed the wrong bytes");
+        }
+        for(auto high:{0u,1u,2u,0x80000000u,0xffffffffu}) {
+            put(table.memory,pool+0x38,high);
+            check(lookup(parent_id)==(mapped && high==2?Row{headers+12u,parent}:Row{}),
+                  "Presented lookup changed the signed high-water bound");
+            if(high==2)check(SourceScenePhysicsView(table.memory,pool,parent_id).definition()==0x10001u,
+                             "View did not resolve the last live object row");
+            else rejects([&]{SourceScenePhysicsView view(table.memory,pool,parent_id);},
+                         "Object row lookup lost its signed high-water bound");
+        }
+        put(table.memory,pool+0x38,2);
+        put(table.memory,headers+12,0,2);
+        check(lookup(1u)==Row{},"Presented lookup admitted a zero salt");
+        rejects([&]{SourceScenePhysicsView view(table.memory,pool,1);},"Empty object salt was accepted");
+        put(table.memory,headers+12,0x789au,2);
+        check(lookup(parent_id)==Row{} && lookup(0x789a0001u)==(mapped?Row{headers+12u,parent}:Row{}),
+              "Presented lookup did not reread the full object identity");
+        rejects([&]{SourceScenePhysicsView view(table.memory,pool,parent_id);},"Recycled row was retained across calls");
+        check(SourceScenePhysicsView(table.memory,pool,0x789a0001u).definition()==0x10001u,
+              "Current object was hidden by a prior generation");
+        constexpr auto crossing=headers+4090u;
+        put(table.memory,pool+0x44u,crossing);put(table.memory,crossing,child_id>>16,2);
+        put(table.memory,crossing+8u,child);
+        check(lookup(child_id)==Row{} && SourceScenePhysicsView(table.memory,pool,child_id).definition()==0x10000u,
+              "Page-crossing row lost its checked object lookup");
+        put(table.memory,pool+0x44u,0x20000u);
+        check(lookup(child_id)==Row{},"Presented lookup admitted an unmapped object row");
+    }
+    {
+        SourceRuntimeMemory split;
+        for(auto address:{pool+0x24,pool+0x38,pool+0x44,headers,headers+8,child})
+            split.mount(address,std::vector<std::byte>(4),SourceRuntimeMemory::Access::ReadWrite,"Split object fixture");
+        put(split,pool+0x24,12);put(split,pool+0x38,1);put(split,pool+0x44,headers);
+        put(split,headers,child_id>>16,2);put(split,headers+8,child);put(split,child,0x110001u);
+        check(!detail::try_presented_body(split,pool,child_id).first &&
+              !detail::try_presented_body(split,0x20000u,child_id).first,
+              "Presented lookup bypassed a split or missing allocation");
+        const detail::PresentedReadFields row(split,headers,12,false);
+        check(row.half(0)==child_id>>16 && row(8)==child,"Presented headers require contiguous ownership");
+        bool fault=false;
+        try{(void)row.half(3);}catch(const std::exception&){fault=true;}
+        check(fault,"Split field crossed an object header gap");
+        check(SourceScenePhysicsView(split,pool,child_id).definition()==0x110001u,
+              "Split descriptor lost the ordinary object lookup");
+    }
+    {
+        Fixture scene;
+        SourceScenePhysicsView::RootCache cache;
+        const auto sample=[&](std::size_t hits) {
+            const SourceScenePhysicsView selected(scene.memory,pool,child_id);
+            const auto original=selected.transform(),retained=selected.transform(cache);
+            check(!std::memcmp(&original,&retained,sizeof(original)) && cache.hits()==hits,
+                "Cached live root did not match the current source body");
+        };
+        sample(0);sample(1);
+        put(scene.memory,child+0x64,Vec3{-0.f,0,0});sample(1);sample(2);
+        put(scene.memory,child+0x70,Vec3{0,1,0});sample(2);
+        put(scene.memory,child+0x7c,Vec3{1,0,0});sample(2);
+        put(scene.memory,child+0xa0,std::bit_cast<std::uint32_t>(2.f));sample(2);
+        put(scene.memory,child+4,0x400);sample(2);sample(3);
+        Transform node;node.position={12,14,16};
+        scene.configure({1,2,3},{1,0,0},{0,0,1},1,false,true,false,node);sample(3);
+        node.position.x=-4;
+        scene.configure({1,2,3},{1,0,0},{0,0,1},1,false,true,true,node);sample(3);
+        put(scene.memory,child+0x14,parent_id+0x10000);
+        rejects([&]{(void)SourceScenePhysicsView(scene.memory,pool,child_id).transform(cache);},
+            "Cached live root hid a recycled parent");
+        put(scene.memory,child+0x14,0xffffffffu);sample(3);sample(4);
+        put(scene.memory,headers+6,0xa3,2);
+        rejects([&]{(void)SourceScenePhysicsView(scene.memory,pool,child_id).transform(cache);},
+            "Cached live root skipped owner bounds");
+    }
     Fixture fixture;Transform node;node.position={10,20,30};node.scale=2;
     fixture.configure({1,2,3},{1,0,0},{0,0,1},1,false,false,false,node);
     const auto before=std::vector<std::byte>(fixture.memory.view(pool,0xa000).begin(),fixture.memory.view(pool,0xa000).end());
@@ -148,8 +243,17 @@ void checks(){
     check(parent_nodes.size()==2 && !std::memcmp(&parent_nodes[1],&node,sizeof(node)),"WORLD hierarchy decode changed current source words");
     fixture.configure({1,2,3},{1,0,0},{0,0,1},1,true,true,true,node);
     const auto attached=fixture.read();check(attached.position.x==12 && attached.position.y==16 && attached.position.z==36,"Actual selected parent WORLD node was lost");
+    put(fixture.memory,child,0xcafe0003u);
+    {
+        const SourceScenePhysicsView selected(fixture.memory,pool,child_id);
+        const auto composed=selected.transform();
+        check(selected.definition()==0xcafe0003u && !std::memcmp(&attached,&composed,sizeof(composed)),
+            "View selection lost the actual model definition or attached WORLD frame");
+    }
+    rejects([&]{SourceScenePhysicsView invalid(fixture.memory,pool,child_id+0x10000);},"View accepted a recycled slot");
     rejects([&]{source_scene_physics_transform(fixture.memory,pool,child_id+0x10000);},"Stale object salt was accepted");
     put(fixture.memory,child+0x14,parent_id+0x10000);
+    rejects([&]{SourceScenePhysicsView(fixture.memory,pool,child_id).transform();},"View accepted a stale parent");
     rejects([&]{fixture.read();},"Stale parent salt was accepted");
     put(fixture.memory,child+0x14,parent_id);put(fixture.memory,child+0x18,2,1);
     rejects([&]{fixture.read();},"Missing parent node became a placement fallback");

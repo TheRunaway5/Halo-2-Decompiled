@@ -33,15 +33,16 @@
 //     and the store stream (every store goes through the unit's helper).
 // Delete an adapter when its callers and children go native.
 //
-// Every child stays genuine and is entered through the unit's own original
-// route with the exact register, flag, XMM, x87 and stack ABI: B7E50, BBFF0
-// and BF050 (1179C0), B8760 and BF050 (10B840) through the unit's dispatch,
-// the others as direct bodies.
+// BF050 receives the live handle from a qualified World. Otherwise retain
+// the unit's own dispatch, like B7E50, BBFF0 (1179C0) and B8760 (10B840).
+// All children retain the original register, flag, XMM, x87 and stack ABI.
 // HALO2_REFERENCE_DEVICE_UPDATE=1 restores the translated bodies.
 // HALO2_VERIFY_DEVICE_UPDATE=1 records each admitted native call (children
 // genuine, run once) and replays the unmodified translated body against it,
 // as in native_tu15_object_tick.hpp. A summary is printed at exit.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_node_rebuild_transfer.hpp"
+#include "physics/runtime/native_tu15_type_update.hpp"
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
 #include "physics/runtime/native_tu15_device_update_systems.hpp"
 #include <emmintrin.h>
@@ -512,7 +513,12 @@ template<class State,class Children> struct MachineBoundary : DevicePort<State> 
     // SUB ESP,C8 (in run); EAX = [ESP+CC]; AND EAX,FFFF; PUSH EBX; LEA EBX,[EAX+EAX*2].
     std::uint32_t handle() {
         auto &gp=this->gp;
-        const auto value=this->read(0x1179c6u,gp[esp]+0xccu,4);
+        std::uint32_t value;
+        if(!this->trace && native_type_update::Pending::take(this->s,this->cursor,
+                native_type_update::machine,gp[esp]+0xccu,value)) {
+            this->edge(0x1179c6u);
+            this->at(0x1179c6u);
+        } else value=this->read(0x1179c6u,gp[esp]+0xccu,4);
         gp[eax]=this->flags.logic(value&0xffffu,4);this->push(0x1179d2u,gp[ebx]);gp[ebx]=gp[eax]*3u;
         return value;
     }
@@ -727,7 +733,18 @@ template<class State,class Children> struct MachineBoundary : DevicePort<State> 
     }
     // PUSH ESI; MOV byte [ESP+17],1 (changed); BF050 (dispatch).
     void notify_moved(Kept &m) {
-        auto &gp=this->gp;this->push(0x118090u,gp[esi]);this->store(0x118091u,gp[esp]+0x17u,1,1);
+        auto &gp=this->gp;
+        const auto object=gp[esi];
+        if(object==m.handle && native_node_rebuild_transfer::Provider::current) {
+            keep(m,ending);
+            if(native_node_rebuild_transfer::submit(*this,native_node_rebuild_transfer::Caller::machine,object)) {
+                this->edge(0x118090u);
+                this->previous=0x118096u;
+                take(m,ending);
+                return;
+            }
+        }
+        this->push(0x118090u,gp[esi]);this->store(0x118091u,gp[esp]+0x17u,1,1);
         routed(m,ending,0x118096u,0x11809bu,0xbf050u);
     }
     // PUSH 0; MOV EAX,ESI; 1181F0.
@@ -1062,7 +1079,15 @@ template<class State,class Children> struct DeviceBoundary : DevicePort<State> {
     std::uint32_t handle() {
         auto &gp=this->gp;
         this->push(0x10b843u,gp[ebx]);this->push(0x10b844u,gp[ebp]);this->push(0x10b845u,gp[esi]);
-        gp[esi]=this->read(0x10b846u,gp[esp]+0x30u,4);gp[eax]=this->flags.logic(gp[esi]&0xffffu,4);gp[ebx]=gp[eax]*3u;
+        // Only the first handle read is still the caller's argument. The
+        // three prologue pushes precede the claim, including their faults.
+        if(!this->trace && gp[eax]==native_type_update::device && gp[ebp]==this->s.gp[ebp] &&
+           gp[esp]+0x2cu==this->s.gp[esp] && native_type_update::Pending::take(
+               this->s,this->cursor,native_type_update::device,gp[esp]+0x30u,gp[esi])) {
+            this->edge(0x10b846u);
+            this->at(0x10b846u);
+        } else gp[esi]=this->read(0x10b846u,gp[esp]+0x30u,4);
+        gp[eax]=this->flags.logic(gp[esi]&0xffffu,4);gp[ebx]=gp[eax]*3u;
         return gp[esi];
     }
     // SHL EBX,2 happened before the object; the row, definition, changed and block slots.
@@ -1273,11 +1298,22 @@ template<class State,class Children> struct DeviceBoundary : DevicePort<State> {
         this->push(0x10bd7cu,gp[eax]);this->push(0x10bd7du,0xc1630u);this->push(0x10bd82u,gp[ebx]);this->push(0x10bd83u,gp[ecx]);
         call(d,valued,0x10bd84u,0x10bd89u,0x1cebd0u,children.advance);
     }
-    // BF050(handle) (dispatch), then 1181F0(1) with EAX = the handle.
+    void rebuild_machine(Kept &d) {
+        auto &gp=this->gp;
+        gp[eax]=this->read(0x10bdc2u,gp[esp]+0x30u,4);
+        keep(d,rowed);
+        if(native_node_rebuild_transfer::submit(*this,native_node_rebuild_transfer::Caller::device,gp[eax])) {
+            this->previous=0x10bdc7u;
+            take(d,rowed);
+            return;
+        }
+        this->push(0x10bdc6u,gp[eax]);
+        routed(d,rowed,0x10bdc7u,0x10bdccu,0xbf050u);
+    }
+    // BF050(handle), then 1181F0(1) with a fresh copy of the handle in EAX.
     void notify_machine(Kept &d) {
         auto &gp=this->gp;
-        gp[eax]=this->read(0x10bdc2u,gp[esp]+0x30u,4);this->push(0x10bdc6u,gp[eax]);
-        routed(d,rowed,0x10bdc7u,0x10bdccu,0xbf050u);
+        rebuild_machine(d);
         gp[eax]=this->read(0x10bdccu,gp[esp]+0x30u,4);this->push(0x10bdd0u,1);
         call(d,rowed,0x10bdd2u,0x10bdd7u,0x1181f0u,children.attach);
     }
@@ -1306,12 +1342,13 @@ template<class State,class Children> struct DeviceBoundary : DevicePort<State> {
 inline std::array<std::atomic<std::uint64_t>,2> &machine_coverage(){static std::array<std::atomic<std::uint64_t>,2> value{};return value;}
 inline std::array<std::atomic<std::uint64_t>,2> &device_coverage(){static std::array<std::atomic<std::uint64_t>,2> value{};return value;}
 struct VerifySummary : native_object_tick_detail::Tally {
-    std::atomic<std::uint64_t> calls[2]{};
+    std::atomic<std::uint64_t> calls[3]{};
     ~VerifySummary() {
-        if(calls[0] || calls[1])
-            std::fprintf(stderr,"Device update verify: 1179C0 %llu, 10B840 %llu calls; %llu ordered accesses (%llu stores) and "
+        if(calls[0] || calls[1] || calls[2])
+            std::fprintf(stderr,"Device update verify: 1179C0 %llu, 10B840 %llu, 118350 %llu calls; %llu ordered accesses (%llu stores) and "
                 "%llu child boundaries identical, coverage %llx:%llx/%llx:%llx\n",
-                (unsigned long long)calls[0].load(),(unsigned long long)calls[1].load(),(unsigned long long)accesses.load(),
+                (unsigned long long)calls[0].load(),(unsigned long long)calls[1].load(),
+                (unsigned long long)calls[2].load(),(unsigned long long)accesses.load(),
                 (unsigned long long)stores.load(),(unsigned long long)children.load(),
                 (unsigned long long)machine_coverage()[1].load(),(unsigned long long)machine_coverage()[0].load(),
                 (unsigned long long)device_coverage()[1].load(),(unsigned long long)device_coverage()[0].load());
@@ -1364,6 +1401,112 @@ bool bridge_10b840(State &s,Reference reference,Dispatch dispatch,Script script,
     native_object_tick_detail::execute(s,cursor,verify_mode(),unused,summary().calls[1],summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){
             Covered<DeviceBoundary<State,Children>> closure(v,c,t,children);closure.sink=&device_coverage();return closure;});
+    return true;
+}
+// 118350 consumes the machine's pending component update. Each body is
+// queried through its live vtable. Either callback may replace the list or
+// its length, so reload both before the next iteration.
+enum ComponentBranch : unsigned {
+    no_pending_component, missing_component, empty_component, visit_body,
+    selected_body, skipped_body, another_body, clear_pending, component_count
+};
+inline std::atomic<std::uint64_t> component_coverage{};
+
+template<class State,class Dispatch,class First,class Second>
+struct ComponentUpdate : Port<State> {
+    Dispatch dispatch;
+    First first;
+    Second second;
+    ComponentUpdate(State &v,std::uint32_t *cursor,Trace<State>* trace,Dispatch d,First a,Second b)
+        :Port<State>(v,cursor,trace,{}),dispatch(d),first(a),second(b){}
+    std::uint32_t word(std::uint32_t pc,std::uint32_t at){return this->read(pc,at,4);}
+
+    void visit() {
+        auto &gp=this->gp;
+        auto &f=this->flags;
+        this->reached(visit_body);
+        gp[ecx]=word(0x1183a0,gp[esi]+0x70);
+        gp[edx]=word(0x1183a3,gp[ebx]+gp[ecx]+0x40);
+        gp[ecx]=word(0x1183a7,gp[edx]+0x3c);
+        gp[eax]=word(0x1183aa,gp[ecx]);
+        const auto target=word(0x1183ac,gp[eax]+0x18);
+        this->call_routed(dispatch,0x1183ac,0x1183af,target);
+        f.minus(gp[eax],6,4);
+        if(f.zf) {
+            this->reached(selected_body);
+            gp[eax]=word(0x1183b4,0x474d04);
+            this->push(0x1183b9,gp[esi]);
+            gp[ecx]=gp[edi];
+            this->call(0x1183bc,0x1183c1,0x1d9080,first);
+            gp[ecx]=word(0x1183c1,0x474d04);
+            this->push(0x1183c7,gp[esi]);
+            gp[eax]=gp[edi];
+            this->call(0x1183ca,0x1183cf,0x1d9100,second);
+        } else this->reached(skipped_body);
+        gp[eax]=word(0x1183cf,gp[esi]+0x74);
+        gp[edi]=f.increment(gp[edi],4,false);
+        gp[ebx]=f.plus(gp[ebx],0x60,4);
+        f.minus(gp[edi],gp[eax],4);
+    }
+
+    void update() {
+        auto &gp=this->gp;
+        auto &f=this->flags;
+        gp[eax]=f.logic(gp[eax]&0xffffu,4);
+        this->push(0x11837f,gp[esi]);
+        gp[esi]=gp[eax]*5;
+        gp[eax]=word(0x118383,0x52be5c);
+        gp[ecx]=word(0x118388,gp[eax]+0x44);
+        gp[esi]=f.shift(gp[esi],5,4);
+        gp[eax]=word(0x11838e,gp[esi]+gp[ecx]+0x74);
+        gp[esi]=f.plus(gp[esi],gp[ecx],4);
+        this->push(0x118394,gp[edi]);
+        gp[edi]=f.logic(0,4);
+        f.logic(gp[eax],4);
+        if(!f.zf && f.sf==f.of) {
+            this->push(0x11839b,gp[ebx]);
+            gp[ebx]=f.logic(0,4);
+            visit();
+            while(f.sf!=f.of){this->reached(another_body);visit();}
+            gp[ebx]=this->pop(0x1183da);
+        } else this->reached(empty_component);
+        this->reached(clear_pending);
+        gp[eax]=f.logic(word(0x1183db,gp[ebp]+0x1cc)&~0x40u,4);
+        gp[edi]=this->pop(0x1183e4);
+        this->store(0x1183e5,gp[ebp]+0x1cc,4,gp[eax]);
+        gp[esi]=this->pop(0x1183eb);
+    }
+
+    void run() {
+        auto &gp=this->gp;
+        auto &f=this->flags;
+        gp[ecx]=word(0x118350,0x4ecbd0);
+        gp[edx]=word(0x118356,gp[ecx]+0x44);
+        gp[eax]=f.logic(gp[eax]&0xffffu,4)*3;
+        this->push(0x118361,gp[ebp]);
+        gp[ebp]=word(0x118362,gp[edx]+gp[eax]*4+8);
+        f.logic(this->read(0x118366,gp[ebp]+0x1cc,1)&0x40u,1);
+        if(f.zf)this->reached(no_pending_component);
+        else {
+            gp[eax]=word(0x11836f,gp[ebp]+0xb4);
+            f.minus(gp[eax],0xffffffffu,4);
+            if(f.zf)this->reached(missing_component);
+            else update();
+        }
+        gp[ebp]=this->pop(0x1183ec);
+        this->ret(0x1183ed,0);
+        this->publish(0x1183ed);
+    }
+};
+
+template<class State,class Reference,class Dispatch,class First,class Second>
+bool bridge_118350(State &s,Reference reference,Dispatch dispatch,First first,Second second) {
+    std::uint32_t *cursor;
+    if(!admit(s,0x118350u,0x1183edu,cursor))return false;
+    native_object_tick_detail::execute(s,cursor,verify_mode(),component_coverage,summary().calls[2],summary(),reference,
+        [&](State &v,std::uint32_t *c,Trace<State> *trace){
+            return ComponentUpdate<State,Dispatch,First,Second>(v,c,trace,dispatch,first,second);
+        });
     return true;
 }
 } // namespace halo2::native_device_update_detail

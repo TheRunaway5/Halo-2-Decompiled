@@ -394,6 +394,34 @@ std::shared_ptr<const PreparedCacheSigningDataTu15> admit_prepared_cache_signing
     return std::shared_ptr<const PreparedCacheSigningDataTu15>(new PreparedCacheSigningDataTu15(raw));
 }
 
+MccForgeSources::MccForgeSources(const fs::path &directory) {
+    const auto shared = exact_absolute(directory);
+    const auto root = shared.parent_path().parent_path();
+    if (shared != root / std::string(stock) || !fs::exists(root / "provenance.json")) return;
+    private_path(root, true);
+    MccPreparedMapOwner snapshot;
+    snapshot.cache_root = root;
+    const auto provenance = parse(read(snapshot, "provenance.json"));
+    const auto conversion = parse(read(snapshot, "tag-conversion.json"));
+    // Compute the final digests, including all graphics corrections,
+    // once per catalog. Never decode a donor that differs from its receipt.
+    const auto inputs = derive(provenance, conversion);
+    for (const auto &row : conversion.at("maps")) {
+        if (text(row, "role") != "multiplayer") continue;
+        const auto path = shared / relative(text(row, "map"));
+        if (!fs::is_regular_file(path) || fs::is_symlink(fs::symlink_status(path))) continue;
+        (void)owner(root, path, false);
+        const auto key = path.lexically_relative(root / "halo2").generic_string();
+        hashes_.emplace(path, inputs.final.at(key));
+        maps.push_back(path);
+    }
+}
+
+bool MccForgeSources::matches(const fs::path &path, std::span<const std::byte> encoded) const {
+    const auto at = hashes_.find(path);
+    return at != hashes_.end() && digest(encoded) == at->second;
+}
+
 std::optional<MccPreparedMapOwner> admit_mcc_prepared_map_owner(const fs::path& map_input,
     const fs::path& shared_input, std::span<const std::byte> encoded,
     std::optional<fs::path> explicit_root) {

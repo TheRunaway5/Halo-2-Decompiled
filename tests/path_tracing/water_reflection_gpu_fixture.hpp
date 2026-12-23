@@ -22,7 +22,9 @@ int water_reflection_gpu(const std::filesystem::path& shaders) {
             gpu.renderer->begin_environment(gpu.command,face,{0,0,0,1});
             gpu.renderer->end_environment(gpu.command);
         }
-        constexpr std::array<VkClearValue,2> clear{{{.color={{0,0,.25f,.5f}}},{.depthStencil={1,0}}}};
+        // Clear to the exact UNORM bytes checked below. A 0.5 clear is
+        // halfway between alpha 127 and 128 before the RGB-only draw.
+        constexpr std::array<VkClearValue,2> clear{{{.color={{0,0,64.f/255,128.f/255}}},{.depthStencil={1,0}}}};
         const VkRect2D scissor{{0,0},extent};
         const VkViewport viewport{0,0,float(width),float(height),0,1};
         VkRenderPassBeginInfo render{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_world_leaves.hpp"
+#include "physics/runtime/native_tu15_frame_collection.hpp"
 
 namespace halo2::native_collection_filter_world_detail {
 namespace world = native_world_leaves_detail;
@@ -32,10 +33,22 @@ struct Frame {
     GroupFilter &group_filter;
     std::array<std::uint32_t, 8> &gp = port.gp;
     typename world::Port<State>::Flags &flags = port.flags;
+    using Arguments = native_frame_collection::Arguments;
+    const Arguments *inputs{};
+
+    std::uint32_t argument(std::uint32_t pc, std::uint32_t address,
+                           std::uint32_t Arguments::*member) {
+        if (!inputs) return port.read(pc, address, 4);
+        port.at(pc);
+        return inputs->*member;
+    }
 
     // Virtual calls retain their original canonical dispatch site. Stack
     // writes use the image-selected return addresses seen by the callee.
     void call(std::uint32_t site, std::uint32_t returned, std::uint32_t target) {
+        // A child can replace a key, body or result pointer in the original
+        // frame. Late reads must consult the current cell after every call.
+        inputs = nullptr;
         port.push(site, returned);
         world::call_dispatch(port, target, site - image_offset, dispatch);
     }
@@ -59,12 +72,12 @@ struct Frame {
     // The special collision body may veto one child before the group masks
     // are consulted. Its real class, flag and motion queries own their ABIs.
     bool special_child_rejected() {
-        gp[eax] = port.read(0x1cbeaau, gp[ebp] + 0x1cu, 4);
+        gp[eax] = argument(0x1cbeaau, gp[ebp] + 0x1cu, &Arguments::key);
         flags.minus(gp[eax], 0xffffffffu, 4);
         if (flags.zf) {
             gp[eax] = port.read(0x1cbec2u, gp[ebx], 4);
         } else {
-            gp[ecx] = port.read(0x1cbeb2u, gp[ebp] + 0x18u, 4);
+            gp[ecx] = argument(0x1cbeb2u, gp[ebp] + 0x18u, &Arguments::collection);
             gp[edx] = port.read(0x1cbeb5u, gp[ecx], 4);
             gp[esi] = gp[esp] + 0x20u;
             port.push(0x1cbebbu, gp[esi]);
@@ -143,7 +156,7 @@ struct Frame {
         walk_parents(eax, ecx, 0x1cbf87u);
 
         gp[eax] = port.read(0x1cbf8eu, gp[eax] + 28u, 4);
-        gp[esi] = port.read(0x1cbf91u, gp[ebp] + 8u, 4);
+        gp[esi] = argument(0x1cbf91u, gp[ebp] + 8u, &Arguments::output);
         gp[ecx] = port.read(0x1cbf94u, gp[esp] + 0x1cu, 4);
         port.push(0x1cbf98u, gp[edx]);
         port.push(0x1cbf99u, gp[eax]);
@@ -177,15 +190,19 @@ struct Frame {
         gp[eax] = port.read(0x1cbe82u, gp[edi] + 12u, 4);
         flags.logic(gp[eax], 4);
         port.store(0x1cbe87u, gp[esp] + 0x1cu, 4, gp[ecx]);
+        after_parent_load();
+    }
+
+    void after_parent_load() {
         gp[ecx] = gp[edi];
         walk_parents(ecx, eax, 0x1cbe92u);
 
         gp[eax] = port.read(0x1cbe99u, 0x48b860u, 4);
         flags.minus(gp[eax], port.read(0x1cbe9eu, gp[ecx] + 32u, 4), 4);
-        gp[ebx] = port.read(0x1cbea1u, gp[ebp] + 0x14u, 4);
+        gp[ebx] = argument(0x1cbea1u, gp[ebp] + 0x14u, &Arguments::second_body);
 
         if (flags.zf && special_child_rejected()) {
-            gp[eax] = port.read(0x1cbf58u, gp[ebp] + 8u, 4);
+            gp[eax] = argument(0x1cbf58u, gp[ebp] + 8u, &Arguments::output);
             port.store(0x1cbf5bu, gp[eax], 1, 0u);
             finish(0x1cbf5eu, 0x1cbf64u, false);
             return;

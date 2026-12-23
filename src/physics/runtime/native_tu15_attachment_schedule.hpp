@@ -1,9 +1,12 @@
 #pragma once
 // Boundary adapter for the object's marker attachments
 // (native_tu15_attachment_schedule_systems.hpp), entered at 41970 in the
-// model render unit. Its caller (the render prepare 41C10) and its children
-// (32A660, BAD60, C0700, BCD80, 3E9B0, 2DB80, 42840, 42990) are still
-// translated TU1.5 code, so this adapter owns that ABI and nothing else:
+// model render unit. The render prepare caller (41C10) supplies the initial
+// mode and object directly on its private frame. The qualified 3E9B0 /
+// 2DB80 pair shares that live state and carries its request by value.
+// 41A21 can pass the object to BAD65 before the first marker subcall.
+// At 41A31 a qualified call keeps the live World state through C0700.
+// Other marker services keep their TU1.5 ABI.
 //   - the arguments: [ESP+4] the skip word, [ESP+8] the object handle (RET 8);
 //   - the stack frame: 32A660 allocates the 0x1CA0-byte locals (the logic's
 //     Locals) below the return address; EDI, ESI, EBX and EBP are saved below
@@ -22,15 +25,16 @@
 //   - the diagnostic cursor: each access publishes its original instruction
 //     (the role -> instruction table below), and the RET publishes the exit;
 //   - every store goes through the unit's store helper.
-// Every child stays genuine and is entered through the unit's dispatch with
-// the exact register, flag, XMM, x87 and stack ABI. Delete the adapter when
-// the caller and the children go native.
+// The ordinary route still enters 32A660 through the unit's dispatch for
+// observers, faultable frames and verification. HALO2_REFERENCE_FRAME_ATTACHMENTS
+// also selects that route while keeping the native attachment walk.
 // HALO2_REFERENCE_ATTACHMENT_SCHEDULE=1 restores the translated body.
 // HALO2_VERIFY_ATTACHMENT_SCHEDULE=1 records the native run (children
 // genuine, once) and replays the unmodified translated body against it, as
 // in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_attachment_schedule_systems.hpp"
+#include "physics/runtime/native_tu15_frame_attachment.hpp"
 #include <emmintrin.h>
 
 namespace halo2::native_attachment_schedule_detail {
@@ -78,13 +82,30 @@ inline constexpr Edge marker_attachment_edges[]{
     {0x41bb6u,0x41a90u,more_markers},{0x41bb6u,0x41bd2u,last_marker},
     {0x41beeu,0x419e1u,more_attachments},{0x41beeu,0x41bf8u,last_attachment},
 };
-template<class State,class Dispatch> struct Schedule : Port<State> {
+template<class State,class Dispatch> struct Schedule : IndexedPort<State,marker_attachment_edges> {
     using Access=logic::marker_attachments::Access;
     using Local=logic::marker_attachments::Local;
     using Walk=logic::marker_attachments::Walk;
     Dispatch &dispatch;
     std::uint32_t locals{};   // the Locals as the original addresses them
-    Schedule(State &s,std::uint32_t *c,Trace<State> *t,Dispatch &d):Port<State>(s,c,t,marker_attachment_edges),dispatch(d){}
+    native_frame_attachment::Reservation reservation{};
+    Schedule(State &s,std::uint32_t *c,Trace<State> *t,Dispatch &d):IndexedPort<State,marker_attachment_edges>(s,c,t,{}),dispatch(d){}
+    std::uint32_t read(std::uint32_t pc,std::uint32_t address,unsigned width) {
+        // Only the two argument reads before the first marker service can
+        // use caller values. Color and lens callbacks may change that frame.
+        if(reservation.accepted) {
+            if(pc==0x4197du) {
+                this->at(pc);
+                return reservation.arguments.mode&65535u;
+            }
+            if(pc==0x41995u) {
+                this->at(pc);
+                reservation.accepted=false;
+                return reservation.arguments.object;
+            }
+        }
+        return IndexedPort<State,marker_attachment_edges>::read(pc,address,width);
+    }
     std::uint32_t instruction(Access a,std::uint32_t) {
         auto &gp=this->gp;
         using enum Access;
@@ -135,7 +156,7 @@ template<class State,class Dispatch> struct Schedule : Port<State> {
         case lens_marker_scale_store:return 0x41addu;
         case lens_scale:return 0x41ae3u;
         case lens_primary:return 0x41ae7u;
-        // 3E9B0's last two arguments: the flare's scale and the primary scale.
+        // The last two 2DB80 arguments are staged before 3E9B0.
         case lens_index:this->push(0x41aebu,gp[edx]);this->push(0x41aecu,gp[eax]);return 0x41aedu;
         // Then 1.0 and the color.
         case lens_object_index:
@@ -240,6 +261,7 @@ template<class State,class Dispatch> struct Schedule : Port<State> {
         return 0;
     }
     void child(std::uint32_t pc,std::uint32_t next,std::uint32_t target) {
+        if(native_frame_direct_dispatch::try_port(*this,pc,next,target))return;
         this->call(pc,next,target,[&](State &v){dispatch(v,target,pc);});
     }
     // In the loop the four register saves are below the locals; the original
@@ -249,9 +271,24 @@ template<class State,class Dispatch> struct Schedule : Port<State> {
     void allocate() {
         auto &gp=this->gp;
         gp[eax]=std::uint32_t(sizeof(logic::Locals));
-        child(0x41975u,0x4197au,0x32a660u);
-        locals=gp[esp];
-        this->push(0x4197au,gp[edi]);gp[edi]=this->flags.logic(0,4);
+        reservation=native_frame_attachment::reserve(*this,gp[eax]);
+        if(reservation.accepted) {
+            gp[esp]-=gp[eax];
+            gp[eax]=native_frame_attachment::resume;
+            this->flags.logic(reservation.last_test,4);
+            // A later failing access exports the last completed child,
+            // before 4197A saves EDI in the probe's return slot.
+            this->s.gp=gp;
+            this->s.flags=this->flags;
+            locals=gp[esp];
+            gp[esp]-=4u;
+            this->at(0x4197au);
+        } else {
+            child(0x41975u,0x4197au,0x32a660u);
+            locals=gp[esp];
+            this->push(0x4197au,gp[edi]);
+        }
+        gp[edi]=this->flags.logic(0,4);
     }
     // The walk's registers at a call (EBX: the marker count, or the current
     // marker's up axis while the markers are submitted). EDI holds the
@@ -263,14 +300,39 @@ template<class State,class Dispatch> struct Schedule : Port<State> {
         const auto &gp=this->gp;w.object=gp[esi];w.attachment=gp[ebp];
         w.marker=gp[ebx]-std::uint32_t(offsetof(logic::ObjectMarker,world.up));
     }
-    // PUSH 41, PUSH name, PUSH ESI; XOR CL,CL; LEA EBX,[the markers]; BAD60.
+    // PUSH 41, PUSH name, PUSH ESI; XOR CL,CL; LEA EBX,[the markers]; CALL BAD60.
+    void marker_arguments(std::uint32_t name,std::uint32_t out) {
+        auto &gp=this->gp;
+        this->push(0x41a17u,logic::marker_limit);
+        this->push(0x41a19u,name);
+        this->push(0x41a1au,gp[esi]);
+        set_low_byte(gp[ecx],0);this->flags.logic(0,1);
+        gp[ebx]=out;
+        this->push(0x41a21u,0x41a26u);
+    }
     std::uint32_t find_markers(Walk &w,std::uint32_t name,std::uint32_t out) {
         auto &gp=this->gp;
         keep(w,gp[ebx]);gp[edi]=w.index;
-        this->push(0x41a17u,logic::marker_limit);this->push(0x41a19u,name);this->push(0x41a1au,gp[esi]);
-        set_low_byte(gp[ecx],0);this->flags.logic(0,1);
-        gp[ebx]=out;
-        child(0x41a21u,0x41a26u,0xbad60u);
+        using native_frame_attachment::MarkerWindow;
+        auto issue=[&](const MarkerWindow *window) {
+            try {
+                marker_arguments(name,out);
+            } catch(...) {
+                // PUSH decrements ESP before a guard can reject the store.
+                // After entry, BAD60 publishes its own fault registers.
+                this->s.gp=gp;this->s.flags=this->flags;
+                throw;
+            }
+            this->enter(0xbad60u,[&](State &s) {
+                if(window)window->enter(s,*window);
+                else dispatch(s,0xbad60u,0x41a21u);
+            });
+        };
+        const auto &marker=reservation.marker;
+        if(this->trace || !marker.admit || !marker.admit(marker.context,this->s,this->cursor,
+            gp[esp],gp[esi],out,&issue,[](void *p,const MarkerWindow &window) {
+                (*static_cast<decltype(issue)*>(p))(&window);
+            }))issue(nullptr);
         w.object=gp[esi];w.attachment=gp[ebp];w.index=gp[edi];
         after_call();
         return gp[eax];
@@ -279,7 +341,11 @@ template<class State,class Dispatch> struct Schedule : Port<State> {
     std::uint32_t primary_scale(Walk &w) {
         auto &gp=this->gp;
         keep(w,w.marker_count);gp[edi]=w.index;gp[ecx]=w.index;gp[edx]=w.object;
-        child(0x41a31u,0x41a36u,0xc0700u);
+        this->call(0x41a31u,0x41a36u,0xc0700u,[&](State &s) {
+            const auto &scale=reservation.scale;
+            if(!this->trace && scale.enter && scale.enter(scale.context,s,this->cursor))return;
+            dispatch(s,0xc0700u,0x41a31u);
+        });
         w.object=gp[esi];w.attachment=gp[ebp];w.index=gp[edi];w.marker_count=gp[ebx];
         after_call();
         return lane0(this->s.xmm[0]);
@@ -292,10 +358,19 @@ template<class State,class Dispatch> struct Schedule : Port<State> {
         w.attachment=gp[ebp];w.marker_count=gp[ebx];
         after_call();
     }
+    // The real 3E9B0 does not clean any arguments. Validate the private
+    // frame before the first push and hold it through the final input read.
+    template<class Emit> void with_lens(Emit emit) {
+        const auto &binding=reservation.lens;
+        if(binding.admit && binding.admit(binding.owner,this->s,this->cursor,this->gp[esp],&emit,
+            [](void *p,const native_frame_attachment::LensWindow &window){(*static_cast<Emit *>(p))(&window);}))return;
+        emit(static_cast<const native_frame_attachment::LensWindow *>(nullptr));
+    }
     // The flare's position, then its index, the object's index and 0; EDI =
     // the forward axis; XMM0 = the flare's scale (MOVSS from memory: the
-    // upper lanes are zero). 3E9B0 returns the flare.
-    std::uint32_t lens_flare(Walk &w,const logic::marker_attachments::LensFlare &flare,std::uint32_t scale) {
+    // upper lanes are zero). 3E9B0 returns the priority in AL.
+    std::uint32_t lens_flare(Walk &w,const logic::marker_attachments::LensFlare &flare,std::uint32_t scale,
+                             const native_frame_attachment::LensWindow *window) {
         auto &gp=this->gp;
         keep(w,logic::marker_attachments::up_of(w.marker));
         gp[edx]=logic::marker_attachments::position_of(w.marker);this->push(0x41b02u,gp[edx]);
@@ -303,16 +378,25 @@ template<class State,class Dispatch> struct Schedule : Port<State> {
         gp[ecx]=flare.object_index;this->push(0x41b04u,gp[ecx]);this->push(0x41b05u,0);
         gp[edi]=logic::marker_attachments::forward_of(w.marker);
         this->s.xmm[0]=load_ss(scale);
-        child(0x41b0au,0x41b0fu,0x3e9b0u);
+        if(window)this->call(0x41b0au,0x41b0fu,0x3e9b0u,window->children.priority);
+        else child(0x41b0au,0x41b0fu,0x3e9b0u);
         take_marker(w);
         return gp[eax];
     }
-    // ECX = the lens flare's tag; PUSH the flare; 2DB80.
-    void submit_lens_flare(Walk &w,std::uint32_t tag,std::uint32_t state) {
+    // ECX = the reloaded tag. PUSH the whole priority word, then RET 24h
+    // consumes it along with all eight previously staged arguments.
+    void submit_lens_flare(Walk &w,std::uint32_t tag,std::uint32_t priority,
+                           const logic::marker_attachments::LensFlare &flare,
+                           const native_frame_attachment::LensWindow *window) {
         auto &gp=this->gp;
-        keep(w,logic::marker_attachments::up_of(w.marker));gp[ecx]=tag;gp[eax]=state;
+        keep(w,logic::marker_attachments::up_of(w.marker));gp[ecx]=tag;gp[eax]=priority;
         this->push(0x41b12u,gp[eax]);
-        child(0x41b13u,0x41b18u,0x2db80u);
+        if(window) {
+            const native_frame_attachment::LensInputs input{priority,0,flare.object_index,flare.flare_index,
+                logic::marker_attachments::position_of(w.marker),local(Local::color),logic::unit_scale,
+                flare.primary_scale,flare.flare_scale,*window};
+            this->call(0x41b13u,0x41b18u,0x2db80u,[&](State &v){window->children.request(v,input);});
+        } else child(0x41b13u,0x41b18u,0x2db80u);
         take_marker(w);
         after_call();
     }

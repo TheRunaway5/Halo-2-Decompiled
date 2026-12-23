@@ -1,4 +1,5 @@
 #include "../src/gameplay/objects/source_object_geometry.hpp"
+#include "../src/gameplay/objects/scene_material_rows.hpp"
 #include "halo2/source_prop_scene.hpp"
 #include "halo2/source_machine_scene.hpp"
 #include "halo2/source_shadow.hpp"
@@ -13,9 +14,40 @@
 #include <set>
 #include <cstdlib>
 #include <cstring>
+#include <cfenv>
+#include <cerrno>
 using namespace halo2;
 namespace {
 void require(bool value,const char *message){if(!value)throw FormatError(message);}
+void material_rows() {
+    struct Slot {unsigned material,row;};
+    std::vector<Slot> slots{{20,1},{21,1},{22,3}};
+    std::vector<unsigned> rows{42,43,44,45};
+    SceneMaterialRows index;
+    index.bind(slots);
+    const auto candidates=[&](unsigned m){return index.candidates(m,slots,rows);};
+    if(const auto* p=std::getenv("HALO2_REFERENCE_SCENE_MATERIAL_WALKS");p && *p) {
+        require(candidates(21).size()==rows.size(),"reference material walk was skipped");
+        return;
+    }
+    require(candidates(19).empty() && candidates(23).empty() && candidates(~0u).empty(),"material range escaped");
+    require(candidates(21).size()==1 && candidates(21).front()==43,"wrong material owner row");
+    auto fork=index;
+    for(auto& slot:slots)slot.material+=12;
+    rows[3]=51;
+    const auto rebased=fork.candidates(34,slots,rows);
+    require(fork.candidates(22,slots,rows).empty() && rebased.size()==1 && rebased.front()==51,
+        "material index kept a stale slot or live handle");
+    slots.back().material++;
+    index.bind(slots);
+    require(candidates(35).size()==rows.size(),"sparse material range lost a candidate");
+    slots.back().material=33;
+    index.bind(slots);
+    require(candidates(33).size()==rows.size(),"shared material range lost an earlier owner");
+    slots.clear();
+    index.bind(slots);
+    require(candidates(0).empty(),"empty range claimed a material");
+}
 SourceObjectViewLod source_view(unsigned index,unsigned players,unsigned height) {
     SourceObjectViewLod result{index,players,false,[](std::size_t index,std::uint32_t handle,Vec3,float){
         require(index==37 && handle==0x12340025,"shader selection lost the caller's owner identity");
@@ -77,10 +109,30 @@ Checked check_draw(const Cache &cache,const SourceObjectGeometry &geometry,const
         ++count.vertices;count.lower+=choice.index>0;
     }
     require(draw.ordinary_lighting==ordinary,"ordinary shader binding was derived from an unused resident shader");
+    // The live MACH/BLOC producer selects one section at a time. Compare it
+    // with the full authored draw above, including the current shader LOD's
+    // lighting layer and the exact order of disjoint vertex runs.
+    for(const auto section:base.sections) {
+        const auto selected=geometry.selected_section_pose(5,section,collector,*view.shader,base.vertices);
+        bool uses_prt=false,uses_ordinary=false;
+        std::size_t n=0;
+        for(std::size_t i=0;i<draw.vertices.size();++i)if(base.model.vertex_origins.at(i).section==section) {
+            const auto& expected=draw.vertices[i];
+            const auto& material=mesh.materials.at(expected.material);
+            const bool prt=bool(material.lods.at(material.selected_shader_lod).available_layers&(1u<<5));
+            uses_prt|=prt;uses_ordinary|=!prt;
+            require(selected.ordinals.at(n)==i && selected.vertices.at(n).material==expected.material,
+                "live section changed material or source ordinal order");
+            ++n;
+        }
+        require(n==selected.vertices.size() && n==selected.ordinals.size() &&
+                selected.ordinary_lighting==uses_ordinary && selected.prt_lighting==uses_prt,
+            "live section selected a different shader lighting class");
+    }
     return count;
 }
 void authored_views(const char *map,std::uint32_t datum,bool require_lower,bool require_prt,bool pure_prt=false) {
-    Cache cache(std::filesystem::path("assets/disc/maps")/(std::string(map)+".map"));
+    Cache cache(std::filesystem::canonical("assets/disc/maps")/(std::string(map)+".map"));
     const auto content=cache.load_content(0,true);
     const auto object=std::find_if(content.objects.begin(),content.objects.end(),
         [&](const auto&o){return o.definition==datum;});
@@ -116,7 +168,8 @@ void authored_views(const char *map,std::uint32_t datum,bool require_lower,bool 
             unsetenv("HALO2_REFERENCE_VERTEX_OBJECT_SELECTION");
 #endif
             const auto &reference=geometry.view(v.view_index);
-            require(expected.ordinary_lighting==reference.ordinary_lighting && expected.vertices.size()==reference.vertices.size(),
+            require(expected.ordinary_lighting==reference.ordinary_lighting && expected.ordinals==reference.ordinals &&
+                expected.vertices.size()==reference.vertices.size(),
                 "run selector changed original ordinary admission or count");
             require(expected.vertices.empty() || !std::memcmp(expected.vertices.data(),reference.vertices.data(),expected.vertices.size()*sizeof(Vertex)),
                 "run selector changed complete original object vertices");
@@ -204,13 +257,67 @@ void authored_views(const char *map,std::uint32_t datum,bool require_lower,bool 
             require(actual.lod==expected.lod && actual.transition==expected.transition &&
                 actual.vertices==expected.vertices && actual.source_distance==expected.source_distance,
                 "retained view changed selection/history fields");
-            require(a.ordinary_lighting==b.ordinary_lighting && a.vertices.size()==b.vertices.size() &&
+            require(a.ordinary_lighting==b.ordinary_lighting && a.ordinals==b.ordinals && a.vertices.size()==b.vertices.size() &&
                 (a.vertices.empty() || !std::memcmp(a.vertices.data(),b.vertices.data(),a.vertices.size()*sizeof(Vertex))),
                 "retained view changed complete posed source bytes");
             ++retained_checks;
         }
     }
     std::cout<<retained_checks<<" retained source view/pose/lifetime comparisons passed\n";
+    if(require_lower) {
+        // A solo CPU draw moves out of the shared definition after every
+        // selection. Compare its next use against a fresh eager publication.
+        auto cpu=geometry,eager=geometry;
+        cpu.reset_history();eager.reset_history();
+        auto pose=pose_model_world(cpu.lod_model(5),transform);
+        for(auto &vertex:pose)vertex.material=~0u;
+        const ModelSkinWorldPoseView world{pose,{},false};
+        const auto publish=[&](unsigned generation) {
+            cpu.pose_world_lod_cached_view(5,[&](const auto&){
+                return SourceObjectGeometry::CachedWorldPose{world,&cpu,generation};
+            });
+            eager.pose_world_lod_view(5,[&](const auto&){return world;});
+        };
+        const auto solo=source_view(0,1,480);
+        std::array<std::int8_t,4> history{-1,-1,-1,-1};
+        SourceObjectGeometry::CpuDrawReceipt receipt;
+        SourceObjectGeometry::ViewDraw held;
+        const auto compare=[&](Vec3 center) {
+            SourceObjectGeometry::PreviousCpuDraw previous{receipt,held.vertices,held.ordinals,held.ordinary_lighting};
+            const auto actual=cpu.select(37,0x12340025,center,1,solo,history,&previous);
+            const auto expected=eager.select(37,0x12340025,center,1,solo);
+            const auto &control=eager.view(0);
+            held=cpu.take_view(0,&receipt);
+            require(actual.lod==5 && expected.lod==5 && history[0]==5 &&
+                actual.vertices==expected.vertices && held.ordinals==control.ordinals &&
+                held.ordinary_lighting==control.ordinary_lighting &&
+                !held.vertices.empty() && held.vertices.size()==control.vertices.size() &&
+                !std::memcmp(held.vertices.data(),control.vertices.data(),held.vertices.size()*sizeof(Vertex)),
+                "Transferred CPU draw changed its selected materials, vertices or ordinals");
+            return previous.reused;
+        };
+        publish(1);
+        require(!compare(near),"A cold CPU draw acquired an unowned selection");
+        const auto enabled=[](const char *name){const auto *p=std::getenv(name);return p && *p;};
+        const bool reuse=!enabled("HALO2_REFERENCE_OBJECT_VIEW_COPY") &&
+            !enabled("HALO2_REFERENCE_REBUILD_OBJECT_VIEWS") && !enabled("HALO2_REFERENCE_VERTEX_OBJECT_SELECTION");
+        require(compare(near)==reuse,"An identical transferred WORLD publication lost its CPU selection");
+        (void)compare(far);
+        require(compare(far)==reuse,"Distant shader selection failed to retain its own draw");
+        // Only the ordered section key changes, including a duplicate. The
+        // fixture's resident mesh stays fixed, so bytes alone cannot test it.
+        auto state=cpu.capture_presentation();
+        state.active_sections[5].push_back(state.active_sections[5].at(0));
+        cpu.exchange_presentation(state);
+        publish(1);
+        require(!compare(far),"Repeated source section reused an unrelated CPU draw");
+        publish(2);
+        require(!compare(far),"New WORLD publication reused the previous draw");
+        const auto &published=cpu.at(5).vertices;
+        require(published.size()==eager.at(5).vertices.size() &&
+            !std::memcmp(published.data(),eager.at(5).vertices.data(),published.size()*sizeof(Vertex)),
+            "Transferred CPU draw changed the subsequent complete material remap");
+    }
     // A cached machine pose supplies unremapped WORLD vertices. Shadered
     // views must select the same bytes as eager publication, and a later
     // reader must still be able to request the complete resident bank.
@@ -241,6 +348,85 @@ void authored_views(const char *map,std::uint32_t datum,bool require_lower,bool 
         require(!a.empty() && a.size()==b.size() && !std::memcmp(a.data(),b.data(),a.size()*sizeof(Vertex)),
             "Deferred resident bank changed after direct selection");
     }
+    {
+        const auto close=source_view(0,2,720),distant=source_view(1,2,720);
+        const auto before=geometry.view(0),other=geometry.view(1);
+        const auto *reference=std::getenv("HALO2_REFERENCE_OBJECT_VIEW_COPY");
+        const bool optimized=!(reference && *reference);
+        geometry.pose_world_lod(4,[&](const auto &model){
+            ModelSkinWorldPose pose;pose.vertices=pose_model_world(model,transform);return pose;
+        });
+        if(optimized) {
+            const auto state=geometry.capture_presentation();
+            require(state.selections[0].valid && state.selections[1].valid,
+                "unrelated LOD publication invalidated selected LOD5 draws");
+        }
+        auto moved=transform;moved.position.x+=4.f;
+        const auto pose=pose_model_world(geometry.lod_model(5),moved);
+        geometry.pose_world_lod_view(5,[&](const auto&){return ModelSkinWorldPoseView{pose,{},false};});
+        const auto state=geometry.capture_presentation();
+        require(!state.selections[0].valid && !state.selections[1].valid &&
+            (!optimized || (state.selections[0].ordinals_valid && state.selections[1].ordinals_valid)),
+            "changed pose did not separate material/ordinal selection from current vertex values");
+        geometry.select(37,0x12340025,near,1,close);
+        geometry.select(37,0x12340025,far,1,distant);
+        const auto &current=geometry.view(0);
+        require(!current.vertices.empty() && before.vertices.size()==current.vertices.size() &&
+            before.ordinals==current.ordinals && other.ordinals==geometry.view(1).ordinals &&
+            std::memcmp(before.vertices.data(),current.vertices.data(),current.vertices.size()*sizeof(Vertex)),
+            "changed pose retained stale vertices or reordered source ordinals");
+        const auto *records=current.vertices.data();const auto *indices=current.ordinals.data();
+        const auto held=geometry.take_view(0);
+        require(held.vertices.data()==records && held.ordinals.data()==indices &&
+            geometry.view(0).vertices.empty() && geometry.view(0).ordinals.empty() &&
+            geometry.view(1).ordinals==other.ordinals,"view transfer copied a bank or disturbed another view");
+        geometry.select(37,0x12340025,near,1,close);
+        require(current.ordinals==held.ordinals && current.vertices.size()==held.vertices.size() &&
+            !std::memcmp(current.vertices.data(),held.vertices.data(),held.vertices.size()*sizeof(Vertex)),
+            "selected draw was not republished after transfer");
+    }
+    {
+        // The checkpoint and legacy draw must both see posed, remapped CPU
+        // vertices. A newer generation replaces an entirely unread one.
+        const auto& model=geometry.lod_model(5);
+        auto moved=transform;moved.position.z+=1.25f;
+        const auto pose_nodes=pose_model_nodes_world(model,moved);
+        const auto expected=skin_model_world_nodes(model,pose_nodes);
+        const auto lazy=model_skin_world_pose_borrowed(model,pose_nodes,true);
+        if(lazy.gpu) {
+            const ModelSkinWorldPoseView admitted{model.mesh.vertices,lazy.palette,true};
+            for(unsigned generation:{3u,4u}) {
+                geometry.pose_world_lod_cached_view(5,[&](const auto&){
+                    return SourceObjectGeometry::CachedWorldPose{admitted,&geometry,generation,true};
+                });
+            }
+            const ModelSkinWorldPoseView eager{expected,{},false};
+            reference_geometry.pose_world_lod_view(5,[&](const auto&){return eager;});
+            const auto previous=std::fegetround();
+            require(std::fesetround(FE_DOWNWARD)==0,"Failed to establish reader rounding");
+            const auto exceptions=std::fetestexcept(FE_ALL_EXCEPT);
+            errno=ERANGE;
+            const auto& observed=geometry.at(5);
+            const bool preserved=errno==ERANGE && std::fegetround()==FE_DOWNWARD &&
+                std::fetestexcept(FE_ALL_EXCEPT)==exceptions;
+            std::fesetround(previous);
+            require(preserved,"Delayed skin changed the reader arithmetic environment");
+            const auto& reference=reference_geometry.at(5);
+            require(!observed.deferred && observed.palette.empty() &&
+                observed.vertices.size()==reference.vertices.size() &&
+                !std::memcmp(observed.vertices.data(),reference.vertices.data(),observed.vertices.size()*sizeof(Vertex)),
+                "Deferred CPU skin changed posed or remapped vertices");
+            geometry.pose_world_lod_cached_view(5,[&](const auto&){
+                return SourceObjectGeometry::CachedWorldPose{admitted,&geometry,5,true};
+            });
+            const auto checkpoint=geometry.capture_presentation();
+            require(!checkpoint.deferred[5] && checkpoint.palettes[5].empty() &&
+                checkpoint.vertices[5].size()==reference.vertices.size() &&
+                !std::memcmp(checkpoint.vertices[5].data(),reference.vertices.data(),reference.vertices.size()*sizeof(Vertex)),
+                "Checkpoint captured local vertices instead of the deferred skin");
+            std::cout<<"Verified deferred CPU skin "<<map<<" "<<reference.vertices.size()<<" vertices\n";
+        }
+    }
     geometry.reset_history();for(unsigned i=0;i<4;++i)require(geometry.view(i).vertices.empty() &&
         !geometry.view(i).ordinary_lighting,"source birth reset retained the previous generation's shader draw");
     std::cout<<map<<" definition "<<std::hex<<datum<<std::dec<<": "<<vertices<<" submitted source-part checks, "
@@ -267,6 +453,7 @@ void inventory() {
 }
 }
 int main(int argc,char **argv){try{
+    material_rows();
     if(argc>1 && std::string(argv[1])=="--inventory"){inventory();return 0;}
     authored_views("headlong",0xeb4309ceu,true,false);
     authored_views("zanzibar",0xe93107bcu,false,true);

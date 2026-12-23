@@ -1,4 +1,5 @@
 #include "halo2/source_prop_scene.hpp"
+#include "../src/gameplay/objects/source_scene_vertex_stream.hpp"
 #include "halo2/source_prop_initial_state.hpp"
 #include "halo2/content.hpp"
 #include "halo2/collision.hpp"
@@ -59,8 +60,17 @@ void checkpoint_roundtrip(const Cache &cache,const LevelContent &content,const C
  scene.begin_source_frame();scene.update_pose(5,mesh);saved=scene.checkpoint();
  SourceObjectViewLod view;view.input=[](std::size_t,std::uint32_t,Vec3,float){return SourceObjectLodInput{1,0x80000,0};};
  std::vector<Vertex> view_vertices;std::vector<ObjectLightingBinding> view_light;
- scene.append_view(view_vertices,view_light,view);
+ SourceSceneVertexStream stream;
+ stream.begin(view_vertices,true);
+ scene.append_view(view_vertices,view_light,view,nullptr,&stream);
+ stream.finish(view_vertices);
  check(callback_checked&&!view_vertices.empty(),"Prop checkpoint callback control did not execute");
+ const auto before_repeat=view_vertices;
+ view_light.clear();
+ stream.begin(view_vertices,true);
+ scene.append_view(view_vertices,view_light,view,nullptr,&stream);
+ stream.finish(view_vertices);
+ check(same(view_vertices,before_repeat),"Prop stream reuse changed selected vertices");
  saved=scene.checkpoint();check(saved.valid()&&scene.owns_checkpoint(saved),"Completed prop checkpoint was not owned");
  std::vector<Vertex> expected;std::vector<ObjectLightingBinding> expected_light;scene.append(expected,expected_light);
  struct Owner {std::size_t placement;std::uint32_t object;std::uint64_t created;std::vector<Transform> nodes;std::vector<std::uint8_t> permutations;};
@@ -112,7 +122,10 @@ void checkpoint_roundtrip(const Cache &cache,const LevelContent &content,const C
   check(a.placement==b.placement&&a.object==b.object&&a.created_tick==b.created&&std::ranges::equal(a.permutations,b.permutations)&&a.nodes.size()==b.nodes.size()&&
       (a.nodes.empty()||!std::memcmp(a.nodes.data(),b.nodes.data(),a.nodes.size_bytes())),"Prop restore changed full salts, nodes or region selections");
  }
- restored.clear();restored_light.clear();scene.append_view(restored,restored_light,view);
+ restored.clear();restored_light.clear();
+ stream.begin(restored,true);
+ scene.append_view(restored,restored_light,view,nullptr,&stream);
+ stream.finish(restored);
  check(same(view_vertices,restored)&&same(view_light,restored_light),"Prop restore changed retained per-view selection/light output");
  auto rebound=scene.prepare_restore(saved);scene.observe_draws({});
  check(!scene.owns_checkpoint(saved)&&!scene.restore_ready(rebound)&&!scene.commit_restore(rebound),"Prop callback replacement kept an old cut eligible");
@@ -239,6 +252,16 @@ int main(int argc,char**argv){try{
   totals.union_dynamic_materials+=s.union_dynamic_materials;totals.union_prt_materials+=s.union_prt_materials;
   totals.union_section_banks+=s.union_section_banks;
   SceneObjects objects(content,0);scene.synchronize(objects);
+  std::vector<std::uint32_t> sampled;
+  scene.region_state([&](std::uint32_t handle)->const SourceInitialModelSelection * {
+   check(objects.get(handle).handle==handle,"Region read used a retired prop");
+   sampled.push_back(handle);return nullptr;
+  });
+  scene.refresh_regions();
+  const auto expected=sampled;sampled.clear();
+  scene.synchronize(objects);
+  check(expected==sampled,"Repeated scene did not refresh the same prop regions in order");
+  scene.region_state({});
   material_owners(scene,objects,content,mesh);
   if(std::string(names[i])=="coagulation") {
    const auto vehicle=std::find_if(content.objects.begin(),content.objects.end(),[](const auto &o){

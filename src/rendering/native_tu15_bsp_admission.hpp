@@ -15,6 +15,7 @@
 #include "rendering/native_tu15_geometry_visibility.hpp"
 #include "rendering/native_tu15_fog_membership.hpp"
 #include "rendering/native_tu15_visibility_association.hpp"
+#include "rendering/native_tu15_receiver_transfers.hpp"
 #endif
 
 namespace halo2::native_bsp_admission_detail {
@@ -108,15 +109,18 @@ inline std::pair<std::uint32_t,std::uint32_t> doubled(std::uint32_t value,std::u
 }
 template<class Scope>struct Io {Scope*scope;template<class Callback>void operator()(Callback&&callback){scope->io(std::forward<Callback>(callback));}};
 template<class State,class Before>
-bool owns_secondary_stack(const State&s){
+bool owns_view_stack(const State&s){
     if constexpr(!std::is_same_v<Before,Noop>)return false;
     if(reference_callback_free_pushes() || native_raw_x87_detail::scoped_access_reference() ||
        s.observe || s.fp.count || s.fp.top || !s.live_instruction_cursor())return false;
     const auto sp=s.gp[4];
     if(sp<0x60000080u || sp>0x600ffff8u || (sp&3u))return false;
     std::array<std::uint32_t,2> frame{};
-    return native_raw_x87_detail::direct_read(s.memory,sp,std::as_writable_bytes(std::span(frame))) &&
-        frame[0]==0x134caau && frame[1]==0x5598f8u;
+    if(!native_raw_x87_detail::direct_read(s.memory,sp,std::as_writable_bytes(std::span(frame))))return false;
+    // 134C00 owns the secondary context. Both ordinary particle passes
+    // enter via the World caller frame with the main context at ESP+4.
+    return (frame[0]==0x134caau && frame[1]==0x5598f8u) ||
+        (sp==0x600f0000u && frame[0]==0x60300000u && frame[1]==0x556e18u);
 }
 template<class State,class Call,class Before>class View:public native_mopp_ray_caller_detail::Frame<State,Before,Io<native_raw_x87_detail::Scope<State>>> {
     using Scope=native_raw_x87_detail::Scope<State>;
@@ -124,7 +128,7 @@ template<class State,class Call,class Before>class View:public native_mopp_ray_c
     using Base::s_;using Base::before_;using Base::at;using Base::word;using Base::io;using Base::pop;
     Scope&scope_;Call&call_;bool callback_free_writes_,callback_free_pushes_,opened_{},first_instance_{};
     void push(std::uint32_t pc,std::uint32_t value){
-        if(!callback_free_pushes_){Base::push(pc,value);return;}
+        if(!callback_free_pushes_ || s_.observe){Base::push(pc,value);return;}
         at(pc);
         const auto address=s_.gp[4]-4u;
         const auto bytes=std::bit_cast<std::array<std::byte,4>>(value);
@@ -136,17 +140,18 @@ template<class State,class Call,class Before>class View:public native_mopp_ray_c
         Base::store(pc,address,value,[&]{s_.gp[4]=address;},true);
     }
     std::uint32_t read(std::uint32_t pc,std::uint32_t address,unsigned width=4){at(pc);return word(address,width);}
-    template<bool ParkX87>void write_bytes(std::uint32_t address,std::span<const std::byte> bytes){
-        if constexpr(!ParkX87)
-            if(callback_free_writes_ && !s_.observe && s_.memory.try_callback_free_write(address,bytes))return;
+    void write_bytes(std::uint32_t address,std::span<const std::byte> bytes){
+        // Cluster radius work keeps one or two extended values live across
+        // 136FA2..13702C. The scalar capability preserves FP on both outcomes.
+        // Park and publish the live registers only for real provider calls.
+        if(callback_free_writes_ && !s_.observe && s_.memory.try_callback_free_write(address,bytes))return;
         io([&]{s_.memory.write(address,bytes);});
     }
-    template<bool ParkX87=false>
     void write(std::uint32_t pc,std::uint32_t address,std::uint32_t value,unsigned width=4){
         at(pc);SourcePhysicsContactRecordStore event{pc,address,{},{}};
         if(s_.observe){event.before.resize(width);io([&]{s_.memory.read(address,event.before);});}
         std::array<std::byte,4>bytes{};for(unsigned n=0;n<width;++n)bytes[n]=std::byte(value>>(n*8u));
-        write_bytes<ParkX87>(address,std::span(bytes).first(width));
+        write_bytes(address,std::span(bytes).first(width));
         if(s_.observe){event.written.assign(bytes.begin(),bytes.begin()+width);io([&]{s_.observe(event);});}
     }
     template<class Operation>void modify(std::uint32_t pc,std::uint32_t address,unsigned width,Operation operation){
@@ -154,7 +159,7 @@ template<class State,class Call,class Before>class View:public native_mopp_ray_c
         SourcePhysicsContactRecordStore event{pc,address,{},{}};
         if(s_.observe){event.before.resize(width);io([&]{s_.memory.read(address,event.before);});}
         std::array<std::byte,4>bytes{};for(unsigned n=0;n<width;++n)bytes[n]=std::byte(value>>(n*8u));
-        write_bytes<false>(address,std::span(bytes).first(width));s_.flags=flags;
+        write_bytes(address,std::span(bytes).first(width));s_.flags=flags;
         if(s_.observe){event.written.assign(bytes.begin(),bytes.begin()+width);io([&]{s_.observe(event);});}
     }
     static std::uint32_t signed_half(std::uint32_t value){return std::uint32_t(std::int32_t(std::int16_t(value)));}
@@ -197,7 +202,7 @@ public:
     View(State&s,Call&call,Before&before,Scope&scope):Base{s,before,Io<Scope>{&scope}},scope_(scope),call_(call),
         callback_free_writes_(!reference_callback_free_writes() && native_raw_x87_detail::skip_hook<Before>() &&
                               !s.fp.count && !s.fp.top),
-        callback_free_pushes_(owns_secondary_stack<State,Before>(s)){}
+        callback_free_pushes_(owns_view_stack<State,Before>(s)){}
     template<class Operation>void retained_modify(std::uint32_t pc,std::uint32_t address,unsigned width,Operation operation){modify(pc,address,width,operation);}
     bool begin(){
         auto&g=s_.gp;g[4]=s_.flags.minus(g[4],0x3cu,4);push(0x136ea3u,g[5]);g[5]=read(0x136ea4u,g[4]+0x44u);
@@ -232,23 +237,23 @@ public:
         g[0]=s_.flags.plus(g[0],g[3],4);x[2]=N::multiply(x[2],x[3]);x[1]=N::multiply(x[1],x[3]);x[5]=N::subtract(x[5],x[2]);
         write(0x136f90u,g[4]+0x48u,bits(x[5]));auto value=read(0x136f96u,g[4]+0x48u);asm volatile("flds %0"::"m"(value):"memory","st");
         value=read(0x136f9au,g[4]+0x48u);asm volatile("fmuls %0"::"m"(value):"memory","st");
-        x[4]=N::subtract(x[4],x[1]);write<true>(0x136fa2u,g[4]+0x44u,bits(x[4]));value=read(0x136fa8u,g[4]+0x44u);asm volatile("flds %0"::"m"(value):"memory","st");
+        x[4]=N::subtract(x[4],x[1]);write(0x136fa2u,g[4]+0x44u,bits(x[4]));value=read(0x136fa8u,g[4]+0x44u);asm volatile("flds %0"::"m"(value):"memory","st");
         value=read(0x136facu,g[4]+0x44u);asm volatile("fmuls %0"::"m"(value):"memory","st");
         x[0]=N::multiply(x[0],x[3]);x[3]=N::scalar(read(0x136fb4u,g[0]+0x58u));x[3]=N::subtract(x[3],x[0]);
-        asm volatile("faddp %%st,%%st(1)":::"memory","st","st(1)");write<true>(0x136fbfu,g[4]+0x40u,bits(x[3]));
+        asm volatile("faddp %%st,%%st(1)":::"memory","st","st(1)");write(0x136fbfu,g[4]+0x40u,bits(x[3]));
         value=read(0x136fc5u,g[4]+0x40u);asm volatile("flds %0"::"m"(value):"memory","st");
         g[0]=read(0x136fc9u,g[5]+0x2a60u);s_.flags.logic((g[0]>>8u)&2u,1);const bool clipping=!s_.flags.zf;
         value=read(0x136fd2u,g[4]+0x40u);asm volatile("fmuls %0"::"m"(value):"memory","st");
-        write<true>(0x136fd6u,g[4]+0x1cu,g[1]);asm volatile("faddp %%st,%%st(1);fsqrt":::"memory","st","st(1)");
+        write(0x136fd6u,g[4]+0x1cu,g[1]);asm volatile("faddp %%st,%%st(1);fsqrt":::"memory","st","st(1)");
         if(clipping){
             x[3]=N::scalar(read(0x136fe0u,g[5]+0x2a90u));x[0]=N::multiply(x[0],N::scalar(read(0x136fe8u,g[5]+0x2a88u)));
             x[3]=N::multiply(x[3],x[2]);x[2]=N::scalar(read(0x136ff4u,g[5]+0x2a8cu));x[2]=N::multiply(x[2],x[1]);
             x[3]=N::add(x[3],x[2]);x[3]=N::add(x[3],x[0]);x[3]=N::subtract(x[3],N::scalar(read(0x137008u,g[5]+0x2a94u)));
             x[0]=_mm_setzero_ps();s_.set(3,s_.flags.logic(0u,1),1,0);auto result=native_geometry_visibility_detail::compare(x[0],x[3]);s_.flags.load(result.flags);
-            write<true>(0x137018u,g[4]+0x24u,bits(x[3]));write<true>(0x13701eu,g[4]+0x50u,0u,1);
+            write(0x137018u,g[4]+0x24u,bits(x[3]));write(0x13701eu,g[4]+0x50u,0u,1);
             if(!s_.flags.cf&&!s_.flags.zf)s_.set(3,1u,1,0);
             result=native_geometry_visibility_detail::compare(x[3],x[0]);s_.flags.load(result.flags);
-            if(!s_.flags.cf&&!s_.flags.zf)write<true>(0x13702cu,g[4]+0x50u,1u,1);
+            if(!s_.flags.cf&&!s_.flags.zf)write(0x13702cu,g[4]+0x50u,1u,1);
             value=read(0x137031u,g[4]+0x24u);asm volatile("flds %0;fabs;fxch %%st(1)"::"m"(value):"memory","st","st(1)");
             s_.flags.load(compare_radius());if(s_.flags.cf)return;
         }else asm volatile("fstp %%st(0)":::"memory","st");
@@ -292,10 +297,26 @@ public:
         auto&g=s_.gp;g[1]=read(0x137170u,g[5]+0x2ad0u);s_.flags.logic(g[1],4);if(g[1])g[1]=read(0x13717au,g[1]+0x18u);
         s_.flags.minus(read(0x13717du,g[0]+0x24u,2),0u,2);return !s_.flags.cf&&!s_.flags.zf;
     }
+    // Only the live World installs a receiver on this executor. Standalone
+    // replay uses the original pushes with no retained memory owner.
+    bool shadow_instance_arguments(){
+        return callback_free_pushes_ && native_receiver_transfers::Scope::instance_arguments(s_);
+    }
     bool instance_visible(){
-        auto&g=s_.gp;g[0]=g[4]+0x11u;push(0x13718cu,g[0]);g[0]=g[4]+0x16u;push(0x137191u,g[0]);g[0]=g[4]+0x1bu;push(0x137196u,g[0]);
-        g[0]=read(0x137197u,g[4]+0x20u);push(0x13719bu,0u);push(0x13719du,g[0]);push(0x13719eu,g[2]);push(0x13719fu,g[1]);
-        g[1]=read(0x1371a0u,g[6]+0x48u);g[7]=g[6]+0x3cu;push(0x1371a6u,g[1]);g[1]=g[7];g[0]=g[5];push(0x1371abu,0x1371b0u);
+        auto&g=s_.gp;
+        if(!shadow_instance_arguments()){
+            g[0]=g[4]+0x11u;push(0x13718cu,g[0]);g[0]=g[4]+0x16u;push(0x137191u,g[0]);g[0]=g[4]+0x1bu;push(0x137196u,g[0]);
+            g[0]=read(0x137197u,g[4]+0x20u);push(0x13719bu,0u);push(0x13719du,g[0]);push(0x13719eu,g[2]);push(0x13719fu,g[1]);
+            g[1]=read(0x1371a0u,g[6]+0x48u);g[7]=g[6]+0x3cu;push(0x1371a6u,g[1]);g[1]=g[7];g[0]=g[5];push(0x1371abu,0x1371b0u);
+        } else if(native_raw_x87_detail::skip_hook<Before>() && scope_.admits_empty_frustum_child(s_) &&
+                  native_geometry_visibility_detail::admitted(s_) &&
+                  native_receiver_transfers::Scope::reject_sphere(
+                      s_,native_receiver_transfers::ShadowSphereCache::Caller::Instance)) {
+            // The negative child performs only SSE work. Keep the parent's
+            // live x87 scope across it, as in 135B60's borrowed child.
+            s_.flags.logic(g[0]&255u,1);
+            return false;
+        }
         scope_.child([&]{call_(s_,Child::geometry,before_);});s_.flags.logic(g[0]&255u,1);return (g[0]&255u)!=0;
     }
     bool force_instance(){const auto value=read(0x1371b4u,s_.gp[5]+0x2a60u,1);s_.set(0,value,1,0);s_.flags.logic(value,1);return s_.flags.sf;}

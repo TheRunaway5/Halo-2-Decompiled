@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <tuple>
 using namespace halo2;
 using J=nlohmann::json;
 namespace {
@@ -43,13 +44,13 @@ struct Memory:SourcePhysicsContactMemory {
             if(phase=="before_read"&&reads==ordinal)throw Prefix{};
             ++reads;read_events.push_back(J{{"instruction",*pc},{"address",at},{"bytes",out.size()}});
         }
-        const auto i=bank(at,out.size());std::copy_n(i->second.begin()+at-i->first,out.size(),out.begin());
+        const auto i=bank(at,out.size());std::copy_n(i->second.begin()+(at-i->first),out.size(),out.begin());
     }
     void write(std::uint32_t at,std::span<const std::byte>data)override{
         packet();if(phase=="before_write"&&writes==ordinal)throw Prefix{};
         const auto i=bank(at,data.size());auto&storage=banks.at(i->first);
         write_events.push_back(J{{"instruction",*pc},{"address",at},{"before",hex(std::span(storage).subspan(at-i->first,data.size()))},{"written",hex(data)}});
-        std::copy(data.begin(),data.end(),storage.begin()+at-i->first);++writes;
+        std::copy(data.begin(),data.end(),storage.begin()+(at-i->first));++writes;
     }
 };
 Memory memory_for(const J&row,std::uint32_t&pc){
@@ -57,6 +58,148 @@ Memory memory_for(const J&row,std::uint32_t&pc){
     for(const auto&bank:row.at("banks"))memory.banks.emplace(bank.at("address"),bytes(bank.at("before")));
     const auto fault=row.value("fault",J::object());memory.phase=fault.value("phase",std::string{});memory.ordinal=fault.value("ordinal",0u);return memory;
 }
+namespace effect = native_effect_transform_product_detail;
+using Word = std::uint32_t;
+using Observer = SourcePhysicsContactRecordObserver;
+enum class Route { basis, watched, other, custom, remapped, late_watch };
+
+struct Pages final : Memory {
+    SourceDirectPageIndex index;
+    decltype(banks) retired;
+    Observer *late{};
+    bool remap{};
+
+    Pages(Memory source, std::optional<Word> omitted = {}) : Memory(std::move(source)) {
+        for (auto &[base, block] : banks) {
+            check(!(base & 4095u) && !(block.size() & 4095u), "Partial original product page");
+            for (unsigned at = 0; at < block.size(); at += 4096) {
+                const auto page = (base + at) >> 12;
+                if (omitted == page) continue;
+                auto &slot = index.blocks[page >> 10];
+                if (!slot) slot = std::make_unique<SourceDirectPageIndex::Block>();
+                (*slot)[page & 1023u].bytes = block.data() + at;
+            }
+        }
+        direct_pages_ = &index;
+    }
+    void write(Word at, std::span<const std::byte> data) override {
+        Memory::write(at, data);
+        if (writes != 1) return;
+        if (remap) {
+            // A real MOVSS/MOVHPS write can rebind either input before
+            // the remaining row coefficients or the return are read.
+            direct_pages_ = nullptr;
+            retired = std::move(banks);
+            banks = retired;
+            for (auto &[base, block] : retired) std::fill(block.begin(), block.end(), std::byte{0xa7});
+        }
+        if (late) *late = [this](const auto &event) {
+            const auto &prior = write_events.at(observed);
+            check(event.address == prior.at("address") && event.instruction == prior.at("instruction") &&
+                  hex(event.written) == prior.at("written").get<std::string>(), "Late basis observer lost a store");
+            check(observed ? hex(event.before) == prior.at("before").get<std::string>() : event.before.empty(),
+                  "Late basis observer preimage changed");
+            ++observed;
+        };
+    }
+};
+
+struct BasisChecks {
+    unsigned cases{}, direct{}, crossed{}, read_faults{}, write_faults{}, observer_faults{};
+    void replay(const J &rows, const J &row, Route route) {
+        const auto phase = row.value("fault", J::object()).value("phase", std::string{});
+        std::optional<Word> denied;
+        if (phase == "before_read") {
+            // Keep every other page eligible; stop at exactly this real read.
+            const auto &full = rows.at(row.at("seed_id").get<unsigned>());
+            const auto ordinal = row.at("fault").at("ordinal").get<unsigned>();
+            denied = full.at("reads").at(ordinal).at("address").get<Word>() >> 12;
+            ++read_faults;
+        } else if (phase == "before_write") ++write_faults;
+        else if (phase == "after_write") ++observer_faults;
+        Word pc = 0x17ba85u;
+        auto a = abi_for(row);
+        Pages memory(memory_for(row, pc), denied);
+        memory.abi = &a;
+        memory.remap = route == Route::remapped;
+        Observer observer;
+        if (route == Route::late_watch) memory.late = &observer;
+        if (route == Route::watched) observer = [&](const auto &) {
+            memory.packet();
+            if (phase == "after_write" && memory.observed == memory.ordinal) throw Prefix{};
+            ++memory.observed;
+        };
+        const bool admitted = route != Route::custom && route != Route::other &&
+            !observer && !effect::basis_reference() && std::endian::native == std::endian::little;
+        J reads = J::array();
+        for (const auto &ev : row.at("reads")) {
+            const auto at = ev.at("address").get<Word>();
+            const bool split = ev.at("bytes").get<unsigned>() > 4096u - (at & 4095u);
+            const bool revoked = (memory.remap || memory.late) && ev.at("instruction").get<Word>() > 0x1455cdu;
+            if (admitted && !revoked && !split && denied != (at >> 12)) ++direct;
+            else reads.push_back(ev);
+            if (admitted && split) ++crossed;
+        }
+        if (denied) memory.ordinal = unsigned(reads.size());
+        const auto host = _mm_getcsr();
+        bool stopped{};
+        try {
+            if (route == Route::custom) {
+                // An unsealed matching cursor is still only an output.
+                SourcePhysicsWorldRuntimeServices services;
+                services.instruction = [](Word) { throw std::runtime_error("Unexpected literal callback"); };
+                constexpr std::array sites{0x38846eu, 0x21f590u, 0x33b595u};
+                services.instruction_cursor = {&pc, nullptr, nullptr, sites, std::this_thread::get_id(),
+                                               &services.instruction.target_type(), true, true};
+                check(effect::try_native(memory, a, services, observer), "Custom product rejected");
+            } else {
+                effect::product(memory, a, observer, &pc, route == Route::other ? 0x1e12ebu : pc);
+            }
+        } catch (const Prefix &) { stopped = true; }
+        check(host == _mm_getcsr() && pc == row.at("last_pc") && stopped != row.at("completed").get<bool>(),
+              "Effect basis completion, host controls or cursor differ");
+        same_abi(a, row.at("final"), row);
+        check(memory.read_events == reads, "Effect basis changed the retained read/fault sequence");
+        check(memory.write_events == row.at("writes"), "Effect basis changed a write or preimage");
+        if (route == Route::late_watch) check(memory.observed == 9, "Missed late basis observation");
+        for (const auto &b : row.at("banks"))
+            check(hex(memory.banks.at(b.at("address").get<Word>())) == b.at("after").get<std::string>(), "Different basis bank");
+        ++cases;
+    }
+};
+
+void crossing_slots(const J &row) {
+    // Force each stack operand to cross a page and overwrite the return word
+    // with the product. Compare against the existing ordered 145560 adapter.
+    for (Word offset : {4090u, 4094u}) {
+        const auto replay = [&](Word caller) {
+            Word pc = 0x17ba85u;
+            auto a = abi_for(row);
+            Pages memory(memory_for(row, pc));
+            auto *stack = memory.banks.at(0x62000000u).data() + offset;
+            a.gp[4] = 0x62000000u + offset;
+            const Word ret = 0x17ba8au;
+            std::memcpy(stack, &ret, 4);
+            std::memcpy(stack + 4, &a.gp[4], 4);
+            if (offset == 4090u) {
+                // This cursor and the last B coefficient name the same
+                // bytes. The load must see the cursor for its own site.
+                auto *cell = memory.banks.at(0x61000000u).data() + (a.gp[2] - 0x61000000u) + 4u;
+                check(!(reinterpret_cast<std::uintptr_t>(cell) % alignof(Word)), "Misaligned cursor fixture");
+                memory.pc = std::construct_at(reinterpret_cast<Word *>(cell), pc);
+            }
+            effect::product(memory, a, {}, memory.pc, caller);
+            check(*memory.pc == 0x14566eu, "Lost crossing RET cursor");
+            if (caller && !effect::basis_reference())
+                check(memory.read_events.size() == 1 &&
+                      memory.read_events.at(0).at("instruction") == (offset == 4090u ? 0x145560u : 0x14566eu),
+                      "Missing crossing word read");
+            return std::tuple{a.gp, a.xmm, a.eflags, a.floating_point->mxcsr, memory.write_events, memory.banks};
+        };
+        check(replay(0x17ba85u) == replay(0u), "Crossing stack or RET alias changed basis output");
+    }
+}
+
 J refusal(const J&row,bool forced){
     std::uint32_t pc{};auto a=abi_for(row);auto memory=memory_for(row,pc);unsigned callbacks{};bool trace{};
     SourcePhysicsWorldRuntimeServices services;services.instruction=[&](auto p){pc=p;++callbacks;};
@@ -116,5 +259,23 @@ int main(int argc,char**argv)try{
         for(const auto&bank:row.at("banks"))check(hex(memory.banks.at(bank.at("address").get<std::uint32_t>()))==bank.at("after").get<std::string>(),"Product final bank differs");
         packets+=memory.packets;++comparisons;
     }
-    std::cout<<J{{"passed",true},{"comparisons",comparisons},{"live_io_full_abi_packets",packets},{"native_literal_callbacks",0}}.dump()<<'\n';return 0;
+    BasisChecks basis;
+    const auto &rows = fixture.at("cases");
+    for (const auto &row : rows) {
+        if (row.at("completed").get<bool>()) {
+            for (auto route : {Route::basis, Route::watched, Route::custom, Route::other, Route::remapped, Route::late_watch})
+                basis.replay(rows, row, route);
+        } else {
+            const auto watched = row.at("fault").at("phase") == "after_write";
+            basis.replay(rows, row, watched ? Route::watched : Route::basis);
+        }
+    }
+    crossing_slots(first);
+    check(basis.read_faults && basis.write_faults && basis.observer_faults, "Missing effect basis faults");
+    if (effect::basis_reference()) check(!basis.direct, "Reference basis performed direct reads");
+    else check(basis.direct && basis.crossed, "Missing direct or split effect basis reads");
+    std::cout << J{{"passed", true}, {"comparisons", comparisons}, {"live_io_full_abi_packets", packets},
+        {"native_literal_callbacks", 0}, {"basis_comparisons", basis.cases}, {"basis_direct_reads", basis.direct},
+        {"basis_page_crossings", basis.crossed}, {"basis_read_faults", basis.read_faults},
+        {"basis_write_faults", basis.write_faults}, {"basis_observer_faults", basis.observer_faults}}.dump() << '\n';
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

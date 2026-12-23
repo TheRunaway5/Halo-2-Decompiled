@@ -62,8 +62,49 @@ struct Memory:SourcePhysicsContactMemory {
         return out;
     }
 };
+
+void check_caller_words(){
+    struct PagedMemory : Memory {
+        SourceDirectPageIndex pages;
+        PagedMemory(){
+            auto&bytes=banks[0];
+            bytes.resize(8192+8);
+            for(unsigned n=0;n<bytes.size();++n)bytes[n]=std::byte((n*173u+91u)&255u);
+            pages.blocks[0]=std::make_unique<SourceDirectPageIndex::Block>();
+            (*pages.blocks[0])[0].bytes=bytes.data();
+            (*pages.blocks[0])[1].bytes=bytes.data()+4096;
+            direct_pages_=&pages;
+        }
+    } memory;
+    struct WordState { SourcePhysicsContactMemory&memory; } state{memory};
+    struct Hook {} hook;
+    struct Probe : native_mopp_ray_caller_detail::Frame<WordState,Hook> {
+        using Frame::Frame;
+        using Frame::word;
+    } frame(state,hook);
+    auto&bytes=memory.banks.at(0);
+    for(unsigned at : {0u,1u,2u,3u,4092u,4093u,4094u,4095u,4096u,8188u,8190u,8191u,8192u}){
+        for(unsigned width=1;width<=4;++width){
+            std::uint32_t expected=0;
+            for(unsigned j=0;j<width;++j)
+                expected|=std::to_integer<std::uint32_t>(bytes[at+j])<<(j*8);
+            const unsigned before=memory.read_count;
+            check(frame.word(at,width)==expected,"Unaligned caller word or zero extension differs");
+            const bool delegated=native_raw_x87_detail::scoped_access_reference()||
+                at>=8192||width>4096-(at&4095u);
+            check(memory.read_count==before+unsigned(delegated),"Word crossed a page without its owner");
+            if(delegated)check(memory.operations.back().at("bytes")==width&&
+                memory.operations.back().at("address")==at,"Caller read split its operand");
+        }
+    }
+    memory.read_fault=int(memory.read_count);
+    bool rejected=false;
+    try{(void)frame.word(4095,2);}catch(const Boundary&){rejected=true;}
+    check(rejected,"Caller bypassed a rejected crossing read");
+}
 }
 int main(int argc,char**argv)try{
+    check_caller_words();
     check(argc==2,"Supply ray caller-frame original fixture");std::ifstream stream(argv[1]);const auto fixture=J::parse(stream);
     check(fixture.at("image_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd","Wrong ray caller original");
     const auto sites=fixture.at("io_sites").get<std::set<std::uint32_t>>();unsigned comparisons{},packets{};

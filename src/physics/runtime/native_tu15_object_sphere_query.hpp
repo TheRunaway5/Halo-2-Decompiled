@@ -12,15 +12,15 @@
 // word at +4), [E+0x10] center, [E+0x14] radius, [E+0x18] output, [E+0x1C]
 // output capacity (word); AX returns the count.
 // Ordinary native control flow and arithmetic. The guest bank keeps its
-// original ABI at this boundary: every original memory access happens in
-// program order, at the same address and width (pushes, spills, the
-// 0x400-byte cluster frame, return addresses), and every store goes through
-// the unit's store helper, so guards and observers see the identical store
-// stream. SSE arithmetic is the original scalar sequence (same operand
+// original ABI at this boundary. Pushes, spills, the 0x400-byte cluster
+// frame and returns stay visible. A trusted Combat or machine caller can publish
+// BD114's seven stores and pass its inputs directly to Shadow. Guards and
+// observers retain the ordered store helper and original dispatch.
+// SSE arithmetic is the original scalar sequence (same operand
 // order, so NaN payloads, rounding and MXCSR sticky flags are identical);
 // XMM0-7, general registers and the final ADD ESP flags are published at
-// exit. 14D0E0 stays a genuine child: it is entered through the unit's own
-// original route (direct body or dispatch/s.required) with the exact
+// exit. A failing access publishes the precise interrupted registers and
+// flags without rereading the bank. 14D0E0 stays a genuine child with the exact
 // register, flag, XMM and stack ABI, and its results are read back.
 // The instruction cursor is published before each access and set to the
 // original final instruction at exit. No translated BD080/BA970/BAA40
@@ -33,6 +33,8 @@
 // XMM and x87 state, then runs the native closure on the live bank. A summary
 // (calls, stores, branch coverage) is printed at exit.
 #include "physics/runtime/physics_step_internal.hpp"
+#include "physics/runtime/native_tu15_sphere_flood_transfer.hpp"
+#include "gameplay/multiplayer/native_tu15_frame_player_sphere.hpp"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -89,33 +91,86 @@ inline __m128 load_ss(std::uint32_t bits){return _mm_castsi128_ps(_mm_cvtsi32_si
 inline __m128 sub_ss(__m128 a,__m128 b){asm volatile("subss %1,%0":"+x"(a):"x"(b):"memory");return a;}
 inline __m128 mul_ss(__m128 a,__m128 b){asm volatile("mulss %1,%0":"+x"(a):"x"(b):"memory");return a;}
 inline __m128 add_ss(__m128 a,__m128 b){asm volatile("addss %1,%0":"+x"(a):"x"(b):"memory");return a;}
-// COMISS a,b; JB: below or unordered.
-inline bool comiss_below(__m128 a,__m128 b) {
-    unsigned char below;asm volatile("comiss %2,%1\n\tsetb %0":"=qm"(below):"x"(a),"x"(b):"cc","memory");return below;
-}
 inline constexpr bool backend=true;
 #else
 inline __m128 sub_ss(__m128 a,__m128 b){return _mm_sub_ss(a,b);}
 inline __m128 mul_ss(__m128 a,__m128 b){return _mm_mul_ss(a,b);}
 inline __m128 add_ss(__m128 a,__m128 b){return _mm_add_ss(a,b);}
-inline bool comiss_below(__m128 a,__m128 b){return _mm_comilt_ss(a,b) || _mm_comieq_ss(a,a)==0 || _mm_comieq_ss(b,b)==0;}
 inline constexpr bool backend=false;
 #endif
 
-template<class State,class Flood> struct Closure {
+using Caller=native_frame_sphere_flood::Caller;
+template<class State,class Flood,Caller Site=Caller::none> struct Closure {
     State &s;Flood &flood;std::uint32_t *cursor{};
     std::uint64_t hit{};
     std::uint32_t eax{},ecx{},edx{},ebx{},ebp{},esi{},edi{};
-    std::uint32_t E{},F{},final_pc{};
+    std::uint32_t E{},F{},esp{},final_pc{};
     __m128 x[8];
+    native_frame_player_sphere::Pending *player{};
     void mark(Branch b){hit|=std::uint64_t(1)<<b;}
     void mark(Branch b,bool second){mark(Branch(b+unsigned(second)));}
-    std::uint32_t rd(std::uint32_t pc,std::uint32_t a,unsigned n=4){if(cursor)*cursor=pc;return physics_step_detail::r(s.memory,a,n);}
-    void st(std::uint32_t pc,std::uint32_t a,unsigned n,std::uint32_t v){if(cursor)*cursor=pc;physics_step_detail::w(s.memory,s.observe,pc,a,n,v);}
+    // A successful return needs only the final ADD ESP flags. Remember the
+    // last operands in case the next memory access is interrupted. The two
+    // scalar comparisons and the flood call already publish their own flags.
+    enum Op { live, compare, compare_word, logic, plus, product, shift, increment };
+    struct PendingFlags {Op op;std::uint32_t a{},b{};} pending{live};
+
+    void interrupted() {
+        s.gp={eax,ecx,edx,ebx,esp,ebp,esi,edi};
+        for(unsigned i=0;i<8;++i)s.xmm[i]=x[i];
+        auto &flags=s.flags;
+        const auto [op,a,b]=pending;
+        switch(op) {
+        case live:break;
+        case compare:flags.minus(a,b,4);break;
+        case compare_word:flags.minus(a,b,2);break;
+        case logic:flags.logic(a,4);break;
+        case plus:flags.plus(a,b,4);break;
+        case product:
+            // Both IMULs immediately follow the index mask.
+            flags.logic(a,4);flags.product(a,b);break;
+        case shift:
+            // CL can be zero. Each list iteration enters after CMP object,-1.
+            flags.minus(a,0xffffffffu,4);flags.shift(1u,b,4);break;
+        case increment:
+            flags.cf=b!=0;flags.increment(a,4,false);break;
+        }
+    }
+
+    std::uint32_t rd(std::uint32_t pc,std::uint32_t a,unsigned n=4) try {
+        if(cursor)*cursor=pc;
+        if constexpr(Site==Caller::combat) {
+            std::uint32_t value;
+            if(player && a-E<32u && player->read(pc,value))return value;
+        }
+        return physics_step_detail::r(s.memory,a,n);
+    } catch(...) {interrupted();throw;}
+    void st(std::uint32_t pc,std::uint32_t a,unsigned n,std::uint32_t v) try {
+        if(cursor)*cursor=pc;
+        if constexpr(Site==Caller::combat) {
+            if(player) {
+                if(player->store(pc,a,n,v))return;
+                player=player->invalidate();
+            }
+        }
+        physics_step_detail::w(s.memory,s.observe,pc,a,n,v);
+    } catch(...) {interrupted();throw;}
+
+    void push(std::uint32_t pc,std::uint32_t value) {
+        // State::push publishes the decremented stack before the store.
+        esp-=4u;
+        st(pc,esp,4,value);
+    }
+    std::uint32_t pop(std::uint32_t pc) {
+        const auto word=rd(pc,esp);
+        esp+=4u;
+        return word;
+    }
 
     void load() {
         eax=s.gp[0];ecx=s.gp[1];edx=s.gp[2];ebx=s.gp[3];ebp=s.gp[5];esi=s.gp[6];edi=s.gp[7];
-        E=s.gp[4];F=E-0x430u;
+        E=s.gp[4];F=E-0x430u;esp=E-0x420u;
+        if constexpr(Site==Caller::combat)player=native_frame_player_sphere::Pending::claim(s,cursor);
         for(unsigned i=0;i<8;++i)x[i]=s.xmm[i];
     }
     void publish() {
@@ -132,9 +187,31 @@ template<class State,class Flood> struct Closure {
         s.flags=flags;
         for(unsigned i=0;i<8;++i)s.xmm[i]=x[i];
         flood(s);
+        take_child();
+    }
+    void take_child() {
         if(s.gp[4]!=F)throw std::runtime_error("Native BD080 child 14D0E0 returned an unbalanced stack");
+        esp=F;
+        pending={compare_word,s.gp[0],0x200u};
         eax=s.gp[0];ecx=s.gp[1];edx=s.gp[2];ebx=s.gp[3];ebp=s.gp[5];esi=s.gp[6];edi=s.gp[7];
         for(unsigned i=0;i<8;++i)x[i]=s.xmm[i];
+    }
+
+    template<class Flags> bool direct_child(const Flags &flags) {
+        if constexpr(Site!=Caller::none) {
+            const auto *p=native_frame_sphere_flood::Provider::current;
+            if(!p || p->caller!=Site || !cursor || verify_mode())return false;
+            const native_frame_sphere_flood::Inputs inputs{eax,edi,edx,0x200u,ecx};
+            const auto entry=F-0x18u;
+            if(!p->stage(p->context,s,cursor,entry,inputs))return false;
+            s.gp={eax,ecx,edx,ebx,entry,ebp,esi,edi};
+            s.flags=flags;
+            for(unsigned i=0;i<8;++i)s.xmm[i]=x[i];
+            p->enter(p->context,s,entry,inputs);
+            take_child();
+            return true;
+        }
+        return false;
     }
 
     // BA970 (second: BAA40, every PC +0xD0). Entered at ESP=F-0xC with the
@@ -145,36 +222,47 @@ template<class State,class Flood> struct Closure {
         eax=sx16(rd(0xba970u+o,F-8u,2));
         ecx=rd(0xba975u+o,table);
         eax=rd(0xba97bu+o,ecx+eax*4u);
+        pending={compare,eax,0xffffffffu};
         st(0xba981u+o,ebx,4,eax);
         if(eax==0xffffffffu) {
             mark(list_none,second);
-            rd(0xba9d5u+o,F-0xcu);return;
+            pending={logic,eax};
+            rd(0xba9d5u+o,F-0xcu);esp=F;return;
         }
         ecx=rd(0xba985u+o,table+4u);
         edx=rd(0xba98bu+o,ecx+0x44u);
-        st(0xba98eu+o,F-0x10u,4,ebp);
+        push(0xba98eu+o,ebp);
         ebp=rd(0xba98fu+o,F-4u);
-        st(0xba993u+o,F-0x14u,4,esi);
-        eax=(eax&0xffffu)*rd(0xba999u+o,ecx+0x24u);
+        push(0xba993u+o,esi);
+        eax&=0xffffu;pending={logic,eax};
+        const auto stride=rd(0xba999u+o,ecx+0x24u);
+        pending={product,eax,stride};
+        eax*=stride;
         esi=ecx+0x24u;
-        st(0xba9a0u+o,F-0x18u,4,edi);
+        push(0xba9a0u+o,edi);
         edi=ecx+0x44u;
+        pending={plus,eax,edx};
         eax+=edx;
         edx=rd(0xba9a6u+o,eax+8u);
+        pending={compare,edx,0xffffffffu};
         ecx=eax+0xcu;
         st(0xba9afu+o,ebp,4,ecx);
         if(edx!=0xffffffffu) {
             mark(list_more,second);
-            ecx=(edx&0xffffu)*rd(0xba9bcu+o,esi);
+            ecx=edx&0xffffu;pending={logic,ecx};
+            const auto next_stride=rd(0xba9bcu+o,esi);
+            pending={product,ecx,next_stride};
+            ecx*=next_stride;
             esi=rd(0xba9bfu+o,edi);
+            pending={plus,ecx,esi};
             ecx+=esi;
         } else mark(list_last,second);
-        edi=rd(0xba9c7u+o,F-0x18u);
-        esi=rd(0xba9c8u+o,F-0x14u);
+        edi=pop(0xba9c7u+o);
+        esi=pop(0xba9c8u+o);
         st(0xba9c9u+o,ebx,4,edx);
         eax=rd(0xba9cbu+o,eax+4u);
-        ebp=rd(0xba9ceu+o,F-0x10u);
-        rd(0xba9cfu+o,F-0xcu);
+        ebp=pop(0xba9ceu+o);
+        rd(0xba9cfu+o,F-0xcu);esp=F;
     }
 
     // Sphere test of the reference payload EBX against the center EDI.
@@ -206,7 +294,9 @@ template<class State,class Flood> struct Closure {
             x[1]=x[0];
             x[1]=mul_ss(x[1],x[0]);
         }
-        return comiss_below(x[1],x[5]);
+        s.flags.scalar_compare(x[1],x[5],false);
+        pending={live};
+        return s.flags.cf;
     }
 
     // BD1C5 (second: BD310, PCs +0x14B outside the sphere test): walk one
@@ -217,21 +307,29 @@ template<class State,class Flood> struct Closure {
         for(;;) {
             ecx=(ecx&0xffffff00u)|rd(0xbd1c5u+o,ebx,1);
             esi=1u<<(ecx&31u);
+            pending={shift,eax,ecx&31u};
             ecx=rd(0xbd1ceu+o,E+8u);
+            pending={logic,ecx&esi};
             if(!(ecx&esi))mark(type_reject,second);
             else {
                 esi=rd(0xbd1ddu+o,0x4eabccu);
                 ecx=eax&0xffffu;
-                if(rd(0xbd1ebu+o,0x4eabd0u+ecx*4u)==esi)mark(seen_reject,second);
+                pending={logic,ecx};
+                const auto stamp=rd(0xbd1ebu+o,0x4eabd0u+ecx*4u);
+                pending={compare,stamp,esi};
+                if(stamp==esi)mark(seen_reject,second);
                 else {
                     st(0xbd1f8u+o,0x4eabd0u+ecx*4u,4,esi);
                     if(outside(second))mark(sphere_reject,second);
                     else {
                         ecx=rd(0xbd24eu+o,F+0x10u);
-                        if(s16(ecx)>=s16(rd(0xbd252u+o,E+0x1cu,2))){mark(output_full,second);return true;}
+                        const auto capacity=rd(0xbd252u+o,E+0x1cu,2);
+                        pending={compare_word,ecx,capacity};
+                        if(s16(ecx)>=s16(capacity)){mark(output_full,second);return true;}
                         mark(sphere_accept,second);
                         ebp=rd(0xbd260u+o,E+0x18u);
                         esi=sx16(ecx);
+                        pending={increment,ecx,(ecx&0xffffu)<capacity};
                         ++ecx;
                         st(0xbd26bu+o,ebp+esi*4u,4,eax);
                         ebp=rd(0xbd26fu+o,pool);
@@ -239,22 +337,33 @@ template<class State,class Flood> struct Closure {
                     }
                 }
             }
+            pending={compare,edx,0xffffffffu};
             if(edx==0xffffffffu){mark(walk_end,second);ecx=0xffffffffu;}
             else {
                 mark(walk_next,second);
                 esi=rd(0xbd27eu+o,ebp+0x24u);
                 edi=rd(0xbd281u+o,ebp+0x44u);
-                edx=(edx&0xffffu)*esi+edi;
+                edx=(edx&0xffffu)*esi;
+                pending={plus,edx,edi};
+                edx+=edi;
                 ecx=edx;
                 edx=rd(0xbd291u+o,ecx+8u);
                 ebx=ecx+0xcu;
                 // The prefetch address (EAX) is overwritten below at BD2C2.
-                if(edx!=0xffffffffu){mark(next_more,second);eax=(edx&0xffffu)*esi+edi;}
-                else mark(next_last,second);
+                if(edx!=0xffffffffu) {
+                    mark(next_more,second);
+                    eax=(edx&0xffffu)*esi;
+                    pending={plus,eax,edi};
+                    eax+=edi;
+                } else {
+                    pending={compare,edx,0xffffffffu};
+                    mark(next_last,second);
+                }
                 ecx=rd(0xbd2acu+o,ecx+4u);
                 edi=rd(0xbd2afu+o,E+0x10u);
                 st(0xbd2b6u+o,slot,4,edx);
             }
+            pending={compare,ecx,0xffffffffu};
             eax=ecx;
             if(ecx==0xffffffffu)return false;
         }
@@ -263,40 +372,48 @@ template<class State,class Flood> struct Closure {
     void exit_count() {
         mark(Branch::exit_count);
         eax=(eax&0xffff0000u)|rd(0xbd42bu,F+0x10u,2);
-        edi=rd(0xbd430u,F);esi=rd(0xbd431u,F+4u);ebp=rd(0xbd432u,F+8u);
+        edi=pop(0xbd430u);esi=pop(0xbd431u);ebp=pop(0xbd432u);
         st(0xbd433u,0x4eabc8u,1,ebx&0xffu);
-        ebx=rd(0xbd439u,F+12u);
+        ebx=pop(0xbd439u);
+        pending={plus,esp,0x420u};esp=E;
         rd(0xbd440u,E);final_pc=0xbd440u;
     }
     void exit_full() {
-        edi=rd(0xbd443u,F);esi=rd(0xbd444u,F+4u);ebp=rd(0xbd445u,F+8u);
+        edi=pop(0xbd443u);esi=pop(0xbd444u);ebp=pop(0xbd445u);
         st(0xbd446u,0x4eabc8u,1,0);
         eax=(eax&0xffff0000u)|(ecx&0xffffu);
-        ebx=rd(0xbd450u,F+12u);
+        ebx=pop(0xbd450u);
+        pending={plus,esp,0x420u};esp=E;
         rd(0xbd457u,E);final_pc=0xbd457u;
     }
 
     void run() {
+        pending={compare,E,0x420u};
         eax=rd(0xbd086u,E+8u);
-        st(0xbd08du,E-0x424u,4,ebx);
-        st(0xbd08eu,E-0x428u,4,ebp);
+        push(0xbd08du,ebx);
+        push(0xbd08eu,ebp);
         ebx=0;
         const bool all_types=!eax;
-        st(0xbd093u,E-0x42cu,4,esi);
-        st(0xbd094u,E-0x430u,4,edi);
+        pending={compare,eax,ebx};
+        push(0xbd093u,esi);
+        push(0xbd094u,edi);
         st(0xbd095u,F+0x10u,4,0);
         if(all_types){mark(types_default);st(0xbd09bu,E+8u,4,0xffffffffu);} else mark(types_given);
-        if(!rd(0xbd0a6u,E+4u)){mark(lists_default);st(0xbd0afu,E+4u,4,0xffffffffu);} else mark(lists_given);
+        const auto lists=rd(0xbd0a6u,E+4u);
+        pending={compare,lists,ebx};
+        if(!lists){mark(lists_default);st(0xbd0afu,E+4u,4,0xffffffffu);} else mark(lists_given);
         eax=rd(0xbd0bau,E+0xcu);
         eax=(eax&0xffff0000u)|rd(0xbd0c1u,eax+4u,2);
+        pending={compare_word,eax,0xffffu};
         edi=rd(0xbd0c9u,E+0x10u);
         st(0xbd0d0u,F+0x14u,4,0);
         bool reload=true;
         if((eax&0xffffu)==0xffffu)mark(no_cluster);
         else {
             x[4]=load_ss(rd(0xbd0d6u,E+0x14u));
-            auto flags=s.flags;
+            auto &flags=s.flags;
             flags.scalar_compare(x[4],load_ss(rd(0xbd0dfu,0x46a0e8u)),false);
+            pending={live};
             if(flags.cf || flags.zf) {
                 mark(radius_single);
                 st(0xbd16fu,F+0x14u,4,1);
@@ -309,14 +426,19 @@ template<class State,class Flood> struct Closure {
                 ecx=flags.increment(ecx,4,false);
                 st(0xbd0fau,0x4f3ce4u,4,ecx);
                 ecx=F+0x30u;
-                st(0xbd104u,F-4u,4,ecx);
-                st(0xbd105u,F-8u,4,0x200u);
-                st(0xbd10au,F-0xcu,4,edx);
-                st(0xbd10bu,F-0x10u,4,edi);
-                st(0xbd10cu,F-0x14u,4,eax);
-                st(0xbd10du,0x4f3ce1u,1,1);
-                st(0xbd114u,F-0x18u,4,0xbd119u);
-                child(flags);
+                auto *suspended=player;
+                player=nullptr;
+                if(!direct_child(flags)) {
+                    push(0xbd104u,ecx);
+                    push(0xbd105u,0x200u);
+                    push(0xbd10au,edx);
+                    push(0xbd10bu,edi);
+                    push(0xbd10cu,eax);
+                    st(0xbd10du,0x4f3ce1u,1,1);
+                    push(0xbd114u,0xbd119u);
+                    child(flags);
+                }
+                if(suspended)player=s.observe ? suspended->invalidate() : suspended->resume();
                 st(0xbd11du,0x4f3ce1u,1,ebx&0xffu);
                 st(0xbd123u,F+0x14u,4,eax);
                 if(s16(eax)>0x200){mark(flood_clamped);st(0xbd129u,F+0x14u,4,0x200u);} else mark(flood_kept);
@@ -325,53 +447,62 @@ template<class State,class Flood> struct Closure {
         if(reload)x[4]=load_ss(rd(0xbd131u,E+0x14u));
         // BD13A: new query stamp, then the cluster loop.
         edx=rd(0xbd13au,0x4eabccu)+1u;
-        eax=0;
+        eax=0;pending={logic,eax};
         const auto clusters=rd(0xbd143u,F+0x14u,2);
+        pending={compare_word,clusters,ebx};
         st(0xbd148u,0x4eabccu,4,edx);
         st(0xbd14eu,0x4eabc8u,1,1);
         st(0xbd155u,F+0x24u,4,eax);
         if(s16(clusters)<=s16(ebx)){mark(no_clusters);exit_count();return;}
         ecx=rd(0xbd15fu,E+4u)&1u;
+        pending={logic,ecx};
         st(0xbd169u,F+0x28u,4,ecx);
         for(bool first=true;;first=false) {
             if(!first)ecx=rd(0xbd17eu,F+0x28u);
             eax=sx16(eax);
+            esi=0;pending={compare,ecx,ebx};
             const bool skip=ecx==ebx;
             esi=rd(0xbd189u,F+0x30u+eax*2u,2);
             st(0xbd18eu,F+0x2cu,4,esi);
             if(skip)mark(first_skipped);
             else {
                 ecx=F+0x18u;edx=sx16(esi);
-                st(0xbd19fu,F-4u,4,ecx);
+                push(0xbd19fu,ecx);
                 st(0xbd1a0u,F+0x18u,4,ebx);
-                st(0xbd1a4u,F-8u,4,edx);
+                push(0xbd1a4u,edx);
                 ebx=F+0x20u;
-                st(0xbd1a9u,F-0xcu,4,0xbd1aeu);
+                push(0xbd1a9u,0xbd1aeu);
                 begin(false);
+                pending={compare,eax,0xffffffffu};
                 if(eax!=0xffffffffu) {
                     ebx=rd(0xbd1b7u,F+0x18u);edx=rd(0xbd1bbu,F+0x20u);ebp=rd(0xbd1bfu,0x4eabb4u);
                     if(walk(false)){exit_full();return;}
                     esi=rd(0xbd2cau,F+0x2cu);
                 }
-                ebx=0;
+                ebx=0;pending={logic,ebx};
             }
-            if(!(rd(0xbd2d0u,E+4u,1)&2u))mark(second_skipped);
+            const auto second_mask=rd(0xbd2d0u,E+4u,1)&2u;
+            pending={logic,second_mask};
+            if(!second_mask)mark(second_skipped);
             else {
                 edx=F+0x18u;eax=sx16(esi);
-                st(0xbd2e5u,F-4u,4,edx);
+                push(0xbd2e5u,edx);
                 st(0xbd2e6u,F+0x18u,4,ebx);
-                st(0xbd2eau,F-8u,4,eax);
+                push(0xbd2eau,eax);
                 ebx=F+0x1cu;
-                st(0xbd2efu,F-0xcu,4,0xbd2f4u);
+                push(0xbd2efu,0xbd2f4u);
                 begin(true);
+                pending={compare,eax,0xffffffffu};
                 if(eax!=0xffffffffu) {
                     ebx=rd(0xbd2fdu,F+0x18u);edx=rd(0xbd301u,F+0x1cu);ebp=rd(0xbd305u,0x4eaba8u);
                     if(walk(true)){exit_full();return;}
                 }
-                ebx=0;
+                ebx=0;pending={logic,ebx};
             }
-            eax=rd(0xbd417u,F+0x24u)+1u;
+            eax=rd(0xbd417u,F+0x24u);
+            pending={increment,eax,0u};++eax;
             const auto limit=rd(0xbd41cu,F+0x14u,2);
+            pending={compare_word,eax,limit};
             st(0xbd421u,F+0x24u,4,eax);
             if(!(s16(eax)<s16(limit))){mark(cluster_end);break;}
             mark(cluster_repeat);
@@ -443,7 +574,7 @@ template<class State,class Reference,class Flood> void verify(State &s,Reference
     try {struct Hold{Hold(){bypass()=true;}~Hold(){bypass()=false;}} hold;reference(original);}
     catch(const std::exception &e){original_fault=e.what();}
     if(native_stores!=original_stores || native_fault!=original_fault ||
-       (native_fault.empty() && !same_state(native,original))) {
+       !same_state(native,original)) {
         std::size_t at=0;while(at<native_stores.size() && at<original_stores.size() && native_stores[at]==original_stores[at])++at;
         std::string detail="Native object sphere query differs from BD080 at store "+std::to_string(at)+" of "+
             std::to_string(native_stores.size())+"/"+std::to_string(original_stores.size());
@@ -464,7 +595,7 @@ inline bool in_closure(std::uint32_t site) {
 // Admission keeps every case outside the authenticated domain translated:
 // another image, an active MMX register file, unmasked SSE exceptions,
 // active traces, arbitrary store observers and service sites in the closure.
-template<class State,class Reference,class Flood> bool bridge(State &s,Reference reference,Flood flood) {
+template<Caller Site=Caller::none,class State,class Reference,class Flood> bool bridge(State &s,Reference reference,Flood flood) {
     if(!backend || reference_mode() || bypass() || s.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
     if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
     if((_mm_getcsr()&0x1f80u)!=0x1f80u)return false;
@@ -482,7 +613,7 @@ template<class State,class Reference,class Flood> bool bridge(State &s,Reference
         cursor=policy->position;
     }
     if(verify_mode())verify(s,reference,flood);
-    Closure<State,Flood> closure{s,flood,cursor};
+    Closure<State,Flood,Site> closure{s,flood,cursor};
     closure.load();closure.run();closure.publish();
     coverage().fetch_or(closure.hit,std::memory_order_relaxed);
     return true;

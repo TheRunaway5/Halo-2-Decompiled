@@ -3,11 +3,37 @@
 #include "pstencil/campaign_lighting_timing.hpp"
 #include "pstencil/native_tu15_light_view_systems.hpp"
 #include "pstencil/native_tu15_light_visibility_frame.hpp"
+#include "rendering/native_tu15_receiver_transfers.hpp"
+#include "rendering/native_tu15_view_setup.hpp"
 
 #include <bit>
+#include <type_traits>
 
 namespace halo2::native_light_view_detail {
 namespace logic = native_light_view;
+
+inline bool reference_shadow_context() {
+    static const bool enabled=[] {
+        const auto *value=std::getenv("HALO2_REFERENCE_SHADOW_CONTEXT");
+        return value && *value;
+    }();
+    return enabled;
+}
+
+inline void record_shadow_context() {
+    static const bool report=[] {
+        const auto *value=std::getenv("HALO2_RECEIVER_TRANSFER_STATS");
+        return value && *value;
+    }();
+    if(report) {
+        struct Count {
+            unsigned long long calls{};
+            ~Count() {std::fprintf(stderr,"Native shadow context: site=0x135870 calls=%llu\n",calls);}
+        };
+        thread_local Count count;
+        ++count.calls;
+    }
+}
 
 template<class State, class Call, class Before>
 class Adapter : public native_light_visibility_detail::Frame<State, Call, Before> {
@@ -26,9 +52,128 @@ class Adapter : public native_light_visibility_detail::Frame<State, Call, Before
     static constexpr std::uint32_t collecting_clusters = 0x4eabc8;
     static constexpr std::uint32_t object_epoch = 0x4ecbd8;
     static constexpr std::uint32_t collecting_objects = 0x4ecbd4;
+    pstencil::CampaignLightingPassTimings *timing_{};
+
+    // The translated 135870 publishes ESP before the provider sees PUSH.
+    // Preserve that fault prefix even though 134C00 uses its own frame ABI.
+    void context_push(std::uint32_t pc, std::uint32_t value) {
+        at(pc);
+        s_.push(pc, value);
+    }
+
+    // 135870 builds the secondary view from its cluster and sphere. No
+    // cluster means an empty list. A radius below or equal to the original
+    // threshold (including unordered) selects just the starting cluster.
+    void collect_context_clusters() {
+        constexpr std::uint32_t capacity = 512;
+        constexpr std::uint32_t query_epoch = 0x4f3ce4;
+        constexpr std::uint32_t querying = 0x4f3ce1;
+        s_.set(ecx, load(0x135879, reg(esi) + 8, 2), 2, 0);
+        const auto radius = load(0x13587d, reg(esi) + 0x2a74);
+        s_.xmm[0] = _mm_set_ss(std::bit_cast<float>(radius));
+        reg(eax) = s_.flags.logic(0, 4);
+        s_.flags.minus(reg(ecx) & 0xffffu, 0xffffffffu, 2);
+        context_push(0x13588b, reg(edi));
+        write(0x13588c, reg(esp) + 8, radius, 4);
+        if(s_.flags.zf) return;
+        const auto threshold = load(0x135894, 0x46a0e8);
+        s_.flags.scalar_compare(s_.xmm[0], _mm_set_ss(std::bit_cast<float>(threshold)), false);
+        if(s_.flags.cf || s_.flags.zf) {
+            reg(eax) = 1;
+            write(0x13595f, reg(esp) + 12, reg(ecx) & 0xffffu, 2);
+            return;
+        }
+        reg(edx) = load(0x1358a1, reg(esp) + 8);
+        reg(edi) = load(0x1358a5, query_epoch);
+        reg(eax) = reg(esp) + 12;
+        context_push(0x1358af, reg(eax));
+        context_push(0x1358b0, capacity);
+        context_push(0x1358b5, reg(edx));
+        reg(eax) = reg(esi) + 0x2a68;
+        context_push(0x1358bc, reg(eax));
+        reg(edi) = s_.flags.increment(reg(edi), 4, false);
+        context_push(0x1358be, reg(ecx));
+        write(0x1358bf, query_epoch, reg(edi), 4);
+        write(0x1358c5, querying, 1, 1);
+        context_push(0x1358cc, 0x1358d1);
+        this->call_(s_, 0x14d0e0, 0x1358cc);
+        s_.flags.minus(reg(eax) & 0xffffu, capacity, 2);
+        write(0x1358d5, querying, 0, 1);
+        if(!s_.flags.zf && s_.flags.sf == s_.flags.of) reg(eax) = capacity;
+    }
+
+    // Keep the original reloads. The descriptor and count are source memory,
+    // and writes may change the next iteration's targets or stopping point.
+    void publish_context_clusters() {
+        constexpr std::uint32_t count = 0xa6c, entries = 0xa6e, order = 0x1770;
+        const auto signed_count = [&](std::uint32_t pc, std::uint32_t bank) {
+            const auto value = std::uint16_t(load(pc, bank + count, 2));
+            return std::uint32_t(std::int32_t(std::bit_cast<std::int16_t>(value)));
+        };
+        reg(ecx) = load(0x1358e3, reg(esi));
+        write(0x1358e5, reg(ecx) + count, reg(eax) & 0xffffu, 2);
+        reg(eax) = load(0x1358ec, reg(esi));
+        reg(ecx) = s_.flags.logic(0, 4);
+        s_.flags.minus(load(0x1358f0, reg(eax) + count, 2), 0, 2);
+        if(!s_.flags.zf && s_.flags.sf == s_.flags.of) {
+            reg(edx) = s_.flags.logic(0, 4);
+            reg(edi) = order;
+            context_push(0x135900, reg(ebp));
+            do {
+                s_.set(ebp, load(0x135901, reg(esp) + 16 + reg(ecx) * 2, 2), 2, 0);
+                const auto entry = reg(eax) + entries + reg(edx);
+                write(0x135906, entry, reg(ebp) & 0xffffu, 2);
+                write(0x13590e, entry + 2, 0, 2);
+                reg(eax) = load(0x135918, reg(esi));
+                write(0x13591a, reg(eax) + reg(edi), reg(ecx), 4);
+                reg(eax) = load(0x13591d, reg(esi));
+                reg(ebp) = signed_count(0x13591f, reg(eax));
+                reg(ecx) = s_.flags.increment(reg(ecx), 4, false);
+                reg(edi) = s_.flags.plus(reg(edi), 4, 4);
+                reg(edx) = s_.flags.plus(reg(edx), 26, 4);
+                s_.flags.minus(reg(ecx), reg(ebp), 4);
+            } while(s_.flags.sf != s_.flags.of);
+            reg(ebp) = pop(0x135931);
+        }
+        reg(esi) = load(0x135932, reg(esi));
+        reg(eax) = signed_count(0x135934, reg(esi));
+        context_push(0x13593b, reg(esi));
+        context_push(0x13593c, 0x176240);
+        reg(edx) = reg(esp) + 16;
+        reg(ecx) = reg(esi) + order;
+        context_push(0x13594b, reg(edx));
+        context_push(0x13594c, 0x135951);
+        this->call_(s_, 0x140910, 0x13594c);
+    }
+
+    void build_shadow_context() {
+        record_shadow_context();
+        reg(esp) = s_.flags.minus(reg(esp), 0x404, 4);
+        context_push(0x135876, reg(esi));
+        reg(esi) = reg(eax);
+        collect_context_clusters();
+        publish_context_clusters();
+        reg(edi) = pop(0x135951);
+        reg(esi) = pop(0x135952);
+        reg(esp) = s_.flags.plus(reg(esp), 0x404, 4);
+        finish_return(0x135959, 0);
+    }
 
 public:
-    using Base::Base;
+    Adapter(State &state, Call &call, Before &before, pstencil::CampaignLightingPassTimings *timing=nullptr)
+        : Base(state,call,before), timing_(timing) {}
+
+    void prepare_view() {
+        if constexpr(std::is_same_v<Before,native_light_visibility_detail::Noop> && std::is_empty_v<Call> &&
+                     std::is_base_of_v<physics_contact_runtime_detail::State,State>) {
+            if(reg(eax)==2u && reg(ecx)==1u && !timing_ && native_raw_x87_detail::skip_hook<Before>() &&
+               !native_mopp_ray_caller_detail::reference_words() &&
+               native_view_setup_detail::admitted(s_) && native_receiver_transfers::Scope::shadow_setup(s_))return;
+        }
+        begin();
+        setup_view();
+    }
+
 
     void begin() {
         const bool secondary = s_.flags.logic(reg(eax), 4) != 0;
@@ -89,6 +234,17 @@ public:
 
     void reuse_context() {
         reg(eax) = reg(esi);
+        if(reg(eax) == secondary_view && native_raw_x87_detail::skip_hook<Before>() &&
+           !reference_shadow_context()) {
+            const auto *scope = native_receiver_transfers::current(s_);
+            if(scope && scope->shadow_context(reg(esp))) {
+                push(0x134c6b, 0x134c70);
+                const pstencil::CampaignLightPhaseTimer timer(timing_,
+                    pstencil::CampaignLightPhase::projected_visibility_context_reuse);
+                build_shadow_context();
+                return;
+            }
+        }
         enter(0x134c6b, 0x135870, 0x134c70);
     }
 
@@ -181,7 +337,7 @@ bool bridge(State& state, Call call, Before before = {}) {
                 call(child,target,pc);
             } else call(child,target,pc);
         };
-        Adapter<State, decltype(measured), Before> frame(state, measured, before);
+        Adapter<State, decltype(measured), Before> frame(state, measured, before, timing);
         logic::collect(frame);
         return true;
     }

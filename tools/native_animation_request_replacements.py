@@ -9,6 +9,10 @@ HEADER = 'gameplay/animation/native_tu15_animation_request.hpp'
 INCLUDE = f'#include "{HEADER}"\n'
 DETAIL = 'halo2::native_animation_request'
 DISPATCH = 'case 0x113d30u:run_113d30(s);break;'
+# Both vehicle calls leave the controller's remapped unit for LiveSupport.
+# The direct entry needs its exact dispatch, 113D30, F8BD0 and their children.
+VEHICLE_UNIT = '03215d994704c27fae6d0a4dcae04b5873dec9fd3c600cdca61b79d993e2e022'
+VEHICLE_CALLS = '#define HALO2_BOUND_TU15_VEHICLE_CALLS 1\n'
 PUSH = re.compile(r'\bs\.push\((0x[0-9a-f]+u,)([^;\n]+)\);')
 DIRECT = re.compile(r's\.push\(0x([0-9a-f]+)u,0x([0-9a-f]+)u\);run_([0-9a-f]+)\(s\);')
 ROUTED = re.compile(r'\{const auto target=0x([0-9a-f]+)u;s\.push\(0x([0-9a-f]+)u,0x([0-9a-f]+)u\);'
@@ -57,6 +61,10 @@ def hook(body):
             '        }\n    }))return;\n')
 
 
+def vehicle_marker(canonical):
+    return VEHICLE_CALLS if digest(canonical) == VEHICLE_UNIT else ''
+
+
 def install(canonical, prepared):
     if 'void source_run_physics_live_support_tu15(' not in canonical:
         return prepared,[]
@@ -75,4 +83,5 @@ def install(canonical, prepared):
             raise ValueError(f'Authenticated 113D30 child {target:x} disappeared')
     body=retained(match[0])
     opening=body.index('{')+1
-    return INCLUDE+prepared[:match.start()]+body[:opening]+hook(match[0])+body[opening:]+prepared[match.end():],['113d30']
+    marker = vehicle_marker(canonical)
+    return marker+INCLUDE+prepared[:match.start()]+body[:opening]+hook(match[0])+body[opening:]+prepared[match.end():],['113d30']

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/weapons/native_tu15_weapon_reload.hpp"
+#include "physics/runtime/native_tu15_frame_object_velocity.hpp"
 
 namespace halo2::native_tu15_projectile_muzzle {
 using namespace native_tu15_weapon_reload;
@@ -328,7 +329,8 @@ struct Muzzle : Frame<State> {
         }
         query = this->read(0xcaa87u, stack + 0x2cu);
         this->push(0xcaa8bu, 0u);
-        call(0xcaa8du, 0xbc200u);
+        if (!native_frame_object_velocity::transfer_live(this->state, 0xcaa8du, 0xcaa92u))
+            call(0xcaa8du, 0xbc200u);
         this->at(0xcaa92u);
         stack = flags.plus(stack, local_bytes, 4);
         this->finish(0xcaa95u, 24u);

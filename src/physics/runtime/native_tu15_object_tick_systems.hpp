@@ -259,7 +259,12 @@ template<class Memory,class A> Search next_in_use(Memory &memory,std::uint32_t a
     if(signed_value(index)>=signed_value(limit))return {SearchEnd::past_limit,index};
     const auto bits=memory.load32(bits_access,at(array,offsetof(DataArray,in_use_bits)));
     // The word of a bit is the index shifted arithmetically, as the original does.
-    while(!(memory.load32(word_access,element(bits,std::uint32_t(signed_value(index)>>5),4))&(1u<<(index&31u)))) {
+    std::uint32_t word;
+    while(!((word=memory.load32(word_access,element(bits,std::uint32_t(signed_value(index)>>5),4)))&(1u<<(index&31u)))) {
+        // A stable bitmap may advance to a set bit or the last clear bit.
+        // Observable and fragmented reads still probe each bit in order.
+        if constexpr(requires{memory.skip_clear(index,limit,word);})
+            if(memory.skip_clear(index,limit,word))return {std::nullopt,index};
         ++index;
         if(signed_value(index)>=signed_value(limit))return {SearchEnd::bits_exhausted,index};
     }

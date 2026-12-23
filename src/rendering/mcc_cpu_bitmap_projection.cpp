@@ -4,6 +4,7 @@
 #include "halo2/source_memory_read_alias_observation_tu15.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <map>
 #include <thread>
 
@@ -11,7 +12,11 @@ namespace halo2::private_cpu_bitmap {
 namespace {
 void require(bool ok,const char* message){if(!ok)throw FormatError(message);}
 unsigned word(const SourceRuntimeMemory& bank,unsigned at){return Bytes(bank.view(at,4)).u32(0);}
-std::vector<std::byte> image_bytes(const SourceRuntimeCacheTagImage& image,unsigned at,std::size_t bytes){
+bool matches_bytes(std::span<const std::byte> actual,std::span<const std::byte> expected) {
+    return actual.size()==expected.size() &&
+        (actual.empty() || std::memcmp(actual.data(),expected.data(),actual.size())==0);
+}
+std::vector<std::byte> image_bytes(const SourceRuntimeCacheTagView& image,unsigned at,std::size_t bytes){
     for(const auto& region:image.regions)if(at>=region.address &&
         std::uint64_t(at)+bytes<=std::uint64_t(region.address)+region.bytes.size()) {
         const auto view=std::span(region.bytes).subspan(at-region.address,bytes);
@@ -19,6 +24,16 @@ std::vector<std::byte> image_bytes(const SourceRuntimeCacheTagImage& image,unsig
     }
     throw FormatError("Private CPU bitmap escaped its complete canonical delivery image");
 }
+struct InlineStampCounts {
+    unsigned long long model{},combat{},retained{},direct{},ordinary{},policy{},reference{},
+        declined{},mismatch{},changed{},bytes{};
+    ~InlineStampCounts() {
+        std::fprintf(stderr,"Native inline bitmap stamps: model=%llu combat=%llu retained=%llu "
+            "direct=%llu ordinary=%llu policy=%llu reference=%llu declined=%llu "
+            "mismatch=%llu changed=%llu bytes=%llu\n",
+            model,combat,retained,direct,ordinary,policy,reference,declined,mismatch,changed,bytes);
+    }
+};
 struct DescriptorRead final:SourcePhysicsContactMemory {
     SourceRuntimeMemory& bank;
     unsigned address,value;
@@ -44,13 +59,14 @@ struct WorldProjection::Impl {
         std::vector<std::byte> source_root_bytes,root_bytes,rows_bytes;
         Backing::SparseRows rows;
     };
-    struct Frame {Owner source;Backing::RetainedFrame retained;};
     const Cache& cache;
     SourceRuntimeMemory& bank;
     const MccRuntimeCacheDelivery& canonical;
     std::unique_ptr<Backing> backing;
     std::map<unsigned,Bank> banks;
-    std::map<std::pair<unsigned,unsigned>,Frame> frames;
+    // Backing captured the full source at stage time, including all encoded
+    // bytes. Keep one handle per (full salt, frame) to that same owner.
+    std::map<std::pair<unsigned,unsigned>,Backing::RetainedFrame> frames;
     // Retain every attempt before publication: a completed failed stage may
     // revoke use while exact allocation receipts still permit prior recovery.
     bool attempted=false;
@@ -74,8 +90,9 @@ struct WorldProjection::Impl {
         require(tag && tag->handle()==selected.tag.handle() && tag->name==selected.tag.name &&
             tag->address==selected.tag.address && tag->size==selected.tag.size,
             "Private CPU bitmap lost its actual full-salt Cache source");
-        require(std::ranges::equal(cache.read_tag_bytes(tag->address,tag->size),selected.source_root_bytes) &&
-            std::ranges::equal(cache.read_tag_bytes(Bytes(selected.source_root_bytes).u32(0x48),selected.rows_bytes.size()),selected.rows_bytes),
+        const auto source_first=Bytes(selected.source_root_bytes).u32(0x48);
+        require(matches_bytes(cache.read_tag_bytes(tag->address,tag->size),selected.source_root_bytes) &&
+            matches_bytes(cache.read_tag_bytes(source_first,selected.rows_bytes.size()),selected.rows_bytes),
             "Private CPU bitmap complete Cache source preimage changed");
         const auto table=canonical.index().table;
         require(word(bank,0x4f0414u)==table && (tag->handle().value&65535u)<canonical.index().count,
@@ -85,10 +102,10 @@ struct WorldProjection::Impl {
             word(bank,entry+8u)==selected.root && word(bank,entry+12u)==tag->size,
             "Private CPU bitmap canonical typed root identity differs");
         require(canonical.runtime_address(tag->address,tag->size)==selected.root &&
-            canonical.runtime_address(Bytes(cache.read_tag_bytes(tag->address,tag->size)).u32(0x48),selected.rows_bytes.size())==selected.first,
+            canonical.runtime_address(source_first,selected.rows_bytes.size())==selected.first,
             "Private CPU bitmap ordinary relocation owner differs");
-        require(std::ranges::equal(bank.view(selected.root,selected.root_bytes.size()),selected.root_bytes) &&
-            std::ranges::equal(bank.view(selected.first,selected.rows_bytes.size()),selected.rows_bytes),
+        require(matches_bytes(bank.view(selected.root,selected.root_bytes.size()),selected.root_bytes) &&
+            matches_bytes(bank.view(selected.first,selected.rows_bytes.size()),selected.rows_bytes),
             "Private CPU bitmap canonical root or complete168-byte bank changed");
     }
     Bank qualified(TagHandle handle)const {
@@ -103,7 +120,9 @@ struct WorldProjection::Impl {
             "Private CPU bitmap source count differs from its complete Cache bank");
         const auto root=canonical.runtime_address(tag.address,tag.size);
         const auto first=canonical.runtime_address(source_first,std::size_t(count)*168);
-        const auto image=canonical.tag_image();
+        // Each bitmap owns two exact preimages. Borrow the admitted delivery
+        // while copying them instead of cloning the map's entire tag bank.
+        const auto image=canonical.tag_view();
         auto expected_root=image_bytes(image,root,tag.size);
         auto expected_rows=image_bytes(image,first,std::size_t(count)*168);
         require(Bytes(expected_root).u32(0x44)==count && Bytes(expected_root).u32(0x48)==first,
@@ -150,13 +169,20 @@ bool WorldProjection::matches_read_only_checkpoint_for_restore(
         return same;
     }catch(...){return false;}
 }
+InlineBitmapStamp::Result InlineBitmapStamp::read(WorldProjection& projection,TagHandle bitmap,unsigned root,
+    const native_frame_tick::Owner& frame,Caller caller,bool eligible) {
+    InlineBitmapStamp stamp(frame,caller,eligible);
+    const auto row=projection.stage_frame(bitmap,root,0,false,&stamp);
+    return {row,stamp.written};
+}
 unsigned WorldProjection::first_row_for_canonical_root(TagHandle bitmap,unsigned canonical_root){
     return stage_frame(bitmap,canonical_root,0,false);
 }
 unsigned WorldProjection::row_for_canonical_frame(TagHandle bitmap,unsigned canonical_root,unsigned frame){
     return stage_frame(bitmap,canonical_root,frame,true);
 }
-unsigned WorldProjection::stage_frame(TagHandle bitmap,unsigned canonical_root,unsigned frame,bool resource_only){
+unsigned WorldProjection::stage_frame(TagHandle bitmap,unsigned canonical_root,unsigned frame,bool resource_only,
+                                      InlineBitmapStamp* stamp){
     auto& state=*impl_;
     require(!state.backing || !state.backing->poisoned(),"Private inline CPU bitmap resource publication previously failed");
     auto found=state.banks.find(bitmap.value);
@@ -177,7 +203,8 @@ unsigned WorldProjection::stage_frame(TagHandle bitmap,unsigned canonical_root,u
             selected.tag.name+" frame"+std::to_string(frame)+" format"+std::to_string(format));
     const auto key=std::pair{bitmap.value,frame};
     auto known=state.frames.find(key);
-    if(known==state.frames.end()){
+    const bool hit=known!=state.frames.end();
+    if(!hit){
         auto source=load(state.cache,bitmap,frame,resource_only);
         require(source.count==selected.count && source.bitmap.handle()==bitmap &&
             source.bitmap.address==selected.tag.address && source.bitmap.size==selected.tag.size &&
@@ -192,21 +219,50 @@ unsigned WorldProjection::stage_frame(TagHandle bitmap,unsigned canonical_root,u
             staged.reset();
         }
         auto retained=state.backing->stage(source,found->second.rows);
-        known=state.frames.emplace(key,Impl::Frame{std::move(source),std::move(retained)}).first;
+        known=state.frames.emplace(key,std::move(retained)).first;
+        // Only a miss ran topology callbacks since current(selected).
+        state.current(found->second);
     }
     auto& active=state.banks.at(bitmap.value);
-    state.current(active);
     require(active.root==canonical_root,"Private inline CPU bitmap canonical root changed");
-    known->second.retained.validate(state.bank);
-    (void)state.backing->refresh(known->second.source,known->second.retained);
+    if(stamp) {
+        // Only the two authenticated D5610 providers pass a stamp. Keep all
+        // staged misses and every observed or unsealed write on the ordinary
+        // path. The same D5506 lease proves the entire retained image.
+        static const bool reference=std::getenv("HALO2_REFERENCE_INLINE_BITMAP_STAMPS")!=nullptr;
+        static const bool measure=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+        const bool admitted=hit && stamp->eligible && !reference;
+        Backing::StampProof proof;
+        stamp->written=admitted && state.backing->try_refresh_lookup(
+            known->second,stamp->owner,measure?&proof:nullptr);
+        if(measure) {
+            thread_local InlineStampCounts counts;
+            if(stamp->caller==InlineBitmapStamp::Caller::model)++counts.model;
+            else ++counts.combat;
+            counts.retained+=hit;
+            counts.direct+=stamp->written;
+            counts.ordinary+=!stamp->written;
+            counts.policy+=hit && !stamp->eligible;
+            counts.reference+=hit && stamp->eligible && reference;
+            counts.declined+=admitted && !stamp->written && !proof.mismatch;
+            counts.mismatch+=proof.mismatch;
+            counts.changed+=proof.changed;
+            counts.bytes+=proof.bytes;
+        }
+    }
+    if(!stamp || !stamp->written) {
+        known->second.validate(state.bank);
+        (void)state.backing->refresh_retained(known->second);
+    }
     // Refresh writes invoke the real bank's observers; requalify the source
     // after that publication before returning this actual owned frame row.
     state.current(active);
-    require(known->second.retained.row()==active.rows.base()+frame*116u,"Private CPU bitmap frame differs from its sparse owner");
-    return known->second.retained.row();
+    require(known->second.row()==active.rows.base()+frame*116u,"Private CPU bitmap frame differs from its sparse owner");
+    return known->second.row();
 }
 void WorldProjection::lookup(SourcePhysicsWorldRuntimeAbi& abi,SourcePhysicsFactoryFloatingPoint fp,
     const SourcePhysicsWorldRuntimeServices& services,const SourcePhysicsContactRecordObserver& observe){
+    auto *stamp=StampScope::take(*this);
     auto& state=*impl_;
     require(!state.backing || !state.backing->poisoned(),"Private CPU bitmap resource publication previously failed");
     const TagHandle bitmap{abi.gp[0]};
@@ -229,6 +285,7 @@ void WorldProjection::lookup(SourcePhysicsWorldRuntimeAbi& abi,SourcePhysicsFact
         "Private CPU bitmap pixel sampling format is not qualified");
     const auto key=std::pair{bitmap.value,unsigned(frame)};
     auto known=state.frames.find(key);
+    const bool hit=known!=state.frames.end();
     if(known==state.frames.end()){
         auto source=load(state.cache,bitmap,unsigned(frame));
         require(source.count==selected.count && source.bitmap.address==selected.tag.address &&
@@ -244,12 +301,16 @@ void WorldProjection::lookup(SourcePhysicsWorldRuntimeAbi& abi,SourcePhysicsFact
             staged.reset();
         }
         auto retained=state.backing->stage(source,found->second.rows);
-        known=state.frames.emplace(key,Impl::Frame{std::move(source),std::move(retained)}).first;
+        known=state.frames.emplace(key,std::move(retained)).first;
+        state.current(found->second);
     }
     auto& active=state.banks.at(bitmap.value);
-    state.current(active);
-    known->second.retained.validate(state.bank);
-    (void)state.backing->refresh(known->second.source,known->second.retained);
+    if(stamp && hit && !observe && state.backing->try_refresh_lookup(known->second,stamp->owner)) {
+        stamp->written=true;
+    } else {
+        known->second.validate(state.bank);
+        (void)state.backing->refresh_retained(known->second);
+    }
     // The stamp write runs the real bank's guards/observers. Admit the full
     // canonical source again after that publication, before original lookup.
     state.current(active);
@@ -257,7 +318,7 @@ void WorldProjection::lookup(SourcePhysicsWorldRuntimeAbi& abi,SourcePhysicsFact
     observe_source_memory_read_alias_tu15(state.bank,{0x13a030u,word(state.bank,abi.gp[4]),
         active.root+0x48u,word(state.bank,active.root+0x48u),active.rows.base(),bitmap.value,unsigned(frame)});
     source_run_lens_draw_tu15(memory,0x13a030u,abi,fp,services,observe);
-    require(abi.gp[0]==known->second.retained.row(),
+    require(abi.gp[0]==known->second.row(),
         "Original13A030 did not return its actual owned116-byte CPU row");
 }
 void WorldProjection::lookup_dimensions(SourcePhysicsWorldRuntimeAbi& abi,SourcePhysicsFactoryFloatingPoint fp,

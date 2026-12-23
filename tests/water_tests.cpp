@@ -1,4 +1,5 @@
 #include "halo2/water.hpp"
+#include "../src/gameplay/multiplayer/local_water_grid.hpp"
 #include "halo2/texture_program.hpp"
 #include "halo2/vertex_program.hpp"
 #include "halo2/texture.hpp"
@@ -141,6 +142,27 @@ int mcc_geometry(const std::filesystem::path& maps) {
       const auto& vertices=definition.geometry.vertices;
       if(vertices.empty())continue;
       check(vertices.size()==8064,"MCC water grid must retain its 2688 authored triangles");
+      LocalWaterGrid grid(vertices,13);
+      SourceSceneVertexStream stream;
+      std::vector<Vertex> output;
+      for(const auto outer:{std::array<std::int16_t,4>{0,0,1080,1920},{540,0,1080,1920},
+                            {0,0,1080,2560},{0,0,480,640}}) {
+        for(unsigned sample=0;sample<12;++sample) {
+          // Equal matrix, translated camera, reversed direction, shifted
+          // decal prefix and a suffix from a separate draw producer.
+          const auto eye=Vec3{float(sample/3)*1.25f,4.5f,1.f};
+          const auto forward=sample<6?Vec3{0,1,0}:Vec3{0,-1,0};
+          const auto frame=water_frame(definition,eye,forward,1.2f,outer,false);
+          stream.prefix.resize(sample<4?0:3);
+          stream.begin(output,true);
+          grid.append(stream,output,frame);
+          stream.finish(output);
+          check(output.size()==vertices.size()+stream.prefix.size(),"Water range changed triangle order");
+          output.resize(output.size()+27);
+        }
+      }
+      check(grid.samples==48 && grid.updates<grid.samples && grid.updates>1 &&
+            grid.installs==8 && grid.unique()<vertices.size(),"MCC water did not reuse the immutable grid");
       for(std::size_t n=0;n<vertices.size();n+=3) {
         const auto a=vertices[n].position,b=vertices[n+1].position,c=vertices[n+2].position;
         const auto area=(double(b.x)-a.x)*(double(c.y)-a.y)-(double(b.y)-a.y)*(double(c.x)-a.x);

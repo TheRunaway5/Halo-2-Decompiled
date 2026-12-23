@@ -22,8 +22,9 @@
 // The original executes no x87, MMX or SSE instruction, so there is no FP
 // scope: the children open their own.
 //
-// Children stay genuine and are entered through the unit's own route (the
-// Call supplied by the generated owner): 171070 and 135B60 (each with its own
+// A checked 135B60 sphere rejection may share its caller's stack window.
+// Other children use the unit's own route (the Call supplied by the
+// generated owner): 171070 and 135B60 (each with its own
 // native bridge), and the external owners 135540, C5980, C5170 and C5140,
 // which the unit's dispatcher hands to the State's required boundary. The
 // queue append 166B60 is a pure leaf and runs inline (its frame, arguments
@@ -38,16 +39,20 @@
 // HALO2_CENSUS_NATIVE_BRIDGES=1 also admits the uncursored census callbacks
 // (the closure, 134D30 and 166B60, holds no service PC).
 #include "rendering/native_tu15_cluster_contents_systems.hpp"
+#include "halo2/detail/render_visibility_stats.hpp"
 #include "rendering/native_tu15_receiver_transfers.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "pstencil/campaign_lighting_timing.hpp"
+#include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <thread>
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include "physics/runtime/native_tu15_mopp_ray_caller_frame.hpp"
+#include "rendering/native_tu15_object_admission.hpp"
+#include <type_traits>
 #endif
 
 namespace halo2::native_cluster_contents_detail {
@@ -59,6 +64,13 @@ using logic::Kept;
 
 struct Noop {static constexpr bool silent_hook=true;template<class State>void operator()(State&,std::uint32_t)const{}};
 inline bool reference(){static const bool value=[]{const auto*p=std::getenv("HALO2_REFERENCE_CLUSTER_CONTENTS");return p&&*p;}();return value;}
+inline bool reference_object_call() {
+    static const bool value=[] {
+        const auto *flag=std::getenv("HALO2_REFERENCE_SHADOW_OBJECT_CALL");
+        return flag && *flag;
+    }();
+    return value;
+}
 template<class State>bool policy_admitted(const State&s){
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     if(s.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
@@ -110,6 +122,35 @@ inline Hardware sky_head_offset(std::uint32_t cluster,std::uint32_t flags){
     return{cluster,(status&0xd5u)|((overflow&1u)<<11u)};
 }
 
+// The joined 135B60 negative exit ends before 135970's first x87 operation.
+// With no callback between scope entry and exit, the raw scope would save
+// the host lanes, install an empty source file, then restore the same host
+// lanes and controls. It publishes the source status including sticky flags.
+// Only omit that round trip if the full live status already matches.
+template<class State>bool retain_rejection_fp(State& s) noexcept {
+    static const bool reference=std::getenv("HALO2_REFERENCE_SHADOW_REJECTION_FP") ||
+        std::getenv("HALO2_REFERENCE_EMPTY_FP_TRANSFER");
+    if(reference || detail::RenderVisibilityStats::active || s.fp.count || s.fp.top ||
+       native_raw_x87_detail::scoped_access_reference() || !native_raw_x87_detail::supported(s))return false;
+    std::uint16_t status;
+    asm volatile("fnstsw %0":"=m"(status));
+    if(status!=s.fp.word())return false;
+    s.fp.status=status;
+    return true;
+}
+inline void record_rejection_fp(bool retained) {
+    static const bool enabled=[] {
+        const auto* flag=std::getenv("HALO2_RECEIVER_TRANSFER_STATS");return flag && *flag;
+    }();
+    if(!enabled)return;
+    struct Counts {
+        unsigned long long retained{},transferred{};
+        ~Counts(){std::fprintf(stderr,"Shadow rejection x87: retained=%llu transferred=%llu\n",retained,transferred);}
+    };
+    thread_local Counts counts;
+    ++(retained?counts.retained:counts.transferred);
+}
+
 // The ten list walks: the original instruction of each access, and the
 // register that receives the owner. The two collideable walks of step 2 keep
 // their pool in ESI (no pool read).
@@ -129,8 +170,23 @@ inline constexpr WalkSite walk_sites[]{
 };
 static_assert(std::size(walk_sites)==unsigned(Walk::count));
 
-template<class State,class Call,class Before>class Adapter:public native_mopp_ray_caller_detail::Frame<State,Before> {
-    using Base=native_mopp_ray_caller_detail::Frame<State,Before>;
+// Ordinary reads stay in the walk. A refused read, provider call or
+// observation ends this batch first, including on an exception.
+struct WalkIo {
+    native_receiver_transfers::Scope::ObjectRun *run{};
+    void release() const noexcept {if(run)run->end();}
+    template<class Callback>void operator()(Callback&& callback) const {
+        release();
+        callback();
+    }
+};
+struct ObjectWalk {
+    WalkIo &io;
+    ~ObjectWalk(){io.release();io.run=nullptr;}
+};
+
+template<class State,class Call,class Before>class Adapter:public native_mopp_ray_caller_detail::Frame<State,Before,WalkIo> {
+    using Base=native_mopp_ray_caller_detail::Frame<State,Before,WalkIo>;
     using Base::s_;using Base::before_;using Base::at;using Base::word;using Base::io;using Base::push;using Base::pop;
     Call&call_;
     // The list walk whose end the original has not yet tested, and whether
@@ -155,15 +211,63 @@ template<class State,class Call,class Before>class Adapter:public native_mopp_ra
     // the same five words together only on an ordinary, unobserved shadow
     // stack. A refusal must leave the first PUSH and its fault prefix intact.
     bool shadow_object_call(std::uint32_t site,const logic::ObjectAdmission &args,std::uint32_t view) {
+        struct Close {
+            WalkIo &io;
+            bool keep{};
+            void end(){if(!keep)io.release();keep=true;}
+            ~Close(){end();}
+        } close{this->io_};
         if(view!=native_receiver_transfers::secondary_view || args.sky ||
            !native_raw_x87_detail::skip_hook<Before>() || native_raw_x87_detail::scoped_access_reference())return false;
         const auto *scope=native_receiver_transfers::current(s_);
         if(!scope)return false;
-        static const bool scalar=[] {
-            const auto *p=std::getenv("HALO2_REFERENCE_PROJECTED_STACK_IO");
-            return p && *p;
-        }();
-        if(scalar || !scope->object_arguments(esp_(),site,args.object,args.position,args.inside_fog))return false;
+        namespace admission=native_object_admission_detail;
+        namespace geometry=native_geometry_visibility_detail;
+        if(admission::reference_stack_io())return false;
+        // The generated shadow owner extends WorldState with MMX helpers.
+        if constexpr(std::is_base_of_v<physics_world_runtime_detail::WorldState,State> &&
+                     std::is_same_v<Before,Noop>) {
+            // The unobserved 134C00 owner supplied both the stack and the
+            // current sphere policy. Prove both child admissions before
+            // changing the first argument. A stamped, forced or overlapping
+            // object still enters the ordinary 135B60 route exactly once.
+            using V=detail::RenderVisibilityStats;
+            auto *run=this->io_.run;
+            if(run && (V::Trace::current || V::active || run!=scope->object_run())){run->end();run=nullptr;}
+            // An open window is only possible after both admissions below.
+            // It covers one synchronous walk on this immutable owner and
+            // ends before callbacks, traces, other writes or ordinary admissions.
+            // The next object still needs the current arithmetic controls.
+            const auto admitted=[&] {
+                if(run && run->bound_to(scope,std::as_bytes(std::span(&s_,1)),s_.instruction_cursor->position))
+                    return native_raw_x87_detail::supported(s_);
+                return !reference_object_call() && !admission::reference_geometry_scope() &&
+                    !admission::reference_push_io() && !admission::reference_queue_store_io() &&
+                    !geometry::reference_frustum_scope() && admission::admitted(s_) && geometry::admitted(s_);
+            };
+            if(!pstencil::projected_cluster_timing && !pstencil::projected_object_timing &&
+               s_.services.required_owner && s_.services.immutable_instruction_cursor.identifies(s_.services) &&
+               native_required_owner_policy_detail::preserves_instruction_policy(s_.services) && admitted()) {
+                const native_receiver_transfers::Scope::ObjectCall words{
+                    site+5u,args.object,args.position,args.inside_fog,0u};
+                if(scope->reuse_rejected_object(s_,&words,run)) {
+                    close.keep=true;
+                    // No operand on this exit touches x87. Synchronize the
+                    // empty file and record one walk only after success,
+                    // with no borrowed bytes live across the trace hooks.
+                    using Visibility=detail::RenderVisibilityStats;
+                    Visibility::Walk walk(Visibility::Secondary);
+                    const bool retained=retain_rejection_fp(s_);
+                    record_rejection_fp(retained);
+                    if(retained)return true;
+                    native_raw_x87_detail::Scope fp(s_);
+                    if(auto* stats=Visibility::active)stats->outcome(args.object,false);
+                    return true;
+                }
+            }
+        }
+        close.end();
+        if(!scope->object_arguments(esp_(),site,args.object,args.position,args.inside_fog))return false;
         r(esp)-=20u;
         r(eax)=view;
         at(site);
@@ -481,6 +585,16 @@ template<class State,class Call,class Before>class Adapter:public native_mopp_ra
     }
 public:
     Adapter(State&s,Call&call,Before&before):Base{s,before},call_(call){}
+    ObjectWalk shadow_rejection_scope(){
+        using Visibility=detail::RenderVisibilityStats;
+        if constexpr(std::is_same_v<Before,Noop> &&
+                     std::is_base_of_v<physics_world_runtime_detail::WorldState,State>) {
+            if(!Visibility::enabled() && !Visibility::active && !Visibility::Trace::current)
+                if(const auto *scope=native_receiver_transfers::current(s_))
+                    this->io_.run=scope->object_run();
+        }
+        return ObjectWalk{this->io_};
+    }
 
     // ---- Memory
     std::uint32_t load32(Access a,std::uint32_t address){return load(a,address,4);}
@@ -516,6 +630,10 @@ public:
     // 135B60(object, position, fog byte, sky byte), the view in EAX.
     void admit_object(Walk walk,const logic::ObjectAdmission&args,Kept&k){
         finish_walk();
+        if(auto* trace=detail::RenderVisibilityStats::Trace::current) {
+            this->io_.release();
+            trace->visit(args.object,args.sky?k.sky_offset/4u:k.cluster);
+        }
         r(edi)=k.next;
         switch(walk){
         case Walk::collideable_next:

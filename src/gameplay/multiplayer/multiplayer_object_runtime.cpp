@@ -7,6 +7,7 @@
 #include "halo2/source_campaign_lens_restore_tu15.hpp"
 #include "halo2/physics_internal_phantom_observation.hpp"
 #include "halo2/multiplayer_object_runtime.hpp"
+#include "world_node_bank.hpp"
 #include "halo2/scripts.hpp"
 #include "halo2/source_projectile_effect_observer.hpp"
 #include "halo2/source_execution_inputs.hpp"
@@ -39,6 +40,8 @@
 #include "halo2/original_data.hpp"
 #include "physics/physics_live_entries_tu15.hpp"
 #include <bit>
+#include <cstddef>
+#include <type_traits>
 #include <algorithm>
 #include <atomic>
 #include <atomic>
@@ -1566,18 +1569,20 @@ SourceModelRegionBank MultiplayerObjectRuntime::object_model_regions(std::uint32
 std::vector<Transform> MultiplayerObjectRuntime::world_nodes(std::uint32_t object)const {Continuation::PublicCall active(*continuation_,false);
   if(!tu15_)return impl_->world_nodes(object);
   const auto &bank=tu15_->memory();const auto body=tu15_->source_object_body(object);
-  const auto short_at=[&](std::uint32_t p) {
-    const auto b=bank.view(p,2);
-    return std::bit_cast<std::int16_t>(std::uint16_t(std::to_integer<unsigned>(b[0])|
-        (std::to_integer<unsigned>(b[1])<<8)));
-  };
-  const auto bytes=short_at(body+0x114u),offset=short_at(body+0x116u);
-  if(bytes<=0 || bytes%0x34 || offset<0)
-    throw FormatError("TU1.5 object has no complete current WORLD node bank");
-  const auto first=body+std::uint32_t(offset);bank.view(first,std::size_t(bytes));
+  const auto [first,source]=multiplayer_detail::world_node_bank(bank,body);
+  std::vector<Transform> result(source.size()/0x34);
+  // The entire target bank has passed the bounds check. In a matching
+  // native layout transfer its original words, including signed zeroes.
+  if constexpr(std::endian::native==std::endian::little &&
+      std::is_trivially_copyable_v<Transform> && sizeof(Transform)==0x34 &&
+      offsetof(Transform,scale)==0 && offsetof(Transform,basis)==4 &&
+      offsetof(Transform,position)==40 && sizeof(Vec3)==12 &&
+      offsetof(Vec3,x)==0 && offsetof(Vec3,y)==4 && offsetof(Vec3,z)==8) {
+    std::memcpy(result.data(),source.data(),source.size());
+    return result;
+  }
   const auto scalar=[&](std::uint32_t p){return std::bit_cast<float>(word(bank,p));};
   const auto vector=[&](std::uint32_t p){return Vec3{scalar(p),scalar(p+4),scalar(p+8)};};
-  std::vector<Transform> result(std::size_t(bytes)/0x34);
   for(std::size_t i=0;i<result.size();++i) {
     const auto p=first+std::uint32_t(i)*0x34;
     result[i]={scalar(p),{vector(p+4),vector(p+16),vector(p+28)},vector(p+40)};

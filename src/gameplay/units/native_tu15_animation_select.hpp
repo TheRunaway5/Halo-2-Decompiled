@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_search.hpp"
 // Boundary adapter for the animation select, entered at 1E5E40
 // (native_tu15_animation_select_systems.hpp). Its callers and the children
 // keep the original ABI, which the adapter owns: BL the forced byte, the
@@ -94,10 +95,14 @@ template<class State,class Lookup,class Refresh> struct AnimationSelect : Port<S
     std::uint32_t lookup(Kept &kept,std::uint32_t k,std::uint32_t table,std::uint32_t key,std::uint32_t stride) {
         auto &gp=this->gp;auto &fl=this->flags;
         const auto &site=lookups[k];
-        this->push(site.stride,stride);this->push(site.key,key);
-        if(k==0)gp[ecx]=table;else gp[eax]=fl.plus(gp[eax],logic::link,4);
-        this->push(site.table,table);
-        this->call(site.call,site.call+5u,0x1e5810u,lookup_child);
+        auto entry=gp;
+        if(k==0)entry[ecx]=table;
+        if(!native_frame_search::lookup(*this,entry,{table,key,stride,site.call+5u})) {
+            this->push(site.stride,stride);this->push(site.key,key);
+            if(k==0)gp[ecx]=table;else gp[eax]=fl.plus(gp[eax],logic::link,4);
+            this->push(site.table,table);
+            this->call(site.call,site.call+5u,0x1e5810u,lookup_child);
+        }
         if(k==2)gp[esi]=gp[eax];
         this->test32(gp[eax]);
         kept={gp[ebp],gp[esi],gp[edi],gp[ebx]&0xffu};

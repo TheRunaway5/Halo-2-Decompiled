@@ -56,7 +56,7 @@ inline constexpr std::uint32_t flag_mode_one=0x4000u,flag_mode_two=0x8000u;
 inline constexpr std::uint32_t record_limit=0x20u,record_stride=0x14u;
 inline constexpr std::uint32_t datum_data=0x44u,header_size=12u,header_data=8u;
 inline constexpr std::uint32_t object_center=0x30u,object_radius=0x3cu;
-// The fourth argument of 4AC20 (the bit pattern of a float, 0.0025).
+// TU1.5 pushes the float bits for 0.005f at 33594 before calling 4AC20.
 inline constexpr std::uint32_t final_constant=0x3ba3d70au,final_count=4u;
 
 namespace shadow_casters {

@@ -1,5 +1,8 @@
 #pragma once
 #include "halo2/physics_contact_record.hpp"
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+#include "halo2/detail/native_frame_accounting.hpp"
+#endif
 #include <bit>
 #include <cstring>
 #include <stdexcept>
@@ -15,6 +18,9 @@ inline std::uint32_t r(const M &m, std::uint32_t a, unsigned n = 4) {
     // Complete committed ordinary pages have no read side effects. Device
     // adapters and page-crossing operands keep their ordered virtual access.
     if (const auto *page = m.direct_page(a, n)) {
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+        execution_accounting::RequiredCall::scalar(&m, a, n);
+#endif
         const auto *const bytes = page->bytes + (a & 4095u);
         switch (n) {
         case 1: std::memcpy(b.data(), bytes, 1); break;
@@ -36,7 +42,16 @@ inline void w(M &m, const O &o, std::uint32_t site, std::uint32_t a,
     // needs its preimage. Keep real write validation in the memory owner.
     // A synthetic read here doubles translated-memory traffic and can also
     // consume a device read that the original instruction never performed.
-    if (!o && n <= 8u) {
+    if (n > sizeof(x))
+        throw std::runtime_error("Invalid original physics scalar write width");
+    if (!o) {
+        // The low bytes are already in source order on little-endian hosts.
+        // Hand the owner one operand, including for an unaligned or split
+        // store. Only the tracing path needs to own a copy past write().
+        if constexpr (std::endian::native == std::endian::little) {
+            m.write(a, std::as_bytes(std::span(&x, 1)).first(n));
+            return;
+        }
         std::array<std::byte, 8> written{};
         for (unsigned i = 0; i < n; ++i)
             written[i] = std::byte((x >> (i * 8)) & 255);

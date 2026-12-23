@@ -120,6 +120,10 @@ pellet/contact paths are not the complete original discrete shotgun owner.
 
 ## Sword activation and wall marks
 
+The [December 2026 first-person sword checks](ENERGY_BLADE_VISUALS_20261214.md)
+cover the sustained glow, marker selection and interpolation that were still
+open in the original follow-up below.
+
 The actual54-frame ready animation renders changing authored poses. Selection
 starts with only the hilt: original `1040F0` clears weapon flag20 and sets the
 signed16 ready countdown to21 from authored0.7 seconds at30Hz. Complete

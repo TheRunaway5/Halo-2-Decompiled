@@ -4,6 +4,7 @@
 #include "halo2/source_model_pose.hpp"
 #include "halo2/source_shadow.hpp"
 #include <glm/gtc/quaternion.hpp>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
 #include <bitset>
@@ -60,14 +61,16 @@ Transform render_transform(const Transform &a,const Transform &b,float f) {
     out.scale=std::lerp(a.scale,b.scale,f);
     return out;
 }
-std::vector<Transform> interpolate_model_nodes(const RenderModel &model,
+namespace {
+template<class Parent>
+std::vector<Transform> sample_model_nodes(std::size_t count,Parent parent_of,
     std::span<const Transform> before,std::span<const Transform> after,float f,
     std::span<const ModelScaleReset> resets) {
     validate_render_fraction(f);
-    if(before.size()!=after.size() || after.size()!=model.bones.size())
+    if(before.size()!=after.size() || after.size()!=count)
         throw FormatError("Completed model interpolation changed its authored hierarchy");
     for(const auto &reset:resets)
-        if(reset.node>=model.bones.size() || !std::isfinite(reset.visible_min) ||
+        if(reset.node>=count || !std::isfinite(reset.visible_min) ||
            !std::isfinite(reset.visible_max) || !std::isfinite(reset.hidden) ||
            reset.hidden<0 || reset.hidden>=reset.visible_min || reset.visible_min>reset.visible_max)
             throw FormatError("Completed model interpolation received invalid scale reset metadata");
@@ -85,7 +88,7 @@ std::vector<Transform> interpolate_model_nodes(const RenderModel &model,
     };
     std::vector<Transform> result;result.reserve(after.size());
     for(unsigned n=0;n<after.size();++n) {
-        const auto parent=model.bones[n].parent;
+        const auto parent=parent_of(n);
         if(parent<0)result.push_back(blend(n,before[n],after[n]));
         else {
             if(unsigned(parent)>=n)throw FormatError("Completed model has an unordered parent hierarchy");
@@ -96,6 +99,17 @@ std::vector<Transform> interpolate_model_nodes(const RenderModel &model,
     }
     return result;
 }
+}
+std::vector<Transform> interpolate_model_nodes(const RenderModel &model,
+    std::span<const Transform> before,std::span<const Transform> after,float f,
+    std::span<const ModelScaleReset> resets) {
+    return sample_model_nodes(model.bones.size(),[&](auto n){return model.bones[n].parent;},
+        before,after,f,resets);
+}
+std::vector<Transform> SourceWorldInterpolation::sample_hierarchy(std::span<const int> parents,
+    std::span<const Transform> before,std::span<const Transform> after,float f) {
+    return sample_model_nodes(parents.size(),[&](auto n){return parents[n];},before,after,f,{});
+}
 void ModelNodeInterpolation::capture(std::uint64_t tick,std::span<const Transform> nodes,
     std::optional<Transform> reference_frame) {
     capture(tick,nodes,reference_frame,false);
@@ -103,13 +117,16 @@ void ModelNodeInterpolation::capture(std::uint64_t tick,std::span<const Transfor
 void ModelNodeInterpolation::capture(std::uint64_t tick,std::span<const Transform> nodes,
     std::optional<Transform> reference_frame,bool render) {
     if(nodes.empty())throw FormatError("Completed model interpolation requires nodes");
-    if(!initialized_ || nodes.size()!=current_.size() ||
+    auto next=current_;
+    if(!next || nodes.size()!=next->size() || std::memcmp(next->data(),nodes.data(),nodes.size_bytes()))
+        next=std::make_shared<const Bank>(nodes.begin(),nodes.end());
+    if(!initialized_ || !current_ || nodes.size()!=current_->size() ||
        reference_frame.has_value()!=current_frame_.has_value() || tick<tick_ || (!render && tick-tick_>1)) {
-        previous_.clear();previous_frame_.reset();paired_=false;
+        previous_.reset();previous_frame_.reset();paired_=false;
     } else if(tick!=tick_) {
         previous_=std::move(current_);previous_frame_=current_frame_;previous_tick_=tick_;paired_=true;
     }
-    current_.assign(nodes.begin(),nodes.end());current_frame_=reference_frame;
+    current_=std::move(next);current_frame_=reference_frame;
     tick_=tick;initialized_=true;
 }
 void ModelNodeInterpolation::capture_render(std::uint64_t tick,std::span<const Transform> nodes,
@@ -125,29 +142,42 @@ std::vector<Transform> ModelNodeInterpolation::sample_render(const RenderModel &
     if(paired_ && f!=1)f=float(1.0-(1.0-double(f))/double(tick_-previous_tick_));
     return sample(model,f,frame,resets);
 }
+namespace {
+std::vector<Transform> reframe_nodes(std::span<const Transform> nodes,const Transform& from,const Transform& to) {
+    if(!std::memcmp(&from,&to,sizeof(Transform)))return {nodes.begin(),nodes.end()};
+    const auto relative=compose_transform(to,inverse_transform(from));
+    std::vector<Transform> result;
+    result.reserve(nodes.size());
+    for(const auto& node:nodes)result.push_back(compose_transform(relative,node));
+    return result;
+}
+// Both owners already validated their pair, hierarchy size and frame presence.
+// Interpolate in the local frame. Applying the displayed frame only at the end
+// preserves both carried objects and first-person camera motion.
+std::vector<Transform> interpolate_framed_nodes(const RenderModel& model,float f,const Transform& shown,
+    std::span<const Transform> before,const Transform& from,
+    std::span<const Transform> after,const Transform& to,std::span<const ModelScaleReset> resets={}) {
+    if(f==0)return reframe_nodes(before,from,shown);
+    if(f==1)return reframe_nodes(after,to,shown);
+    const auto a=reframe_nodes(before,from,Transform{});
+    const auto b=reframe_nodes(after,to,Transform{});
+    auto result=interpolate_model_nodes(model,a,b,f,resets);
+    for(auto &node:result)node=compose_transform(shown,node);
+    return result;
+}
+}
 std::vector<Transform> ModelNodeInterpolation::sample(const RenderModel &model,float f,
     std::optional<Transform> frame,std::span<const ModelScaleReset> resets)const {
     validate_render_fraction(f);
-    if(!initialized_ || current_.size()!=model.bones.size() ||
+    if(!initialized_ || !current_ || current_->size()!=model.bones.size() ||
        frame.has_value()!=current_frame_.has_value())
         throw FormatError("Completed model interpolation lost its model/reference frame");
-    const auto reframe=[](std::span<const Transform> nodes,const Transform &from,const Transform &to) {
-        if(!std::memcmp(&from,&to,sizeof(Transform)))return std::vector<Transform>(nodes.begin(),nodes.end());
-        auto result=std::vector<Transform>(nodes.begin(),nodes.end());
-        const auto relative=compose_transform(to,inverse_transform(from));
-        for(auto &node:result)node=compose_transform(relative,node);
-        return result;
-    };
-    if(!paired_ || f==1)return frame?reframe(current_,*current_frame_,*frame):current_;
-    if(f==0)return frame?reframe(previous_,*previous_frame_,*frame):previous_;
-    if(!frame)return interpolate_model_nodes(model,previous_,current_,f,resets);
-    // FP animation is relative to its camera. Never blend yesterday's camera
-    // into today's mouse input, nor apply interpolated player movement twice.
-    const auto a=reframe(previous_,*previous_frame_,Transform{});
-    const auto b=reframe(current_,*current_frame_,Transform{});
-    auto result=interpolate_model_nodes(model,a,b,f,resets);
-    for(auto &node:result)node=compose_transform(*frame,node);
-    return result;
+    if(!paired_)return frame?reframe_nodes(*current_,*current_frame_,*frame):*current_;
+    if(frame)return interpolate_framed_nodes(model,f,*frame,*previous_,*previous_frame_,
+        *current_,*current_frame_,resets);
+    if(f==1)return *current_;
+    if(f==0)return *previous_;
+    return interpolate_model_nodes(model,*previous_,*current_,f,resets);
 }
 namespace {
 bool same_world_attachment(const SourceWorldPose &a,const SourceWorldPose &b) {
@@ -238,11 +268,28 @@ void validate_source_world_poses(std::span<const SourceWorldPose> poses) {
     }
 }
 }
-void SourceWorldInterpolation::reset(std::uint64_t tick,std::span<const SourceWorldPose> poses) {
+SourceWorldInterpolation::Endpoint SourceWorldInterpolation::endpoint(std::span<const SourceWorldPose> poses) {
     validate_source_world_poses(poses);
-    std::vector<SourceWorldPose> next;assign_history(next,poses,&SourceWorldPose::object);
-    current_=std::move(next);previous_.clear();tick_=tick;previous_tick_=tick;
-    initialized_=true;paired_=false;native_pair_=false;
+    auto next=std::make_shared<Poses>();
+    assign_history(*next,poses,&SourceWorldPose::object);
+    return next;
+}
+SourceWorldInterpolation::Endpoint SourceWorldInterpolation::without(Endpoint bank,
+    std::span<const std::uint32_t> cuts,const Poses* surviving) {
+    if(!bank || (cuts.empty() && !surviving))return bank;
+    const auto removed=[&](const auto& pose) {
+        return std::find(cuts.begin(),cuts.end(),pose.object)!=cuts.end() ||
+            (surviving && world_pose(*surviving,pose.object)==surviving->end());
+    };
+    if(std::ranges::none_of(*bank,removed))return bank;
+    auto kept=std::make_shared<Poses>();
+    kept->reserve(bank->size());
+    for(const auto& pose:*bank)if(!removed(pose))kept->push_back(pose);
+    return kept;
+}
+void SourceWorldInterpolation::reset(std::uint64_t tick,std::span<const SourceWorldPose> poses) {
+    current_=endpoint(poses);previous_.reset();tick_=tick;
+    initialized_=true;paired_=false;
 }
 void SourceWorldInterpolation::capture(std::uint64_t tick,std::span<const SourceWorldPose> poses) {
     capture(tick,poses,{});
@@ -250,27 +297,22 @@ void SourceWorldInterpolation::capture(std::uint64_t tick,std::span<const Source
 void SourceWorldInterpolation::capture(std::uint64_t tick,std::span<const SourceWorldPose> poses,
     std::span<const std::uint32_t> discontinuities) {
     if(!initialized_ || tick<=tick_ || tick-tick_!=1){reset(tick,poses);return;}
-    validate_source_world_poses(poses);
-    std::vector<SourceWorldPose> next;assign_history(next,poses,&SourceWorldPose::object);
-    previous_=std::move(current_);current_=std::move(next);previous_tick_=tick_;tick_=tick;paired_=true;native_pair_=false;
-    std::erase_if(previous_,[&](const auto &pose) {
-        return std::find(discontinuities.begin(),discontinuities.end(),pose.object)!=discontinuities.end();
-    });
+    auto next=endpoint(poses);
+    previous_=without(current_,discontinuities);current_=std::move(next);tick_=tick;paired_=true;
 }
 void SourceWorldInterpolation::capture_native_cut(const SourceNativeCutPermit &permit,
     std::span<const SourceWorldPose> poses,std::span<const std::uint32_t> discontinuities) {
     if(!initialized_ || tick_!=permit.before_ || permit.after_<=permit.before_ || permit.after_-permit.before_>120)
         throw FormatError("Native WORLD pair lost its actual completed tick owners");
-    validate_source_world_poses(poses);
-    std::vector<SourceWorldPose> next;assign_history(next,poses,&SourceWorldPose::object);
-    auto before=current_;
-    std::erase_if(before,[&](const auto &old) {
-        const auto now=world_pose(next,old.object);
-        return now==next.end() || now->nodes.size()!=old.nodes.size() || !same_world_attachment(old,*now) ||
+    auto next=endpoint(poses);
+    auto before=std::make_shared<Poses>(current_rows());
+    std::erase_if(*before,[&](const auto &old) {
+        const auto now=world_pose(*next,old.object);
+        return now==next->end() || now->nodes.size()!=old.nodes.size() || !same_world_attachment(old,*now) ||
             old.model!=now->model || std::find(discontinuities.begin(),discontinuities.end(),old.object)!=discontinuities.end();
     });
-    previous_=std::move(before);current_=std::move(next);previous_tick_=permit.before_;tick_=permit.after_;
-    paired_=native_pair_=true;presented_.clear();predicted_.clear();
+    previous_=std::move(before);current_=std::move(next);tick_=permit.after_;
+    paired_=true;presented_.clear();predicted_.clear();
 }
 namespace {
 const Transform *presented_motion(const std::vector<std::pair<std::uint32_t,Transform>> &motions,std::uint32_t object) {
@@ -322,20 +364,20 @@ std::optional<Vec3> SourceWorldInterpolation::predicted_offset(std::uint32_t obj
     for(std::size_t depth=0;!root;++depth) {
         for(const auto &candidate:predicted_)if(candidate.object==owner)root=&candidate;
         if(root)break;
-        const auto *child=pose(current_,owner);
+        const auto *child=pose(current_rows(),owner);
         // A parent cycle is longer than the bank; model sampling rejects it.
-        if(depth>current_.size() || !child || !child->attachment || child->attachment->parent==0xffffffffu ||
-           !pose(current_,child->attachment->parent))return std::nullopt;
+        if(depth>current_rows().size() || !child || !child->attachment || child->attachment->parent==0xffffffffu ||
+           !pose(current_rows(),child->attachment->parent))return std::nullopt;
         owner=child->attachment->parent;
     }
     // Dead-reckoned objects already carry their own rigid motion.
     if(presented_motion(presented_,object) || presented_motion(presented_,root->object))return std::nullopt;
-    const auto *now=pose(current_,root->object);
+    const auto *now=pose(current_rows(),root->object);
     if(!now)return std::nullopt;
     // The authoritative origin the ordinary sample of that body shows: its
     // endpoints blend exactly where its WORLD nodes do. A legacy binding's
     // model-order sample keeps the current completed bank.
-    const auto *old=pose(previous_,root->object);
+    const auto *old=pose(previous_rows(),root->object);
     const bool paired=paired_ && old && old->nodes.size()==now->nodes.size() && same_world_attachment(*old,*now) &&
         (!model_order || now->attachment.has_value());
     const auto shown=paired?render_lerp(root->previous,root->current,f):root->current;
@@ -346,6 +388,27 @@ std::vector<Transform> SourceWorldInterpolation::sample(std::uint32_t object,flo
     if(const auto offset=predicted_offset(object,f,false))
         for(auto &node:result)node.position=node.position+*offset;
     return result;
+}
+Transform SourceWorldInterpolation::sample_node0(std::uint32_t object,float f)const {
+    static const bool reference=std::getenv("HALO2_REFERENCE_GLOW_NODES")!=nullptr;
+    if(!reference && predicted_.empty() && !presented_motion(presented_,object)) {
+        validate_render_fraction(f);
+        const auto now=world_pose(current_rows(),object);
+        if(now==current_rows().end())throw FormatError("WORLD interpolation has no current full object owner");
+        // Every accepted WORLD endpoint has at least one validated node.
+        if(!paired_ || f==1)return now->nodes.front();
+        const auto old=world_pose(previous_rows(),object);
+        if(old==previous_rows().end() || old->nodes.size()!=now->nodes.size() ||
+           !same_world_attachment(*old,*now))return now->nodes.front();
+        if(f==0)return old->nodes.front();
+        // A changed descendant, prediction or dead-reckoning can affect
+        // the arithmetic state even when only node zero reaches a light.
+        // render_transform returns bit-identical tails without arithmetic.
+        const auto tail=std::span(now->nodes).subspan(1);
+        if(tail.empty() || !std::memcmp(tail.data(),old->nodes.data()+1,tail.size_bytes()))
+            return render_transform(old->nodes.front(),now->nodes.front(),f);
+    }
+    return sample(object,f).front();
 }
 std::vector<Transform> SourceWorldInterpolation::sample(std::uint32_t object,const RenderModel &model,float f,
     std::optional<Transform> shown_parent)const {
@@ -358,26 +421,61 @@ std::vector<Transform> SourceWorldInterpolation::sample(std::uint32_t object,con
 }
 std::vector<Transform> SourceWorldInterpolation::sample_ordinary(std::uint32_t object,float f)const {
     validate_render_fraction(f);
-    const auto now=world_pose(current_,object);
-    if(now==current_.end())throw FormatError("WORLD interpolation has no current full object owner");
+    const auto now=world_pose(current_rows(),object);
+    if(now==current_rows().end())throw FormatError("WORLD interpolation has no current full object owner");
     if(const auto *motion=presented_motion(presented_,object)) {
         auto result=now->nodes;
         for(auto &node:result)node=compose_transform(*motion,node);
         return result;
     }
     if(!paired_ || f==1)return now->nodes;
-    const auto old=world_pose(previous_,object);
-    if(old==previous_.end() || old->nodes.size()!=now->nodes.size() || !same_world_attachment(*old,*now))return now->nodes;
+    const auto old=world_pose(previous_rows(),object);
+    if(old==previous_rows().end() || old->nodes.size()!=now->nodes.size() || !same_world_attachment(*old,*now))return now->nodes;
     if(f==0)return old->nodes;
     auto result=now->nodes;
     for(unsigned n=0;n<result.size();++n)result[n]=render_transform(old->nodes[n],now->nodes[n],f);
     return result;
 }
+const SourceWorldPose* SourceWorldInterpolation::paired_pose(const SourceWorldPose& now)const {
+    if(!paired_ || !now.attachment)return nullptr;
+    const auto& before=previous_rows();
+    const auto old=world_pose(before,now.object);
+    if(old==before.end() || old->nodes.size()!=now.nodes.size() || !same_world_attachment(*old,now))return nullptr;
+    return &*old;
+}
+std::span<const Transform> SourceWorldInterpolation::unframed_previous(const SourceWorldPose& now)const {
+    if(!now.attachment || now.attachment->parent_frame)return {};
+    const auto* old=paired_pose(now);
+    return old?std::span<const Transform>(old->nodes):std::span<const Transform>{};
+}
+std::span<const Transform> SourceWorldInterpolation::completed_nodes(std::uint32_t object,
+    const RenderModel& model,float f,std::size_t& current_index,std::size_t& previous_index)const {
+    validate_render_fraction(f);
+    if(!presented_.empty() || !predicted_.empty())return {};
+    const auto find=[object](const auto& bank,std::size_t& index)->const SourceWorldPose* {
+        if(index>=bank.size() || bank[index].object!=object)
+            index=std::size_t(world_pose(bank,object)-bank.begin());
+        return index<bank.size()?&bank[index]:nullptr;
+    };
+    const auto* now=find(current_rows(),current_index);
+    if(!now || now->nodes.size()!=model.bones.size())return {};
+    if(!now->attachment)return now->nodes;
+    // A carried bank still needs its parent's actual shown frame, even
+    // when both node arrays match. Never cache the parent's transform here.
+    if(now->attachment->parent_frame)return {};
+    if(!paired_ || f==1)return now->nodes;
+    const auto* old=find(previous_rows(),previous_index);
+    if(!old || old->nodes.size()!=now->nodes.size() || !same_world_attachment(*old,*now))
+        return now->nodes;
+    if(f==0)return old->nodes;
+    if(std::memcmp(old->nodes.data(),now->nodes.data(),now->nodes.size()*sizeof(Transform)))return {};
+    return now->nodes;
+}
 std::vector<Transform> SourceWorldInterpolation::sample_ordinary(std::uint32_t object,const RenderModel &model,float f,
     std::optional<Transform> shown_parent)const {
     validate_render_fraction(f);
-    const auto now=world_pose(current_,object);
-    if(now==current_.end())throw FormatError("Native WORLD interpolation has no current full object owner");
+    const auto now=world_pose(current_rows(),object);
+    if(now==current_rows().end())throw FormatError("Native WORLD interpolation has no current full object owner");
     if(now->nodes.size()!=model.bones.size())
         throw FormatError("Native WORLD interpolation differs from its admitted model hierarchy");
     // Dead-reckoned props already carry their newest completed WORLD bank
@@ -386,8 +484,8 @@ std::vector<Transform> SourceWorldInterpolation::sample_ordinary(std::uint32_t o
     // A legacy packet declares no native attachment relationship. Preserve
     // its completed output rather than manufacture a parent or local pose.
     if(!now->attachment)return now->nodes;
-    const auto old=world_pose(previous_,object);
-    const bool paired=paired_ && old!=previous_.end() && old->nodes.size()==now->nodes.size() && same_world_attachment(*old,*now);
+    const auto* old=paired_pose(*now);
+    const bool paired=old!=nullptr;
     // capture and capture_native_cut already own the validated endpoints.
     // An unparented object needs no reference-frame conversion. Use those
     // endpoints directly instead of allocating a second history per sample.
@@ -396,22 +494,18 @@ std::vector<Transform> SourceWorldInterpolation::sample_ordinary(std::uint32_t o
         if(f==0)return old->nodes;
         return interpolate_model_nodes(model,old->nodes,now->nodes,f);
     }
-    ModelNodeInterpolation history;
-    if(native_pair_) {
-        if(paired)history.capture_render(previous_tick_,old->nodes,old->attachment->parent_frame);
-        history.capture_render(tick_,now->nodes,now->attachment->parent_frame);
-    }else {
-        if(paired)history.capture(previous_tick_,old->nodes,old->attachment->parent_frame);
-        history.capture(tick_,now->nodes,now->attachment->parent_frame);
-    }
-    if(now->attachment->parent_frame && !shown_parent) {
-        if(world_pose(current_,now->attachment->parent)!=current_.end())throw FormatError("Native carried WORLD sampling requires its actual shown parent hierarchy");
-        shown_parent=paired?render_transform(*old->attachment->parent_frame,*now->attachment->parent_frame,f):
-            *now->attachment->parent_frame;
-    }
-    if(!now->attachment->parent_frame && shown_parent)
+    if(!now->attachment->parent_frame)
         throw FormatError("Native unparented WORLD pose received an invented parent frame");
-    return history.sample(model,f,shown_parent);
+    const auto& anchor=*now->attachment->parent_frame;
+    if(!shown_parent) {
+        if(world_pose(current_rows(),now->attachment->parent)!=current_rows().end())throw FormatError("Native carried WORLD sampling requires its actual shown parent hierarchy");
+        shown_parent=paired?render_transform(*old->attachment->parent_frame,anchor,f):anchor;
+    }
+    // Both sparse native cuts and ordinary captures own their accepted pair.
+    // The caller supplied its presentation fraction, even for a sparse cut.
+    if(!paired)return reframe_nodes(now->nodes,anchor,*shown_parent);
+    return interpolate_framed_nodes(model,f,*shown_parent,old->nodes,*old->attachment->parent_frame,
+        now->nodes,anchor);
 }
 std::vector<Transform> SourceWorldInterpolation::sample(std::uint32_t object,float f,const ModelProvider &models)const {
     if(!models)throw FormatError("Native WORLD interpolation requires admitted model hierarchies");
@@ -421,15 +515,15 @@ std::vector<Transform> SourceWorldInterpolation::sample(std::uint32_t object,flo
     const auto resolve=[&](auto&& self,std::uint32_t owner)->std::vector<Transform> {
         if(std::find(parents.begin(),parents.end(),owner)!=parents.end())
             throw FormatError("Native WORLD interpolation found a parent cycle");
-        const auto current=world_pose(current_,owner);
-        if(current==current_.end())throw FormatError("Native WORLD interpolation lost a selected parent owner");
+        const auto current=world_pose(current_rows(),owner);
+        if(current==current_rows().end())throw FormatError("Native WORLD interpolation lost a selected parent owner");
         const auto *model=models(owner);
         if(!model)throw FormatError("Native WORLD interpolation has no admitted owner model hierarchy");
         if(presented_motion(presented_,owner))return sample(owner,*model,f);
         std::optional<Transform> parent_frame;
         if(current->attachment && current->attachment->parent!=0xffffffffu) {
             const auto parent=current->attachment->parent;
-            if(world_pose(current_,parent)!=current_.end()) {
+            if(world_pose(current_rows(),parent)!=current_rows().end()) {
                 parents.push_back(owner);
                 const auto nodes=self(self,parent);
                 const auto node=current->attachment->parent_node;
@@ -445,8 +539,8 @@ std::vector<Transform> SourceWorldInterpolation::sample_first_person_body(std::u
     const ModelProvider& models)const {
     validate_render_fraction(f);
     if(!models)throw FormatError("First-person WORLD body requires its admitted model hierarchy");
-    const auto now=world_pose(current_,object);
-    if(now==current_.end())throw FormatError("First-person WORLD body lost its current full object owner");
+    const auto now=world_pose(current_rows(),object);
+    if(now==current_rows().end())throw FormatError("First-person WORLD body lost its current full object owner");
     const auto* model=models(object);
     if(!model || now->nodes.size()!=model->bones.size())
         throw FormatError("First-person WORLD body differs from its admitted model hierarchy");
@@ -455,8 +549,8 @@ std::vector<Transform> SourceWorldInterpolation::sample_first_person_body(std::u
     if(!now->attachment || now->attachment->parent!=0xffffffffu || now->attachment->parent_frame)
         return sample(object,f,models);
     if(presented_motion(presented_,object))return sample(object,f,models);
-    const auto before=world_pose(previous_,object);
-    const bool paired=paired_ && before!=previous_.end() && before->nodes.size()==now->nodes.size() &&
+    const auto before=world_pose(previous_rows(),object);
+    const bool paired=paired_ && before!=previous_rows().end() && before->nodes.size()==now->nodes.size() &&
         before->model==now->model && same_world_attachment(*before,*now);
     auto result=now->nodes;
     if(paired && f!=1)for(unsigned node=0;node<result.size();++node)
@@ -470,13 +564,8 @@ std::vector<Transform> SourceWorldInterpolation::sample_first_person_body(std::u
 void SourceWorldInterpolation::refresh(std::uint64_t tick,std::span<const SourceWorldPose> poses,
     std::span<const std::uint32_t> discontinuities) {
     if(!initialized_ || tick!=tick_)throw FormatError("WORLD refresh requires the current completed tick");
-    validate_source_world_poses(poses);
-    std::vector<SourceWorldPose> next;assign_history(next,poses,&SourceWorldPose::object);
-    std::erase_if(previous_,[&](const auto &pose) {
-        return std::find(discontinuities.begin(),discontinuities.end(),pose.object)!=discontinuities.end() ||
-            world_pose(next,pose.object)==next.end();
-    });
-    current_=std::move(next);
+    auto next=endpoint(poses);
+    previous_=without(previous_,discontinuities,next.get());current_=std::move(next);
 }
 void SceneInterpolation::reset(std::uint64_t tick,std::span<const SceneObjects::Object> objects) {
     tick_=tick;initialized_=true;paired_=false;previous_.clear();
@@ -550,5 +639,33 @@ std::vector<Transform> SceneInterpolation::sample_nodes(const SceneObjects::Obje
     auto result=now;
     for(unsigned n=0;n<result.size();++n)result[n]=render_transform(old->solved_nodes->at(n),now[n],f);
     return result;
+}
+void SceneInterpolation::sample_nodes_into(const SceneObjects::Object& current,float f,
+                                          std::optional<std::vector<Transform>>& destination)const {
+    static const bool reference=std::getenv("HALO2_REFERENCE_SCENE_NODE_ENDPOINTS")!=nullptr;
+    const bool visible=current.handle!=0xffffffffu && current.visible && !current.bsp_hidden;
+    if(reference || !current.solved_nodes || (visible && presented_motion(presented_,current.handle))) {
+        destination=sample_nodes(current,f);
+        return;
+    }
+    validate_render_fraction(f);
+    const auto& now=*current.solved_nodes;
+    const auto same=[](const auto& a,const auto& b) {
+        return a.size()==b.size() && (a.empty() || !std::memcmp(a.data(),b.data(),a.size()*sizeof(Transform)));
+    };
+    const auto* endpoint=&now;
+    if(paired_ && visible && f!=1) {
+        const auto old=scene_history(previous_,current);
+        if(old!=previous_.end() && old->solved_nodes && old->solved_nodes->size()==now.size()) {
+            if(f==0)endpoint=&*old->solved_nodes;
+            else if(!same(*old->solved_nodes,now)) {
+                destination=sample_nodes(current,f);
+                return;
+            }
+        }
+    }
+    // A previous display may have held an intermediate sample, even
+    // when both newly completed endpoints match. Check its actual bytes.
+    if(!destination || !same(*destination,*endpoint))destination=*endpoint;
 }
 }

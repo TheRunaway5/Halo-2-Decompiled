@@ -9,11 +9,13 @@
 // reproduces every memory store at its original instruction address, the full
 // register state the original leaves (all GP and XMM registers, including
 // scratch), and the x87/MXCSR state. Calls to routines in this group run
-// natively through object_loop_invoke; the core-game helpers and the two
-// 220C60 loop-sound requests run through the live world (call_out / the
-// group resolver's required_owner route).
+// natively through object_loop_invoke. The core-game helpers and both
+// 220C60 requests use the live World's services, including its mixer hook.
 #include "audio/native_tu15_linked_loop_owner.hpp"
+#include "audio/native_tu15_object_sound_transfer.hpp"
+#include "audio/native_tu15_object_sound_request.hpp"
 #include "audio/native_tu15_sound_object_loop.hpp"
+#include "gameplay/objects/native_tu15_object_scalar_transfer.hpp"
 
 namespace halo2::native_tu15_sound {
 namespace {
@@ -234,21 +236,37 @@ void run_18ffb0(LoopContext &c,Abi &a){
     },[&] {object_loop_call(c,a,0x16ea60u);});
 }
 
+// These two native callers already own their continuation. The ordinary
+// RET discarded the word, but it could still fault. Recheck coverage at
+// the actual return, after every service and possible mapping change.
+void finish_object_frame(const M &m,Abi &a,std::uint32_t entry_sp,std::uint32_t arguments=0u){
+    if(entry_sp && a.gp[4]==entry_sp && (m.direct_page(entry_sp,4u) || m.try_read_view(entry_sp,4u)))
+        a.gp[4]+=4u+arguments;
+    else pop_return(m,a,arguments);
+}
+
 // ===========================================================================
 // 18F9B0 (324 instrs): build the per-source emitter record (output at ECX/EDI)
 // for the loop sound whose pool index is in AX, from its sound definition and
 // spatial mode. Writes the emitter struct and its filter parameters; calls
 // the core game helpers for name resolution and parameter blending. RET 0.
-void run_18f9b0(LoopContext &c,Abi &a){
+void build_sound_parameters(LoopContext &c,Abi &a,const native_object_sound_transfer::EmitterInput *provided){
     auto &m=c.m;auto &g=a.gp;
-    g[4]-=0x80u;                                     // sub esp,0x80
-    g[4]-=4;store(m,c.o,0x18f9b6u,g[4],g[3]);        // push ebx
-    g[4]-=4;store(m,c.o,0x18f9b7u,g[4],g[5]);        // push ebp
-    g[0]&=0xffffu;                                   // eax &= 0xffff
-    g[4]-=4;store(m,c.o,0x18f9bdu,g[4],g[6]);        // push esi
-    g[0]=g[0]+g[0]*2u;                               // eax *= 3
-    g[4]-=4;store(m,c.o,0x18f9c1u,g[4],g[7]);        // push edi
-    g[7]=g[1];                                       // edi = ecx (output ptr)
+    const auto entry_sp=provided?provided->entry_sp:0u;
+    if(provided){
+        g[4]-=0x90u;                                 // caller stored BX/BP/SI/DI
+        g[0]=(provided->loop&0xffffu)*3u;
+        g[7]=provided->destination;
+    } else {
+        g[4]-=0x80u;                                 // sub esp,0x80
+        g[4]-=4;store(m,c.o,0x18f9b6u,g[4],g[3]);    // push ebx
+        g[4]-=4;store(m,c.o,0x18f9b7u,g[4],g[5]);    // push ebp
+        g[0]&=0xffffu;                               // eax &= 0xffff
+        g[4]-=4;store(m,c.o,0x18f9bdu,g[4],g[6]);    // push esi
+        g[0]=g[0]+g[0]*2u;                           // eax *= 3
+        g[4]-=4;store(m,c.o,0x18f9c1u,g[4],g[7]);    // push edi
+        g[7]=g[1];                                   // edi = ecx (output ptr)
+    }
     g[1]=u32(m,loop_pool_g);                         // ecx = loop pool
     g[2]=u32(m,g[1]+0x44u);                          // edx = rows
     g[1]=u32(m,tag_instances_g);                     // ecx = tag instances
@@ -299,7 +317,7 @@ void run_18f9b0(LoopContext &c,Abi &a){
     g[6]=u32(m,g[4]);g[4]+=4;                        // pop esi
     g[5]=u32(m,g[4]);g[4]+=4;                        // pop ebp
     g[3]=u32(m,g[4]);g[4]+=4;                        // pop ebx
-    g[4]+=0x80u;pop_return(m,a);return;
+    g[4]+=0x80u;finish_object_frame(m,a,entry_sp);return;
 
   L18faa5:
     store8(m,c.o,0x18faa5u,g[7],u8(m,g[7])|2u);     // [edi] |= 2
@@ -317,7 +335,7 @@ void run_18f9b0(LoopContext &c,Abi &a){
     store(m,c.o,0x18fae7u,g[7]+0x18u,g[0]);         // [0x18+edi] = eax
     g[7]=u32(m,g[4]);g[4]+=4;g[6]=u32(m,g[4]);g[4]+=4;
     g[5]=u32(m,g[4]);g[4]+=4;g[3]=u32(m,g[4]);g[4]+=4;
-    g[4]+=0x80u;pop_return(m,a);return;
+    g[4]+=0x80u;finish_object_frame(m,a,entry_sp);return;
 
   L18faf5:
     g[0]=lo8(g[0],(u8(m,g[7]+3u)&0xf1u)|1u);        // al = ([3+edi]&0xf1)|1
@@ -342,7 +360,7 @@ void run_18f9b0(LoopContext &c,Abi &a){
         object_loop_call(c,a,0x230b10u);
         g[7]=u32(m,g[4]);g[4]+=4;g[6]=u32(m,g[4]);g[4]+=4;
         g[5]=u32(m,g[4]);g[4]+=4;g[3]=u32(m,g[4]);g[4]+=4;
-        g[4]+=0x80u;pop_return(m,a);return;
+        g[4]+=0x80u;finish_object_frame(m,a,entry_sp);return;
     }
     // fallthrough to L18fb3c
   L18fb3c:
@@ -426,8 +444,11 @@ void run_18f9b0(LoopContext &c,Abi &a){
         g[2]=u32(m,g[6]+0x14u);                      // edx = [0x14+esi]
         g[0]=u32(m,g[6]+0x10u);                      // eax = [0x10+esi]
         g[1]=g[7]+4u;                                // ecx = 4+edi
-        const std::uint32_t args[]{g[0],g[2],g[1]};  // push ecx,edx,eax -> arg0=eax,arg1=edx,arg2=ecx
-        object_loop_invoke(c,a,0x18fca2u,0xbcb70u,args,true);
+        const native_object_scalar_transfer::Function function{g[0],g[2],g[1]};
+        if(!native_object_scalar_transfer::loop_scale<0x18fc9du>(m,c.services,a,c.o,function).admitted) {
+            const std::uint32_t args[]{function.object,function.name,function.output};
+            object_loop_invoke(c,a,0x18fca2u,0xbcb70u,args,true);
+        }
     } else {
         g[2]=u32(m,g[6]+0x14u);                      // edx = [0x14+esi]
         g[1]=g[7]+4u;                                // ecx = 4+edi
@@ -451,13 +472,15 @@ void run_18f9b0(LoopContext &c,Abi &a){
     }
     // L18fcdf
     g[1]=u32(m,g[6]+0x10u);                          // ecx = [0x10+esi]
-    g[4]-=4;store(m,c.o,0x18fce2u,g[4],1u);          // push 1
-    g[4]-=4;store(m,c.o,0x18fce4u,g[4],g[0]);        // push eax
-    g[4]-=4;store(m,c.o,0x18fce5u,g[4],g[1]);        // push ecx
-    g[1]=lo8(g[1],0u);                               // cl = 0
-    g[3]=g[4]+0x2cu;                                 // ebx = 0x2c+esp (after 3 pushes)
-    g[4]-=4;store(m,c.o,0x18fcecu,g[4],0x18fcf1u);
-    object_loop_call(c,a,0xbad60u);                  // call bad60 (ret 0xc pops the 3 args)
+    if(!native_object_sound_transfer::transfer(m,c.services,a,c.o,native_object_sound_transfer::Call::marker)) {
+        g[4]-=4;store(m,c.o,0x18fce2u,g[4],1u);      // push 1
+        g[4]-=4;store(m,c.o,0x18fce4u,g[4],g[0]);    // push eax
+        g[4]-=4;store(m,c.o,0x18fce5u,g[4],g[1]);    // push ecx
+        g[1]=lo8(g[1],0u);                           // cl = 0
+        g[3]=g[4]+0x2cu;                             // ebx = 0x2c+esp (after 3 pushes)
+        g[4]-=4;store(m,c.o,0x18fcecu,g[4],0x18fcf1u);
+        object_loop_call(c,a,0xbad60u);              // call bad60 (ret 0xc pops the 3 args)
+    }
     g[2]=u32(m,g[4]+0x80u);                          // edx = [0x80+esp]
     g[0]=u32(m,g[4]+0x84u);                          // eax = [0x84+esp]
     g[1]=g[7]+0xcu;                                  // ecx = 0xc+edi
@@ -466,29 +489,42 @@ void run_18f9b0(LoopContext &c,Abi &a){
     store(m,c.o,0x18fd0bu,g[1]+4u,g[0]);            // [4+ecx] = eax
     g[0]=g[4]+0x5cu;                                 // eax = 0x5c+esp
     store(m,c.o,0x18fd12u,g[1]+8u,g[2]);            // [8+ecx] = edx
-    object_loop_invoke(c,a,0x18fd1au,0x18bbc0u);     // call 18bbc0 (ret 0)
-    store(m,c.o,0x18fd1au,g[7]+0x18u,g[0]);         // [0x18+edi] = eax
+    {
+        // The preceding store can change the live source register.
+        const auto packed=native_object_sound_transfer::pack(m,c.services,a,c.o,{g[0]});
+        if(!packed)object_loop_invoke(c,a,0x18fd1au,0x18bbc0u);
+        store(m,c.o,0x18fd1au,g[7]+0x18u,packed ? *packed : g[0]);
+    }
     g[0]=lo8(g[0],u8(m,g[6]+3u));                    // al = [3+esi]
     g[3]=lo8(g[3],1u);                               // bl = 1
     if((g[0]&0xffu)==1u)g[0]=u32(m,g[6]+0x10u);      // al==1 -> eax=[0x10+esi]
     else g[0]=0xffffffffu;                           // else eax=-1
-    g[4]-=4;store(m,c.o,0x18fd2eu,g[4],0u);          // push 0 (arg)
-    g[1]=g[7]+0x1cu;                                 // ecx = 0x1c+edi
-    g[4]-=4;store(m,c.o,0x18fd33u,g[4],0x18fd38u);
-    object_loop_call(c,a,0xbc200u);                  // call bc200 (ret 4 pops the arg)
-    if(u8(m,g[6]+3u)==1u)g[1]=u32(m,g[6]+0x10u);     // ecx = [0x10+esi] / -1
-    else g[1]=0xffffffffu;
-    g[0]=g[7]+0x28u;                                 // eax = 0x28+edi
-    object_loop_invoke(c,a,0x18fd4du,0xbc330u);      // call bc330 (ret 0)
+    if(!native_object_sound_transfer::transfer(m,c.services,a,c.o,native_object_sound_transfer::Call::channel)) {
+        g[4]-=4;store(m,c.o,0x18fd2eu,g[4],0u);      // push 0 (arg)
+        g[1]=g[7]+0x1cu;                             // ecx = 0x1c+edi
+        g[4]-=4;store(m,c.o,0x18fd33u,g[4],0x18fd38u);
+        object_loop_call(c,a,0xbc200u);              // call bc200 (ret 4 pops the arg)
+    }
+    {
+        const auto object=u8(m,g[6]+3u)==1u ? u32(m,g[6]+0x10u) : 0xffffffffu;
+        const native_object_sound_transfer::Location location{object,g[7]+0x28u};
+        if(!native_object_sound_transfer::locate(m,c.services,a,c.o,location)) {
+            g[1]=location.object;
+            g[0]=location.destination;
+            object_loop_invoke(c,a,0x18fd4du,0xbc330u);
+        }
+    }
     if(u8(m,g[6]+3u)==1u)g[0]=u32(m,g[6]+0x10u);     // eax = [0x10+esi] / -1
     else g[0]=0xffffffffu;
-    g[4]-=4;store(m,c.o,0x18fd5au,g[4],0u);          // push 0
-    g[1]=g[4]+0x17u;                                 // ecx = 0x17+esp (esp after push 0)
-    g[4]-=4;store(m,c.o,0x18fd60u,g[4],g[1]);        // push ecx
-    g[4]-=4;store(m,c.o,0x18fd61u,g[4],g[0]);        // push eax
-    store8(m,c.o,0x18fd62u,g[4]+0x1fu,g[3]);        // [0x1f+esp] = bl
-    g[4]-=4;store(m,c.o,0x18fd66u,g[4],0x18fd6bu);
-    object_loop_call(c,a,0x1902e0u);                 // call 1902e0 (ret 0xc pops the 3 args)
+    if(!native_object_sound_transfer::transfer(m,c.services,a,c.o,native_object_sound_transfer::Call::relation)) {
+        g[4]-=4;store(m,c.o,0x18fd5au,g[4],0u);      // push 0
+        g[1]=g[4]+0x17u;                             // ecx = 0x17+esp (esp after push 0)
+        g[4]-=4;store(m,c.o,0x18fd60u,g[4],g[1]);    // push ecx
+        g[4]-=4;store(m,c.o,0x18fd61u,g[4],g[0]);    // push eax
+        store8(m,c.o,0x18fd62u,g[4]+0x1fu,g[3]);    // [0x1f+esp] = bl
+        g[4]-=4;store(m,c.o,0x18fd66u,g[4],0x18fd6bu);
+        object_loop_call(c,a,0x1902e0u);             // call 1902e0 (ret 0xc pops the 3 args)
+    }
     g[2]=lo8(g[2],u8(m,g[7]+3u));                    // dl = [3+edi]
     g[1]=lo8(g[1],u8(m,g[4]+0x13u));                // cl = [0x13+esp]
     g[3]=lo8(g[3],u8(m,g[7]+3u));                    // bl = [3+edi]
@@ -512,8 +548,9 @@ void run_18f9b0(LoopContext &c,Abi &a){
     // L18fdaa epilogue
     g[7]=u32(m,g[4]);g[4]+=4;g[6]=u32(m,g[4]);g[4]+=4;
     g[5]=u32(m,g[4]);g[4]+=4;g[3]=u32(m,g[4]);g[4]+=4;
-    g[4]+=0x80u;pop_return(m,a);
+    g[4]+=0x80u;finish_object_frame(m,a,entry_sp);
 }
+void run_18f9b0(LoopContext &c,Abi &a){build_sound_parameters(c,a,nullptr);}
 
 // ===========================================================================
 // 18D5A0 (301 instrs): the per-source object loop-sound update. For the loop
@@ -551,8 +588,10 @@ void run_18d5a0(LoopContext &c,Abi &a){
     g[2]=u32(m,g[5]+0x14u);                          // edx = [0x14+ebp]
     g[0]=u32(m,g[5]+0x10u);                          // eax = [0x10+ebp]
     g[1]=g[4]+0x24u;                                 // ecx = 0x24+esp
-    {const std::uint32_t args[]{g[0],g[2],g[1]};     // push ecx,edx,eax
-     object_loop_invoke(c,a,0x18d61bu,0xbcb70u,args,true);}
+    if(!native_object_scalar_transfer::loop_scale<0x18d616u>(m,c.services,a,c.o,{g[0],g[2],g[1]}).admitted) {
+        const std::uint32_t args[]{g[0],g[2],g[1]};  // push ecx,edx,eax
+        object_loop_invoke(c,a,0x18d61bu,0xbcb70u,args,true);
+    }
     goto L18d637;
   L18d61d:
     g[2]=u32(m,g[5]+0x14u);                          // edx = [0x14+ebp]
@@ -616,7 +655,8 @@ void run_18d5a0(LoopContext &c,Abi &a){
     g[1]=g[4]+0x34u;                                 // ecx = 0x34+esp (output ptr)
     g[0]=g[7];                                        // eax = edi (loop index)
     store16(m,c.o,0x18d6f3u,g[4]+0x34u,0u);         // [0x34+esp] word = 0
-    object_loop_invoke(c,a,0x18d6ffu,0x18f9b0u,{},true); // call 18f9b0
+    if(!native_object_sound_transfer::frame_call(m,c.services,a,c.o,native_object_sound_transfer::FrameCall::emitter))
+        object_loop_invoke(c,a,0x18d6ffu,0x18f9b0u,{},true); // call 18f9b0
     // 18d6ff
     g[1]=lo8(g[1],u8(m,g[4]+0x34u));                // cl = [0x34+esp]
     g[2]=lo8(g[2],(g[1]&0xffu)>>3);                 // dl = cl >> 3
@@ -682,10 +722,11 @@ void run_18d5a0(LoopContext &c,Abi &a){
     g[1]=u32(m,g[4]+0x20u);                          // ecx = [0x20+esp]
     g[2]=u32(m,g[5]+0xcu);                           // edx = [0xc+ebp]
     {const auto lea=g[4]+0x34u;
-     const std::uint32_t args[]{g[2],g[3],g[1],g[6],lea,g[0],g[7],0u};
+     const native_object_sound_transfer::RequestWords args{g[2],g[3],g[1],g[6],lea,g[0],g[7],0u};
      g[0]=lea;                                        // eax = 0x40+esp (18d7f1)
-     call_out(c.m,a,c.services,c.o,0x18d7fau,0x220c60u,0x18d7ffu,args,true);}
-    if((g[0]&0xffu)==0u)goto L18d878;               // test al,al; jz
+     const auto finished=native_object_sound_transfer::submit(m,c.services,a,c.o,args);
+     if(!finished)call_out(c.m,a,c.services,c.o,0x18d7fau,0x220c60u,0x18d7ffu,args,true);
+     if(!finished.value_or((g[0]&0xffu)!=0u))goto L18d878;} // test al,al; jz
     store8(m,c.o,0x18d803u,g[5]+4u,u8(m,g[5]+4u)|2u); // [4+ebp] |= 2
   L18d807:
     store8(m,c.o,0x18d807u,g[5]+2u,3u);             // [2+ebp] = 3
@@ -786,45 +827,60 @@ void run_18d5a0(LoopContext &c,Abi &a){
 // resolves the source channel/gain/pitch and permutation state, selects the
 // listener (12A810) and submits the request to the sound channels. Faithful
 // translation; the core-game helpers it calls run through the live world.
-void run_220c60(LoopContext &c,Abi &a){
+void submit_loop(LoopContext &c,Abi &a,const native_object_sound_transfer::RequestPrefix *provided){
     auto &m=c.m;auto &g=a.gp;
+    const auto entry_sp=provided?provided->entry_sp:0u;
+    const auto write=[&](std::uint32_t site,std::uint32_t address,std::uint32_t value,unsigned width=4u){
+        if(provided)provided->store(address,value,width);
+        else store_bytes(m,c.o,site,address,value,width);
+    };
+    const auto save=[&](std::uint32_t site,std::uint32_t value){
+        g[4]-=4u;
+        write(site,g[4],value);
+    };
     g[4]-=0x3cu;                                     // sub esp,0x3c
-    g[4]-=4;store(m,c.o,0x220c63u,g[4],g[3]);        // push ebx
-    g[4]-=4;store(m,c.o,0x220c64u,g[4],g[5]);        // push ebp
-    g[5]=u32(m,g[4]+0x48u);                          // ebp = arg0 (source index)
-    g[4]-=4;store(m,c.o,0x220c69u,g[4],g[6]);        // push esi
-    g[6]=u32(m,g[4]+0x60u);                          // esi = arg (mode)
-    store8(m,c.o,0x220c71u,g[4]+0xdu,g[6]==2u?1u:0u);
-    g[4]-=4;store(m,c.o,0x220c79u,g[4],g[7]);        // push edi
+    save(0x220c63u,g[3]);
+    save(0x220c64u,g[5]);
+    g[5]=provided?provided->words[0]:u32(m,g[4]+0x48u);
+    save(0x220c69u,g[6]);
+    g[6]=provided?provided->words[5]:u32(m,g[4]+0x60u);
+    write(0x220c71u,g[4]+0xdu,g[6]==2u?1u:0u,1);
+    save(0x220c79u,g[7]);
     if(g[5]==0xffffffffu)goto L221623;               // cmp ebp,-1; jz
-    g[0]=lo8(g[0],u8(m,g[4]+0x68u));                // al = [0x68+esp]
+    g[0]=lo8(g[0],provided?provided->words[6]:u8(m,g[4]+0x68u));
     g[3]=1u;                                         // ebx = 1
     g[0]=lo8(g[0],g[0]&1u);                          // al &= bl
-    store8(m,c.o,0x220c8bu,g[4]+0x13u,g[0]);
+    write(0x220c8bu,g[4]+0x13u,g[0],1);
     g[0]=u32(m,sound_state_g);
     g[1]=lo8(g[1],u8(m,g[0]+0x78u));if((g[1]&0xffu)==0u)goto L221628;  // cl=[0x78+eax]; test
     g[1]=lo8(g[1],u8(m,g[0]+0x79u));if((g[1]&0xffu)==0u)goto L221628;
     g[1]=lo8(g[1],u8(m,g[0]+0x7au));if((g[1]&0xffu)==0u)goto L221628;
     g[1]=u32(m,tag_instances_g);
-    g[2]=u32(m,g[4]+0x60u);                          // edx = [0x60+esp]
+    g[2]=provided?provided->words[4]:u32(m,g[4]+0x60u);
     g[0]=(g[5]&0xffffu)<<4;
     g[0]=u32(m,g[0]+g[1]+8u);                        // eax = source def data
     {const bool nib=(u8(m,g[2]+3u)&0xfu)!=0u;
-     store(m,c.o,0x220cd1u,g[4]+0x18u,g[0]);
+     write(0x220cd1u,g[4]+0x18u,g[0]);
      if(!nib)goto L220cea;}
     if((u8(m,g[0])&0x80u)==0u)goto L220cea;          // cmp byte[eax],0; jns
     g[7]=g[5];
-    store8(m,c.o,0x220cdeu,g[4]+0x12u,g[3]);
+    write(0x220cdeu,g[4]+0x12u,g[3],1);
     g[7]|=0x6000u;
     goto L220cf3;
   L220cea:
-    g[7]=u32(m,g[4]+0x58u);
-    store8(m,c.o,0x220ceeu,g[4]+0x12u,0u);
+    g[7]=provided?provided->words[2]:u32(m,g[4]+0x58u);
+    write(0x220ceeu,g[4]+0x12u,0u,1);
   L220cf3:
-    g[4]-=4;store(m,c.o,0x220cf3u,g[4],g[7]);        // push edi
-    g[4]-=4;store(m,c.o,0x220cf4u,g[4],g[5]);        // push ebp
-    g[4]-=4;store(m,c.o,0x220cf5u,g[4],0x220cfau);
-    object_loop_call(c,a,0x223990u);                 // call 223990 (ret 8)
+    save(0x220cf3u,g[7]);
+    save(0x220cf4u,g[5]);
+    save(0x220cf5u,0x220cfau);
+    if(provided){
+        // The live lookup may replace stack words or publish observers.
+        // Release the complete write window before entering its owner.
+        provided->release(provided->reservation);
+        provided=nullptr;
+        c.services.required_owner(m,{0x220cf5u,0x223990u,false},a,c.o);
+    } else object_loop_call(c,a,0x223990u);          // call 223990 (ret 8)
     store(m,c.o,0x220cfdu,g[4]+0x14u,g[0]);
     store8(m,c.o,0x220d01u,g[4]+0x58u,0u);
     store8(m,c.o,0x220d06u,g[4]+0x11u,g[3]);
@@ -974,7 +1030,7 @@ void run_220c60(LoopContext &c,Abi &a){
     g[0]=lo8(g[0],u8(m,g[4]+0x11u));
     g[7]=u32(m,g[4]);g[4]+=4;g[6]=u32(m,g[4]);g[4]+=4;
     g[5]=u32(m,g[4]);g[4]+=4;g[3]=u32(m,g[4]);g[4]+=4;
-    g[4]+=0x3cu;pop_return(m,a,32);return;
+    g[4]+=0x3cu;finish_object_frame(m,a,entry_sp,32);return;
   L220f5d:
     g[2]=u32(m,g[4]+0x18u);
     g[0]=u32(m,g[2]+0x1cu);
@@ -1438,7 +1494,7 @@ void run_220c60(LoopContext &c,Abi &a){
     g[7]=u32(m,g[4]);g[4]+=4;
     store8(m,c.o,0x2215eeu,g[6]+0x52u,g[3]);
     g[6]=u32(m,g[4]);g[4]+=4;g[5]=u32(m,g[4]);g[4]+=4;g[3]=u32(m,g[4]);g[4]+=4;
-    g[4]+=0x3cu;pop_return(m,a,32);return;
+    g[4]+=0x3cu;finish_object_frame(m,a,entry_sp,32);return;
   L2215fa:
     g[0]=lo8(g[0],(g[0]&0xfbu));
     store8(m,c.o,0x2215fcu,g[6]+0x50u,g[0]);
@@ -1446,21 +1502,22 @@ void run_220c60(LoopContext &c,Abi &a){
     g[7]=u32(m,g[4]);g[4]+=4;
     store8(m,c.o,0x221604u,g[6]+0x52u,g[3]);
     g[6]=u32(m,g[4]);g[4]+=4;g[5]=u32(m,g[4]);g[4]+=4;g[3]=u32(m,g[4]);g[4]+=4;
-    g[4]+=0x3cu;pop_return(m,a,32);return;
+    g[4]+=0x3cu;finish_object_frame(m,a,entry_sp,32);return;
   L221610:
     g[7]=u32(m,g[4]);g[4]+=4;g[6]=u32(m,g[4]);g[4]+=4;
     store8(m,c.o,0x221612u,g[4]+0x9u,0u);
     g[0]=lo8(g[0],u8(m,g[4]+0x9u));
     g[5]=u32(m,g[4]);g[4]+=4;g[3]=u32(m,g[4]);g[4]+=4;
-    g[4]+=0x3cu;pop_return(m,a,32);return;
+    g[4]+=0x3cu;finish_object_frame(m,a,entry_sp,32);return;
   L221623:
-    store8(m,c.o,0x221623u,g[4]+0x11u,1u);
+    write(0x221623u,g[4]+0x11u,1u,1);
   L221628:
     g[0]=lo8(g[0],u8(m,g[4]+0x11u));
     g[7]=u32(m,g[4]);g[4]+=4;g[6]=u32(m,g[4]);g[4]+=4;
     g[5]=u32(m,g[4]);g[4]+=4;g[3]=u32(m,g[4]);g[4]+=4;
-    g[4]+=0x3cu;pop_return(m,a,32);return;
+    g[4]+=0x3cu;finish_object_frame(m,a,entry_sp,32);return;
 }
+void run_220c60(LoopContext &c,Abi &a){submit_loop(c,a,nullptr);}
 
 constexpr LoopRoutineEntry table[]{
     {0x18b580u,run_18b580},
@@ -1476,3 +1533,16 @@ constexpr LoopRoutineEntry table[]{
 
 std::span<const LoopRoutineEntry> object_loop_source_routines(){return table;}
 } // namespace halo2::native_tu15_sound
+
+namespace halo2::native_object_sound_transfer {
+void build_emitter(Memory &m,Abi &a,SourcePhysicsFactoryFloatingPoint fp,const Services &services,EmitterInput input){
+    const Observer none{};
+    native_tu15_sound::LoopContext c{m,fp,none,services,native_tu15_sound::object_loop_views()};
+    native_tu15_sound::build_sound_parameters(c,a,&input);
+}
+void submit_request(Memory &m,Abi &a,SourcePhysicsFactoryFloatingPoint fp,const Services &services,RequestPrefix input){
+    const Observer none{};
+    native_tu15_sound::LoopContext c{m,fp,none,services,native_tu15_sound::object_loop_views()};
+    native_tu15_sound::submit_loop(c,a,&input);
+}
+} // namespace halo2::native_object_sound_transfer

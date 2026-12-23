@@ -272,7 +272,9 @@ async fn dispatch(app: Arc<App>, request: Request) -> Result<Response> {
         pairs.push(json!([key, value]));
         query.entry(key.into_owned()).or_insert(json!(value));
     }
-    let body = if method == "POST" || method == "PUT" {
+    let body = if method == "POST" && path == "/v1/theater" {
+        read_body_limit(request, 704 * 1024).await?
+    } else if method == "POST" || method == "PUT" {
         read_body(request).await?
     } else {
         Value::Null
@@ -308,6 +310,7 @@ async fn dispatch(app: Arc<App>, request: Request) -> Result<Response> {
                 }
                 Ok((200, value))
             }
+            ("POST", "/v1/theater") => Ok((200, public.lock()?.theater(&authorization, body)?)),
             ("POST", "/v1/account/session") => {
                 public.lock()?.validate_login(&body)?;
                 public

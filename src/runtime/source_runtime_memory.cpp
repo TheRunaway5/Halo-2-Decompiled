@@ -1,5 +1,9 @@
 #include "halo2/source_runtime_memory.hpp"
+#ifdef HALO2_ACCOUNT_NATIVE_STACK
+#include "halo2/detail/native_frame_accounting.hpp"
+#endif
 #include "halo2/source_runtime_write_protection.hpp"
+#include "source_runtime_staged_physical_guard.hpp"
 #include <vector>
 #include <map>
 #include <cstdio>
@@ -65,6 +69,9 @@ inline void transfer(void *destination,const void *source,std::size_t bytes) {
   if(!reference_small_transfers) {
     if(bytes==4){std::memmove(destination,source,4);return;}
     if(bytes==8){std::memmove(destination,source,8);return;}
+    if(bytes==12){std::memmove(destination,source,12);return;}
+    if(bytes==16){std::memmove(destination,source,16);return;}
+    if(bytes==52){std::memmove(destination,source,52);return;}
     if(bytes==2){std::memmove(destination,source,2);return;}
     if(bytes==1){std::memmove(destination,source,1);return;}
   }
@@ -138,7 +145,8 @@ void SourceRuntimeMemory::bind_backing(const CheckpointRegion &expected,
       found->second.page_bytes || !found->second.committed.empty() ||
       found->second.owner!=expected.owner || found->second.access!=expected.access ||
       backing->bytes().size()!=expected.bytes.size() ||
-      !same_bytes(found->second.storage()) || !same_bytes(backing->bytes()))
+      !same_bytes(found->second.storage()) ||
+      (found->second.shared!=backing && !same_bytes(backing->bytes())))
     throw std::invalid_argument("Prepared source backing differs from its complete staged region");
   auto &region=found->second;
   if(region.shared==backing)return;
@@ -178,6 +186,9 @@ std::shared_ptr<SourceRuntimeMemoryBacking> SourceRuntimeMemory::prepare_snapsho
   // policy still requires admission through destruction of the old captures.
   SourceRuntimePolicyChange policy(*this);
   bind_backing(expected,backing); // Full admission before changing a guard.
+  // The refresh below replaces every direct slot, including a live output
+  // slot. A same-backing bind skipped the usual replacement validation.
+  if(render_fields_)source_runtime_validate_topology(*this,expected.address,expected.bytes.size());
   backing->write_guard_=std::move(guard);
   refresh_direct_region(found);
   return backing;
@@ -409,12 +420,13 @@ void SourceRuntimeMemory::index_source_region(Position found) {
     auto &entries=partial.entries;
     const auto at=std::upper_bound(entries.begin(),entries.end(),found->first,
         [](std::uint32_t b,const SourceSmallEntry &e){return b<e.base;});
+    const bool append=at==entries.end() && partial.owners;
     entries.insert(at,SourceSmallEntry{found->first,std::uint32_t(base+size-1),found});
-    if(!reference_small_region_lookup && !partial.bounds && partial.indexed())
-      partial.bounds=std::make_unique<SourceSmallPage::TileBounds>();
-    partial.update_bounds(page<<12);
+    if(!reference_small_region_lookup && !partial.owners && partial.indexed())
+      partial.owners=std::make_unique<SourceSmallPage::Owners>();
+    partial.update_owners(page<<12,append);
   }
-  if(first<limit)refresh_direct_region(found);
+  refresh_direct_region(found);
 }
 void SourceRuntimeMemory::unindex_source_region(Position found) noexcept {
   const auto base=std::uint64_t(found->first),size=found->second.storage().size();
@@ -423,7 +435,7 @@ void SourceRuntimeMemory::unindex_source_region(Position found) noexcept {
       if(auto &block=(*small_pages_)[page>>10]) {
         auto &partial=(*block)[page&1023];
         std::erase_if(partial.entries,[&](const SourceSmallEntry &e){return e.found==found;});
-        partial.update_bounds(page<<12);
+        partial.update_owners(page<<12);
       }
   if(!source_pages_)return;
   const auto first=(base+4095)&~std::uint64_t{4095};
@@ -435,17 +447,26 @@ void SourceRuntimeMemory::unindex_source_region(Position found) noexcept {
 }
 std::uint64_t SourceRuntimeMemory::restore_storage_overhead(const Checkpoint &saved) {
   validate_checkpoint(saved);
-  std::array<bool,1024> full{},partial{};std::uint64_t edges{};
+  std::array<bool,1024> full{},partial{};
+  std::uint64_t edges{},tables{},prior_page=~std::uint64_t{};
+  unsigned owners=0;
   for(const auto &region:saved.regions) {
     const auto base=std::uint64_t(region.address),size=std::uint64_t(region.bytes.size());
     const auto first=(base+4095)&~std::uint64_t{4095},limit=(base+size)&~std::uint64_t{4095};
     if(first<limit)for(auto block=(first>>22);block<=((limit-1)>>22);++block)full[block]=true;
     const auto begin=base>>12,last=(base+size-1)>>12;
-    for(auto page:std::array{begin,last}) {
-      if(first<limit&&page>=(first>>12)&&page<(limit>>12))continue;
-      // A single partial page is deliberately counted twice for growth slack.
-      partial[page>>10]=true;++edges;
-    }
+    // validate_checkpoint guarantees sorted, disjoint owners. Count each
+    // partial page once when it crosses the table threshold. In particular,
+    // tiny owners sharing a page only contribute a single table together.
+    const auto edge=[&](std::uint64_t page) {
+      if(first<limit&&page>=(first>>12)&&page<(limit>>12))return;
+      // Keep the original growth allowance for single-page allocations.
+      partial[page>>10]=true;edges+=1u+(begin==last);
+      if(page!=prior_page){prior_page=page;owners=0;}
+      if(++owners==SourceSmallPage::minimum_entries)++tables;
+    };
+    edge(begin);
+    if(last!=begin)edge(last);
   }
   std::uint64_t bytes=sizeof(SourcePageIndex)+sizeof(SourceSmallIndex)+sizeof(SourceDirectPageIndex);
   for(unsigned block=0;block<1024;++block){
@@ -456,55 +477,51 @@ std::uint64_t SourceRuntimeMemory::restore_storage_overhead(const Checkpoint &sa
   // one page of alignment slack for mapped snapshot storage.
   bytes+=saved.regions.size()*(sizeof(Region)+sizeof(SourceRuntimeSnapshotBytes)+sizeof(SourceRuntimeMemoryBacking)+512+4096);
   bytes+=2*edges*sizeof(SourceSmallEntry);
-  // A restored tile table covers at least this many partial entries.
-  bytes+=edges/SourceSmallPage::minimum_entries*(sizeof(SourceSmallPage::TileBounds)+32u);
+  bytes+=tables*(sizeof(SourceSmallPage::Owners)+32u);
   return bytes;
 }
 bool SourceRuntimeMemory::SourceSmallPage::indexed() const noexcept {
-  return entries.size()>=minimum_entries && entries.size()<=std::numeric_limits<std::uint8_t>::max();
+  return entries.size()>=minimum_entries;
 }
-void SourceRuntimeMemory::SourceSmallPage::update_bounds(std::uint64_t page_base) noexcept {
-  if(!bounds)return;
-  if(!indexed()){bounds->back()=0;return;}
-  std::size_t next{};
-  for(unsigned tile=0;tile<bounds->size();++tile) {
-    const auto start=page_base+(tile<<tile_shift);
-    while(next<entries.size() && entries[next].base<start)++next;
-    (*bounds)[tile]=static_cast<std::uint8_t>(next);
+void SourceRuntimeMemory::SourceSmallPage::update_owners(std::uint64_t page_base,bool append) noexcept {
+  if(!owners)return;
+  if(!indexed()){owners.reset();return;}
+  // Mounting a sorted image leaves every earlier ordinal intact. Erase,
+  // insertion and transitions into the indexed range rebuild the table.
+  if(!append)owners->fill(0);
+  for(std::size_t i=append?entries.size()-1:0;i<entries.size();++i) {
+    const auto& entry=entries[i];
+    const auto first=std::max<std::uint64_t>(entry.base,page_base)-page_base;
+    const auto limit=std::min(std::uint64_t(entry.last)+1,page_base+owners->size())-page_base;
+    std::fill_n(owners->data()+first,limit-first,std::uint16_t(i+1));
   }
 }
-SourceRuntimeMemory::Position SourceRuntimeMemory::small_lookup(std::uint32_t p) const noexcept {
+const SourceRuntimeMemory::SourceSmallEntry *SourceRuntimeMemory::small_entry(std::uint32_t p) const noexcept {
   if(!small_pages_)return {};
   const auto &block=(*small_pages_)[p>>22];
   if(!block)return {};
   const auto &partial=(*block)[(p>>12)&1023];
   const auto &entries=partial.entries;
-  if(entries.empty())return {};
-  auto first=entries.begin(),limit=entries.end();
-  if(const auto* bounds=partial.bounds.get();bounds && bounds->back()) {
-    const auto tile=(p&4095u)>>SourceSmallPage::tile_shift;
-    const auto lower=(*bounds)[tile];
-    // A region beginning before this tile can still contain the address.
-    first+=lower-(lower!=0);
-    limit=entries.begin()+(*bounds)[tile+1];
+  if(partial.owners) {
+    const auto ordinal=(*partial.owners)[p&4095u];
+    return ordinal?&entries[ordinal-1]:nullptr;
   }
-  // Sparse pages and most populated tiles have very few candidate
-  // owners. Select the predecessor directly, including a region entering
-  // from the previous tile, then check both ends for an unmapped gap.
+  const auto first=entries.begin(),limit=entries.end();
+  // Sparse pages usually have only one or two owners.
   const auto count=limit-first;
   if(!reference_small_region_lookup && count<=4) {
     if(!count)return {};
     unsigned index=count>=2 && p>=first[1].base;
     if(count>=3)index+=(p>=first[2].base)+(count==4 && p>=first[3].base);
     const auto &e=first[index];
-    return p>=e.base && p<=e.last?e.found:Position{};
+    return p>=e.base && p<=e.last?&e:nullptr;
   }
   auto at=std::upper_bound(first,limit,p,
       [](std::uint32_t a,const SourceSmallEntry &e){return a<e.base;});
   if(at==first)return {};
   --at;
   if(p>at->last)return {};
-  return at->found;
+  return &*at;
 }
 void SourceRuntimeMemory::publish_direct_index() noexcept {
   direct_pages_=direct_pages_enabled?direct_index_.get():nullptr;
@@ -515,14 +532,28 @@ void SourceRuntimeMemory::refresh_direct_region(Position found) {
   const auto &region=found->second;
   const auto first=(base+4095)&~std::uint64_t{4095};
   const auto limit=(base+region.storage().size())&~std::uint64_t{4095};
+  const bool writable=region.access==Access::ReadWrite && !(region.shared && region.shared->write_guard_);
+  // The owner's bank is mutable; Position is only a const map iterator.
+  auto *const bytes=const_cast<std::byte*>(region.storage().data());
+  // Both partial edges name the same backing as the full pages. A mount,
+  // staged restore, rebind, or new private write guard refreshes them even
+  // for an allocation too small to own any full page.
+  const auto refresh_edge=[&](std::uint32_t p) {
+    // This is the topology owner. No reference to the vector entry escapes.
+    auto *entry=const_cast<SourceSmallEntry*>(small_entry(p));
+    if(entry && entry->found==found) {
+      entry->readable=region.page_bytes?nullptr:bytes;
+      entry->writable=!region.page_bytes && writable?bytes:nullptr;
+    }
+  };
+  const auto last=base+region.storage().size()-1;
+  if(base<first || base>=limit)refresh_edge(std::uint32_t(base));
+  if(last>=limit && (base>>12)!=(last>>12))refresh_edge(std::uint32_t(last));
   if(first>=limit)return;
   if(!direct_index_){direct_index_=std::make_unique<SourceDirectPageIndex>();publish_direct_index();}
   // Allocate before publishing, so a failure cannot leave a stale backing.
   for(auto page=first>>12;page<limit>>12;++page)
     if(auto &block=direct_index_->blocks[page>>10];!block)block=std::make_unique<SourceDirectPageIndex::Block>();
-  const bool writable=region.access==Access::ReadWrite && !(region.shared && region.shared->write_guard_);
-  // The owner's bank is mutable; Position is only a const map iterator.
-  auto *const bytes=const_cast<std::byte*>(region.storage().data());
   for(auto page=first>>12;page<limit>>12;++page) {
     const auto offset=(page<<12)-base;
     bool committed=true;
@@ -551,6 +582,16 @@ struct LocateCensus {
 } locate_census;
 const bool direct_partial_scalar_reads=[] {
   const auto *reference=std::getenv("HALO2_REFERENCE_PARTIAL_SCALAR_READS");
+  return !(reference && *reference) && direct_pages_enabled &&
+      !reference_small_region_lookup && !locate_census.enabled;
+}();
+const bool direct_partial_scalar_writes=[] {
+  const auto *reference=std::getenv("HALO2_REFERENCE_PARTIAL_SCALAR_WRITES");
+  return !(reference && *reference) && direct_pages_enabled &&
+      !reference_small_region_lookup && !locate_census.enabled;
+}();
+const bool indexed_ordinary_views=[] {
+  const auto *reference=std::getenv("HALO2_REFERENCE_INDEXED_ORDINARY_VIEWS");
   return !(reference && *reference) && direct_pages_enabled &&
       !reference_small_region_lookup && !locate_census.enabled;
 }();
@@ -639,21 +680,25 @@ std::optional<std::uint32_t> SourceRuntimeMemory::find_unowned_range(
 }
 void SourceRuntimeMemory::read(std::uint32_t p,
                                std::span<std::byte> output) const {
+#ifdef HALO2_ACCOUNT_NATIVE_STACK
+  execution_accounting::RequiredCall::access(static_cast<const SourcePhysicsContactMemory *>(this),
+                                              p,output.size(),false);
+#endif
   if(const auto *page=direct_page(p,output.size())) {
     transfer(output.data(),page->bytes+(p&4095u),output.size());return;
   }
-  // The partial index identifies the current owner of a complete scalar.
-  if(direct_partial_scalar_reads && !output.empty() && output.size()<=8u) {
-    const auto found=small_lookup(p);
-    if(found!=Position{} && !found->second.page_bytes) {
-      const auto bytes=found->second.storage();
-      const auto offset=std::size_t(p-found->first);
-      if(output.size()<=bytes.size()-offset) {
-        transfer(output.data(),bytes.data()+offset,output.size());
-        return;
-      }
+  // The partial index also proves a complete position, sphere or WORLD
+  // transform inside one ordinary owner. Keep split/guarded accesses checked.
+  if(direct_partial_scalar_reads && !output.empty() && output.size()<=64u) {
+    const auto *entry=small_entry(p);
+    if(entry && entry->readable && entry->covers(p,output.size())) {
+      transfer(output.data(),entry->readable+(p-entry->base),output.size());
+      return;
     }
   }
+  read_checked(p,output);
+}
+void SourceRuntimeMemory::read_checked(std::uint32_t p,std::span<std::byte> output) const {
   const auto limit=end(p,output.size());
   if (output.empty()) return;
   const auto first = locate(p);
@@ -661,7 +706,7 @@ void SourceRuntimeMemory::read(std::uint32_t p,
   const auto offset = std::size_t(p - first->first);
   if (output.size() <= region.storage().size() - offset) {
     validate_committed(first,p,limit);
-    transfer(output.data(), region.storage().data() + offset, output.size());
+    transfer(output.data(), field_bytes(first,p,output.size()), output.size());
     return;
   }
   validate(p,output.size(),false);
@@ -674,7 +719,7 @@ void SourceRuntimeMemory::read(std::uint32_t p,
     const auto offset = std::size_t(std::uint64_t(p) + done - found->first);
     const auto count =
         std::min(staged.size() - done, found->second.storage().size() - offset);
-    std::memcpy(staged.data() + done, found->second.storage().data() + offset,
+    std::memcpy(staged.data() + done, field_bytes(found,p+std::uint32_t(done),count),
                 count);
     done += count;
   }
@@ -692,7 +737,12 @@ void SourceRuntimeMemory::read_vector(std::uint32_t p,std::span<std::byte,16> ou
 }
 std::optional<std::span<const std::byte>> SourceRuntimeMemory::try_read_view(
     std::uint32_t p,std::size_t n) const noexcept {
-  return try_ordinary_view(p,n,false);
+  const auto result=try_ordinary_view(p,n,false);
+#ifdef HALO2_ACCOUNT_NATIVE_STACK
+  if(result)execution_accounting::RequiredCall::access(static_cast<const SourcePhysicsContactMemory *>(this),
+                                                       p,n,true);
+#endif
+  return result;
 }
 std::optional<std::span<const std::byte>> SourceRuntimeMemory::try_write_extent(
     std::uint32_t p,std::size_t n) const noexcept {
@@ -702,18 +752,40 @@ std::optional<std::span<const std::byte>> SourceRuntimeMemory::try_ordinary_view
     std::uint32_t p,std::size_t n,bool writable) const noexcept {
   if((writable&&!n) || reference_small_transfers || reference_scalar_vector_reads ||
      n>(std::uint64_t{1}<<32)-p)return std::nullopt;
+  // A complete committed page or an ordinary edge already names the
+  // current backing and whether it has a private write guard. The view
+  // still ends at one owner, even for adjacent, equally accessible ranges.
+  if(indexed_ordinary_views)
+    if(const auto *page=direct_page(p,n)) {
+      if(!writable || page->writable)
+        return std::span<const std::byte>(page->bytes+(p&4095u),n);
+      // Restored physical pages are indexed before the ownership handoff.
+      // Keep that conservative page bit and check the real backing below.
+      if(p<0x80000000u)return std::nullopt;
+    }
   Position found{};
   if(source_pages_)
     if(const auto &block=(*source_pages_)[p>>22])found=(*block)[(p>>12)&1023];
-  if(found==Position{})found=small_lookup(p);
+  if(found==Position{})if(const auto *edge=small_entry(p)) {
+    if(indexed_ordinary_views && edge->readable) {
+      if(!edge->covers(p,n) || (writable && !edge->writable))return std::nullopt;
+      return std::span<const std::byte>(edge->readable+(p-edge->base),n);
+    }
+    found=edge->found;
+  }
   if(found==Position{}) {
     found=regions_.upper_bound(p);
     if(found==regions_.begin())return std::nullopt;
     --found;
   }
   const auto &region=found->second;
-  if(writable && (region.access!=Access::ReadWrite || (region.shared && region.shared->write_guard_)))
-    return std::nullopt;
+  if(writable) {
+    if(region.access!=Access::ReadWrite)return std::nullopt;
+    if(region.shared && region.shared->write_guard_) {
+      const auto* staged=region.shared->write_guard_.target<source_runtime_detail::StagedPhysicalWriteGuard>();
+      if(!staged || !staged->committed(*this,p,n))return std::nullopt;
+    }
+  }
   const auto bytes=region.storage();
   const auto offset=std::uint64_t(p)-found->first;
   if(offset>=bytes.size() || n>bytes.size()-offset)return std::nullopt;
@@ -723,7 +795,8 @@ std::optional<std::span<const std::byte>> SourceRuntimeMemory::try_ordinary_view
     for(auto page=first;page<=last;++page)
       if(!region.committed[page])return std::nullopt;
   }
-  return bytes.subspan(std::size_t(offset),n);
+  if(auto *data=try_field_bytes(found,p,n))return std::span<const std::byte>(data,n);
+  return std::nullopt;
 }
 template<class Update>
 NativeTu15RetainedCounterUpdate SourceRuntimeMemory::update_retained_word(
@@ -743,7 +816,7 @@ NativeTu15RetainedCounterUpdate SourceRuntimeMemory::update_retained_word(
     const auto offset = std::size_t(at - found->first);
     const auto bytes = std::min<std::size_t>(width - filled, region.storage().size() - offset);
     validate_committed(found, at, std::uint64_t(at) + bytes);
-    parts[count++] = region.storage().subspan(offset, bytes);
+    parts[count++] = {field_bytes(found,at,bytes),bytes};
     filled += unsigned(bytes);
   }
   std::array<std::byte, 4> before{};
@@ -785,12 +858,8 @@ std::span<const std::byte> SourceRuntimeMemory::view(std::uint32_t p,
   // owner and commitment the checked route validates for this span.
   if(const auto *page=direct_page(p,n))return {page->bytes+(p&4095u),n};
   if(direct_partial_scalar_reads && n<=4096u-(p&4095u)) {
-    const auto owner=small_lookup(p);
-    if(owner!=Position{} && !owner->second.page_bytes) {
-      const auto bytes=owner->second.storage();
-      const auto offset=std::size_t(p-owner->first);
-      if(n<=bytes.size()-offset)return bytes.subspan(offset,n);
-    }
+    const auto *entry=small_entry(p);
+    if(entry && entry->readable && entry->covers(p,n))return {entry->readable+(p-entry->base),n};
   }
   const auto limit=end(p,n);
   const auto found = locate(p);
@@ -798,7 +867,7 @@ std::span<const std::byte> SourceRuntimeMemory::view(std::uint32_t p,
   if (n > found->second.storage().size() - offset)
     throw std::out_of_range("Original runtime view crosses its region owner");
   validate_committed(found,p,limit);
-  return found->second.storage().subspan(offset, n);
+  return {field_bytes(found,p,n),n};
 }
 std::span<std::byte> SourceRuntimeMemory::mutable_view(std::uint32_t p,
                                                        std::size_t n) {
@@ -817,8 +886,7 @@ std::span<std::byte> SourceRuntimeMemory::mutable_view(std::uint32_t p,
   source_runtime_validate_write(*this,p,n);
   if(found->second.shared && found->second.shared->write_guard_)
     found->second.shared->write_guard_(p,n);
-  return const_cast<Region&>(found->second).storage()
-      .subspan(p - found->first, bytes.size());
+  return {field_bytes(found,p,bytes.size()),bytes.size()};
 }
 void SourceRuntimeMemory::validate_mutable_view(std::uint32_t p,std::size_t n) const {
   // A complete writable direct page already proves one committed owner
@@ -868,7 +936,8 @@ std::uint32_t SourceRuntimeMemory::source_address(NativeRuntimeAddress address,s
   // This also enforces commitment policy and source extent limits. Mutable
   // access checks the region's write policy separately.
   const auto original=view(source,bytes);
-  if(reinterpret_cast<std::uintptr_t>(original.data())!=address.value)
+  if(reinterpret_cast<std::uintptr_t>(original.data())!=address.value &&
+     !(render_fields_ && reinterpret_cast<std::uintptr_t>(region.storage().data()+offset)==address.value))
     throw std::logic_error("Native runtime address mapping differs from its backing");
   return source;
 }
@@ -888,18 +957,46 @@ void SourceRuntimeMemory::write(NativeRuntimeAddress address,std::span<const std
 }
 } // namespace halo2
 #include "runtime/source_runtime_write_protection.inc"
+#include "runtime/source_runtime_render_fields.inc"
 
 namespace halo2 {
+void detail::SourceRuntimeRenderFields::before_read_only(SourceRuntimeMemory &memory,
+    std::uint32_t first,std::size_t bytes) {
+  if(!memory.render_fields_)return;
+  auto &frame=*memory.render_fields_->impl_;
+  if(frame.executor!=std::this_thread::get_id())
+    throw std::logic_error("Physical protection crossed the render field executor");
+  // A later frame claim may make one of these surviving bytes temporary.
+  // Its preimage then includes this already accepted store. Re-publishing
+  // skips identical bytes and counts each private byte only at retirement.
+  Stats flushed;
+  const auto end=std::uint64_t(first)+bytes;
+  for(const auto &page:frame.arena->pages)
+    if(page.first<end && std::uint64_t(page.first)+page.size>first)
+      page.publish(flushed);
+  frame.stats.output_bytes+=flushed.output_bytes;
+}
 void SourceRuntimeMemory::write(std::uint32_t p,
                                 std::span<const std::byte> input) {
   // A writable direct page already proves the extent, region, ReadWrite
   // access, commitment and absent backing guard that validate() checks.
   // Registry guards and observers still run before the store, in order.
-  if(const auto *page=direct_page(p,input.size()); page && page->writable) {
-    auto *const destination=page->bytes+(p&4095u);
-    if(fuse_direct_stores && !reference_warm_scalar_store &&
-       try_warm_scalar_store(*this,p,input,destination))
-      return;
+  const auto *page=direct_page(p,input.size());
+  std::byte *destination=page && page->writable ? page->bytes+(p&4095u) : nullptr;
+  if(!page && direct_partial_scalar_writes && !input.empty() && input.size()<=64u) {
+    // The small-page index can prove the same properties for a short span in
+    // one ordinary owner. Page reservations and private guards still need
+    // their original checks. Never keep this pointer across a callback.
+    const auto *entry=small_entry(p);
+    if(entry && entry->writable && entry->covers(p,input.size()))
+      destination=entry->writable+(p-entry->base);
+  }
+  if(destination && fuse_direct_stores && !reference_warm_scalar_store &&
+     try_warm_store(*this,p,input,destination))return;
+  write_checked(p,input,destination);
+}
+void SourceRuntimeMemory::write_checked(std::uint32_t p,std::span<const std::byte> input,std::byte *destination) {
+  if(destination) {
     if (validate_or_store<true>(*this,p,input.size(),true,destination,input.data()))
       return;
     // Policies may change topology; then store exactly as the checked route.
@@ -907,6 +1004,9 @@ void SourceRuntimeMemory::write(std::uint32_t p,
       transfer(after->bytes+(p&4095u),input.data(),input.size());return;
     }
   } else {
+    static const bool reference=std::getenv("HALO2_REFERENCE_STAGED_FIELD_STORES")!=nullptr;
+    if(p>=0x80000000u && render_fields_ && !reference &&
+       render_fields_->impl_->try_staged(p,input))return;
     validate(p, input.size(), true);
     if (input.empty()) return;
   }
@@ -917,7 +1017,7 @@ void SourceRuntimeMemory::write(std::uint32_t p,
   auto &region = const_cast<Region&>(found->second);
   const auto offset = std::size_t(p - found->first);
   if (input.size() <= region.storage().size() - offset) {
-    transfer(region.storage().data() + offset, input.data(), input.size());
+    transfer(field_bytes(found,p,input.size()),input.data(),input.size());
     return;
   }
   const std::vector<std::byte> staged(input.begin(), input.end());
@@ -928,7 +1028,7 @@ void SourceRuntimeMemory::write(std::uint32_t p,
     const auto offset = std::size_t(std::uint64_t(p) + done - found->first);
     const auto count =
         std::min(staged.size() - done, region.storage().size() - offset);
-    std::memcpy(region.storage().data() + offset, staged.data() + done, count);
+    std::memcpy(field_bytes(found,p+std::uint32_t(done),count),staged.data()+done,count);
     done += count;
   }
 }

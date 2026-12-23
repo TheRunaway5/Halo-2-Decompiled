@@ -43,6 +43,8 @@
 #include "halo2/path_tracing/source_lights.hpp"
 #include "halo2/game_pause_menu.hpp"
 #include "halo2/theater.hpp"
+#include "halo2/forge_storage.hpp"
+#include "halo2/theater_service.hpp"
 #include "halo2/gameplay_mouse_capture.hpp"
 #include "halo2/campaign_text.hpp"
 #include "halo2/gameplay_font_source.hpp"
@@ -163,6 +165,8 @@ void usage() {
       << "  halo2_native --inspect PATH\n"
       << "  halo2_native --mcc-preview --map PATH previews MCC map assets without gameplay admission.\n"
       << "  halo2_native --multiplayer [--map PATH] [--local-players 1..4]\n"
+      << "  halo2_native --forge SLOT --map PATH       Edit local variant 1..8\n"
+      << "  halo2_native --play-forge SLOT --map PATH [--local-players 1..4]\n"
       << "  --graphics-mode Original|pStencil|PathTracing selects initial graphics; Video Settings switches live.\n"
       << "               [--host PORT | --join ADDRESS:PORT#HOST_KEY] [--dedicated]\n"
       << "               [--custom-slayer fiesta|infection]\n"
@@ -511,6 +515,14 @@ int main(int argc, char **argv) {
         capture.trace=next();reference_capture=std::move(capture);
       }
       else if (arg == "--multiplayer") multiplayer=true;
+      else if (arg=="--forge" || arg=="--play-forge") {
+        const auto slot=number();
+        if(multiplayer_options.forge_slot || !slot || slot>halo2::forge_slot_count)
+          throw halo2::FormatError("Choose one Forge slot from 1 to 8");
+        multiplayer_options.forge_slot=slot;
+        multiplayer_options.forge_edit=arg=="--forge";
+        multiplayer=true;
+      }
       else if(arg=="--custom-slayer" || arg=="--custom-mode") {
         const auto requested=next();const auto variants=halo2::bundled_slayer_variants();
         const auto found=std::find_if(variants.begin(),variants.end(),[&](const auto &v){return v.name==requested || (requested=="defusal" && halo2::bomb_defusal_variant(v)) || (requested=="fiesta" && halo2::custom_slayer(v)==halo2::CustomSlayer::fiesta) || (requested=="infection" && halo2::custom_slayer(v)==halo2::CustomSlayer::infection);});
@@ -778,6 +790,9 @@ int main(int argc, char **argv) {
     }
     if (!screenshot.empty() && frame_limit == 0 && !multiplayer_options.capture_tick)
       frame_limit = 3;
+    if(multiplayer_options.forge_slot && (menu || campaign || !multiplayer_options.join.empty() ||
+       multiplayer_options.host_port || multiplayer_options.dedicated))
+      throw halo2::FormatError("Forge requires local multiplayer");
     std::optional<halo2::LanSessionDescription> requested_link_join;
     std::string requested_link_address;
     // Interactive LAN joins first choose real local profiles/teams. The
@@ -791,6 +806,7 @@ int main(int argc, char **argv) {
         menu=true;
       }
     }
+    std::shared_ptr<halo2::TheaterService> theater_service;
     std::shared_ptr<halo2::TheaterPlayback> theater;
     const auto resume_theater=[&](std::string error={}) {
       if(!error.empty()) {
@@ -798,6 +814,7 @@ int main(int argc, char **argv) {
         std::cerr<<"Theater playback failed: "<<error<<'\n';
       }
       theater.reset();
+      if(theater_service)theater_service->finished();
       frontend.entry=halo2::FrontendOptions::Entry::theater_return;frontend.screen=9;
       frontend.postgame_report.reset();frontend.theater_error=std::move(error);
       frontend.skip_intro=true;frontend.session->state().launch.reset();
@@ -837,9 +854,12 @@ int main(int argc, char **argv) {
       }
       frontend.desktop = desktop;
       multiplayer_options.theater_directory=halo2::theater_directory();
+      if(!theater_service)theater_service=std::make_shared<halo2::TheaterService>(multiplayer_options.theater_directory);
+      frontend.theater_action=[theater_service](auto action,const auto &entry) {theater_service->command(action,entry);};
+      frontend.theater_social=[theater_service](auto account) {return theater_service->update(std::move(account));};
       frontend.theater_scan=[directory=multiplayer_options.theater_directory] {
         if(directory.empty())return std::vector<halo2::TheaterEntry>{};
-        return halo2::scan_theater_films(directory);
+        return halo2::scan_theater_library(directory);
       };
       frontend.workshop_scan = halo2::scan_steam_workshop;
       frontend.workshop_prepare = [base = std::filesystem::canonical(frontend.maps).parent_path().parent_path()]
@@ -915,7 +935,7 @@ int main(int argc, char **argv) {
           system_link->update_frontend(state,clock,sound);
           if(system_link->closed())system_link.reset();
         }
-        if(!system_link && !vista_flow && !frame_limit && !simulate && state.launch && !state.launch->workshop &&
+        if(!system_link && !vista_flow && !frame_limit && !simulate && state.launch && !state.launch->forge_slot && !state.launch->workshop &&
             frontend.session->content().vista &&
             halo2::NativeVistaOfflineFlow::supports(*state.launch))
           vista_flow=std::make_unique<halo2::NativeVistaOfflineFlow>(*frontend.session,frontend.maps,
@@ -940,12 +960,42 @@ int main(int argc, char **argv) {
       for(;;) {
         launch=halo2::run_frontend(frontend);
         frontend.theater_error.clear();
+        frontend.forge_error.clear();
+        if(launch && launch->forge_slot && !launch->online_match) {
+          frontend.session->state().launch.reset();
+          vista_flow.reset();
+          try {
+            auto runtime=runtime_defaults;
+            runtime.map=launch->map;
+            runtime.shared_maps=launch->shared_maps.empty()?frontend.maps:launch->shared_maps;
+            runtime.forge_slot=launch->forge_slot;
+            runtime.forge_edit=launch->forge_edit;
+            runtime.local_players=launch->local_players;
+            runtime.variant=launch->variant;
+            runtime.selected_profiles=launch->selected_profiles;
+            runtime.input_instances=launch->input_instances;
+            halo2::MultiplayerRuntimeOutcome outcome;
+            const auto result=halo2::run_multiplayer(runtime,outcome);
+            if(result || outcome.reason==halo2::MultiplayerExitReason::window_quit)return result;
+          } catch(const std::exception &error) {
+            desktop->cancel_loading();
+            std::cerr<<"Forge launch failed: "<<error.what()<<'\n';
+            frontend.forge_error=error.what();
+          }
+          frontend.entry=halo2::FrontendOptions::Entry::forge_return;
+          frontend.screen=9;
+          frontend.postgame_report.reset();
+          frontend.skip_intro=true;
+          launch.reset();
+          continue;
+        }
         if(launch && !launch->theater_film.empty()) {
           frontend.session->state().launch.reset();
           vista_flow.reset();
           try {
             theater=std::make_shared<halo2::TheaterPlayback>(
                 halo2::load_theater_film(launch->theater_film),multiplayer_options.theater_directory);
+            theater_service->bind(*theater,launch->theater_film);
             const auto &film=theater->film();
             // The film contains only a validated map leaf. Resolve it against
             // this session's installed MCC content, never a recorded path.
@@ -960,7 +1010,7 @@ int main(int argc, char **argv) {
             runtime.theater=theater;runtime.theater_directory.clear();
             runtime.map=scene;runtime.shared_maps=frontend.maps;runtime.bsp=film.bsp;
             runtime.variant=film.variant;runtime.session_random_seed=film.seed;
-            runtime.local_players=film.players;runtime.selected_profiles=film.profiles;
+            runtime.local_players=film.snapshots.empty()?film.players:1;runtime.selected_profiles=film.profiles;
             runtime.selected_teams=film.teams;runtime.input_instances.clear();
             for(;;) {
               halo2::MultiplayerRuntimeOutcome outcome;
@@ -1011,13 +1061,14 @@ int main(int argc, char **argv) {
           frontend.session->state().launch.reset();
           vista_flow.reset();
           auto runtime=runtime_defaults;
-          // A disconnected match can finish from a network checkpoint in a local world.
-          runtime.theater_directory.clear();
+          runtime.theater_directory=multiplayer_options.theater_directory;
           runtime.map=launch->map;runtime.local_players=launch->local_players;
           if(!launch->shared_maps.empty())runtime.shared_maps=launch->shared_maps;
           runtime.variant=launch->variant;runtime.selected_profiles=launch->selected_profiles;
           halo2::select_multiplayer_mode_authority(runtime);
           runtime.selected_teams=launch->selected_teams;runtime.input_instances=launch->input_instances;runtime.online_match=launch->online_match;
+          runtime.forge_slot=launch->forge_slot;
+          runtime.forge_edit=launch->forge_edit;
           runtime.match_voice=launch->match_voice;
           runtime.party_notice=[session=frontend.session] {
             auto &menu=session->state();menu.poll_party_notices();
@@ -1087,12 +1138,7 @@ int main(int argc, char **argv) {
         runtime.variant=launch->variant;runtime.selected_profiles=launch->selected_profiles;
         halo2::select_multiplayer_mode_authority(runtime);
         runtime.selected_teams=launch->selected_teams;runtime.input_instances=launch->input_instances;
-        runtime.prepared_world=vista_flow->prepared_world();
-        runtime.session_random_seed=runtime.prepared_world->rules.random_seed;
-        runtime.session_world_loaded=[&](const auto& match,auto slots){vista_flow->world_loaded(match,slots);};
-        runtime.session_world_update=[&](const auto& match){return vista_flow->world_update(match);};
-        runtime.session_view_black=[&](unsigned view){return vista_flow->world_view_black(view);};
-        runtime.session_audio_update=[&](float volume,const auto& gains){vista_flow->world_audio_update(volume,gains);};
+        vista_flow->bind_runtime(runtime);
         halo2::MultiplayerRuntimeOutcome outcome;
         const auto result=halo2::run_multiplayer(runtime,outcome);
         if(outcome.state && outcome.state->team_mode) {
@@ -3129,8 +3175,10 @@ int main(int argc, char **argv) {
         // Captures and recordings own the supplied gameplay input.
         // Lifecycle and resize events still reach their real owners.
         if(theater && event.type!=SDL_CONTROLLERDEVICEADDED && event.type!=SDL_CONTROLLERDEVICEREMOVED) {
-          if(event.type==SDL_MOUSEBUTTONDOWN)campaign_mouse->capture();
-          theater->event(event);continue;
+          if(event.type==SDL_MOUSEBUTTONDOWN && !theater->wants_pointer())campaign_mouse->capture();
+          theater->event(event);
+          if(theater->wants_pointer() && SDL_GetRelativeMouseMode())campaign_mouse->release();
+          continue;
         }
         if(reference_capture || campaign_live_input_limit)continue;
         prompt_devices.event(event,SDL_GetWindowID(window),0);
@@ -3198,10 +3246,15 @@ int main(int argc, char **argv) {
         }
       }
       if(theater) {
+        theater->sync_party();
         if(theater->leaving() || !running)return false;
         if(theater->restore_checkpoint<CampaignFilmCheckpoint>(restore_campaign_film_checkpoint))
           audio_dt=0;
         if(theater->needs_restart())return false;
+        // A take may start between periodic marks. Preserve this exact
+        // campaign boundary for preview while its world is still resident.
+        if(theater->clip_start()==theater->position())save_campaign_film_checkpoint();
+        renderer->theater_still(!theater->screenshot().empty());
         theater->update_camera(audio_dt,controller.get());
         // Deferred ticks have already been admitted by the source frame clock.
         audio_dt=capture_carry.pending_ticks()?0.f:theater->interval(audio_dt);
@@ -4663,6 +4716,7 @@ int main(int argc, char **argv) {
             }
             character_poses.push_back(std::move(vertices));
             character_draws.push_back({character_poses.back(),lighting,colors,input});
+            character_draws.back().source_cinematic_lighting=cinematic_lit;
             if(v.source_cinematic_model && v.source_cinematic_model->section_materials()) {
               character_prt_banks.push_back(v.source_cinematic_model->prt_banks(object.handle,source_frame->base_draws));
               character_draws.back().prt_banks=character_prt_banks.back();
@@ -5105,7 +5159,7 @@ int main(int argc, char **argv) {
       effects.flash_after_ui_vertex=pause_draw.vertices.size();
       if(theater_overlay) {
         int w{},h{};SDL_Vulkan_GetDrawableSize(window,&w,&h);
-        if(w>0 && h>0)theater_overlay->draw(pause_draw.vertices,*theater,unsigned(w),unsigned(h));
+        if(w>0 && h>0)theater_overlay->draw(pause_draw.vertices,*theater,unsigned(w),unsigned(h),*renderer);
       }
       if(pause_menu && pause_menu->visible()) {
         std::string objectives;

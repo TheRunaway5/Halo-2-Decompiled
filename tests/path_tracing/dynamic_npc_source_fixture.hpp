@@ -1,4 +1,5 @@
 #pragma once
+#include "halo2/path_tracing/emission.hpp"
 #include "halo2/path_tracing/material_residency.hpp"
 #include "halo2/path_tracing/surface_material.hpp"
 
@@ -21,20 +22,31 @@ void check_npc_finish(const Material& material,SourceSurfaceMaterial expected,bo
     const auto& before=source.materials.front();
     const auto& after=finished.materials.front();
     const auto profile=pbr.polished?pbr.matte:pt::surface_material_response(expected);
+    const auto surface=pt::qualified_surface(material);
+    const bool gloss=(surface || (after.texture[3]&(pt::destination_alpha_flag|pt::environment_mask_flag))) &&
+        !(after.texture[3]&9u);
+    const float polished=gloss?pt::cinematic_response(material).polished:profile.roughness;
     if(after.response[0]!=profile.roughness ||
        after.detail[2]!=(character==pt::CharacterFinish::Paint?pt::undersuit_response():
            pt::pack_surface_material_response(profile,profile)) ||
        bool(after.texture[3]&pt::character_pbr_flag)!=bool(pbr.polished) ||
-       std::bit_cast<float>(after.detail[3])!=(pbr.polished?pbr.polished:profile.roughness))
+       bool(after.texture[3]&pt::cinematic_pbr_flag)==bool(pbr.polished) ||
+       std::bit_cast<float>(after.detail[3])!=(pbr.polished?pbr.polished:polished))
         throw FormatError("NPC finish did not reach the ray material: "+material.name);
     auto texture=after.texture;
-    texture[3]&=~pt::character_pbr_flag;
+    texture[3]&=~(pt::character_pbr_flag|pt::cinematic_pbr_flag);
+    if(!pbr.polished && pt::source_ambient_owner(material) && material.environment_pass &&
+       pstencil::supports_combined_environment_program(*material.environment_pass)) {
+        if(!(texture[3]&pt::destination_alpha_flag))
+            throw FormatError("Opening character lost accumulated gloss: "+material.name);
+        texture[3]&=~pt::destination_alpha_flag;
+    }
     if(nearby_reflection || character==pt::CharacterFinish::Paint)
         texture[3]&=~(pt::nearby_scene_reflection_flag|pt::visor_scene_reflection_flag);
     if(source.pixels!=finished.pixels || before.texture!=texture || before.base!=after.base ||
        before.transform!=after.transform || before.emission!=after.emission ||
        before.glancing_tint!=after.glancing_tint || before.color_guide!=after.color_guide ||
-       !reflection_finish_matches(before,after,profile))
+       !cinematic_reflection_matches(material,before,after,profile))
         throw FormatError("NPC finish lost authored textures, colors, reflection balance, or coverage: "+material.name);
 }
 
@@ -73,10 +85,11 @@ nlohmann::json check_heretic_elite_skin(const Cache& cache) {
             "Elite head control lost the source carapace reflection");
         check_npc(std::abs(after.response[1]-.055f)<1.e-6f && after.response[1]==after.response[2] &&
             after.response[0]==profile.roughness &&
-            std::bit_cast<float>(after.detail[3])==profile.roughness &&
+            std::bit_cast<float>(after.detail[3])==.47f &&
             after.detail[2]==pt::pack_surface_material_response(profile,profile),"Elite skin retained an armor-like lobe");
+        auto texture=before.texture;texture[3]|=pt::cinematic_pbr_flag;
         check_npc(scene.pixels==old.pixels && after.detail[1]!=0 && after.detail[1]==before.detail[1] &&
-            after.texture==before.texture && after.base==before.base && after.glancing_tint==before.glancing_tint &&
+            after.texture==texture && after.base==before.base && after.glancing_tint==before.glancing_tint &&
             after.transform==before.transform && after.color_guide==before.color_guide,
             "Elite skin lost its authored textures, reflection mask, tints or lighting inputs");
 
@@ -124,6 +137,56 @@ nlohmann::json check_npc_finishes(const Cache& cache) {
     return finishes;
 }
 
+void check_honor_guard_emission(const Material& material,const pt::Scene& scene,std::mt19937& random) {
+    const auto& layers=material.world_overlays_after;
+    const auto glow=std::ranges::find_if(layers,[](const auto& layer){return layer && layer->forward_vertex==2;});
+    constexpr auto family=pt::EmissionFamily::TextureDetail;
+    if(glow==layers.end() || pt::emission_family(**glow)!=family)
+        throw FormatError("Missing stencil_texture self-illumination for "+material.name);
+    const auto& layer=**glow;
+    const auto& target=scene.materials.front();
+    const auto program=target.texture[0]+scene.material_layer_programs.front()+(glow-layers.begin())*pt::layer_program_words;
+    const auto pointer=std::bit_cast<std::uint32_t>(target.emission[3]);
+    const auto record=pointer-1u+2u;
+    check_npc(pointer && scene.pixels.at(record)==unsigned(family) &&
+        scene.pixels.at(program+60)==unsigned(family),"Honor guard lost its raster or ray emission family");
+
+    // c19 places the mask once across the plate. Only the detail tiles at c20.xy.
+    const auto& c=layer.forward_transforms;
+    const Vec2 raw{.1375f,.27f};
+    const Vec2 base{raw.x*c[0][0]+c[0][2],raw.y*c[0][1]+c[0][3]};
+    const std::array<Vec2,3> expected{{base,{base.x*c[1][0]+c[1][2],base.y*c[1][1]+c[1][3]},
+        {base.x*c[2][0],base.y*c[2][1]}}};
+    const auto coords=pt::emission_uv(layer,raw);
+    for(unsigned i=0;i<3;++i) {
+        const auto affine=[&](unsigned j){return std::bit_cast<float>(scene.pixels.at(record+8+i*10+4+j));};
+        const Vec2 atlas{raw.x*affine(0)+affine(2),raw.y*affine(1)+affine(3)};
+        for(const auto uv:{coords[i],atlas})
+            check_npc(std::abs(uv.x-expected[i].x)<1.e-5f && std::abs(uv.y-expected[i].y)<1.e-5f,
+                "Honor guard illumination mask and detail lost their independent UVs");
+    }
+    auto probe=layer;
+    probe.passes[probe.forward_pass_index].textures[1].parameter^=1;
+    check_npc(!pt::supports_emission(probe),"Honor guard accepted a different illumination binding");
+    probe=layer;probe.vertex_program.back()^=std::byte{1};
+    check_npc(!pt::supports_emission(probe),"Honor guard accepted a different illumination vertex program");
+    probe=layer;probe.forward_program.words[34]^=1u;
+    check_npc(!pt::supports_emission(probe),"Honor guard accepted a different illumination combiner");
+    probe=layer;
+    std::uniform_real_distribution<float> unit(0.f,1.f);
+    for(unsigned sample=0;sample<256;++sample) {
+        auto& words=probe.forward_program.words;
+        words[10]=random();words[11]=random();
+        std::array<ShaderVector,4> textures;
+        for(auto& texture:textures)for(auto& channel:texture)channel=unit(random);
+        const auto reference=halo2_test::scalar_combiners(words,textures);
+        const auto traced=pt::emission_rgb(probe,textures);
+        for(unsigned channel=0;channel<4;++channel)
+            check_npc(std::abs(reference[channel]-traced[channel])<2.e-6f,
+                "Honor guard illumination disagreed with the native RGBA combiner");
+    }
+}
+
 float check_honor_guard_surface(const Material& material,unsigned expected_weight,std::mt19937& random) {
     const auto surface=pt::qualified_surface(material);
     const auto family=pt::SurfaceFamily::TextureHonorGuard;
@@ -161,6 +224,7 @@ float check_honor_guard_surface(const Material& material,unsigned expected_weigh
     triangle[1].position={1,0,0};triangle[2].position={0,1,0};
     const auto roots=std::span(&material,1);
     auto scene=pt::build_scene(triangle,roots);
+    check_honor_guard_emission(material,scene,random);
     WorldMaterialUniform uniform{};
     uniform.program=native;
     uniform.forward_transforms=material.forward_transforms;

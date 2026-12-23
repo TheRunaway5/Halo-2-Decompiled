@@ -1,8 +1,18 @@
 if(BUILD_TESTING)
+    add_executable(native_tu15_object_function_dispatch_tests EXCLUDE_FROM_ALL
+        tests/native_tu15_object_function_dispatch_tests.cpp)
+    target_link_libraries(native_tu15_object_function_dispatch_tests PRIVATE halo2_systems)
+    add_test(NAME native_tu15_object_function_dispatch COMMAND native_tu15_object_function_dispatch_tests)
+    add_test(NAME native_tu15_object_function_dispatch_reference COMMAND native_tu15_object_function_dispatch_tests)
+    set_tests_properties(native_tu15_object_function_dispatch PROPERTIES
+        ENVIRONMENT_MODIFICATION "HALO2_REFERENCE_OBJECT_FUNCTION_DISPATCH=unset:")
+    set_tests_properties(native_tu15_object_function_dispatch_reference PROPERTIES
+        ENVIRONMENT "HALO2_REFERENCE_OBJECT_FUNCTION_DISPATCH=1")
     add_custom_target(native_object_function_scalar_frame_tests)
     add_custom_target(native_object_function_scalar_tests)
     add_dependencies(native_object_function_scalar_tests
-        native_object_function_scalar_frame_tests object_function_symbol_tu15_tests)
+        native_object_function_scalar_frame_tests object_function_symbol_tu15_tests
+        native_tu15_object_function_dispatch_tests)
     set(_halo2_bcb70_sanitizers)
     if(HALO2_SANITIZERS AND NOT MSVC)
         list(APPEND _halo2_bcb70_sanitizers --sanitizers)

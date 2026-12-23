@@ -2,14 +2,17 @@
 // Marker owners retain real lower calls and exact original memory ordering.
 #include "native_weapon_marker_matrix_kernel_tu15_internal.hpp"
 
-void marker_matrix_locations(Memory &m,Abi &a,const Observer &o,const Services &s) {
+void marker_matrix_locations(Memory &m,Abi &a,const Observer &o,const Services &s,
+                             const native_object_sound_transfer::MarkerInput *initial=nullptr) {
     bool sse_active{};std::optional<SseEnvironment> environment;
     const auto instruction=[&](auto pc){if(sse_active)a.floating_point->mxcsr=_mm_getcsr();if(s.instruction&&!halo2::native_census_detail::skip_report(s,pc))s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
     const auto right=[&](std::uint32_t value,unsigned count){const auto result=value>>count;iterator_logic_flags(r,result,4);a.eflags=(a.eflags&~1u)|((value>>(count-1u))&1u);return result;};
     const auto signed_word=[](std::uint32_t value){return std::uint32_t(std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(value))));};
     using authored_marker_matrix::Resume;
-    switch (authored_marker_matrix::MatrixLocations(m,a,o,s).run()) {
-    case Resume::retained: break;
+    switch (authored_marker_matrix::MatrixLocations(m,a,o,s).run(initial)) {
+    case Resume::retained:
+        if(initial)initial->release(initial->reservation);
+        break;
     case Resume::completed: return;
     case Resume::parent_return: goto parent_ready;
     case Resume::lookup_return: goto lookup_ready;

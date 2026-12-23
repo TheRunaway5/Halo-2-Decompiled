@@ -2,6 +2,9 @@
 import hashlib
 import re
 from native_effect_slot_scan_replacements import body,ROUTE_PINS as INTEGER_ROUTES
+from native_effect_transform_product_replacements import (
+    DISPATCH_PIN, ORIGIN_BRIDGE, ORIGIN_PREVIOUS, checked_transition,
+)
 from native_selected_operand_binding import require_selected_identity
 
 OWNER_PIN='a7b2ed13f8ab4238b9ca3e48924b5a8440ecc95676dd1fc81e41f905ff52077e'
@@ -25,7 +28,14 @@ def canonical_owner(value):
 
 def install_owner(source):
     for name,pin in ROUTE_PINS.items():
-        if hashlib.sha256(body(source,name).encode()).hexdigest()!=pin:
+        route=body(source,name)
+        if name=='native_weapon_effect_dispatch_tu15_run':
+            # The adjacent BBE00 bridge is the only change since the original
+            # dispatch pin. Require both full bodies, including the datum arm.
+            valid=checked_transition(route,DISPATCH_PIN,ORIGIN_BRIDGE,ORIGIN_PREVIOUS,pin)
+        else:
+            valid=hashlib.sha256(route.encode()).hexdigest()==pin
+        if not valid:
             raise ValueError('Complete native datum entry route drift '+name)
     current=body(source,'allocate_effect_datum');original=canonical_owner(current)
     if hashlib.sha256(original.encode()).hexdigest()!=OWNER_PIN:raise ValueError('Complete16E6A0 Effect helper body drift')

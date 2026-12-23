@@ -1,5 +1,6 @@
 #include "halo2/source_bsp_accelerator.hpp"
 #include "halo2/detail/native_tu15_arithmetic_environment.hpp"
+#include "../src/rendering/world/retained_bsp_frustum.hpp"
 #include <bit>
 #include <fstream>
 #include <iostream>
@@ -20,8 +21,54 @@ std::vector<std::byte> tree(std::initializer_list<unsigned> code) {
     for(unsigned i=0;i<4;++i)out[12+i]=std::byte(scale>>(8*i));
     for(auto op:code)out.push_back(std::byte(op));return out;
 }
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+void retained_controls() {
+    SourceBspRangeGeometry geometry;
+    geometry.subpart_count=1;geometry.subparts.resize(1);
+    geometry.accelerator_count=2;geometry.mapping={0,0};
+    geometry.accelerator=tree({0x26,1,2,0x30});
+    const auto scale=std::bit_cast<std::uint32_t>(3.f);
+    for(unsigned i=0;i<4;++i)geometry.accelerator[12+i]=std::byte(scale>>(8*i));
+    detail::RetainedBspFrustum retained(geometry);
+    SourcePortalVisibilitySet visibility;
+    visibility.groups.resize(1);visibility.clusters.resize(1);visibility.frustums.resize(1);
+    visibility.clusters[0].counts[0]=1;
+    auto& planes=visibility.frustums[0].planes;
+    planes={{{1,0,0,1e7f},{-1,0,0,1e7f},{0,1,0,1e7f},{0,-1,0,1e7f},{0,0,1,1e7f},{0,0,-1,1e7f}}};
+    std::optional<Transform> transform;
+    constexpr auto base=0x1000u;
+    NativeTu15PhysicsFrameFp input{};
+    const auto compare=[&](bool hit,unsigned offset,std::uint32_t previous) {
+        SourceCullDrawUnit unit;
+        unit.words={0x40u,0xffffffffu,0,0,0,base+4u*offset,0,unsigned(transform.has_value())};
+        SourceBspRangeArena arena;arena.used=511;arena.words.fill(previous);
+        auto expected=unit;auto target=arena;auto reference=input;auto actual=input;
+        {detail::NativeTu15ArithmeticEnvironment environment(reference);
+            source_bsp_frustum_cull_entry(expected,{&geometry,true,transform},target,
+                {0,0,0,0,base},visibility,0);}
+        require(retained.run(unit,arena,base,visibility,0,transform,actual)==hit,"wrong BSP frustum reuse decision");
+        require(expected.words==unit.words&&target.words==arena.words&&target.used==arena.used&&
+            reference.mxcsr==actual.mxcsr&&reference.control_word==actual.control_word&&reference.status==actual.status,
+            "retained frustum changed the unit, shared arena or FP status");
+        return unit.words[0]&1u;
+    };
+    require(compare(false,36,0)&&compare(true,0,0x4000u),"BSP mask contribution lost on alias");
+    planes[0][3]=-1e7f;
+    require(!compare(false,0,0x4000u)&&!compare(true,511,1),"BSP plane edit retained a visible unit");
+    transform.emplace();compare(false,3,0);compare(true,3,0);
+    transform->position.x=-2e7f;compare(false,0,0);compare(true,0,0);
+    input.status=0x200;input.mxcsr=0x1fa0;compare(false,0,0);compare(true,0,0);
+    visibility.clusters[0].first_indices[0]=1;
+    SourceCullDrawUnit unit;unit.words={0x40u,0xffffffffu,0,0,0,base,0,1};
+    SourceBspRangeArena arena;
+    try {retained.run(unit,arena,base,visibility,0,transform,input);}
+    catch(const FormatError&){return;}
+    throw FormatError("stale BSP frustum bypassed an invalid positive range");
+}
+#endif
 void controls() {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    retained_controls();
     {
         auto input=tree({0});const auto scale=std::bit_cast<std::uint32_t>(3.f);
         for(unsigned i=0;i<4;++i)input[12+i]=std::byte(scale>>(8*i));
@@ -77,6 +124,15 @@ void controls() {
         if(unsupported)reject(tree({op}));
     }
     reject(tree({0x10,0,255,1,0x31,8})); // hidden right branch rejected before current plane admission
+    {
+        auto input=tree({0x10,0,255,1,0x31,0x32});input.resize(112);
+        std::vector<std::uint32_t> direct,ranges;
+        require(source_bsp_accelerator_query0(input,{},direct,ranges).complete,"valid reusable tree rejected");
+        input[48+5]=std::byte{8};
+        const auto saved=ranges;
+        require(!source_bsp_accelerator_query0(input,{},direct,ranges).complete&&ranges==saved,
+            "same-address accelerator edit reused a stale bytecode validation");
+    }
     reject(tree({0x53,0}));reject(tree({5,255}));reject(std::vector<std::byte>(47));
     auto bad_scale=tree({0});for(unsigned i=12;i<16;++i)bad_scale[i]=std::byte{};reject(bad_scale);
     reject(tree({0x31}),{},1); // source count==capacity requires original allocation

@@ -3,6 +3,7 @@
 #include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 
 #include "halo2/particle_emitter.hpp"
+#include "physics/runtime/native_tu15_frame_emitter_basis.hpp"
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 
@@ -45,9 +46,12 @@ struct Placement {
     __m128 &x = port.s.xmm[0];
 
     template<std::uint32_t target>
-    void call(std::uint32_t site, std::uint32_t returned) {
+    void call(std::uint32_t site, std::uint32_t returned, std::uint32_t pitch = 0) {
         port.push(site, returned);
-        auto child = [&](State &state) { route(state, std::integral_constant<std::uint32_t, target>{}, site); };
+        auto child = [&](State &state) {
+            if (native_frame_emitter_basis::transfer<target>(port, state, site, pitch)) return;
+            route(state, std::integral_constant<std::uint32_t, target>{}, site);
+        };
         try {
             port.call_child(target, child);
         } catch (...) {
@@ -88,12 +92,13 @@ struct Placement {
         port.push(0x250911u, 0u);
         gp[edx] = port.read(0x250913u, gp[ebp] + placement_slot, 4);
         gp[eax] = port.read(0x250916u, gp[edx] + 4u, 4);
-        port.push(0x250919u, gp[eax]);
+        const auto pitch = gp[eax];
+        port.push(0x250919u, pitch);
         gp[ecx] = port.read(0x25091au, gp[ebp] + placement_slot, 4);
         gp[edx] = port.read(0x25091du, gp[ecx], 4);
         port.push(0x25091fu, gp[edx]);
         gp[eax] = gp[ebp] + correction_slot;
-        call<0x1458a0u>(0x250923u, 0x250928u);
+        call<0x1458a0u>(0x250923u, 0x250928u, pitch);
 
         gp[eax] = port.read(0x250928u, gp[ebp] + emitter_slot, 4);
         gp[eax] = flags.plus(gp[eax], offsetof(ParticleEmitterState, rotation), 4);

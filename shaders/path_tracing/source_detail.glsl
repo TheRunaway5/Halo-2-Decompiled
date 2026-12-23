@@ -94,10 +94,7 @@ vec3 traceAuthoredEnvironment(TraceMaterial material,vec3 position,vec3 normal,v
     // alpha. The chamber's combined cube also uses that alpha and weights
     // it by its baked light. The original light-angle attenuation is
     // approximated by the path tracer's available RGB irradiance guide.
-    float mask=traceSurfaceReflectionMask(material,sourceAlpha);
-    const uint chamberBakedReflectionFlag=8388608u;
-    if((material.texture.w&chamberBakedReflectionFlag)!=0u)
-        mask=clamp(2.0*mask*clamp(material.glancingTint.a*dot(sourceBaked,vec3(1)),0.0,1.0),0.0,1.0);
+    float mask=traceEnvironmentMask(material,sourceAlpha,sourceBaked);
     bool visor=(material.texture.w&traceVisorSceneReflectionFlag)!=0u;
     // The curved visor keeps a little of the authored relief in the cube.
     // Its scene ray follows the lens curvature instead of the texture grain.
@@ -131,7 +128,7 @@ vec3 traceAuthoredEnvironment(TraceMaterial material,vec3 position,vec3 normal,v
                 weight*=gloss*gloss;
                 // A character ray can land on its own unlit armor. Preserve
                 // the room cube where the hit has no resolved light field.
-                if(traceCharacterPbr(material) && peak<=0.0)weight=0.0;
+                if(tracePbr(material) && peak<=0.0)weight=0.0;
             }
             radiance=mix(radiance,nearby,weight);
         }

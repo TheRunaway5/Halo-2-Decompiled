@@ -4,6 +4,7 @@
 // ABI: stdcall (uint32 hz) -> int32 pitch; locks via 383DA9/383DCE, converts via x87 + 38A2BF, RET 4.
 #include "audio/native_tu15_sound_frontend_dpc_hz_to_pitch_systems.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/physics_world_runtime_internal.hpp"
 #include <bit>
 #include <stdexcept>
 

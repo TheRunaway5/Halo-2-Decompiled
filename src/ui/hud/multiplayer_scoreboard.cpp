@@ -1,4 +1,5 @@
 #include "halo2/multiplayer_scoreboard.hpp"
+#include "halo2/detail/local_presentation_adapters.hpp"
 #include "halo2/hud.hpp"
 #include "halo2/original_data.hpp"
 #include "halo2/source_game_variant.hpp"
@@ -90,7 +91,7 @@ Material dead_emblem_material(const Cache &cache,std::uint32_t shader,const Text
 }
 }
 struct MultiplayerScoreboard::Continuity {
-  std::thread::id executor=std::this_thread::get_id();std::uint64_t revision{};bool busy{},alive=true;
+  detail::LocalPresentationAdapters::Owner executor;std::uint64_t revision{};bool busy{},alive=true;
   bool own()const noexcept{return executor==std::this_thread::get_id()&&alive;}
 };
 class MultiplayerScoreboard::Call {
@@ -221,6 +222,9 @@ MultiplayerScoreboard::MultiplayerScoreboard(const Cache &cache,
   options_.round_limit=parameter(0);options_.life_limit=parameter(0x10);
 }
 MultiplayerScoreboard::~MultiplayerScoreboard(){continuity_->alive=false;}
+void MultiplayerScoreboard::attach_presentation(detail::LocalPresentationAdapters& adapters) {
+    adapters.attach(continuity_->executor,continuity_->busy);
+}
 std::optional<std::u16string> MultiplayerScoreboard::status_text(const MultiplayerState &state,
     unsigned slot,bool suppress,std::size_t capacity)const {
   Call call(*this,false);

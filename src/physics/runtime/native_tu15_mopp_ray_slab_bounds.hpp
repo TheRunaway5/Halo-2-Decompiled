@@ -44,12 +44,14 @@ void wide_arithmetic(State &s,std::uint32_t bits) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     auto &value=s.fp.st(0);
     std::uint16_t status;
+    // FNSTSW overwrites AX before FSTPT consumes the address of value.
+    // Keep that address out of RAX for the entire instruction sequence.
     if constexpr(Multiply) {
         asm volatile("fldt %1; fmuls %2; fnstsw %0; fstpt %1"
-            :"=a"(status),"+m"(value):"m"(bits):"st");
+            :"=&a"(status),"+m"(value):"m"(bits):"st");
     } else {
         asm volatile("fldt %1; fsubs %2; fnstsw %0; fstpt %1"
-            :"=a"(status),"+m"(value):"m"(bits):"st");
+            :"=&a"(status),"+m"(value):"m"(bits):"st");
     }
     s.fp.status=(s.fp.status&~0x200u)|(status&0x200u);
 #else
@@ -96,12 +98,13 @@ template<class State> class Bounds {
     }
 
     bool read_code(const std::byte *code,unsigned offset,std::uint32_t &word) const {
-        if(!provider_store_) {
+        if(code && !provider_store_) {
             word=std::to_integer<std::uint32_t>(code[offset-1u]);
             return true;
         }
         // A real write can change the code cursor or replace its backing.
-        // Reopen the current byte at its original operand position.
+        // A split input also needs each byte's own direct page. Never
+        // assume adjacent Xbox pages have adjacent host storage.
         const auto address=s_.gp[6]+offset;
         const auto *page=s_.memory.direct_page(address,1u);
         if(!page)return false;
@@ -117,19 +120,28 @@ public:
         auto &g=s_.gp;
         const auto first=g[6]+1u;
         const auto *page=s_.memory.direct_page(first,Wide?6u:2u);
-        if(!page)return Continuation::original;
-        const auto *code=page->bytes+(first&4095u);
-        const auto byte=[&](unsigned offset){return std::to_integer<std::uint32_t>(code[offset-1u]);};
-        g[1]=byte(1u);
-        g[2]=byte(2u);
+        // The input is a sequence of independent byte loads. Validate
+        // the initial operands before publishing any register change.
+        // After the low store the wide node reads bytes four and six
+        // again from the live backing, including stack aliases.
+        const auto *code=page ? page->bytes+(first&4095u) : nullptr;
+        std::uint32_t first_byte,second_byte,third_byte,fifth_byte;
+        if(!read_code(code,1u,first_byte) || !read_code(code,2u,second_byte))
+            return Continuation::original;
+        if constexpr(Wide) {
+            if(!read_code(code,3u,third_byte) || !read_code(code,5u,fifth_byte))
+                return Continuation::original;
+        }
+        g[1]=first_byte;
+        g[2]=second_byte;
         std::uint32_t word;
         if constexpr(Wide) {
             g[1]=s_.flags.shift(g[1],8u,4);
             g[1]=s_.flags.plus(g[1],g[2],4);
-            g[2]=byte(3u);
+            g[2]=third_byte;
             g[1]=s_.flags.shift(g[1],8u,4);
             g[1]=s_.flags.plus(g[1],g[2],4);
-            g[2]=byte(5u);
+            g[2]=fifth_byte;
             if(const auto next=guarded_store<true>(0x30b197u,g[1],
                 Continuation::store_low,Continuation::wide_cache_low,0u,6u))return *next;
             if(!read(g[4]+0x28u,g[1]))return Continuation::wide_cache_low;

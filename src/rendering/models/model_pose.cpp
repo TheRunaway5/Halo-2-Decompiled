@@ -12,10 +12,14 @@
 #include "halo2/first_person_dual.hpp"
 #include "halo2/frontend_model_primary.hpp"
 #include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <limits>
 #include <memory>
 #include <functional>
 #include <cstdlib>
 #include "rendering/models/model_skin_vertices.hpp"
+#include "rendering/models/model_skin_stream.hpp"
 
 namespace halo2 {
 struct ModelSkinAdmissionCache {
@@ -24,6 +28,14 @@ struct ModelSkinAdmissionCache {
   std::size_t vertex_count{},binding_count{};
   bool summary_ready{};
   ModelSkinAdmissionStatic summary;
+};
+// Positions in the expanded triangle bank only. A repeated original vertex
+// suggests a prior corner to test, never a reusable deformation by itself.
+struct ModelSkinRepeats {
+  const RenderModel::VertexOrigin* origins{};
+  std::size_t count{};
+  bool ready{};
+  std::vector<std::uint32_t> prior;
 };
 std::vector<Vertex> pose_scenery_model(const Cache &cache,
                                       const RenderModel &model, float seconds) {
@@ -244,16 +256,86 @@ SampledSkeleton sample_skeleton(const RenderModel &model,
     resolve(i);
   return {std::move(world), std::move(mapping)};
 }
-void finish_skin(const RenderModel &model,std::vector<Vertex> &vertices,
-                 std::span<const std::array<float,12>> skin) {
-  const auto *reference=std::getenv("HALO2_REFERENCE_SCALAR_SKINNING");
-  skin_model_vertices(vertices,model.skin,skin,!(reference && *reference));
-  if(const auto *verify=std::getenv("HALO2_VERIFY_SIMD_SKINNING");verify && *verify) {
+// Diagnostics can change between poses. Sample each control once per pose
+// so GPU admission and the CPU fallback see the same switches.
+struct SkinControls {
+  static bool enabled(const char *name) {
+    const auto *value=std::getenv(name);
+    return value && *value;
+  }
+  bool scalar=enabled("HALO2_REFERENCE_SCALAR_SKINNING");
+  bool verify=enabled("HALO2_VERIFY_SIMD_SKINNING");
+};
+#if defined(__x86_64__) || defined(_M_X64)
+std::shared_ptr<const ModelSkinRepeats> skin_repeats(const RenderModel& model) {
+  const auto& origins=model.vertex_origins;
+  if(origins.size()<64 || origins.size()!=model.mesh.vertices.size() ||
+     origins.size()>std::numeric_limits<std::uint32_t>::max())return {};
+  const auto cached=model.skin_repeats.load();
+  const bool warm=cached && cached->origins==origins.data() && cached->count==origins.size();
+  if(warm && cached->ready)return cached;
+  // Single-use section temporaries do not need another per-corner bank.
+  // Failure to allocate an optional index keeps the ordinary CPU path.
+  struct Restore {int saved=errno;~Restore(){errno=saved;}} restore;
+  try {
+    auto next=std::make_shared<ModelSkinRepeats>();
+    next->origins=origins.data();
+    next->count=origins.size();
+    if(warm) {
+      std::array<std::uint32_t,256> recent{};
+      next->prior.reserve(origins.size());
+      for(std::uint32_t i=0;i<origins.size();++i) {
+        const auto& origin=origins[i];
+        auto& slot=recent[origin.vertex%recent.size()];
+        const auto j=slot-1;
+        const bool same=slot && origins[j].vertex==origin.vertex && origins[j].section==origin.section;
+        next->prior.push_back(same?j:i);
+        slot=i+1;
+      }
+      next->ready=true;
+    }
+    model.skin_repeats.publish(next);
+    return next;
+  } catch(const std::bad_alloc&) {return {};}
+}
+struct SkinStats {
+  std::uint64_t total{},indexed{},repeated{};
+  ~SkinStats() {
+    std::fprintf(stderr,"Live CPU skin vertices=%llu indexed=%llu repeated=%llu\n",
+        (unsigned long long)total,(unsigned long long)indexed,(unsigned long long)repeated);
+  }
+};
+#endif
+std::vector<Vertex> finish_skin(const RenderModel &model,
+                 std::span<const std::array<float,12>> skin,SkinControls controls) {
+  const bool fused=!SkinControls::enabled("HALO2_REFERENCE_SKIN_VERTEX_COPY");
+  std::span<const std::uint32_t> prior;
+#if defined(__x86_64__) || defined(_M_X64)
+  static const bool reference=SkinControls::enabled("HALO2_REFERENCE_SKIN_REPEATS");
+  std::shared_ptr<const ModelSkinRepeats> retained;
+  if(fused && !controls.scalar && !reference && (_mm_getcsr()&0x1f80u)==0x1f80u) {
+    retained=skin_repeats(model);
+    if(retained)prior=retained->prior;
+  }
+#endif
+  std::size_t repeated=0;
+  auto vertices=skin_model_vertices_copy(model.mesh.vertices,model.skin,skin,!controls.scalar,fused,prior,&repeated);
+#if defined(__x86_64__) || defined(_M_X64)
+  static const bool report=SkinControls::enabled("HALO2_LIVE_PRT_STATS");
+  if(report) {
+    thread_local SkinStats stats;
+    stats.total+=vertices.size();
+    stats.indexed+=prior.size();
+    stats.repeated+=repeated;
+  }
+#endif
+  if(controls.verify) {
     auto expected=model.mesh.vertices;
     skin_model_vertices_scalar(expected,model.skin,skin);
     if(!vertices.empty() && std::memcmp(vertices.data(),expected.data(),vertices.size()*sizeof(Vertex)))
       throw FormatError("SIMD skin differs from complete original scalar posed vertices");
   }
+  return vertices;
 }
 std::vector<Vertex> skin_model(const RenderModel &model,
                                const std::vector<Transform> &world,
@@ -288,17 +370,19 @@ std::vector<std::array<float,12>> model_skin_world_palette(const RenderModel &mo
                                                         std::span<const Transform> nodes) {
   if(nodes.size()!=model.bones.size())throw FormatError("posed model world bank count changed");
   if(model.skin.size()!=model.mesh.vertices.size())throw FormatError("invalid model skin mapping");
-  // Completed WORLD banks are already in model order. 1376C0 reads them
-  // synchronously, so neither an identity map nor a reordered copy is needed.
-  std::vector<Transform> inverse;inverse.reserve(model.bones.size());
-  for(const auto& b:model.bones) {
+  // Completed WORLD banks are already in model order. Compose each row
+  // directly with its inverse bind, avoiding a second temporary bone bank.
+  if(nodes.size()>256)throw FormatError("source model WORLD/inverse palette size differs");
+  std::vector<std::array<float,12>> skin;
+  skin.reserve(nodes.size()+std::min(model.compound_nodes.size(),256-nodes.size()));
+  for(std::size_t i=0;i<nodes.size();++i) {
+    const auto &b=model.bones[i];
     Transform bind;bind.scale=b.inverse_scale;
     for(unsigned c=0;c<3;++c)
       bind.basis[c]={b.inverse[c*3],b.inverse[c*3+1],b.inverse[c*3+2]};
     bind.position={b.inverse[9],b.inverse[10],b.inverse[11]};
-    inverse.push_back(bind);
+    skin.push_back(source_model_skin_matrix(nodes[i],bind));
   }
-  auto skin=source_model_skin_palette(nodes,inverse);
   append_source_model_compounds(skin,model.compound_nodes);
   return skin;
 }
@@ -307,13 +391,14 @@ namespace {
 // default. HALO2_NATIVE_SKIN_ADMISSION_CACHE=0 (or empty) restores the full
 // predicate; HALO2_VERIFY_SKIN_ADMISSION=1 also evaluates the full
 // predicate and rejects any disagreement. The model owns the immutable
-// summary; first use retains only a small pending key and evaluates the full
-// predicate. Only a repeated immutable bank builds the per-vertex summary, so
-// single-use selected-section temporaries do not allocate a second vertex bank.
+// summary. First use keeps a pending key and evaluates the full predicate.
+// A repeated immutable bank builds per-bone limits once. Later poses scan
+// only the new palette, including unused rows subject to the upper bound.
 // Fresh/copy lifetimes start empty. Concurrent cold readers
 // may build equal summaries, then publish them atomically without a registry.
-bool model_skin_arithmetic_admitted_cached(const RenderModel &model,std::span<const Vertex> vertices,
+bool model_skin_arithmetic_admitted_cached(const RenderModel &model,
     std::span<const std::array<float,12>> palette) {
+  const auto &vertices=model.mesh.vertices;
   static const bool cached=[]{const auto *p=std::getenv("HALO2_NATIVE_SKIN_ADMISSION_CACHE");
     return !p || (*p && !(p[0]=='0' && !p[1]));}();
   static const bool verify=[]{const auto *p=std::getenv("HALO2_VERIFY_SKIN_ADMISSION");return p && *p;}();
@@ -334,8 +419,7 @@ bool model_skin_arithmetic_admitted_cached(const RenderModel &model,std::span<co
         true,model_skin_gpu_admission_static(model.mesh.vertices,model.skin)});
     model.skin_admission_cache.publish(retained);
   }
-  // The local records are an unmodified copy of the model bank.
-  const bool admitted=vertices.size()==model.mesh.vertices.size() && model_skin_gpu_arithmetic_admitted(retained->summary,palette);
+  const bool admitted=model_skin_gpu_arithmetic_admitted(retained->summary,palette);
   if(verify && admitted!=model_skin_gpu_arithmetic_admitted(vertices,model.skin,palette))
     throw FormatError("Cached skin admission summary differs from the full arithmetic predicate");
   return admitted;
@@ -343,36 +427,20 @@ bool model_skin_arithmetic_admitted_cached(const RenderModel &model,std::span<co
 }
 ModelSkinWorldPose model_skin_world_pose(const RenderModel &model,
     std::span<const Transform> nodes,bool allow_gpu) {
-  ModelSkinWorldPose result;
-  result.palette=model_skin_world_palette(model,nodes);
-  result.vertices=model.mesh.vertices;
-  // Diagnostics toggle these at run time (model_skin_handoff_tests); read
-  // them on every pose.
-  const auto *scalar_switch=std::getenv("HALO2_REFERENCE_SCALAR_SKINNING");
-  const auto *verify_switch=std::getenv("HALO2_VERIFY_SIMD_SKINNING");
-  const bool scalar=scalar_switch && *scalar_switch,verify=verify_switch && *verify_switch;
-  result.gpu=allow_gpu && !scalar && !verify &&
-      model_skin_gpu_host_effects_admitted() &&
-      model_skin_arithmetic_admitted_cached(model,result.vertices,result.palette);
-  if(!result.gpu)finish_skin(model,result.vertices,result.palette);
+  auto result=model_skin_world_pose_borrowed(model,nodes,allow_gpu);
+  // An admitted GPU pose still owes this API's caller an owned local bank.
+  if(result.gpu)result.vertices=model.mesh.vertices;
   return result;
 }
 ModelSkinWorldPose model_skin_world_pose_borrowed(const RenderModel &model,
     std::span<const Transform> nodes,bool allow_gpu) {
   ModelSkinWorldPose result;
   result.palette=model_skin_world_palette(model,nodes);
-  const auto *scalar_switch=std::getenv("HALO2_REFERENCE_SCALAR_SKINNING");
-  const auto *verify_switch=std::getenv("HALO2_VERIFY_SIMD_SKINNING");
-  const bool scalar=scalar_switch && *scalar_switch,verify=verify_switch && *verify_switch;
-  // Same predicate and inputs as model_skin_world_pose: its local copy is
-  // byte-equal to the mesh bank, so admission reads the bank directly.
-  result.gpu=allow_gpu && !scalar && !verify &&
+  const SkinControls controls;
+  result.gpu=allow_gpu && !controls.scalar && !controls.verify &&
       model_skin_gpu_host_effects_admitted() &&
-      model_skin_arithmetic_admitted_cached(model,model.mesh.vertices,result.palette);
-  if(!result.gpu) {
-    result.vertices=model.mesh.vertices;
-    finish_skin(model,result.vertices,result.palette);
-  }
+      model_skin_arithmetic_admitted_cached(model,result.palette);
+  if(!result.gpu)result.vertices=finish_skin(model,result.palette,controls);
   return result;
 }
 bool model_skin_gpu_requested()noexcept {
@@ -381,12 +449,262 @@ bool model_skin_gpu_requested()noexcept {
   const auto *enable=std::getenv("HALO2_ENABLE_GPU_SKINNING");
   return !(enable && enable[0]=='0' && !enable[1]);
 }
+bool ModelSkinStream::prepare(const RenderModel& model,std::size_t palette_size) {
+  const auto& vertices=model.mesh.vertices;
+  const auto& origins=model.vertex_origins;
+  const auto& bindings=model.skin;
+  if(vertices.size()!=origins.size() || vertices.size()!=bindings.size() ||
+     vertices.size()>std::numeric_limits<std::uint32_t>::max())return false;
+  // A slot collision just produces another calculation. A corner reuses
+  // arithmetic only after comparing every operand bit, including -0.
+  std::array<std::uint32_t,1024> recent{};
+  indices_.reserve(vertices.size());
+  inputs_.reserve(vertices.size()/3);
+  for(std::uint32_t i=0;i<vertices.size();++i) {
+    const auto& v=vertices[i];
+    const auto& binding=bindings[i];
+    auto& slot=recent[origins[i].vertex%recent.size()];
+    if(slot) {
+      const auto j=slot-1;
+      const auto& other=vertices[j];
+      if(origins[i].section==origins[j].section && origins[i].vertex==origins[j].vertex &&
+         !std::memcmp(&binding,&bindings[j],sizeof(binding)) &&
+         !std::memcmp(&v.position,&other.position,sizeof(Vec3)) &&
+         !std::memcmp(&v.normal,&other.normal,sizeof(Vec3)) &&
+         !std::memcmp(&v.tangent,&other.tangent,sizeof(Vec3)) &&
+         !std::memcmp(&v.binormal,&other.binormal,sizeof(Vec3))) {
+        indices_.push_back(indices_[j]);
+        continue;
+      }
+    }
+    slot=i+1;
+    int last=-1;
+    for(int j=0;j<4;++j) {
+      const auto bits=std::bit_cast<std::uint32_t>(binding.weights[j])&0x7fffffffu;
+      if(!bits)continue;
+      // Subnormal weights may compare as zero with DAZ. Keep those and
+      // exceptional weights on the full evaluation path.
+      if(bits<0x00800000u || bits>=0x7f800000u)return false;
+      last=j;
+    }
+    if(last<0) {indices_.push_back(~0u);continue;}
+    for(int j=0;j<=last;++j)if(binding.bones[j]>=palette_size)return false;
+    indices_.push_back(std::uint32_t(inputs_.size()));
+    inputs_.push_back({{v.position.x,v.normal.x,v.tangent.x,v.binormal.x},
+                       {v.position.y,v.normal.y,v.tangent.y,v.binormal.y},
+                       {v.position.z,v.normal.z,v.tangent.z,v.binormal.z},binding,last});
+  }
+  results_.resize(inputs_.size());
+  source_=vertices.data();
+  bindings_=bindings.data();
+  palette_size_=palette_size;
+  return true;
+}
+
+// The single-view dynamic owner has retained the complete previous CPU
+// bank. Keep both the palette and the exact fallback even if the compact
+// plan, a binding or the current arithmetic state declines streaming.
+bool ModelSkinStream::update_factory(const RenderModel& model,std::span<const Transform> nodes,
+                                     std::span<Vertex> previous,ModelSkinWorldPose& pose) {
+  pose.palette=model_skin_world_palette(model,nodes);
+  // The cache has already checked the current scalar and SIMD diagnostics.
+  if(update(model,pose.palette,previous))return true;
+  pose.vertices=finish_skin(model,pose.palette,{});
+  return false;
+}
+
+bool ModelSkinStream::update(const RenderModel& model,std::span<const std::array<float,12>> palette,
+                             std::span<Vertex> destination) {
+  if(!evaluate(model,palette,destination.size(),false))return false;
+  expand_all(destination);
+  return true;
+}
+namespace {
+#if defined(__x86_64__) || defined(_M_X64)
+struct SectionDeformationStats {
+  unsigned long long poses{},deferred{},inputs{},selected{},full{},completed{};
+  ~SectionDeformationStats(){
+    std::fprintf(stderr,"Vehicle section deformation: poses=%llu deferred=%llu inputs=%llu selected=%llu full=%llu completed=%llu\n",
+                poses,deferred,inputs,selected,full,completed);
+  }
+};
+SectionDeformationStats* section_deformation_stats() {
+  static const bool report=std::getenv("HALO2_VEHICLE_SECTION_SKIN_STATS")!=nullptr;
+  if(!report)return nullptr;
+  const int saved=errno;
+  thread_local SectionDeformationStats stats;
+  auto* result=&stats;
+  errno=saved;
+  return result;
+}
+template<class Input,class Result>
+inline void deform_skin_input(const Input& input,std::span<const std::array<float,12>> palette,
+                              Result& target,__m128i* maximum) {
+  __m128 rows[3]{},result[4];
+  model_skin_detail::blend_skin_matrix(rows,input.binding,input.last,palette);
+  model_skin_detail::transform_skin_attributes(result,rows,_mm_loadu_ps(input.x.data()),
+      _mm_loadu_ps(input.y.data()),_mm_loadu_ps(input.z.data()));
+  if(maximum)for(unsigned r=0;r<3;++r)
+    *maximum=_mm_max_epu8(*maximum,_mm_slli_epi32(_mm_castps_si128(result[r]),1));
+  result[3]=_mm_setzero_ps();
+  _MM_TRANSPOSE4_PS(result[0],result[1],result[2],result[3]);
+  auto* out=reinterpret_cast<std::byte*>(&target);
+  static_assert(sizeof(Result)==4*sizeof(Vec3) && sizeof(Vec3)==3*sizeof(float));
+  for(unsigned a=0;a<4;++a)std::memcpy(out+a*sizeof(Vec3),&result[a],a<3?sizeof(__m128):sizeof(Vec3));
+}
+#endif
+}
+ModelSkinAdmissionStatic ModelSkinStream::admission(const RenderModel& model) const {
+#if defined(__x86_64__) || defined(_M_X64)
+  // prepare() proved equal attribute and binding bits for every merged
+  // corner. Require every corner to be represented and rigid. A single
+  // unit influence has weight exponent 0 and no row cancellation margin.
+  if(palette_size_<=256 && std::find(indices_.begin(),indices_.end(),~0u)==indices_.end()) {
+    constexpr int absent=511;
+    __m128i minima[256];
+    std::fill_n(minima,palette_size_,_mm_set1_epi32(absent));
+    bool seen[256]{};
+    auto overflow=_mm_setzero_si128();
+    auto field=[&](const auto& column) {
+      auto bits=_mm_and_si128(_mm_castps_si128(_mm_loadu_ps(column.data())),_mm_set1_epi32(0x7fffffff));
+      overflow=_mm_or_si128(overflow,_mm_cmpgt_epi32(bits,_mm_set1_epi32(0x49800000)));
+      // Both zero signs are absent. A real subnormal retains field zero.
+      return _mm_srli_epi32(_mm_or_si128(bits,_mm_cmpeq_epi32(bits,_mm_setzero_si128())),23);
+    };
+    std::size_t count=0;
+    for(const auto& input:inputs_) {
+      if(input.last!=0 || std::bit_cast<std::uint32_t>(input.binding.weights[0])!=0x3f800000u)
+        return model_skin_gpu_admission_static(model.mesh.vertices,model.skin);
+      const auto row=input.binding.bones[0];
+      seen[row]=true;count=std::max(count,std::size_t(row)+1);
+      const auto x=field(input.x),y=field(input.y),z=field(input.z);
+      minima[row]=_mm_min_epi16(minima[row],_mm_min_epi16(_mm_min_epi16(x,y),z));
+    }
+    ModelSkinAdmissionStatic summary;
+    if(_mm_movemask_epi8(overflow)){summary.rejected=true;return summary;}
+    summary.rows.resize(count);
+    for(unsigned i=0;i<count;++i)if(seen[i]) {
+      int fields[4];std::memcpy(fields,&minima[i],sizeof(fields));
+      const auto smallest=*std::min_element(fields,fields+4);
+      if(!smallest){summary.rejected=true;return summary;}
+      // Same lower limits as model_skin_gpu_admission_static. For the
+      // smallest attribute exponent a, p >= max(-126,-103-a). Position
+      // can also require a translation exponent of at least -103.
+      constexpr int bias=127;
+      const auto required=std::clamp(2*bias-103-smallest,1,148);
+      const auto translation=fields[0]==absent?required:std::max(required,bias-103);
+      summary.rows[i]={std::uint8_t(required),std::uint8_t(translation)};
+    }
+    return summary;
+  }
+#endif
+  return model_skin_gpu_admission_static(model.mesh.vertices,model.skin);
+}
+void ModelSkinStream::materialize(std::span<const std::uint32_t> ordinals,bool all) noexcept {
+#if defined(__x86_64__) || defined(_M_X64)
+  if(!pending_)return;
+  const auto saved=_mm_getcsr();
+  if(saved!=pending_)_mm_setcsr(pending_);
+  unsigned done=0;
+  const auto fill=[&](std::size_t i) {
+    if(stamps_[i]==generation_)return;
+    stamps_[i]=generation_;
+    deform_skin_input(inputs_[i],palette_,results_[i],nullptr);
+    ++done;
+  };
+  if(all) {
+    for(std::size_t i=0;i<inputs_.size();++i)fill(i);
+  } else for(const auto id:ordinals) {
+    const auto i=indices_[id];
+    if(i!=~0u)fill(i);
+  }
+  _mm_setcsr(saved);
+  remaining_-=done;
+  if(!remaining_)pending_=0;
+  if(auto* stats=section_deformation_stats()){
+    if(all){++stats->full;stats->completed+=done;}
+    else stats->selected+=done;
+  }
+#else
+  (void)ordinals;(void)all;
+#endif
+}
+bool ModelSkinStream::evaluate(const RenderModel& model,std::span<const std::array<float,12>> palette,
+                               std::size_t corners,bool preserve,bool selected) {
+#if defined(__x86_64__) || defined(_M_X64)
+  const auto control=_mm_getcsr();
+  if((control&0x1f80u)!=0x1f80u || corners!=model.mesh.vertices.size() || !corners)return false;
+  struct Restore {int saved=errno;~Restore(){errno=saved;}};
+  if(!source_) {
+    // Preparation is optional. Failure must leave the last published pose
+    // intact, including when this is a different bank with the same LOD.
+    Restore restore;
+    try {
+      ModelSkinStream next;
+      if(!next.prepare(model,palette.size()))return false;
+      *this=std::move(next);
+    } catch(const std::bad_alloc&) {return false;}
+  }
+  if(source_!=model.mesh.vertices.data() || bindings_!=model.skin.data() ||
+     indices_.size()!=corners || model.skin.size()!=corners ||
+     palette_size_!=palette.size())return false;
+  // A CPU section may defer work only when every unselected
+  // influence is also valid. The bounded kernel can then raise only PE,
+  // which is already sticky. Keep a local palette for the issuing pose.
+  auto* stats=selected?section_deformation_stats():nullptr;
+  if(selected && !inputs_.empty() && model_skin_gpu_host_effects_admitted() &&
+     !std::getenv("HALO2_REFERENCE_VEHICLE_SECTION_DEFORMATION") &&
+     !std::getenv("HALO2_VERIFY_SKIN_ADMISSION") &&
+     !std::getenv("HALO2_NATIVE_SKIN_ADMISSION_CACHE")) {
+    Restore restore;
+    try {
+      if(stamps_.empty()) {
+        limits_=admission(model);
+        palette_.resize(palette.size());
+        stamps_.resize(inputs_.size());
+      }
+      if(model_skin_gpu_arithmetic_admitted(limits_,palette)) {
+        std::memcpy(palette_.data(),palette.data(),palette.size_bytes());
+        if(!++generation_){std::fill(stamps_.begin(),stamps_.end(),0);++generation_;}
+        pending_=control;
+        remaining_=static_cast<unsigned>(inputs_.size());
+        if(stats){++stats->poses;++stats->deferred;stats->inputs+=remaining_;}
+        return true;
+      }
+    } catch(const std::bad_alloc&) {} // optional summary, retain the ordinary path
+  }
+  // Selected vehicle draws can still refer to the previous compact result.
+  // Stage the new values until all lanes pass the ordinary finite check.
+  auto& target=preserve?staging_:results_;
+  if(target.size()!=inputs_.size()) {
+    Restore restore;
+    try {target.resize(inputs_.size());}
+    catch(const std::bad_alloc&) {return false;}
+  }
+  // Preserve descending MUL,ADD order and the separately rounded DPH/DP3.
+  // With masked exceptions the union of sticky flags is unchanged by
+  // eliminating duplicate operations on bit-identical inputs.
+  auto maximum=_mm_setzero_si128();
+  for(std::size_t i=0;i<inputs_.size();++i)
+    deform_skin_input(inputs_[i],palette,target[i],&maximum);
+  if(_mm_movemask_epi8(_mm_cmpeq_epi8(maximum,_mm_set1_epi8(-1)))&0x8888) {
+    // The ordinary in-place path owns NaN payload propagation.
+    _mm_setcsr(control);
+    return false;
+  }
+  if(preserve)results_.swap(staging_);
+  pending_=0;
+  if(stats)++stats->poses;
+  return true;
+#else
+  (void)model;(void)palette;(void)corners;(void)preserve;(void)selected;
+  return false;
+#endif
+}
 std::vector<Vertex> skin_model_world_nodes(const RenderModel &model,
                                           std::span<const Transform> nodes) {
-  auto skin=model_skin_world_palette(model,nodes);
-  auto vertices=model.mesh.vertices;
-  finish_skin(model,vertices,skin);
-  return vertices;
+  const auto skin=model_skin_world_palette(model,nodes);
+  return finish_skin(model,skin,{});
 }
 std::vector<Vertex> pose_model(const RenderModel &model,
                                const AnimationClip *clip, float seconds,

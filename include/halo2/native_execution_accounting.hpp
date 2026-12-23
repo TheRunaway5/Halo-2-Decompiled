@@ -42,6 +42,7 @@ class Scope {
     Scope* previous_;
     int exceptions_;
     bool body_{};
+    friend class RequiredCall;
     friend void record_literal(Counter&) noexcept;
 public:
     explicit Scope(Counter&,unsigned image=2) noexcept;

@@ -83,6 +83,26 @@ struct NativeVistaOfflineFlow::Impl {
   MultiplayerOptions runtime_options;
   std::function<void()> resource_load_begin;
   std::shared_ptr<MultiplayerPreparedWorld> world;
+  // One binding per launch. The runtime may copy its options, including
+  // the callbacks. They cannot keep a retired flow or a previous map alive.
+  struct Session {NativeVistaOfflineFlow& flow;};
+  struct Callbacks {
+    std::weak_ptr<Session> session;
+    NativeVistaOfflineFlow& owner() const {
+      auto current=session.lock();
+      if(!current)throw FormatError("Native offline session callback outlived its world");
+      return current->flow;
+    }
+    void operator()(const MultiplayerMatch& match,std::span<const unsigned> slots) const {
+      owner().world_loaded(match,slots);
+    }
+    bool operator()(const MultiplayerMatch& match) const {return owner().world_update(match);}
+    std::optional<std::uint32_t> operator()(unsigned view) const {return owner().world_view_black(view);}
+    void operator()(float master,const std::array<float,sound_class_count>& gains) const {
+      owner().world_audio_update(master,gains);
+    }
+  };
+  std::shared_ptr<Session> session;
   std::shared_future<std::shared_ptr<MultiplayerMapAssets>> pending_assets;
   std::unique_ptr<NativeVistaPcr> pcr;
   std::shared_ptr<VistaPcrScreenOwner> screen;
@@ -266,7 +286,9 @@ NativeVistaOfflineFlow::NativeVistaOfflineFlow(FrontendSession& frontend,std::fi
   };
   frontend_.state().set_lobby_session_action([this](auto action){return lobby_action(action);});
 }
-NativeVistaOfflineFlow::~NativeVistaOfflineFlow(){frontend_.state().set_lobby_session_action({});}
+NativeVistaOfflineFlow::~NativeVistaOfflineFlow() {
+  frontend_.state().set_lobby_session_action({});
+}
 bool NativeVistaOfflineFlow::lobby_action(FrontendLobbySessionAction action) {
   // After Leave disposes the source session, a lobby reached from the native
   // main menu must supply a new Start request just like the initial lobby.
@@ -485,6 +507,31 @@ FrontendLaunch NativeVistaOfflineFlow::take_launch() {
   if(!launch_ready() || !launch_)throw FormatError("Native Vista world request is not ready");
   auto launch=*launch_;launch_.reset();return launch;
 }
+void NativeVistaOfflineFlow::bind_runtime(MultiplayerOptions& options) {
+  if(!launch_ready() || launch_ || !impl_->world || impl_->session)
+    throw FormatError("Native offline binding requires the accepted prepared launch");
+  impl_->session=std::make_shared<Impl::Session>(*this);
+  const Impl::Callbacks callbacks{impl_->session};
+  options.prepared_world=impl_->world;
+  options.session_random_seed=impl_->world->rules.random_seed;
+  options.session_world_loaded=callbacks;
+  options.session_world_update=callbacks;
+  options.session_view_black=callbacks;
+  options.session_audio_update=callbacks;
+}
+bool NativeVistaOfflineFlow::owns_loaded_session(const MultiplayerOptions& options) noexcept {
+  const auto* loaded=options.session_world_loaded.target<Impl::Callbacks>();
+  const auto session=loaded?loaded->session.lock():nullptr;
+  if(!session)return false;
+  const auto same=[&](const auto& fn) {
+    const auto* callback=fn.template target<Impl::Callbacks>();
+    return callback && callback->session.lock()==session;
+  };
+  const auto& flow=session->flow;
+  return same(options.session_world_update) && same(options.session_view_black) &&
+      same(options.session_audio_update) && flow.impl_->world==options.prepared_world &&
+      flow.world_ready_ && !flow.world_mainmenu_ && !flow.load_requested_ && flow.native_slot_.has_value();
+}
 void NativeVistaOfflineFlow::world_loaded(const MultiplayerMatch& match,std::span<const unsigned> slots) {
   if(!load_requested_ || manager_.current_kind!=3 || slots.size()!=impl_->selected_profiles.size() || slots.empty())
     throw FormatError("Native Vista world completion lacks its actual local-player task");
@@ -511,18 +558,18 @@ void NativeVistaOfflineFlow::world_loaded(const MultiplayerMatch& match,std::spa
   native_slots_.assign(slots.begin(),slots.end());native_slot_=slots.front();
   load_requested_=false;world_ready_=true;world_mainmenu_=false;
   impl_->gameplay_fade={};
-  std::uint32_t audio_crt=1;
-  const auto audio_seed=source_secondary_random_seed(std::uint32_t(std::time(nullptr)),
-      session_.raw_network_clock(),source_crt_random(audio_crt));
-  // The selected PC scenario owns a separate Cache/sound namespace. The
-  // native secondary stream/SDL adapter does not claim Windows mixer ordering.
-  // MCC keeps maps and fonts in sibling h2_maps_*/h2_fonts directories.
-  // The selected world owns the scenario and its per-sound MCC resource bank.
-  const auto audio_maps=impl_->world->cache->is_mcc()?maps_:
-      frontend_.content().vista->source_fonts.parent_path();
-  if(match.source_engine()!=1 && match.source_engine()!=9)impl_->announcer=NativeVistaAnnouncer::open({audio_maps,
-      impl_->selected_map->scenario_path,impl_->world->cache->original_data(),session_.language(),
-      30,floating_point(),impl_->runtime_options.mute,audio_seed});
+  // Stock MCC activation and game over already arrive in the TU1.5
+  // journal. Keep one queue and one playback clock for the entire match.
+  if(impl_->world->uses_legacy_session_announcer()) {
+    std::uint32_t audio_crt=1;
+    const auto audio_seed=source_secondary_random_seed(std::uint32_t(std::time(nullptr)),
+        session_.raw_network_clock(),source_crt_random(audio_crt));
+    const auto audio_maps=impl_->world->cache->is_mcc()?maps_:
+        frontend_.content().vista->source_fonts.parent_path();
+    impl_->announcer=NativeVistaAnnouncer::open({audio_maps,
+        impl_->selected_map->scenario_path,impl_->world->cache->original_data(),session_.language(),
+        30,floating_point(),impl_->runtime_options.mute,audio_seed});
+  }
   // This actual returned local-view0 maps to the verified native player slot.
   for(unsigned view=0;view<slots.size();++view)vista_gameplay_fade_activate(impl_->gameplay_fade,view);
   impl_->world->match.set_game_engine_presentation_owner(
@@ -535,7 +582,8 @@ unsigned NativeVistaOfflineFlow::player_activation_count() const noexcept {
   return impl_->player_activation_count;
 }
 void NativeVistaOfflineFlow::player_activation_tick(MultiplayerMatch& match) {
-  if(!impl_->world || &impl_->world->match!=&match || !native_slot_ || !impl_->activation_identity || !impl_->announcer || world_mainmenu_)
+  if(!impl_->world || &impl_->world->match!=&match || !native_slot_ || !impl_->activation_identity ||
+      (impl_->world->uses_legacy_session_announcer() && !impl_->announcer) || world_mainmenu_)
     throw FormatError("Vista player activation requires its actual initialized local world");
   for(unsigned view=0;view<native_slots_.size();++view) {
   const auto slot=native_slots_[view];
@@ -554,6 +602,11 @@ void NativeVistaOfflineFlow::player_activation_tick(MultiplayerMatch& match) {
     if(call==VistaPlayerActivationService::engine_activation) {
       if(impl_->activated[slot] || player.source_current_object!=null_datum)
         throw FormatError("Vista initial activation must precede the genuine first spawn");
+      if(!impl_->announcer) {
+        // 14FDC0 publishes the targeted start cue in this same world tick.
+        impl_->activated[slot]=true;++impl_->player_activation_count;
+        continue;
+      }
       std::array<std::byte,vista_slayer_activation_storage_size> storage{};
       bool published=false;
       switch(match.source_engine()){
@@ -601,13 +654,13 @@ void NativeVistaOfflineFlow::engine_presentation_tick(const MultiplayerMatch& ma
     input.users[view]=std::move(player);
   }
   if(impl_->announcer)impl_->announcer->pre_world_tick(); //475924 precedes475B40 opacity update.
-  else if(match.source_engine()!=1 && match.source_engine()!=9)
+  else if(impl_->world->uses_legacy_session_announcer())
     throw FormatError("Vista engine update lost its actual announcer owner");
   vista_gameplay_fade_tick(impl_->gameplay_fade,input,floating_point());
 }
 void NativeVistaOfflineFlow::world_audio_update(float volume,
     const std::array<float,sound_class_count>& gains) {
-  if(impl_->world && (impl_->world->match.source_engine()==1 || impl_->world->match.source_engine()==9))return;
+  if(impl_->world && !impl_->world->uses_legacy_session_announcer())return;
   if(!impl_->announcer || !impl_->world || !world_ready_ || world_mainmenu_)
     throw FormatError("Vista announcer accounting lacks its actual native world");
   impl_->announcer->audio_update(volume,gains);
@@ -675,8 +728,9 @@ void NativeVistaOfflineFlow::publish(const MultiplayerMatch& match) {
   std::cout<<"Vista lifecycle: retained actual completed PCR; players="<<report_results_->player_count<<'\n';
 }
 void NativeVistaOfflineFlow::world_unloaded() {
-  if(!menu_requested_ || !report_results_ || impl_->match)
+  if(!impl_->world || !menu_requested_ || !report_results_ || impl_->match)
     throw FormatError("Native Vista world teardown lacks its actual report handoff");
+  impl_->session.reset();
   impl_->world.reset();world_ready_=false;world_mainmenu_=false;native_slot_.reset();native_slots_.clear();
   impl_->announcer.reset();
 }

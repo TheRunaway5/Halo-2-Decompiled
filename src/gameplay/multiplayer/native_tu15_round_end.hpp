@@ -12,6 +12,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/multiplayer/native_tu15_round_end_systems.hpp"
+#include "physics/runtime/native_tu15_frame_variant_option.hpp"
 
 namespace halo2::native_round_end_detail {
 using native_object_tick_detail::Trace;
@@ -98,8 +99,10 @@ template<class State,class Players,class Count,class Dispatch> struct Adapter : 
     void answer_tested(std::uint32_t answer,std::uint32_t living){this->test8(answer&0xffu);if(answer&0xffu)this->compare32(living,1u);}
     void last_tested(std::uint32_t last){this->compare32(last,logic::none);}
     std::uint32_t by_team(Kept &kept) {
-        auto child=[&](State &v){dispatch(v,0x161530u,0x15b7cbu);};
-        this->call(0x15b7cbu,0x15b7d0u,0x161530u,child);
+        if(!native_frame_variant_option::transfer_port(*this,0x15b7cbu,0x15b7d0u)) {
+            auto child=[&](State &v){dispatch(v,0x161530u,0x15b7cbu);};
+            this->call(0x15b7cbu,0x15b7d0u,0x161530u,child);
+        }
         refresh(kept);
         this->test8(this->gp[eax]&0xffu);                                                              // TEST AL,AL
         return this->gp[eax];

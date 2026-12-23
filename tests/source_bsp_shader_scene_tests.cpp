@@ -120,12 +120,38 @@ FixtureCamera camera(Vec3 eye,Vec3 forward,unsigned players,unsigned index){
 struct Expected {unsigned section{},lod{},material{};std::uint8_t coverage{},alpha=255;bool omit{};};
 struct Stats {unsigned views{},cluster_parts{},instance_parts{},lower{},producer_lower{},producer_alpha_zero{},alpha_zero_instances{},alpha_zero_vertices{},partial_alpha{},changed_worlds{},resident_pairs{};};
 
+struct RetainedSelection {
+    SourceBspResidentViewPlan result;
+    SourceBspResidentPlan::ViewHistory history;
+    static auto fields(const SourceBspShaderPart& p) {
+        return std::tie(p.geometry,p.section,p.part,p.shader_lod,p.material,p.coverage_byte,p.instance_alpha);
+    }
+    void check(const SourceBspResidentPlan& owner,const SourceBspShaderView& view,
+        const SourceBspResidentViewPlan& fresh) {
+        owner.select_into(result,view,history);
+        require(result.bindings.size()==fresh.bindings.size() && result.decisions.size()==fresh.decisions.size(),
+            "retained BSP catalogue size changed");
+        for(unsigned i=0;i<fresh.bindings.size();++i) {
+            const auto& a=result.bindings[i];const auto& b=fresh.bindings[i];
+            const auto& x=result.decisions.at(i);const auto& y=fresh.decisions.at(i);
+            if(a.material!=b.material || a.stipple!=b.stipple || x.state!=y.state ||
+               x.suppression!=y.suppression || bool(x.selection)!=bool(y.selection) ||
+               (x.selection && fields(*x.selection)!=fields(*y.selection)))
+                throw FormatError("retained BSP decision differs at part "+std::to_string(i));
+        }
+        require(std::ranges::equal(result.selected_parts,fresh.selected_parts,{},fields,fields),
+            "retained BSP selection changed request order, alpha or LOD");
+    }
+};
+
 void beavercreek_resolution_test(const Cache& cache, const SourceBspShaderScene& scene,
     const Mesh& copy_mesh, const std::vector<Vertex>& original_vertices) {
     auto resident_mesh=cache.load_bsp(0);
     const SourceBspResidentPlan resident(cache,resident_mesh,0);
     SourceBspAdmission admission;
     admission.clusters.push_back({32});
+    RetainedSelection retained;
+    std::array<std::byte,0x4204> surfaces{};
     const auto check=[&](Vec3 eye, unsigned expected_lod) {
         for(std::int16_t height:{480,720,1440,2160}) {
             SourceFrustumProjectionInput input;
@@ -138,6 +164,30 @@ void beavercreek_resolution_test(const Cache& cache, const SourceBspShaderScene&
             auto vertices=original_vertices;
             const auto copied=scene.select(vertices,view);
             const auto planned=resident.select(view);
+            retained.check(resident,view,planned);
+            const auto hits=retained.history.hits,scans=retained.history.surface_scans;
+            retained.check(resident,view,planned);
+            require(retained.history.hits>hits && retained.history.surface_scans==scans,
+                "unchanged BSP inputs repeated the material or surface walk");
+            auto varied=view;
+            const auto compare=[&]{retained.check(resident,varied,resident.select(varied));};
+            varied.detail_multiplier=.25f;compare();
+            varied.view_modifier=true;compare();
+            admission.clusters.push_back({32});compare();
+            require(retained.result.selected_parts.size()==2*planned.selected_parts.size(),
+                "duplicate cluster admission lost its request");
+            admission.clusters.clear();compare();
+            admission.clusters.push_back({32});
+            varied.breakable_visibility=surfaces;compare();
+            surfaces.fill(std::byte{0xff});compare();
+            varied.breakable_visibility=std::span(surfaces).first(0x4203);
+            bool rejected=false;
+            try {resident.select_into(retained.result,varied,retained.history);}
+            catch(const FormatError&){rejected=true;}
+            require(rejected && !resident.same_surfaces(retained.history,surfaces),
+                "invalid surface bank left stale visible parts");
+            varied.breakable_visibility=surfaces;compare();
+            surfaces.fill(std::byte{});
             const auto require_terrain=[&](const auto& parts, const Mesh& mesh) {
                 for(unsigned ordinal:{1u,2u}) {
                     const auto part=std::find_if(parts.begin(),parts.end(),[&](const auto& p){
@@ -222,10 +272,19 @@ void map_test(const Cache&cache,const std::string&name,const Literal&literal,Sta
             const auto coverage=source_shader_instance_coverage(i.center,i.radius,coverage_camera);section(-2-int(r.id),i.definition,parts->second,coverage,source_shader_instance_alpha(coverage),&i);}
         return out;
     };
+    const auto resident=[&]{
+        auto catalogue=cache.load_bsp(0);
+        return SourceBspResidentPlan(cache,catalogue,0);
+    }();
+    RetainedSelection retained;
     Stats map;std::vector<Vertex> retained_a;bool different_view=false;
     const auto exercise=[&](const FixtureCamera &cam,const SourceBspAdmission &admission,unsigned players,const char*label,bool producer){
         std::vector<Vertex> input;for(const auto&v:original_vertices)if(admission.geometry_visible(v.bsp_cluster))input.push_back(v);
-        const auto untouched=input;const auto want=expected(cam,admission,players);const auto selected=scene.select(input,{cam.bank,admission,cam.top,cam.bottom,players,cam.modifier});
+        const SourceBspShaderView request{cam.bank,admission,cam.top,cam.bottom,players,cam.modifier};
+        const auto untouched=input;const auto want=expected(cam,admission,players);const auto selected=scene.select(input,request);
+        const auto planned=resident.select(request);
+        retained.check(resident,request,planned);
+        retained.check(resident,request,planned);
         std::map<Key,const SourceBspShaderPart*> actual;for(const auto&s:selected)require(actual.emplace(Key{s.geometry,s.part},&s).second,"selector repeated authored part command");
         unsigned accepted=0;std::set<int> alpha_zero;
         for(const auto&[key,e]:want){if(e.omit){require(!actual.contains(key),"selector emitted source alpha-zero/rejected instance command");if(key.first<=-2 && !e.alpha)alpha_zero.insert(key.first);continue;}

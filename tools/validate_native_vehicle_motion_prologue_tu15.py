@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from generate_physics_live_support_tu15 import complete_body
 import native_body_velocity_frame_replacements as body_binding
 import native_vehicle_contact_impulse_20ecf7_replacements as impulse_binding
+import native_vehicle_contact_select_20f900_replacements as select_binding
 import native_vehicle_motion_prologue_20e350_replacements as binding
 import native_vehicle_velocity_bc200_replacements as velocity_binding
 import native_wake_world_frame_replacements as wake_binding
@@ -722,7 +723,8 @@ def verify(args, scratch):
     sources = [ROOT / SOURCE, HEADER, VELOCITY_SOURCE, VELOCITY_HEADER, IMPULSE_HEADER, FIXTURE, BODY_HEADER, PHANTOM_FORCE,
                WORLD_SOURCE, WAKE_HEADER, Path(wake_binding.__file__),
                Path(__file__).resolve(), Path(binding.__file__), Path(velocity_binding.__file__), Path(impulse_binding.__file__),
-               Path(body_binding.__file__), ROOT / 'src/physics/runtime/native_tu15_phantom_island.hpp',
+               Path(body_binding.__file__), Path(select_binding.__file__),
+               ROOT / 'src/physics/runtime/native_tu15_phantom_island.hpp',
                ROOT / 'tools/generate_phantom_force_tu15_20261011.py',
                ROOT / 'src/physics/vehicles/native_tu15_vehicle_wheel_stage.hpp',
                ROOT / 'tools/oracle_sandbox_first_person_hardware_tu15.py',
@@ -753,7 +755,16 @@ def verify(args, scratch):
         raise ValueError('Phantom force did not bind all native body-velocity owners')
     canonical = (ROOT / SOURCE).read_text()
     alias, proof = specialize(canonical)
-    if proof.get('native_spatial_owners', []).count('20e350') != 1 or binding.install(canonical, alias) != (alias, ['20e350']):
+    # The later 20F900 stage adds a local before the 20E350 bridge, outside
+    # its own instruction range. Verify both stages, including that insertion.
+    declaration = '    std::uint32_t contact_select_entry;\n'
+    start, _ = binding.body_span(alias)
+    if (proof.get('native_spatial_owners', []).count('20f900') != 1 or
+            select_binding.install(canonical, alias) != (alias, ['20f900']) or
+            alias.count(declaration) != 1 or not alias.startswith(declaration, start)):
+        raise ValueError('Vehicle contact selection or setup declaration changed')
+    setup = alias[:start] + alias[start + len(declaration):]
+    if proof.get('native_spatial_owners', []).count('20e350') != 1 or binding.install(canonical, setup) != (setup, ['20e350']):
         raise ValueError('Vehicle setup did not bind exactly once in the production unit')
     if (proof.get('native_spatial_owners', []).count('20ecf7') != 1 or
             impulse_binding.install(canonical, alias) != (alias, ['20ecf7'])):

@@ -70,7 +70,13 @@ void source_live_model_draws_tu15(PhysicsLiveWorldTu15& world,SourceObjectAdmiss
     SourceExecutionCallScope journal(&memory,SourceExecutionCallKind::LiveModelDraws,[&]{return source_execution_arguments(admission,state,source_execution_model_input(context));});
     const auto* override_path=std::getenv("HALO2_REFERENCE_LIVE_MODEL_COLLECTION");
     const bool reference=override_path && *override_path;
-    const auto read=[&](std::uint32_t p,std::size_t n){return Bytes(memory.view(p,n));};
+    const auto read=[&](std::uint32_t p,std::size_t n) {
+        if(!reference) {
+            if(const auto* page=memory.direct_page(p,n))
+                return Bytes(std::span<const std::byte>(page->bytes+(p&4095u),n));
+        }
+        return Bytes(memory.view(p,n));
+    };
     const auto word=[&](std::uint32_t p){return read(p,4).u32(0);};
     const auto body_address=[&](std::uint32_t owner) {
         const auto body=world.source_object_body(owner);
@@ -155,7 +161,29 @@ void source_live_model_draws_tu15(PhysicsLiveWorldTu15& world,SourceObjectAdmiss
             const auto b=read(body,0x40);
             return SourceModelFadeOwner{id,b.u32(4),b.u32(0x14),b.u32(0),b.f32(0x3c)};
         };
-        os.push_back(read_owner(owner));
+        const auto read_model=[&](std::uint32_t selected) {
+            const auto m=read(metadata(selected),0x4e);SourceModelFadeModel value;
+            value.identity=selected;value.fade_end=m.f32(0x28);value.fade_start=m.f32(0x2c);
+            for(unsigned n=0;n<5;++n)value.render_cutoffs[n]=m.f32(0x34+n*4);
+            value.render_lod_count=m.u16(0x4c);
+            return value;
+        };
+        const auto current=read_owner(owner);
+        // A root has one current definition. Feed 4BAE0 directly from this
+        // row without growing or searching the recursive attachment banks.
+        // Do not read the definition or model before the original early exits.
+        if(!reference && *current.parent==none) {
+            const std::span owners(&current,1);
+            if((*current.flags&0x80000u) || context.view_modifier)
+                return source_model_fade(owners,{}, {},input);
+            const auto selected=word(metadata(*current.definition)+0x38u);
+            const SourceModelFadeDefinition definition{*current.definition,selected};
+            const std::span definitions(&definition,1);
+            if(selected==none)return source_model_fade(owners,definitions,{},input);
+            const auto model=read_model(selected);
+            return source_model_fade(owners,definitions,std::span(&model,1),input);
+        }
+        os.push_back(current);
         // Whole4BAE0 returns before any definition/model/parent service for
         // these overrides. Do not resolve unconsumed metadata eagerly.
         if((*os.front().flags&0x80000u) || context.view_modifier)
@@ -176,10 +204,7 @@ void source_live_model_draws_tu15(PhysicsLiveWorldTu15& world,SourceObjectAdmiss
             const auto root_model=owner_model(os.back());
             if(root_model!=0xffffffffu)selected=root_model;
         }
-        const auto m=read(metadata(selected),0x4e);SourceModelFadeModel value;
-        value.identity=selected;value.fade_end=m.f32(0x28);value.fade_start=m.f32(0x2c);
-        for(unsigned n=0;n<5;++n)value.render_cutoffs[n]=m.f32(0x34+n*4);
-        value.render_lod_count=m.u16(0x4c);
+        const auto value=read_model(selected);
         return source_model_fade(os,ds,std::span(&value,1),input);
     };
     entry.build=presentation.build;

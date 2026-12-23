@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 #include <iostream>
 using namespace halo2;
 using J=nlohmann::json;
@@ -39,10 +40,26 @@ std::uint32_t get(const Memory& m,std::uint32_t at) {
     for(unsigned i=0;i<4;++i)value|=std::to_integer<unsigned>(bytes[i])<<(8*i);return value;
 }
 void check(bool v,const char* s){if(!v)throw std::runtime_error(s);}
-void controls() {
-    constexpr auto data=0x1000000u,lm=data+0x1000u,group=data+0x2000u,bsp=data+0x3000u,
-        other=data+0x4000u,instances=data+0x5000u,refs=data+0x6000u,buckets=data+0x7000u;
-    Memory m;m.banks={{0x4ec000u,std::vector<std::byte>(4096)},{data,std::vector<std::byte>(0x10000)}};
+struct PageMemory:Memory {
+    SourceDirectPageIndex index;
+    void publish() {
+        for(auto& bank:banks)for(unsigned i=0;i+4096<=bank.bytes.size();i+=4096) {
+            const auto at=bank.address+i;
+            auto& block=index.blocks[at>>22];
+            if(!block)block=std::make_unique<SourceDirectPageIndex::Block>();
+            (*block)[(at>>12)&1023u].bytes=bank.bytes.data()+i;
+        }
+        direct_pages_=&index;
+    }
+};
+void controls(bool publish) {
+    const auto* reference=std::getenv("HALO2_REFERENCE_DRAW_FIELD_READS");
+    const bool direct=publish && !(reference && *reference);
+    constexpr auto data=0x1000000u,lm=data+0x1001u,group=data+0x2003u,bsp=data+0x3001u,
+        other=data+0x4001u,instances=data+0x5001u,refs=data+0x6001u,buckets=data+0x7000u;
+    PageMemory m;m.banks={{0x4ec000u,std::vector<std::byte>(4096)},{data,std::vector<std::byte>(0x10000)}};
+    if(publish)m.publish();
+    std::vector<std::byte> old_root;
     m.put(0x4ecc14,lm);m.put(lm+0x80,1);m.put(lm+0x84,group);m.put(0x4ecc18,bsp);
     m.put(group+4,0xabcdef);m.put(bsp+8,0xabcdef);m.put(group+0x54,refs);m.put(group+0x44,buckets);
     m.put(bsp+0x144,instances);m.put(other+0x144,instances+0x100);m.put(instances+0x1ae,1,2);
@@ -50,10 +67,15 @@ void controls() {
     NativeTu15RenderLightingServices services;
     services.request=[&](auto header,auto& arithmetic) {
         check(header==buckets+0xc,"2CFE0 resource identity changed");++requests;
-        m.put(0x4ecc18,other);m.put(lm+0x84,0);arithmetic.status=0x1234;return true;
+        old_root.swap(m.banks.front().bytes);
+        m.banks.front().bytes=old_root;
+        m.put(0x4ecc18,other);m.put(lm+0x84,0);
+        if(publish)m.publish();
+        arithmetic.status=0x1234;return true;
     };
     check(native_tu15_render_lighting_2cfe0(m,0xffffffffu,0xffffffffu,1,fp,services)==1,
         "2CFE0 pinned its BSP across the resource request");
+    check(m.reads.size()==(direct?0u:13u),"2CFE0 field route differs");
     check(requests==1&&fp.status==0x1234,"2CFE0 lost callback count or FP state");
     m.put(lm+0x84,group);m.put(0x4ecc18,bsp);
     check(native_tu15_render_lighting_2cfe0(m,0,0xffffffffu,0x7ff,fp,{})==0,
@@ -64,6 +86,19 @@ void controls() {
     services.object=[&](auto,auto&)->std::uint32_t{throw std::runtime_error("2CFE0 incorrectly fell back after request refusal");};
     check(native_tu15_render_lighting_2cfe0(m,0,0xffffffffu,1,fp,services)==3,
         "2CFE0 refused bucket did not return3");
+
+    // The count spans two published pages. Only this operand must use a
+    // provider read. The row contains unaligned 16-bit and 32-bit fields.
+    constexpr auto pool=data+0x8ffeu-0x38u,rows=data+0x9101u,body=data+0x9301u;
+    m.put(0x4ecbd0u,pool);m.put(pool+0x38u,2);m.put(pool+0x24u,12);m.put(pool+0x44u,rows);
+    m.put(rows+12u,0xabcd,2);m.put(rows+15u,5,1);m.put(rows+20u,body);
+    m.reads.clear();
+    check(native_tu15_object_body_bcdf0(m,0xabcd0001u,32)==body,
+          "BCDF0 lost an unaligned object field");
+    check(direct?m.reads==J::array({J::array({pool+0x38u,4})}):m.reads.size()==7,
+          "BCDF0 split or ordinary field route differs");
+    m.put(rows+12u,0xabcdu-1,2);
+    check(!native_tu15_object_body_bcdf0(m,0xabcd0001u,32),"BCDF0 retained a stale salt");
 }
 struct Boundary {std::uint32_t entry;};
 J run(const J& row) {
@@ -115,5 +150,5 @@ J run(const J& row) {
 }
 }
 int main()try {
-    controls();for(std::string line;std::getline(std::cin,line);)if(!line.empty())std::cout<<run(J::parse(line)).dump()<<'\n'<<std::flush;
+    controls(false);controls(true);for(std::string line;std::getline(std::cin,line);)if(!line.empty())std::cout<<run(J::parse(line)).dump()<<'\n'<<std::flush;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

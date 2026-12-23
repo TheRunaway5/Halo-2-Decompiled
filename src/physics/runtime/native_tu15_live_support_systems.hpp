@@ -1662,14 +1662,16 @@ template<class Memory,class Frame> void update(Memory &memory,Frame &frame) {
         f.handle=(widen16(memory.load16(salt,offset+*f.data))<<16)|index;
     };
     Found found{none,false,frame.first_in_use(effects),0u,{},{},{}};
-    if(found.index!=none)compose(found,effects,found.index,Access::first_size,Access::first_data,Access::first_salt);
+    if(found.index!=none)compose(found,frame.scan_array(),found.index,Access::first_size,Access::first_data,Access::first_salt);
     if(found.handle==none){frame.end(found);return;}
     frame.begin_walk();
     for(;;) {
-        const auto handle=found.handle;
         auto array=found.array;
         bool reread=true;
-        if(!frame.attachments(found) && !frame.visibility(handle)) {
+        if(!frame.attachments(found) && !frame.visibility(frame.current_handle())) {
+            // 179D33 consumes EBX after both owners. A returning service
+            // may replace a register or the stack slot used to restore it.
+            const auto handle=frame.current_handle();
             Checked checked{};
             checked.array=array=memory.load32(Access::array,globals::effects);
             checked.data=memory.load32(Access::data,array+data_array::data);
@@ -1677,13 +1679,14 @@ template<class Memory,class Frame> void update(Memory &memory,Frame &frame) {
             checked.flags=memory.load8(Access::flags,checked.datum+effect::flags);
             if((checked.flags&retiring) &&
                 memory.load32(Access::particle_systems,checked.datum+effect::particle_systems)==none) {
-                frame.destroy(handle,checked);reread=false;
+                frame.destroy(handle,checked);array=frame.current_array();reread=false;
             } else if(!checked.datum)reread=false;
             else frame.advance(handle,checked);
         }
         if(reread)array=memory.load32(Access::array_reread,globals::effects);
         // The next effect: the inline scan from this one's index + 1.
-        Found next{none,true,(handle&0xffffu)+1u,array,{},{},{}};
+        const auto handle=frame.current_handle();
+        Found next{none,true,handle==none?0u:(handle&0xffffu)+1u,array,{},{},{}};
         next.scan=data_array::first_in_use(memory,array,next.index,Access::first_unallocated,Access::in_use_bits,Access::in_use_word);
         if(next.scan.index){next.index=*next.scan.index;compose(next,array,next.index,Access::next_size,Access::next_data,Access::next_salt);}
         else if(next.scan.bits)next.index=next.scan.limit;

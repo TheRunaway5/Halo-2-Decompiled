@@ -8,6 +8,8 @@
 #include <memory>
 
 namespace halo2 {
+namespace detail { class LocalPresentationAdapters; }
+class SourceSceneVertexStream;
 class CollisionWorld;
 class SceneObjects;
 struct ObjectLightingBinding;
@@ -103,6 +105,8 @@ public:
     bool commit_restore(PreparedRestore &) noexcept;
     // Prepared resources remain inactive until actual source lifetimes bind.
     void synchronize(const SceneObjects &,LifetimeSelection = {});
+    // A subsequent presentation of the same scene still reads live regions.
+    void refresh_regions(const LifetimeSelection &);
     // Completed-frame world adoption: invalidate cached lifetimes/clock/LOD,
     // retaining authored resident resources. New synchronization supplies the
     // actual current source regions, WORLD nodes and creation ticks.
@@ -113,10 +117,11 @@ public:
     void animation_frame(AnimationFrame);
     void animation_frames(AnimationFrames);
     void birth_query_capture(BirthQueryCapture);
-    void update_pose(std::uint64_t simulation_tick,std::int32_t render_frame,Mesh &);
+    void update_pose(std::uint64_t simulation_tick,std::int32_t render_frame,Mesh &,bool defer_unused_skins=false);
     std::vector<SourceSceneEffectOwner> effect_owners() const;
     void append_view(std::vector<Vertex> &,std::vector<ObjectLightingBinding> &,
-                     const SourceObjectViewLod &,std::vector<SourceObjectViewSelection> * = nullptr);
+                     const SourceObjectViewLod &,std::vector<SourceObjectViewSelection> * = nullptr,
+                     SourceSceneVertexStream * = nullptr);
     std::vector<std::uint32_t> source_render_models()const;
     void begin_source_frame();
     bool retain_source_view(unsigned,std::span<const SourceLiveModelBaseDrawTu15>,
@@ -126,6 +131,8 @@ public:
     std::span<const std::size_t> unresolved_selection_owners() const;
     std::span<const SourceSceneryResourceBoundary> deferred_resource_owners() const;
 private:
+    friend class detail::LocalPresentationAdapters;
+    void attach_presentation(detail::LocalPresentationAdapters&);
     struct Impl;
     explicit SourceSceneryScene(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;

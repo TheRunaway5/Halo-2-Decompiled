@@ -21,8 +21,8 @@
 //     callee-saved registers before it and read back after it;
 //   - the diagnostic cursor and the store stream.
 //
-// The children are entered through the unit's own route (the Call supplied
-// by the generated owner): BCFB0 and 32CC0C have bodies in the Shadow unit.
+// The generated owner supplies the ordinary BCFB0 and 32CC0C routes.
+// Only its authenticated live binding can use the bounded 32CC0C pair.
 //
 // Admission: TU1.5 image on x86-64 (the logic carries floats in SSE
 // registers, so signalling NaNs pass through unchanged), no MMX alias, a
@@ -339,6 +339,11 @@ public:
         const auto site=to_integer_site_;to_integer_site_=0x4bc95u;
         call(site,to_integer_entry);
         k.handle=r(ebx);k.object=r(ebp);k.fade=r(esi);k.tags=r(edi);return r(eax)&0xffu;
+    }
+    bool try_final(Kept& k) requires (std::is_same_v<Before,Noop> && requires{typename State::ObjectFadeFrame;}) {
+        if(reference() || native_raw_x87_detail::scoped_access_reference() ||
+           native_mopp_ray_caller_detail::reference_words())return false;
+        return State::ObjectFadeFrame::attempt(s_,k,x87_load,x87_multiply);
     }
     void finish(Exit exit){
         auto&f=s_.flags;

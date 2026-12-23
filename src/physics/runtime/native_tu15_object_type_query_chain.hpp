@@ -12,6 +12,7 @@
 // HALO2_VERIFY_OBJECT_TYPE_QUERY_CHAIN=1 records the native run and replays
 // the unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_cluster_pairs.hpp"
 #include "physics/runtime/native_tu15_object_type_query_chain_systems.hpp"
 
 namespace halo2::native_object_type_query_chain_detail {
@@ -84,7 +85,8 @@ template<class State,class Route> struct QueryChain : Port<State> {
     std::uint32_t ask(std::uint32_t query,Kept &kept) {
         auto &gp=this->gp;
         this->push(0x10de20u,gp[ebx]);this->push(0x10de21u,gp[ebp]);this->push(0x10de22u,gp[edi]);
-        this->call(0x10de23u,0x10de25u,query,[&](State &v){route(v,query,0x10de23u);});
+        if(query!=0x118120u || !native_frame_cluster_pairs::transfer_port(*this,0x10de23u,0x10de25u))
+            this->call(0x10de23u,0x10de25u,query,[&](State &v){route(v,query,0x10de23u);});
         kept.position=gp[esi];
         const auto al=gp[eax]&0xffu;
         this->reached(al?Branch::answered:Branch::refused);

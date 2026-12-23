@@ -92,7 +92,8 @@ struct RecordFrame : Frame<State> {
             native_death_cycle_motion::update_field(s,0x1038dbu,status_address(),4,0xffffffffu,1u);
             s.set(ecx,read(0x1038e3u,field(esi,8u),2),2,0);
             g[eax]=read(0x1038e7u,stack(0x4cu));
-            call(0x1038ebu,0x1038f0u,0x108040u);
+            if (!native_frame_trigger::Provider::release(s,0x1038f0u))
+                call(0x1038ebu,0x1038f0u,0x108040u);
             site(0x1038f0u);
             return Continuation::expiration;
         }

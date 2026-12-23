@@ -21,7 +21,8 @@ layout(set=1,binding=6,std430) restrict buffer TraceVisibility {
     uvec4 temporal;
     uvec4 words[];  // Read as 16-byte lanes; the header is two of them.
 } traceVisibility;
-// eye.xyz: camera position; control: step, source bank, destination bank
+// eye.xyz: camera position, eye.w: live window transport
+// control: step, source bank, destination bank
 // (0 = the records' lighting lanes), pass index.
 layout(push_constant) uniform Filter {vec4 eye;uvec4 control;} traceFilter;
 // Packed cell (two 16-byte lanes):
@@ -95,8 +96,10 @@ void main() {
         return;
     }
     uint record=recordWord(cell)/4u;
-    // Footprint (lane 12) and history length (lane 13) of the receiver.
+    // Word 13 shares the five-bit confidence count with a skin alias.
+    // The alias is zero for all other surfaces.
     uvec4 guides=traceVisibility.words[record+3u];
+    uint history=guides.y&31u,skin=guides.y>>5u;
     float footprint=uintBitsToFloat(guides.x)*float(max(traceVisibility.extent.w,1u));
     vec2 variance=center.variance;
     if(traceFilter.control.w==0u) {
@@ -114,7 +117,7 @@ void main() {
         }
         vec2 mean=sum/max(weight,1.0);
         variance=max(squares/max(weight,1.0)-mean*mean,vec2(0));
-        variance*=4.0/float(max(min(guides.y,4u),1u));
+        variance*=4.0/float(clamp(history,1u,4u));
     }
     const float kernel[3]=float[3](3.0/8.0,1.0/4.0,1.0/16.0);
     vec2 sigma=4.0*sqrt(variance)+vec2(1.e-3);
@@ -134,6 +137,26 @@ void main() {
         if(geometry<=0.0)continue;
         vec2 l=vec2(luminance(q.diffuse),luminance(q.specular));
         float wd=geometry*exp(-abs(l.x-centerLuminance.x)/sigma.x);
+        if(skin!=0u) {
+            // A short history can miss a window across an entire 3x3
+            // patch. Its zero variance isn't evidence of a shadow edge.
+            // Reconstruct just diffuse light from the same skin surface
+            // until the samples can resolve a real lighting gradient.
+            uint other=traceVisibility.words[recordWord(uvec2(at))/4u+3u].y;
+            float confidence=smoothstep(2.0,16.0,float(min(history,other&31u)));
+            float spatial=geometry;
+            if(destination==0u && step>=4u) {
+                // Give the outer ring more weight for moving faces. The
+                // normal and plane tests still reject lips and silhouettes.
+                spatial*=.073*exp(-.18*float(x*x+y*y))/h;
+            }
+            wd=(other>>5u)==skin?mix(spatial,wd,confidence):0.0;
+        }else if(traceFilter.eye.w!=0.0 && traceFilter.control.w!=0u) {
+            // A dark neighborhood can have zero variance while its
+            // neighbor is still resolving a sparse path to the sky.
+            float spread=4.0*sqrt(max(variance.x,q.variance.x))+1.e-3;
+            wd=geometry*exp(-abs(l.x-centerLuminance.x)/spread);
+        }
         vec3 reflectedDelta=reflected(q)-centerReflected;
         float ws=abs(q.roughness-center.roughness)<.05?
             geometry*exp(-abs(l.y-centerLuminance.y)/sigma.y)*exp(-dot(reflectedDelta,reflectedDelta)/(2.0*lobe*lobe)):0.0;

@@ -188,9 +188,11 @@ void cast_swept_sphere(Memory &memory, Frame &frame, std::uint32_t ray, std::uin
         frame.set_xmm4(memory.load32(load_max_z_to_val, world + world_field::max_z));
     }
 
-    frame.push_controlfp_mask_args();
-    memory.store32(store_clamped_to_z, frame.slot(local::clamped_to_z_after_push), frame.xmm_bits(4u));
-    frame.call_controlfp_enter();
+    if (!frame.mask_cast_exceptions()) {
+        frame.push_controlfp_mask_args();
+        memory.store32(store_clamped_to_z, frame.slot(local::clamped_to_z_after_push), frame.xmm_bits(4u));
+        frame.call_controlfp_enter();
+    }
 
     memory.store32(store_mxcsr_before, frame.slot(0x10u), frame.get_mxcsr());
     const auto mxcsr_in = memory.load32(load_mxcsr_before, frame.slot(0x10u));

@@ -49,6 +49,9 @@ public:
   // Select a range within the already bound part, or restore its full range.
   // Range validation leaves the prepared shader, palette and constants intact.
   void set_index_range(std::optional<MenuWorldSourceIndexRange> range);
+  // A completed pass owns a new bank. The sealed draw still supplies
+  // its exact palette and compression rows.
+  MenuWorldSourceBinding with_constants(const MenuWorldSourceConstants &) const;
 private:
   MenuWorldSourceBinding() = default;
   friend class MenuWorldSourceBindingCache;
@@ -83,6 +86,7 @@ private:
 class MenuWorldSourceBindingCache {
 public:
   explicit MenuWorldSourceBindingCache(const Cache &cache):cache_(cache) {}
+  bool owns(const Cache &cache) const noexcept { return &cache_==&cache; }
   MenuWorldSourceBinding bind(MenuWorldSourceOwner,MenuWorldSourceDraw,
       std::uint32_t vertex_shader,unsigned vertex_class,const MenuWorldSourceConstants &);
 private:

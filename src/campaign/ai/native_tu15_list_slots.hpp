@@ -69,8 +69,8 @@ template<class State,class Branches> struct Adapter : Port<State> {
     void kind_tested(std::uint32_t kind){this->compare32(kind,logic::last_kind);}                      // CMP EDI,4
     std::uint32_t branch(std::uint32_t target) {                                                       // JMP [1AFB48+EDI*4]
         const auto chosen=branch_of(target,this->s.image);
-        namespace target=logic::targets;
-        static constexpr std::uint32_t known[]{target::same_id,target::never,target::default_id,target::when_spent,target::always};
+        namespace targets=logic::targets;
+        static constexpr std::uint32_t known[]{targets::same_id,targets::never,targets::default_id,targets::when_spent,targets::always};
         for(unsigned k=0;k<5u;++k)if(known[k]==chosen)this->reached(Branch::same_id+k);
         return chosen;
     }

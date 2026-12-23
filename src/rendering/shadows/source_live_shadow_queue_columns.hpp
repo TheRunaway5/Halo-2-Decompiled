@@ -3,8 +3,34 @@
 #include "halo2/source_runtime_memory.hpp"
 #include <bit>
 #include <cstring>
+#include <utility>
 
 namespace halo2::detail {
+// Queue rows live in caller-owned admission storage. Group a bounded run of
+// input calls without packing their bytes or reordering the four streams.
+template<class Publish>
+void publish_shadow_queue_rows(std::span<const SourceBspAdmissionRecord> rows,
+    const std::array<std::uint32_t,4>& streams,Publish&& publish) {
+    using Input=std::pair<std::uint32_t,std::span<const std::byte>>;
+    std::array<Input,64> writes;
+    unsigned used=0;
+    const auto append=[&](std::uint32_t at,const auto& value) {
+        writes[used++]={at,std::as_bytes(std::span(&value,1))};
+    };
+    for(unsigned n=0;n<rows.size();++n) {
+        const auto &row=rows[n];
+        append(streams[0]+n*2u,row.flags);
+        append(streams[1]+n*4u,row.id);
+        append(streams[2]+n*4u,row.other);
+        append(streams[3]+n*2u,row.association);
+        if(used==writes.size()) {
+            publish(std::span<const Input>(writes));
+            used=0;
+        }
+    }
+    if(used)publish(std::span<const Input>(writes.data(),used));
+}
+
 // Borrow the four original columns only across the read-only queue walk.
 // The main producer requires complete spans. Secondary queues can also be
 // backed by separately mounted rows and keep scalar access in that case.

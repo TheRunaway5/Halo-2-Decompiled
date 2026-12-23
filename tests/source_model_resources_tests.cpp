@@ -1,5 +1,8 @@
 #include "halo2/source_model_resources.hpp"
+#include "halo2/physics_contact_record.hpp"
+#include "halo2/source_runtime_write_protection.hpp"
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -7,6 +10,111 @@
 using namespace halo2;
 namespace {
 void require(bool value,const char* why){if(!value)throw FormatError(why);}
+struct ResidentBank final : SourcePhysicsContactMemory {
+    std::array<std::byte,0xa000> bytes{};
+    std::uint32_t physical=0x2000,refused{};
+    using View=std::span<const std::byte>;
+    std::optional<View> try_read_view(std::uint32_t at,std::size_t count)const noexcept override {
+        if(at==0x4f2d6cu && count==4)return std::as_bytes(std::span(&physical,1));
+        if(at==refused || at>bytes.size() || count>bytes.size()-at)return {};
+        return View(bytes).subspan(at,count);
+    }
+    void read(std::uint32_t at,std::span<std::byte> out)const override {
+        require(at<=bytes.size() && out.size()<=bytes.size()-at,"resident model read escaped bank");
+        std::memcpy(out.data(),bytes.data()+at,out.size());
+    }
+    void write(std::uint32_t at,View input)override {
+        require(at<=bytes.size() && input.size()<=bytes.size()-at,"resident model store escaped bank");
+        std::memcpy(bytes.data()+at,input.data(),input.size());
+    }
+    void set(unsigned at,unsigned value,unsigned width=4) {
+        write(at,std::as_bytes(std::span(&value,1)).first(width));
+    }
+    unsigned get(unsigned at,unsigned width=4)const {
+        unsigned value=0;read(at,std::as_writable_bytes(std::span(&value,1)).first(width));return value;
+    }
+};
+void check_resident_sections() {
+    constexpr unsigned model=0x81420002,active=0x3000,changed=0x3150,ages=0x5000;
+    unsigned selected=0x3100,cached=0x3050,frame=0,flags=3;
+    bool refuse=false,mutate=false;
+    ResidentBank seed;
+    seed.set(0x128,0x600);seed.set(0x61c,4);seed.set(0x620,0x800);seed.set(0x628,0x1800);
+    seed.set(active,0x0001ff00);seed.set(cached,0x01000100);seed.set(changed,0x88,1);
+    seed.set(0x2064,0x2100);seed.set(0x2120,512);seed.set(0x2124,24);seed.set(0x2144,ages);
+    const auto header=[](unsigned section){return 0x1800+section*0x5c+0x38;};
+    for(unsigned i=0;i<4;++i) {
+        const unsigned permutations=0xc00u+i*0x40u;
+        seed.set(0x808+i*16,2);seed.set(0x80c+i*16,permutations);
+        seed.set(permutations+8,i==3?3:3-i,2);seed.set(permutations+24,1,2);
+        seed.set(header(i)+0x1e,1,1);seed.set(header(i)+0x20,0x98760000u|i);
+    }
+    const auto* reference=std::getenv("HALO2_REFERENCE_RETAINED_MODEL_SECTIONS");
+    const bool enabled=!(reference && *reference);
+    const auto run=[&](bool direct,bool expected) {
+        auto bank=seed;
+        std::vector<std::array<unsigned,3>> events;
+        SourceModelResourceWorld w;
+        w.render_frame=frame;w.view=frame%2;w.banks.tag_table=0x100;
+        w.banks.read=[&](auto at,auto size){return std::span(bank.bytes).subspan(at,size);};
+        w.write=[&](auto at,auto size) {
+            events.push_back({0,at,unsigned(size)});
+            return std::span(bank.bytes).subspan(at,size);
+        };
+        const auto age=[&](unsigned address,unsigned clock) {
+            events.push_back({2,address,clock});bank.set(address,clock);
+        };
+        w.banks.request=[&](auto mode,auto at) {
+            events.push_back({1,at,mode});
+            if(!bank.get(at+0x1e,1)) {
+                if(mutate)bank.set(active+2,0,1);
+                return false;
+            }
+            const auto index=bank.get(at+0x20)&65535u;
+            age(bank.get(0x2144)+index*24+20,bank.get(0x2038));
+            return true;
+        };
+        bool admitted=false;
+        if(direct) {
+            w.direct_memory=&bank;
+            w.with_resident_sections=[&](const auto& source,auto ranges,auto requests,
+                auto clock,const auto& publish) {
+                require(&source==&bank && ranges.size()==3 && ranges[0].address==ages &&
+                    ranges[0].bytes==512u*24u && ranges[1].address==selected && ranges[1].bytes==4 &&
+                    ranges[2].address==cached && ranges[2].bytes==4,"resident owner ranges differ");
+                if(refuse)return false;
+                admitted=true;
+                for(const auto& request:requests) {
+                    events.push_back({1,request.header,request.flags});age(request.age,clock);
+                }
+                publish();return true;
+            };
+        }
+        const bool success=source_model_resource_sections(model,active,cached,2,flags,selected,changed,w);
+        require(admitted==(direct && enabled && expected),"resident section admission differs");
+        return std::tuple{success,bank.bytes,std::move(events)};
+    };
+    const auto check=[&](bool eligible) {
+        seed.set(0x2038,++frame);
+        const auto reference=run(false,eligible),actual=run(true,eligible);
+        require(reference==actual,"retained model sections changed selection, age or store order");
+    };
+    check(true);check(true); // Includes duplicate header 3 and a skipped region.
+    flags=0;seed.set(header(3)+0x20,0xcafe0007u);check(true);
+    seed.set(active,1,1);check(true);
+    seed.set(0xc18,2,2);check(true);check(true); // In-place permutation edit.
+    seed.set(0x80c,0xd00);seed.set(0xd18,1,2);check(true);
+    cached=active;check(true);cached=0x3050; // First-person shared array.
+    selected=active+1;check(false);selected=0x3100;
+    refuse=true;check(false);refuse=false;
+    seed.refused=0xd18;check(false);seed.refused=0;
+    seed.set(header(1)+0x1e,0,1);mutate=true;check(false);
+    seed.set(header(1)+0x1e,1,1);mutate=false;check(true);
+    seed.set(active,2,1);check(false); // Prior permutation retry.
+    // The first pass uses unsigned 128, the second signed -128.
+    seed.set(active,128,1);seed.set(0x808,129);seed.set(0x1508,2,2);seed.set(0x508,3,2);
+    check(false);
+}
 struct Reader {
     std::span<const std::uint32_t> words;unsigned cursor{};
     std::uint32_t word(){require(cursor<words.size(),"model resource fixture truncated");return words[cursor++];}
@@ -67,6 +175,7 @@ std::vector<std::uint32_t> solve(std::span<const std::uint32_t> input,unsigned& 
 }
 }
 int main(int argc,char** argv)try {
+    check_resident_sections();
     const char* path=argc>1?argv[1]:HALO2_SOURCE_DIR "/tests/fixtures/source_model_resources.original.bin";
     std::ifstream f(path,std::ios::binary|std::ios::ate);require(bool(f),"model resource original fixture missing");const auto size=f.tellg();require(size>=12 && size%4==0,"model resource fixture size");
     std::vector<std::uint32_t> data(std::size_t(size)/4);f.seekg(0);require(bool(f.read(reinterpret_cast<char*>(data.data()),size)),"model resource fixture read");

@@ -10,7 +10,7 @@
 // stack frames, special floats, aliasing and MXCSR modes; every case
 // compares the ordered store events (pc, address, preimage, bytes), final
 // bank, registers, flags, XMM, x87 status, MXCSR and instruction cursor.
-// Fault cases compare the exception, the cursor and the store prefix.
+// Fault cases also compare the interrupted register file and complete bank.
 // Modes: <cases> [census|verify]. Prints a JSON summary with branch coverage.
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "physics/runtime/native_tu15_object_sphere_query.hpp"
@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <set>
 #include <vector>
 using namespace halo2;
 using namespace halo2::physics_world_runtime_detail;
@@ -96,7 +97,26 @@ static void dispatch(WorldState &s,std::uint32_t target,std::uint32_t,bool) {
 }
 namespace {
 namespace query=native_object_sphere_query_detail;
+struct Access {
+    std::uint32_t pc, address;
+    std::size_t bytes;
+    bool write;
+    bool operator==(const Access&)const=default;
+};
 struct Memory : SourcePhysicsContactMemory {
+    mutable std::size_t visits{};
+    mutable Access stopped_at{};
+    std::size_t stop{};
+    std::vector<Access> *trace{};
+    const std::uint32_t *pc{};
+    void visit(std::uint32_t at,std::size_t bytes,bool write)const {
+        ++visits;
+        if(trace)trace->push_back({*pc,at,bytes,write});
+        if(stop==visits) {
+            stopped_at={*pc,at,bytes,write};
+            throw std::runtime_error("Interrupted sphere access");
+        }
+    }
     std::map<std::uint32_t,std::shared_ptr<std::array<std::byte,4096>>> pages;
     std::array<std::byte,4096> &page(std::uint32_t at,bool create) {
         auto found=pages.find(at>>12);
@@ -107,9 +127,11 @@ struct Memory : SourcePhysicsContactMemory {
         return *found->second;
     }
     void read(std::uint32_t at,std::span<std::byte> out)const override {
+        visit(at,out.size(),false);
         for(std::size_t n=0;n<out.size();++n)out[n]=const_cast<Memory*>(this)->page(at+std::uint32_t(n),false)[(at+n)&4095u];
     }
     void write(std::uint32_t at,std::span<const std::byte> in)override {
+        visit(at,in.size(),true);
         for(std::size_t n=0;n<in.size();++n)page(at+std::uint32_t(n),false)[(at+n)&4095u]=in[n];
     }
     void put(std::uint32_t at,std::uint32_t value,unsigned width=4) {
@@ -249,12 +271,14 @@ Result execute(Memory &memory,const Case &c,Route route) {
     } else services.instruction=[&](std::uint32_t pc){result.cursor=pc;++result.callbacks;};
     const auto host=_mm_getcsr();
     WorldState s{memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};
+    memory.pc=&result.cursor;
     try {
         s.load(c.abi);
         if(route==Route::reference)original_bd080(c.variant,s);
         else result.admitted=native_bd080(c.variant,s);
-        result.abi=s.save();
     } catch(const std::exception &e) {result.error=e.what();}
+    memory.pc=nullptr;
+    result.abi=s.save();
     _mm_setcsr(host);
     return result;
 }
@@ -273,6 +297,7 @@ int main(int argc,char **argv)try {
     if(mode=="verify")setenv("HALO2_VERIFY_OBJECT_SPHERE_QUERY","1",1);
     std::mt19937 rng(0xbd080u+unsigned(mode.size()));
     std::uint64_t stores{},calls{},refused{},faults{},children{};
+    std::set<std::array<unsigned,4>> interrupted;
     for(unsigned n=0;n<cases;++n) {
         const auto variant=n%3;
         auto c=author(rng,(n/3)%12,variant);
@@ -280,7 +305,10 @@ int main(int argc,char **argv)try {
         const auto before_children=stub_calls;
         const auto native=execute(right,c,mode=="census"?Route::census:Route::native);
         if(native.error.empty() && !native.admitted){++refused;continue;}
+        std::vector<Access> trace;
+        if(mode.empty() && n<600)left.trace=&trace;
         const auto reference=execute(left,c,Route::reference);
+        left.trace=nullptr;
         children+=stub_calls-before_children;
         ++calls;stores+=reference.stores.size();
         if(native.stores!=reference.stores) {
@@ -297,13 +325,34 @@ int main(int argc,char **argv)try {
         if(mode!="census" && native.cursor!=reference.cursor) {
             std::fprintf(stderr,"case %u variant %u cursor %x vs %x (%s)\n",n,variant,native.cursor,reference.cursor,reference.error.c_str());return 1;
         }
-        if(!reference.error.empty()){++faults;continue;}
+        if(!reference.error.empty())++faults;
         if(!same_abi(native.abi,reference.abi)||!left.same(right)) {
             std::fprintf(stderr,"case %u variant %u register/flag/bank mismatch eax %x/%x ecx %x/%x edx %x/%x flags %x/%x\n",n,variant,
                 native.abi.gp[0],reference.abi.gp[0],native.abi.gp[1],reference.abi.gp[1],native.abi.gp[2],reference.abi.gp[2],
                 native.abi.eflags,reference.abi.eflags);return 1;
         }
         if(mode=="census" && native.callbacks)throw std::runtime_error("Census admission delivered closure instructions");
+        // Exercise one fault for each source access on each route. A store
+        // has both a traced preimage read and a distinct write boundary.
+        for(std::size_t i=0;i<trace.size();++i) {
+            const auto &access=trace[i];
+            if(!interrupted.insert({variant,access.pc,unsigned(access.bytes),access.write}).second)continue;
+            auto prior=c.memory.clone(),candidate=c.memory.clone();
+            prior.stop=candidate.stop=i+1;
+            const auto original=execute(prior,c,Route::reference);
+            const auto actual=execute(candidate,c,Route::native);
+            if(original.error!="Interrupted sphere access" || actual.error!=original.error ||
+               original.cursor!=access.pc || actual.cursor!=original.cursor ||
+               prior.stopped_at!=access || candidate.stopped_at!=access ||
+               original.stores!=actual.stores || !prior.same(candidate) || !same_abi(actual.abi,original.abi)) {
+                std::fprintf(stderr,"case %u variant %u fault %x at %x (%zu bytes, write %u) cursor %x/%x flags %x/%x ",
+                    n,variant,access.pc,access.address,access.bytes,unsigned(access.write),actual.cursor,original.cursor,
+                    actual.abi.eflags,original.abi.eflags);
+                for(unsigned r=0;r<8;++r)if(actual.abi.gp[r]!=original.abi.gp[r])
+                    std::fprintf(stderr,"r%u %x/%x ",r,actual.abi.gp[r],original.abi.gp[r]);
+                std::fprintf(stderr,"\n");return 1;
+            }
+        }
     }
     // Admission refusals: other image, MMX, unmasked SSE, full callbacks
     // without a cursor (outside census), traces, service site in the closure.
@@ -333,9 +382,13 @@ int main(int argc,char **argv)try {
         {WorldState s{c.memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};s.load(c.abi);
             if(s.literal_service_sites)throw std::runtime_error("Unexpected literal site set");refuse(s,"Service site in closure");}
     }
+    std::array<unsigned,3> by_variant{};
+    for(const auto &access:interrupted)++by_variant[access[0]];
     std::printf("{\"cases\":%u,\"mode\":\"%s\",\"compared\":%llu,\"refused\":%llu,\"faults\":%llu,\"ordered_stores\":%llu,"
-        "\"children\":%llu,\"coverage\":%llu,\"branches\":%u}\n",cases,mode.c_str(),
+        "\"interruptions_by_variant\":[%u,%u,%u],\"interrupted\":%zu,\"children\":%llu,\"coverage\":%llu,\"branches\":%u}\n",
+        cases,mode.c_str(),
         (unsigned long long)calls,(unsigned long long)refused,(unsigned long long)faults,(unsigned long long)stores,
+        by_variant[0],by_variant[1],by_variant[2],interrupted.size(),
         (unsigned long long)children,(unsigned long long)query::coverage().load(),unsigned(query::branch_count));
     return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}

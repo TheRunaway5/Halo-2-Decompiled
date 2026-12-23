@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_session_variant.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
 
@@ -95,7 +96,8 @@ class Lifetime {
         if (!flags_.zf) {
             flags_.minus(read(0x15e585u, gp_[esi] + current_unit), gp_[ebx], 4);
             if (!flags_.zf) {
-                call(0x15e58au, 0x15dd10u, 0x15e58fu);
+                if (!native_frame_session_variant::transfer_live(state_, 0x15e58au, 0x15e58fu))
+                    call(0x15e58au, 0x15dd10u, 0x15e58fu);
                 if (flags_.logic(low_byte(gp_[eax]), 1)) {
                     emit_clock_events();
                     return;

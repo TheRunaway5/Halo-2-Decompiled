@@ -81,8 +81,12 @@ std::array<ShaderVector,7> source_view_shader_constants(
 std::array<ShaderVector,12> source_view_shader_bank(
     const SourceViewProjectionBank& bank,float actual_w_distance,Vec3 submitting_eye,
     RenderViewport viewport,bool first_person) {
+    return source_view_shader_bank(source_view_shader_constants(bank,actual_w_distance,first_person),
+        submitting_eye,viewport);
+}
+std::array<ShaderVector,12> source_view_shader_bank(
+    const std::array<ShaderVector,7>& view,Vec3 submitting_eye,RenderViewport viewport) {
     std::array<ShaderVector,12> result;
-    const auto view=source_view_shader_constants(bank,actual_w_distance,first_person);
     std::copy(view.begin(),view.end(),result.begin());
     // Literal45E460, copied by12FA0 independently of camera distance.
     result[7]={submitting_eye.x,submitting_eye.y,submitting_eye.z,

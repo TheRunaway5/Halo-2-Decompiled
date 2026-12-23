@@ -61,7 +61,12 @@ SourceContrailSnapshot capture_source_contrail_snapshot(const SourceRuntimeMemor
         if(word(word(points+0x48u)+index/32u*4u)&(1u<<(index%32u)))add(word(points+0x44u)+index*56u,56);
     for(const auto owner:owners) {
         const auto header=source_raw_datum_lookup(objects,owner,storage);check(header!=0,"Contrail snapshot has a stale object owner");
-        add(header,12);const auto body=word(header+8u);add(body,0x128);definitions.insert(word(body));
+        add(header,12);const auto body=word(header+8u);
+        // Keep the complete extent check. 43012 reads only the definition,
+        // BCD95/BCD9C the two signed color fields. The intervening bytes
+        // include a view-local cache datum at +CC that changes on a draw.
+        (void)m.view(body,0x128);
+        add(body,4);add(body+0x124u,4);definitions.insert(word(body));
         // Original BCD80 reads this local color bank: signed byte extent at
         // +124, local signed offset at+126, two RGB banks of12-byte entries.
         const auto bytes=std::int16_t(word(body+0x124u,2)),offset=std::int16_t(word(body+0x126u,2));
@@ -94,17 +99,32 @@ SourceContrailSnapshot capture_source_contrail_snapshot(const SourceRuntimeMemor
     for(const auto [p,n]:merged) {const auto data=m.view(p,n);result.slices.push_back({p,{data.begin(),data.end()}});}
     validate_source_contrail_snapshot(result);return result;
 }
-SourceContrailSnapshotMemory::SourceContrailSnapshotMemory(const SourceContrailSnapshot &s,const SourceRuntimeMemory &m):snapshot_(s),original_data_(m) {validate_source_contrail_snapshot(s);check(s.authoritative,"Contrail view requires authoritative source inputs");}
+SourceContrailSnapshotMemory::SourceContrailSnapshotMemory(const SourceContrailSnapshot &s,const SourceRuntimeMemory &m)
+    :SourceContrailSnapshotMemory(s,[&m]() -> const SourceRuntimeMemory& {return m;}) {}
+SourceContrailSnapshotMemory::SourceContrailSnapshotMemory(const SourceContrailSnapshot &s,OriginalBank original)
+    :snapshot_(s),original_data_(std::move(original)) {
+    validate_source_contrail_snapshot(s);
+    check(s.authoritative,"Contrail view requires authoritative source inputs");
+    check(bool(original_data_),"Contrail view requires an original data owner");
+}
+std::optional<std::span<const std::byte>> SourceContrailSnapshotMemory::try_read_view(
+    std::uint32_t p,std::size_t size)const noexcept {
+    const auto &slices=snapshot_.slices;
+    const auto at=std::upper_bound(slices.begin(),slices.end(),p,[](auto address,const auto &r){return address<r.address;});
+    if(at==slices.begin())return {};
+    const auto &r=*std::prev(at);
+    const auto offset=p-r.address;
+    if(offset>r.bytes.size() || size>r.bytes.size()-offset)return {};
+    return std::span<const std::byte>(r.bytes).subspan(offset,size);
+}
 void SourceContrailSnapshotMemory::read(std::uint32_t p,std::span<std::byte> out)const {
-    const auto at=std::upper_bound(snapshot_.slices.begin(),snapshot_.slices.end(),p,[](auto address,const auto &r){return address<r.address;});
-    if(at!=snapshot_.slices.begin()) {
-        const auto &r=*std::prev(at);
-        if(p>=r.address && std::uint64_t(p)+out.size()<=std::uint64_t(r.address)+r.bytes.size()) {
-            std::memcpy(out.data(),r.bytes.data()+p-r.address,out.size());return;
-        }
+    if(const auto bytes=try_read_view(p,out.size())) {
+        if(!out.empty())std::memcpy(out.data(),bytes->data(),out.size());
+        return;
     }
-    if(!original_data_.is_read_only(p,out.size()))throw FormatError("Contrail snapshot omitted mutable source bytes at "+std::to_string(p)+" size "+std::to_string(out.size()));
-    original_data_.read(p,out);
+    const auto& original=original_data_();
+    if(!original.is_read_only(p,out.size()))throw FormatError("Contrail snapshot omitted mutable source bytes at "+std::to_string(p)+" size "+std::to_string(out.size()));
+    original.read(p,out);
 }
 void SourceContrailSnapshotMemory::write(std::uint32_t,std::span<const std::byte>){throw FormatError("Contrail replica attempted to mutate source input");}
 }

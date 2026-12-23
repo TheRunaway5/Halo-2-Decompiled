@@ -7,6 +7,7 @@
 // HALO2_REFERENCE_HAVOK_SWEPT_SPHERE_CAST=1 restores the translated body.
 // HALO2_VERIFY_HAVOK_SWEPT_SPHERE_CAST=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_cast_controls.hpp"
 #include "physics/runtime/native_tu15_havok_swept_sphere_cast_systems.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 #include <iterator>
@@ -206,6 +207,9 @@ struct Adapter : Port<State> {
         return high;
     }
 
+    bool mask_cast_exceptions() {
+        return native_frame_cast_controls::apply(*this, native_frame_cast_controls::Phase::mask);
+    }
     void push_controlfp_mask_args() {
         this->push(0x1857a6u, 0x8001fu);
         this->push(0x1857abu, 0x9001fu);
@@ -241,6 +245,7 @@ struct Adapter : Port<State> {
     }
 
     void call_clearfp_and_restore_controlfp() {
+        if (native_frame_cast_controls::apply(*this, native_frame_cast_controls::Phase::restore)) return;
         auto route = [&](State &v, std::uint32_t target, std::uint32_t site) { dispatch(v, target, site); };
         this->call_routed(route, 0x1857fbu, 0x185800u, 0x32b3c5u);
         this->push(0x185800u, 0xfffffu);

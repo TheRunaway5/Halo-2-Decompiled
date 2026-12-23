@@ -68,7 +68,7 @@ MUTANTS = [
     (HEADER, 'child-decode', 'reg(eax)=flags.logic(reg(eax)&0xffffu,4);reg(ecx)=flags.logic(reg(ecx)&0x1fffu,4);',
      'reg(eax)=flags.logic(reg(eax)&0xffffu,4);reg(ecx)=flags.logic(reg(ecx)&0xfffu,4);'),
     (HEADER, 'child-polygon-pushes', 'port.push(0x1f7c4eu,reg(esi));port.push(0x1f7c4fu,reg(eax));', 'port.push(0x1f7c4eu,reg(eax));port.push(0x1f7c4fu,reg(esi));'),
-    (HEADER, 'child-matrix', 'reg(edi)=port.flags.logic(0u,4);\n        if(reg(ecx)!=buffer', 'reg(edi)=port.flags.logic(1u,4);\n        if(reg(ecx)!=buffer'),
+    (HEADER, 'child-matrix', 'reg(edi)=port.flags.logic(0u,4);\n        port.push(0x1f7c5bu', 'reg(edi)=port.flags.logic(1u,4);\n        port.push(0x1f7c5bu'),
     (HEADER, 'child-ebx-clear', 'if(!built)reg(ebx)=flags.logic(0u,4);  // XOR EBX,EBX: no buffer, no shape', ''),
     (HEADER, 'child-count-compare', 'flags.minus(value,0u,2);  // CMP WORD [ESI+6],0', 'flags.minus(value,0u,4);  // CMP WORD [ESI+6],0'),
     (HEADER, 'child-ebx-push', 'port.push(0x1f7ca8u,reg(ebx));', 'port.push(0x1f7ca8u,reg(edi));'),

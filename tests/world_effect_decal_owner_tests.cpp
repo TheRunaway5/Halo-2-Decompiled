@@ -1,5 +1,6 @@
 #include "halo2/world_effects.hpp"
 #include "halo2/collision.hpp"
+#include "halo2/forge_geometry.hpp"
 #include "halo2/math.hpp"
 #include "halo2/original_data.hpp"
 #include <nlohmann/json.hpp>
@@ -65,7 +66,49 @@ int main(int argc,char**argv)try {
  effects.source_decal_cache(true);check(effects.decals(0,0,frame_interval).empty(),"Restored procedural bank survived source takeover");
  effects.source_decal_cache(false);effects.spawn(graph->datum,null_datum,1,contact);effects.advance(1,frame_interval);
  check(!effects.decals(1,0,frame_interval).empty(),"Procedural owner did not resume after restored takeover");
+ // The native decal cache continues to own stock BSP geometry. An edited
+ // collision-only block receives its own clipped pages at the matching cut.
+ effects.source_decal_cache(true);
+ const auto block=[](float x) {
+   std::vector<CollisionTriangle> bank;
+   append_forge_collision({ForgePiece::block,{x,-100,100}},bank);
+   return CollisionWorld(std::move(bank));
+ };
+ const auto placed=block(100);
+ const Vec3 above{100,-100,101}, down{0,0,-2};
+ const auto hit=world_particle_collision(placed,5,above,down);
+ check(hit && hit->type==3 && hit->fraction==.25f &&
+       !world_particle_collision(placed,1,above,down),"Forge particle query lost its instance mask or contact");
+ ParticleCollisionHit nearer{.1f,above,{0,0,1},true,5,1};
+ check(world_particle_collision(placed,5,above,down,nearer)->type==1,
+       "A Forge hit replaced a nearer native particle collision");
+ effects.forge_collision(&placed);
+ const auto before_stock=std::array{primary,auxiliary};
+ effects.spawn(graph->datum,null_datum,2,contact);effects.advance(2,frame_interval);
+ check(effects.decals(2,0,frame_interval).empty() && std::array{primary,auxiliary}==before_stock,
+       "Placed geometry duplicated the original BSP decal or consumed its RNG");
+ const WorldEffectFrame marker{hit->position,hit->normal,{0,0,-1},{1,0,0},{0,0,1},true};
+ effects.spawn(graph->datum,null_datum,3,marker);effects.advance(3,frame_interval);
+ const auto placed_vertices=effects.decals(3,0,frame_interval);
+ check(!placed_vertices.empty() && std::ranges::all_of(placed_vertices,[](const auto &v){
+   return std::abs(v.position.z-100.5001f)<.00002f && std::abs(v.position.x-100.f)<=.50001f &&
+       std::abs(v.position.y+100.f)<=.50001f;
+ }),"Forge decal escaped the contacted block face");
+ const auto placed_cut=effects.checkpoint();
+ const auto next_cut=block(100);
+ effects.forge_collision(&next_cut);
+ check(effects.decals(3,0,frame_interval).size()==placed_vertices.size(),
+       "A separate presentation copy with unchanged faces cleared a visible mark");
+ const auto moved=block(102);
+ effects.forge_collision(&moved);
+ check(effects.decals(3,0,frame_interval).empty(),"A moved block left a floating mark");
+ restore(placed_cut);
+ effects.forge_collision(&placed);
+ check(effects.decals(3,0,frame_interval).size()==placed_vertices.size(),"Presentation restore lost its placed marks");
+ effects.forge_collision(nullptr);
+ check(effects.decals(3,0,frame_interval).empty(),"A deleted block retained a surface mark");
  nlohmann::json report={{"passed",true},{"graph",graph->name},{"datum",graph->datum},
+  {"forge_vertices",placed_vertices.size()},{"forge_moves_and_deletion",true},{"forge_particle_mask",true},
   {"authored_events",1},{"authored_decal_parts",2},{"default_vertices",default_vertices},{"resumed_vertices",resumed_vertices},
   {"delegated_vertices",0},{"delegated_part_rng_unchanged",true},{"restored_delegation_verified",true},
   {"scope","Actual authored decal-only effect and BSP triangle-derived API contact. Procedural/source ownership, decal-specific RNG, takeover, resume and checkpoint restore. No fabricated blood graph, original projectile result, complete visual RNG parity or GPU acceptance claim."}};

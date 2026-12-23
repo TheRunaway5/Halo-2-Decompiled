@@ -145,7 +145,8 @@ def qualify(args, scratch):
         if args.curve:
             pre, post = text
             return (f'static std::uint32_t {name}_before_curve(MotionState &s) {{\n{pre}\n'
-                    f'    return 0x209f8du;\n}}\nstatic std::uint32_t {name}(MotionState &s, unsigned route) {{\n'
+                    '    return 0x209f8du;\nL_wheel_curve_return:\n    return 0x209f92u;\n'
+                    f'}}\nstatic std::uint32_t {name}(MotionState &s, unsigned route) {{\n'
                     f'    if (route == 0u) return {name}_before_curve(s);\n'
                     '    if (route == 2u) goto L209fe6;\n    if (route == 3u) goto L20a019;\n'
                     f'{post}\nL20a01f:\n    return 0x20a01fu;\n}}\n')

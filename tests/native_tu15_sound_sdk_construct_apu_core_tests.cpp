@@ -56,7 +56,8 @@ Case author(std::mt19937 &rng, unsigned n) {
 }
 
 bool native(original::LiveState &s) {
-    return owner::bridge(s, [](auto &v) { original::native_frame_misc_reference_38871c(v); },
+    WorldState &ws = s;
+    return owner::bridge(ws, [](auto &v) { original::native_frame_misc_reference_38871c(v); },
         [](auto &v, std::uint32_t t, std::uint32_t site) { original::dispatch(v, t, site, false); });
 }
 void reference(original::LiveState &s) { original::run_38871c(s); }
@@ -90,7 +91,6 @@ int main(int argc, char **argv) try {
     report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
     return 0;
 } catch (const std::exception &e) {
-    std::fprintf(stderr, "%s
-", e.what());
+    std::fprintf(stderr, "%s\n", e.what());
     return 1;
 }

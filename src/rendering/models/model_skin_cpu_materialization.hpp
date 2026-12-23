@@ -81,6 +81,16 @@ inline void place_identity(Vertex &vertex) {
 }
 }
 
+// Only for a complete bank whose model_skin_world_pose_borrowed call
+// admitted this exact resident model and palette. A checkpoint or a later
+// view can be the first CPU reader under different arithmetic controls.
+inline std::vector<Vertex> materialize_resident_skin(const RenderModel &model,
+    std::span<const std::array<float,12>> palette) {
+    model_skin_cpu_materialization_detail::Environment environment;
+    environment.prepare();
+    return skin_model_vertices_copy(model.mesh.vertices,model.skin,palette);
+}
+
 // Materialize only declared destination records, using the existing skin
 // kernel and first-person append graph. Record is ModelSkinGpuRecord-shaped;
 // this private header deliberately has no Vulkan/service dependency.

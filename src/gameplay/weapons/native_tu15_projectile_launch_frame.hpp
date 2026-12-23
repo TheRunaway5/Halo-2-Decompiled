@@ -2,6 +2,8 @@
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
+#include "physics/runtime/native_tu15_frame_collision_ray.hpp"
+#include "physics/runtime/native_tu15_frame_root_words.hpp"
 
 namespace halo2::native_tu15_projectile_launch_frame {
 
@@ -455,6 +457,7 @@ struct LaunchFrame {
         push(0x16d62cu, g[ebp]);
         g[ebp] = read(0x16d62du, local(0x74u));
         at(0x16d631u); g[eax] = local(0x14u);
+        const auto ray_result = g[eax];
         push(0x16d635u, g[eax]);
         push(0x16d636u, g[ecx]);
         write(0x16d637u, 0x10u, u(_mm_cvtss_f32(x[0])));
@@ -471,7 +474,11 @@ struct LaunchFrame {
         write(0x16d663u, 0x50u, 0xffffu, 2);
         at(0x16d66au); state.set(ebx, flags.logic(0u, 1), 1);
         write(0x16d66cu, 0x28u, u(_mm_cvtss_f32(x[0])));
-        call(0x16d672u, 0x16d677u, 0x16c620u);
+        push(0x16d672u, 0x16d677u);
+        const native_frame_collision_ray::Arguments query{
+            g[esp], 0x2490000fu, g[esi], g[eax], g[edx], g[ecx], ray_result};
+        if (!native_frame_collision_ray::Scope::invoke(state, 0x16d672u, query, false))
+            dispatch(state, 0x16c620u, 0x16d672u);
         at(0x16d677u); flags.logic(g[eax], 1);
         at(0x16d679u);
         if (flags.zf) {
@@ -825,6 +832,9 @@ struct LaunchFrame {
     }
 
     void rotate_spread_axis() {
+        if constexpr (requires { typename State::FrameFiring; }) {
+            if (State::FrameFiring::spread(state)) return;
+        }
         g[edx] = read(0x10a114u, local(0x20u));
         g[eax] = read(0x10a118u, g[ebp] + 0x6cu);
         at(0x10a11bu); g[ecx] = flags.logic(0u, 4);
@@ -961,7 +971,8 @@ struct LaunchFrame {
         write(0x10a5ebu, 0x248u, g[edx]);
         write(0x10a5f2u, 0x1ecu, g[edi]);
 
-        call(0x10a5f9u, 0x10a5feu, 0xbc330u);
+        if (!native_frame_root_words::transfer_live(state, 0x10a5f9u, 0x10a5feu, g[ecx], g[eax]))
+            call(0x10a5f9u, 0x10a5feu, 0xbc330u);
         at(0x10a5feu); flags.minus(g[edi], g[esi], 4);
         at(0x10a600u);
         if (!flags.zf) {

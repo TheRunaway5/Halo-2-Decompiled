@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_channel_position.hpp"
 // Boundary adapter for the animation frame clamp, entered at 1CE810
 // (native_tu15_animation_clamp_systems.hpp). Its callers and the children
 // keep the original ABI, which the adapter owns: EAX the state and the
@@ -12,6 +13,7 @@
 // HALO2_VERIFY_ANIMATION_CLAMP=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "gameplay/units/native_tu15_animation_clamp_systems.hpp"
 #include <emmintrin.h>
 
@@ -91,7 +93,7 @@ template<class State,class Animation,class Update> struct Clamp : Port<State> {
         using enum Access;
         switch(a) {
         case index:this->flags.minus(v&0xffffu,0xffffu,2);break;
-        case graph:case animation:gp[eax]=v;if(a==animation){this->push(0x1ce833u,v);depth+=4u;}break;   // PUSH EAX
+        case graph:case animation:gp[eax]=v;break;
         case instances:gp[ecx]=v;break;
         case graph_address:case game_time:gp[edx]=v;break;
         case frame_argument:x[1]=lane0_only(v);this->flags.scalar_compare(x[0],x[1],false);break;   // COMISS XMM0,XMM1
@@ -106,7 +108,10 @@ template<class State,class Animation,class Update> struct Clamp : Port<State> {
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
     std::uint32_t animation(Kept &kept) {
-        this->call(0x1ce834u,0x1ce839u,0x1e3150u,animation_child);depth-=4u;
+        if(!native_frame_descriptor_nodes::lookup(*this,this->gp[edx],this->gp[eax],0x1ce839u)) {
+            this->push(0x1ce833u,this->gp[eax]);
+            this->call(0x1ce834u,0x1ce839u,0x1e3150u,animation_child);
+        }
         kept={this->gp[esi]};this->reached(Branch::animated);
         return this->gp[eax];
     }
@@ -131,6 +136,7 @@ template<class State,class Animation,class Update> struct Clamp : Port<State> {
         kept={this->gp[esi]};
     }
     void run() {
+        if (native_frame_channel_position::prepare(*this, native_frame_channel_position::Entry::clamp)) return;
         auto &gp=this->gp;
         this->push(0x1ce810u,gp[esi]);gp[esi]=gp[eax];gp[eax]=this->flags.logic(0u,4);          // PUSH ESI; MOV ESI,EAX; XOR EAX,EAX
         Memory<Clamp> memory{*this};

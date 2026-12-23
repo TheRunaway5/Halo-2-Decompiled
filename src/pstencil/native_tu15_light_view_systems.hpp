@@ -16,8 +16,7 @@ static_assert(offsetof(RenderView, cluster) == 8 && offsetof(RenderView, auxilia
 enum class VisibilityKind : std::uint32_t { portal_traversal, context_reuse, projection };
 
 template<class Frame> void collect(Frame& frame) {
-    frame.begin();
-    frame.setup_view();
+    frame.prepare_view();
     frame.reset_queues();
     switch(frame.visibility_kind()) {
     case VisibilityKind::portal_traversal:

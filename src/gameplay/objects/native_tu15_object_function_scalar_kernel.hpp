@@ -3,6 +3,14 @@
 namespace halo2::native_object_function_scalar_detail {
 enum class KeyRoute { constant_one, constant_zero, lookup };
 
+// A missing name defaults to one. A named constant must match the active
+// bank's compiled namespace at that exact instruction.
+template<class Match> KeyRoute key_route(bool unnamed, Match match) {
+    if (unnamed || match(0xbcbd9u, 0x30005a6u, 0xbcbdfu)) return KeyRoute::constant_one;
+    if (match(0xbcbe5u, 0x40005a7u, 0xbcbebu)) return KeyRoute::constant_zero;
+    return KeyRoute::lookup;
+}
+
 template<class Frame> void evaluate(Frame& frame) {
     frame.open();
     if (frame.has_cache() && frame.lookup_cache()) {

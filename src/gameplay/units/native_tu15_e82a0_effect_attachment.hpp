@@ -1,5 +1,7 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_object_position.hpp"
+#include "physics/runtime/native_tu15_frame_unit_override.hpp"
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
@@ -195,14 +197,18 @@ bool invoke_calls(WorldState &state, Dispatch dispatch) {
     }();
     if (reference || state.image != SourcePhysicsContactImage::TitleUpdate15 || state.active_mmx)
         return false;
-    state.instruction_literal(0xe82fbu);
-    native_two_bone_solve::push_word(state, 0xe82fbu, 0xe8300u);
-    dispatch(0xbbe00u, 0xe82fbu, false);
+    if (!native_frame_object_position::transfer_live(state, 0xe82fbu, 0xe8300u, state.gp[eax], state.gp[esi])) {
+        state.instruction_literal(0xe82fbu);
+        native_two_bone_solve::push_word(state, 0xe82fbu, 0xe8300u);
+        dispatch(0xbbe00u, 0xe82fbu, false);
+    }
     state.instruction_literal(0xe8300u);
     state.gp[eax] = state.gp[edi];
-    state.instruction_literal(0xe8302u);
-    native_two_bone_solve::push_word(state, 0xe8302u, 0xe8307u);
-    dispatch(0xe3310u, 0xe8302u, false);
+    if (!native_frame_unit_override::transfer_live(state, 0xe8302u, 0xe8307u, state.gp[eax])) {
+        state.instruction_literal(0xe8302u);
+        native_two_bone_solve::push_word(state, 0xe8302u, 0xe8307u);
+        dispatch(0xe3310u, 0xe8302u, false);
+    }
     return true;
 }
 } // namespace halo2::native_e82a0_effect_attachment

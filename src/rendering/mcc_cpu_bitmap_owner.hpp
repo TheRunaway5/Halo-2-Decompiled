@@ -56,6 +56,15 @@ public:
         std::uint32_t row, unsigned partition, std::uint32_t offset, std::uint32_t bytes) const;
     static PredictionRows restore(const SourceRuntimeMemory&, const Cache&);
     void swap(PredictionRows& other) noexcept { rows_.swap(other.rows_); }
+    // The imported 116-byte descriptor and frame identity form one owner.
+    // Its three writable cache words must stay with the matching tracker.
+    template<class Own,class Bind> void visit_regions(Own own,Bind bind) const {
+        for(const auto& [key,address]:rows_) {
+            own(address,120u);
+            bind(address,0x28u);bind(address+0x2cu,0x14u);
+            bind(address+0x44u,0x10u);bind(address+0x58u,0x20u);
+        }
+    }
 private:
     using Key = std::pair<std::uint32_t, unsigned>;
     std::map<Key, std::uint32_t> rows_;

@@ -105,8 +105,15 @@ int main(int argc,char **argv)try {
   {
     Cache placements(o.map,o.shared_maps,mcc?std::shared_ptr<const OriginalData>{}:OriginalData::load_xbe(o.gameplay_xbe));
     check(!mcc || placements.is_mcc(),"Weapon runtime testing requires an MCC cache");
-    o.native_spawn_inputs=placements.spawns();
-    for(auto &spawn:o.native_spawn_inputs)spawn.facing=0; // Declared stationary multi-view input, before birth.
+    // Supplying spawn overrides selects legacy Slayer. Let the native
+    // engine own initial FP registration and the scheduled ready event.
+    if(mcc && sword) {
+      o.session_random_seed=0x105240;
+      o.variant={"Slayer",0,{{2,0},{10,0},{89,5}}};
+    }else {
+      o.native_spawn_inputs=placements.spawns();
+      for(auto &spawn:o.native_spawn_inputs)spawn.facing=0;
+    }
   }
   o.prepared_world=std::make_shared<MultiplayerPreparedWorld>(o);
   const auto &c=o.prepared_world->content;const auto &cache=*o.prepared_world->cache;
@@ -394,6 +401,23 @@ int main(int argc,char **argv)try {
   // Isolate the weapon/renderer loop from the still-unfinished native mover.
   // This is explicit diagnostic placement; no original physics is claimed.
   Spawn at;at.position=row->position;at.position.x-=.2f;at.bsp=0;at.facing=0;
+  if(world && sword && argc>=6 && *argv[5] && local_players==1) {
+    // A source unit's aim supersedes the diagnostic spawn's facing. Inspect
+    // the real pickup from a clear side without moving it or the player.
+    const CollisionWorld geometry(c.collision);
+    Camera camera;
+    for(const auto outward:std::array{Vec3{0,-1,0},Vec3{0,1,0},Vec3{-1,0,0},Vec3{1,0,0}}) {
+      if(geometry.raycast(row->position,outward,1.3f))continue;
+      camera.position=row->position+outward*1.2f;
+      camera.forward=outward*-1.f;
+      camera.yaw=std::atan2(camera.forward.y,camera.forward.x);
+      camera.oriented=true;
+      o.capture_camera=camera;
+      o.capture_third_person=true;
+      break;
+    }
+    check(o.capture_camera.has_value(),"World sword has no unobstructed inspection side");
+  }
   std::optional<Spawn> clear_spawn;unsigned clear_spawn_index{};float selected_clearance{};
   if(clear_firing_lane || needler_clear_lane) {
     check(needler_clear_lane || rocket || std::string(argv[4])=="plasma_rifle",
@@ -419,6 +443,16 @@ int main(int argc,char **argv)try {
   bool staged_reload_refilled{};
   nlohmann::json staged_reload_timeline=nlohmann::json::array(),staged_reload_poses=nlohmann::json::array();
   unsigned ignition_particles{},ready_sounds{},hidden_blade_draws{},lit_blade_draws{};
+  std::uint32_t blade_on=null_datum,ready_sound=null_datum;
+  unsigned sustained_particles{};
+  if(sword) {
+    const auto *glow=cache.query_tag({.group=tag_groups::effect,
+        .name="effects\\objects\\weapons\\melee\\energy_blade\\blade_on"});
+    const auto *cue=cache.query_tag({.group=TagGroup::from_string("snd!"),
+        .name="sound\\weapons\\energy_sword\\sword_ready"});
+    check(glow && cue,"Missing authored sword glow or ready cue");
+    blade_on=glow->datum;ready_sound=cue->datum;
+  }
   unsigned firing_particles{},firing_sounds{},fired_rounds{};
   std::set<std::uint32_t> firing_sound_tags;
   unsigned rocket_exhaust_draws{};
@@ -427,7 +461,7 @@ int main(int argc,char **argv)try {
     if(tag.group=="effe" && tag.name.ends_with("\\rocket_exhaust"))rocket_exhaust=tag.datum;
   bool overheated{},vented{};std::optional<unsigned> cooled_tick;unsigned vent_draws{};
   float maximum_heat{},maximum_spent{};
-  std::optional<unsigned> ready_sound_tick;
+  std::optional<unsigned> ready_effect_tick,ready_sound_tick;
   unsigned glow_draws{},glow_vertices{},glow_views{},glow_screen_views{};std::set<std::uint32_t> glow_owners;
   std::ofstream glow_records;
   if(const auto *path=std::getenv("HALO2_TEST_GLOW_RECORDS")) {
@@ -558,6 +592,7 @@ int main(int argc,char **argv)try {
       charged_live_owners.insert(projectile.datum);++charged_live_samples;
     }
     if(world) {
+      if(o.capture_camera)return;
       at.position.x=row->position.x;at.position.y=row->position.y-1.2f;at.facing=1.5707963267948966f;
       at.position.z=row->position.z-c.player.camera_height;
       place(slot,at);
@@ -570,6 +605,11 @@ int main(int argc,char **argv)try {
     if(requested && !picked)
       place(slot,at);
     if(!picked && p.weapon==target) {picked=t;owner=p.source_weapon;key(window_id,SDL_SCANCODE_E,false);
+      if(sword && mcc) {
+        check(p.weapon_effect.weapon==owner && p.weapon_effect.effect==w.ready_effect,
+            "No native ready event for the picked sword");
+        ready_effect_tick=p.weapon_effect.tick;
+      }
       std::cout<<"Pickup observation: tick="<<t<<" loaded="<<p.loaded<<" shot_tick="<<p.shot_tick
           <<" rate="<<w.rounds_per_second<<" recovery="<<w.fire_recovery<<" trigger="<<w.trigger_behavior
           <<" effect="<<std::hex<<p.weapon_effect.effect<<" effect_weapon="<<p.weapon_effect.weapon<<std::dec
@@ -942,9 +982,12 @@ int main(int argc,char **argv)try {
       check(s.owner==owner,"Firing sound bypassed its actual picked effect owner");
       check(s.frames>0,"Firing sound submitted an empty PCM packet");++firing_sounds;firing_sound_tags.insert(s.sound);
     }
-    if(s.owner==owner && s.sound==0xe2fc0187u) {
-      ++ready_sounds;ready_sound_tick=tick;
-      check(picked && tick-*picked==15,"Sword ignition sound did not follow original15-tick event delay");
+    if(sword && s.owner==owner && s.sound==ready_sound) {
+      ++ready_sounds;
+      if(ready_effect_tick) {
+        const auto &memory=o.prepared_world->match.source_object_runtime()->memory();
+        ready_sound_tick=Bytes(memory.view(Bytes(memory.view(0x51df54u,4)).u32(0)+8u,4)).u32(0);
+      }else ready_sound_tick=tick;
     }
   };
   o.effect_observer=[&](unsigned,unsigned t,std::span<const ParticleDraw> particles) {
@@ -960,10 +1003,21 @@ int main(int argc,char **argv)try {
       }
     }
     if(!sword && picked && state.players[slot].shot_tick)firing_particles+=unsigned(particles.size());
-    if(sword && picked && t-*picked<15)check(particles.empty(),"Sword ignition particles appeared before authored delay");
-    if(sword && picked && t-*picked>=15 && t-*picked<40) {
-      if(!ignition_particles && !particles.empty())std::cout<<"First ignition particle observation: tick="<<t<<" relative="<<t-*picked<<'\n';
-      ignition_particles+=unsigned(particles.size());
+    if(sword && picked)for(const auto &draw:particles)if(draw.effect_owner==owner) {
+      if(mcc && ready && (draw.effect_definition==w.ready_effect || draw.effect_definition==blade_on))
+        check(draw.scene_sort_owner.has_value(),"CPU copy duplicated a native first-person sword effect");
+      if(draw.effect_definition==w.ready_effect) {
+        const auto elapsed=t-ready_effect_tick.value_or(*picked);
+        check(elapsed>=15,"Sword ignition particles appeared before authored delay");
+        if(!ignition_particles)std::cout<<"First ignition particle observation: tick="<<t<<" relative="<<elapsed<<'\n';
+        if(elapsed<40)++ignition_particles;
+      }else if(draw.effect_definition==blade_on) {
+        auto *source=o.prepared_world->match.source_object_runtime();
+        check(source && source->owns_physics(),"Glow has no source weapon");
+        const auto body=source->object_body(owner);
+        check(Bytes(source->memory().view(body+0x16cu,4)).u32(0)&0x20u,"Blade glow appeared before turned_on");
+        ++sustained_particles;
+      }
     }
   };
   o.weapon_projectile_draw_observer=[&](unsigned view,std::uint32_t rendered_tick,std::uint32_t handle,
@@ -1030,6 +1084,15 @@ int main(int argc,char **argv)try {
     ++glow_draws;glow_views|=1u<<view;glow_vertices+=unsigned(draw.vertices.size());glow_owners.insert(draw.object);
   };
   if(argc>=6 && *argv[5]){o.frames=0;o.screenshot=argv[5];o.capture_tick=(idle||world)?90:115;}
+  // run_multiplayer copies its options. Select the requested phase only
+  // when the real pickup clock is available, keeping the fixed timeout.
+  if(sword && ready && !o.screenshot.empty())o.frame_capture=[&](const MultiplayerState &frame)->std::filesystem::path {
+    if(!picked || frame.tick-ready_effect_tick.value_or(*picked)!=(ignite?19u:lit?24u:10u))return {};
+    SDL_Event stop{};stop.type=SDL_QUIT;
+    check(SDL_PushEvent(&stop)==1,"Could not finish the sword phase capture");
+    std::cout<<"Sword phase capture at tick "<<frame.tick<<'\n';
+    return o.screenshot;
+  };
   try {
     check(run_multiplayer(o)==0,"Actual covenant weapon runtime failed");
   }catch(const std::exception &error) {
@@ -1291,9 +1354,16 @@ int main(int argc,char **argv)try {
   }
   if(ready){
     std::cout<<"Ready observations: hidden="<<hidden_blade_draws<<" lit="<<lit_blade_draws
-        <<" sounds="<<ready_sounds<<" particles="<<ignition_particles<<'\n';
+        <<" sounds="<<ready_sounds<<" ignition="<<ignition_particles<<" glow="<<sustained_particles<<'\n';
     if(sword) {
       check(hidden_blade_draws>0,"Sword ready sequence never hid the blade");
+      // Native scheduled events consume their first update on the creation
+      // tick. The standalone fixed-event path starts with a zero interval.
+      if(ready_sound_tick) {
+        const auto updates=ready_effect_tick?*ready_sound_tick-*ready_effect_tick+1:*ready_sound_tick-*picked;
+        std::cout<<"Sword sound after "<<updates<<" event updates\n";
+        check(updates==15,"Sword ignition sound did not follow original 15-update delay");
+      }
       const bool full=o.screenshot.empty() || lit;
       if(full)check(lit_blade_draws>0 && ready_sounds==1 && ignition_particles>0,
           "Sword ready sequence lost ignition sound/particles or revealed blade");
@@ -1301,6 +1371,7 @@ int main(int argc,char **argv)try {
           "Sword ignition capture lost its authored burst or sound");
       else check(!lit_blade_draws && !ready_sounds && !ignition_particles,
           "Sword hilt capture played ignition too early");
+      if(full)check(sustained_particles>0,"Ready sword lost its persistent glow");
     }
     std::cout<<"PASS "<<argv[4]<<" ready: "<<frames.size()<<" authored frames, "<<pose_hashes.size()
         <<" distinct poses, "<<hidden_blade_draws<<" hidden / "<<lit_blade_draws<<" lit blade draws, "

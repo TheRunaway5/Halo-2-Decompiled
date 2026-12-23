@@ -11,6 +11,7 @@
 // HALO2_REFERENCE_OBJECT_RATE=1 restores the translated body.
 // HALO2_VERIFY_OBJECT_RATE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_unit_override.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "gameplay/objects/native_tu15_object_rate_systems.hpp"
 
@@ -110,7 +111,8 @@ template<class State,class Value,class First,class Second> struct ObjectRate : P
     std::uint32_t accepted(Kept &kept,std::uint32_t which) {
         this->gp[eax]=kept.handle;
         if(!which)this->call(0xdfe78u,0xdfe7du,0xe65a0u,first_child);
-        else this->call(0xdfe83u,0xdfe88u,0xe3310u,second_child);
+        else if(!native_frame_unit_override::transfer(*this,0xdfe83u,0xdfe88u,kept.handle))
+            this->call(0xdfe83u,0xdfe88u,0xe3310u,second_child);
         this->test8(this->gp[eax]);
         if(which && (this->gp[eax]&0xffu))this->reached(Branch::second_accepted);
         refresh(kept);

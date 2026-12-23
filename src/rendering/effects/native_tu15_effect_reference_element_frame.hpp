@@ -6,7 +6,7 @@
 namespace halo2::native_effect_reference_element_detail {
 struct HostIo {
     template<class Function>void operator()(Function&&function)const{
-        native_host_fp_io_detail::preserve(std::forward<Function>(function));
+        native_host_fp_io_detail::preserve_empty(std::forward<Function>(function));
     }
 };
 // Hardware integer flags include the architecturally unspecified flag bits

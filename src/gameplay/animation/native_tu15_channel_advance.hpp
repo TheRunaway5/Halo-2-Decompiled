@@ -12,6 +12,7 @@
 // HALO2_VERIFY_CHANNEL_ADVANCE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "gameplay/animation/native_tu15_channel_advance_systems.hpp"
 
 namespace halo2::native_channel_advance_detail {
@@ -115,8 +116,10 @@ template<class State,class Definition,class AnimationOf,class Fire,class NextVar
     void index_tested(std::uint32_t index){this->flags.minus(index&0xffffu,0xffffu,2);}                // CMP word [EBP+6],-1
     std::uint32_t animation_of(std::uint32_t graph,Kept &kept) {                                       // PUSH EAX; CALL 1E3150; MOV ESI,EAX
         auto &gp=this->gp;
-        put(0x1ce98fu,kept.started);gp[edx]=graph;
-        this->call(0x1ce990u,0x1ce995u,0x1e3150u,animation_child);depth-=4u;
+        if(!native_frame_descriptor_nodes::lookup(*this,graph,kept.started,0x1ce995u)) {
+            put(0x1ce98fu,kept.started);gp[edx]=graph;
+            this->call(0x1ce990u,0x1ce995u,0x1e3150u,animation_child);depth-=4u;
+        }
         refresh(kept);
         gp[esi]=gp[eax];
         return gp[eax];
@@ -180,15 +183,19 @@ template<class State,class Definition,class AnimationOf,class Fire,class NextVar
         this->call(0x1ceb54u,0x1ceb59u,0x1ce810u,place_child);depth-=4u;
         refresh(kept);
     }
-    void run() {
+    template<class Bus> void run_with(Bus &memory) {
         auto &gp=this->gp;auto &fl=this->flags;
         gp[esp]=fl.minus(gp[esp],0xcu,4);depth=0xcu;                                                   // SUB ESP,C
         put(0x1ce953u,gp[ebx]);put(0x1ce954u,gp[ebp]);
-        Memory<Adapter> memory{*this};
+
         this->reached(unsigned(logic::channel_advance::advance(memory,*this,Kept{gp[ebx],gp[ebp],gp[esi],gp[edi]})));
         gp[edi]=take(0x1ceb59u);gp[esi]=take(0x1ceb5au);gp[ebp]=take(0x1ceb5bu);gp[ebx]=take(0x1ceb5cu);
         gp[esp]=fl.plus(gp[esp],0xcu,4);                                                               // ADD ESP,C
         this->ret(0x1ceb60u,0x14u);this->publish(0x1ceb60u);
+    }
+    void run() {
+        Memory<Adapter> memory{*this};
+        run_with(memory);
     }
 };
 template<class State,class Reference,class Definition,class AnimationOf,class Fire,class NextVariant,class Answer,class Place>

@@ -6,6 +6,7 @@
 // HALO2_REFERENCE_UNIT_AIRBORNE_SCREAM=1 restores the translated body.
 // HALO2_VERIFY_UNIT_AIRBORNE_SCREAM=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_object_velocity.hpp"
 #include "gameplay/units/native_tu15_unit_airborne_scream_systems.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
@@ -135,7 +136,8 @@ struct Adapter : Port<State> {
         this->push(0xe6b69u, 0u);
         gp[ecx] = gp[esp] + 0x04u;
         gp[eax] = gp[esi];
-        call_direct(0xe6b71u, 0xe6b76u, 0xbc200u);
+        if (!native_frame_object_velocity::transfer_port(*this, 0xe6b71u, 0xe6b76u))
+            call_direct(0xe6b71u, 0xe6b76u, 0xbc200u);
     }
 
     void square_z(std::uint32_t bits) {

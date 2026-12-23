@@ -531,7 +531,8 @@ int main(int argc, char **argv) {
       check(task_draw.scenes.front().before_vertex<=task_draw.vertices.size(),"PC model lost its draw ordering boundary");
       leave.close_vista_leave_task(task,3);
       check(leave.frame().screen==6 && leave.frame().instance!=old_lobby &&
-          leave.frame().entries.size()==6 && leave.frame().entries[4].label=="THEATER MODE","Task close did not retain the native main menu");
+          leave.frame().entries.size()==7 && leave.frame().entries[4].label=="THEATER MODE" &&
+          leave.frame().entries[5].label=="FORGE","Task close did not retain the native main menu");
       bool rejected{};try{leave.open(vista_menu(13));}catch(const FormatError&){rejected=true;}
       check(rejected && leave.frame().screen==6,"Retired PC13 was reachable through native navigation");
 

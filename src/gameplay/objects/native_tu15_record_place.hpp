@@ -12,6 +12,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/objects/native_tu15_record_place_systems.hpp"
+#include "physics/runtime/native_tu15_frame_transform_product.hpp"
 
 namespace halo2::native_record_place_detail {
 using native_object_tick_detail::Trace;
@@ -116,7 +117,9 @@ template<class State,class Offset,class Transform> struct Adapter : Port<State> 
     void transform(std::uint32_t,std::uint32_t matrix) {
         auto &gp=this->gp;
         gp[edx]=matrix;put(0x1dc780u,gp[ebx]);gp[ecx]=gp[ebx];
-        this->call(0x1dc783u,0x1dc788u,0x145560u,transform_child);depth-=4u;
+        if(!native_frame_transform_product::transfer_port(*this,0x1dc783u,0x1dc788u))
+            this->call(0x1dc783u,0x1dc788u,0x145560u,transform_child);
+        depth-=4u;
     }
     void run() {
         auto &gp=this->gp;

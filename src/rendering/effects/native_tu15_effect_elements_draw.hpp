@@ -12,6 +12,9 @@
 // HALO2_VERIFY_EFFECT_ELEMENTS_DRAW=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "gameplay/objects/native_tu15_indexed_gate_transfer.hpp"
+#include "physics/runtime/native_tu15_frame_definition.hpp"
+#include "physics/runtime/native_tu15_frame_slots.hpp"
 #include "rendering/effects/native_tu15_effect_elements_draw_systems.hpp"
 
 namespace halo2::native_effect_elements_draw_detail {
@@ -79,7 +82,8 @@ template<class State,class Held,class Draw,class Dispatch> struct Adapter : Port
     std::uint32_t next(Kept &kept) {                                                                     // MOV ECX,EDI; CALL 16EA60
         this->gp[ecx]=kept.array_or_effect;
         const std::uint32_t pc=first_next?0x1770cfu:0x17727fu;first_next=false;
-        routed(0x16ea60u,pc,pc+5u,kept,dispatch);
+        if(native_frame_slots::next(*this,pc+5u))refresh(kept);
+        else routed(0x16ea60u,pc,pc+5u,kept,dispatch);
         return this->gp[eax];
     }
     std::uint32_t reset_owner(){return this->gp[ebp]=this->flags.logic(this->gp[ebp]|logic::none,4);}   // OR EBP,-1
@@ -107,7 +111,8 @@ template<class State,class Held,class Draw,class Dispatch> struct Adapter : Port
     }
     std::uint32_t defined(Kept &kept) {                                                                  // MOV ECX,ESI; CALL 178070
         this->gp[ecx]=kept.held;
-        routed(0x178070u,0x177118u,0x17711du,kept,dispatch);
+        if(native_frame_definition::lookup(*this,0x178070u,0x17711du))refresh(kept);
+        else routed(0x178070u,0x177118u,0x17711du,kept,dispatch);
         return this->gp[eax];
     }
     bool cluster_compared(std::uint32_t cluster,std::uint32_t owner) {                                  // CMP CX,BP
@@ -129,10 +134,12 @@ template<class State,class Held,class Draw,class Dispatch> struct Adapter : Port
         return gp[ecx]=this->flags.right(gp[edx],5u,4,true);
     }
     bool visible(std::uint32_t visible_value,std::uint32_t bit){this->flags.logic(visible_value&bit,4);return visible_value&bit;}   // TEST [..],EAX
-    bool drawn_anyway(Kept &kept) {                                                                      // CALL 3EB10; TEST AL,AL
-        routed(0x3eb10u,0x177152u,0x177157u,kept,dispatch);
+    bool drawn_anyway(Kept &kept,std::uint32_t cluster) {                                                // CALL 3EB10; TEST AL,AL
+        const auto direct=native_indexed_gate_transfer::attempt<0x177152u>(*this,sx16(cluster));
+        if(direct.admitted)refresh(kept);
+        else routed(0x3eb10u,0x177152u,0x177157u,kept,dispatch);
         this->test8(this->gp[eax]);
-        return this->gp[eax]&0xffu;
+        return direct.admitted?direct.matched:(this->gp[eax]&0xffu)!=0;
     }
     bool parent_compared(std::uint32_t parent,std::uint32_t owner){this->compare32(parent,owner);return parent==owner;}   // CMP [ESI+4C],EBP
     bool location_compared(std::uint32_t location,std::uint32_t owner) {                                 // CMP [ESI+30],EBP
@@ -142,7 +149,8 @@ template<class State,class Held,class Draw,class Dispatch> struct Adapter : Port
     }
     std::uint32_t defined_again(Kept &kept) {                                                            // MOV ECX,ESI; CALL 178070
         this->gp[ecx]=kept.held;
-        routed(0x178070u,0x177176u,0x17717bu,kept,dispatch);
+        if(native_frame_definition::lookup(*this,0x178070u,0x17717bu))refresh(kept);
+        else routed(0x178070u,0x177176u,0x17717bu,kept,dispatch);
         return this->gp[eax];
     }
     bool effect_compared(std::uint32_t effect_handle,std::uint32_t owner){this->compare32(effect_handle,owner);return effect_handle!=owner;}   // CMP EDI,EBP

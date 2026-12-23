@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/units/native_tu15_death_cycle_opening.hpp"
+#include "gameplay/weapons/native_tu15_frame_trigger.hpp"
 
 #include <bit>
 
@@ -118,8 +119,10 @@ struct MotionFrame : Frame<State> {
         }
         s.set(ecx, read(0x10386au, field(esi, 8u), 2), 2, 0);
         g[eax] = read(0x10386eu, stack(0x4cu));
-        push(0x103872u, constant(0x103877u));
-        apply(s);
+        if (!native_frame_trigger::Provider::release(s,0x103877u)) {
+            push(0x103872u, constant(0x103877u));
+            apply(s);
+        }
         site(0x103877u);
     }
 };

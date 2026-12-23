@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_definition.hpp"
 
 namespace halo2::native_particle_draw_entry_detail {
 using native_object_tick_detail::Trace;
@@ -28,6 +29,9 @@ struct Frame : Port<State> {
         : Port<State>(state, cursor, trace, {}), dispatch(route), continuation(next) {}
 
     void routed(std::uint32_t pc, std::uint32_t returned, std::uint32_t target) {
+        // Only the statically known references may bypass dispatch.
+        // A virtual method can name the same target with a different ABI.
+        if (pc != 0x177336u && native_frame_definition::lookup(*this, target, returned)) return;
         this->call(pc, returned, target, [&](State &state) {
             try {
                 dispatch(state, target, pc);

@@ -4,6 +4,12 @@
 #include <optional>
 #include <cmath>
 #include <bit>
+#include <cfloat>
+#include <cstdio>
+#include <cstdlib>
+#if defined(__x86_64__) && !defined(_MSC_VER)
+#include <xmmintrin.h>
+#endif
 
 namespace halo2 {
 PixelProgram source_motion_sensor_final_program_tu15() {
@@ -112,6 +118,74 @@ MotionSensorRenderPlan source_motion_sensor_render_plan(const MotionSensorHistor
   }
   return result;
 }
+namespace {
+// 2548F0 samples level zero at (1-u,v). For an equal power-of-two
+// square, (1-u)*width-.5 and v*height-.5 are exact integers. At
+// twice the raster size both are exact half-integers and all four
+// weights are .25. The pointer lives only through this call's join.
+struct SensorMask {
+  const std::byte *rgba{};
+  unsigned step{};
+  float alpha(unsigned x,unsigned y,unsigned size)const noexcept {
+    const auto *p=rgba+4*((y*step)*(size*step)+(size-1u-x)*step);
+    const auto read=[](const std::byte *t){return std::to_integer<unsigned>(t[3])/255.f;};
+    if(step==1)return read(p);
+    const auto *q=p+4*size*step;
+    float sum=read(p)*.25f;
+    sum+=read(p+4)*.25f;
+    sum+=read(q)*.25f;
+    sum+=read(q+4)*.25f;
+    return sum;
+  }
+};
+SensorMask sensor_mask(const Texture &t,unsigned width,unsigned height,std::size_t offset,unsigned size) {
+#if defined(__x86_64__) && !defined(_MSC_VER) && FLT_EVAL_METHOD == 0
+  static const bool reference=[] {
+    const auto *v=std::getenv("HALO2_REFERENCE_MOTION_SENSOR_MASK");return v&&*v;
+  }();
+  if(reference || !std::has_single_bit(size) || width!=height ||
+     (width!=size && width!=size*2u))return {};
+  const auto n=std::size_t(width)*height*4;
+  if(offset>t.pixels.size() || n>t.pixels.size()-offset)return {};
+  const auto *rgba=t.pixels.data()+offset;
+  const auto csr=_mm_getcsr();
+  std::uint16_t cw;
+  asm volatile("fnstcw %0":"=m"(cw)::"memory");
+  if((csr&0x7f80u)!=0x1f80u || (cw&0xc3fu)!=0x3fu)return {};
+  // The discarded zero-weight taps / RGB lanes can only add precision
+  // loss. If the caller lacks the sticky flag, require one covered alpha
+  // that necessarily raises it on both paths. The center texel is used
+  // at either density, and n/255 is inexact for every n in 1..254.
+  if(!(csr&32u)) {
+    const auto a=rgba[(height/2*width+width/2)*4+3];
+    if(a==std::byte{} || a==std::byte{255})return {};
+  }
+  return {rgba,width/size};
+#else
+  (void)t;(void)width;(void)height;(void)offset;(void)size;
+  return {};
+#endif
+}
+void record_sensor_mask(SensorMask mask,unsigned size) {
+  static const bool enabled=[] {
+    const auto* p=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS");return p&&*p;
+  }();
+  if(!enabled)return;
+  struct Counts {
+    unsigned long long visible{},single{},quarters{},pixels{};
+    ~Counts() {
+      const auto direct=single+quarters;
+      std::fprintf(stderr,"Native motion sensor masks: visible=%llu direct=%llu single=%llu quarters=%llu fallback=%llu pixels=%llu\n",
+                   visible,direct,single,quarters,visible-direct,pixels);
+    }
+  };
+  thread_local Counts counts;
+  ++counts.visible;
+  if(mask.step==1)++counts.single;
+  if(mask.step==2)++counts.quarters;
+  if(mask.step)counts.pixels+=size*size;
+}
+}
 Texture source_motion_sensor_composite(const MotionSensorRenderPlan &plan,
     const MotionSensorArtwork &art,Vec3 color) {
   return source_motion_sensor_composite(plan,art,color,64);
@@ -167,6 +241,7 @@ Texture source_motion_sensor_composite(const MotionSensorRenderPlan &plan,
   };
   std::vector<Blip> blips;
   std::optional<PreparedSample> prepared_sweep,prepared_mask;
+  SensorMask mask_pixels;
   if(plan.visible) {
     for(const auto &b:plan.blips) {
       //254490: color is multiplied by the history scale, while the quad's
@@ -195,6 +270,8 @@ Texture source_motion_sensor_composite(const MotionSensorRenderPlan &plan,
     prepared_sweep=prepare(art.sweep,
         std::log2(plan.pulse*(raster_size==64?1.f:float(art.sweep.width)/raster_size)));
     prepared_mask=prepare(art.mask,0);
+    mask_pixels=sensor_mask(art.mask,prepared_mask->width,prepared_mask->height,prepared_mask->offset,raster_size);
+    record_sensor_mask(mask_pixels,raster_size);
   }
   const std::array<float,3> rgb{color.x,color.y,color.z};
   auto *output_bytes=out.pixels.data();
@@ -221,7 +298,8 @@ Texture source_motion_sensor_composite(const MotionSensorRenderPlan &plan,
         // sweep and mask. Their source alpha controls RGB blending, but must
         // not become destination alpha: the final ONE/INVSRCALPHA pass would
         // otherwise darken the authored background and expose a square pulse.
-        const float mask=sample(*prepared_mask,1-u,v,70.f/255)[3];
+        const float mask=mask_pixels.step?mask_pixels.alpha(x,y,raster_size):
+            sample(*prepared_mask,1-u,v,70.f/255)[3];
         for(auto &channel:pixel)channel=quantize(channel*mask);
       }
     }

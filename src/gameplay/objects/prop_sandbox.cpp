@@ -35,7 +35,7 @@ bool PropSandbox::synchronize(const SceneObjects& scene){
   NativeAuthorityBoundary::Call call(authority_);++authority_.mutations;
   bool changed=std::exchange(collision_dirty_,false);std::set<std::uint32_t> present;
   for(const auto& o:scene.objects()){
-    if(o.handle==null_datum || o.placement>=content_->prop_sandbox.size())continue;
+    if(o.handle==null_datum || o.forge_copy || o.placement>=content_->prop_sandbox.size())continue;
     const auto& d=content_->prop_sandbox[o.placement];if(!d)continue;
     present.insert(o.handle);
     const auto root=scene_object_transform(o);

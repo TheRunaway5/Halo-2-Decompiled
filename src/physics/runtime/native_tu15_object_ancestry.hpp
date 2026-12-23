@@ -9,6 +9,7 @@
 // HALO2_VERIFY_OBJECT_ANCESTRY=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
 #include "physics/runtime/native_tu15_object_ancestry_systems.hpp"
 
 namespace halo2::native_object_ancestry_detail {
@@ -73,7 +74,11 @@ template<class State> struct Ancestry : Port<State> {
         this->compare32(gp[eax],logic::none);
         const auto walk=logic::object_ancestry::within(memory,gp[eax],gp[esi]);
         // The walk ends at CMP ECX,ESI or CMP EAX,-1; CMP ESI,-1 follows.
-        if(saved){gp[edi]=this->pop(0xbd00du);this->reached(walked);this->reached(walk.stopped?reached:top);}
+        if(saved) {
+            if(walk.stopped)this->compare32(gp[ecx],gp[esi]);
+            gp[edi]=this->pop(0xbd00du);
+            this->reached(walked);this->reached(walk.stopped?reached:top);
+        }
         else this->reached(no_object);
         // CMP ESI,-1; CMP ECX,ESI; MOV EAX,1 or XOR EAX,EAX.
         this->compare32(gp[esi],logic::none);
@@ -83,11 +88,8 @@ template<class State> struct Ancestry : Port<State> {
     }
 };
 template<class State,class Reference> bool bridge(State &s,Reference reference) {
-    if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
-    std::uint32_t *cursor;
-    if(!native_object_tick_detail::admitted(s,0xbcfe0u,0xbd01fu,cursor,reference_mode()))return false;
-    native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
+    return native_observed_effect::run(s,true,0xbcfe0u,0xbd01fu,reference_mode(),verify_mode(),
+        coverage(),summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Ancestry<State>(v,c,t);});
-    return true;
 }
 } // namespace halo2::native_object_ancestry_detail

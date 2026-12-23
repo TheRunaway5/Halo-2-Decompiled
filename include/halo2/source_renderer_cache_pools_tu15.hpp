@@ -1,5 +1,6 @@
 #pragma once
 #include "halo2/source_runtime_memory.hpp"
+#include <array>
 
 namespace halo2 {
 // Complete original 1303C0/12EBE0 CPU bodies already belong to the shared
@@ -14,5 +15,12 @@ struct NativeTu15RendererCachePoolViews {
 // The six complete constructor allocations remain owned by the shared native
 // pool allocator. Borrowed wide views must be rebound after bank replacement.
 // Retained upload/destroy/lookup callback identities are not executed here.
-NativeTu15RendererCachePoolViews native_tu15_renderer_cache_pool_views(const SourceRuntimeMemory&);
+struct NativeTu15RendererCachePool {
+    std::uint32_t cell,base,bytes;
+    bool embedded;
+};
+using NativeTu15RendererCachePools=std::array<NativeTu15RendererCachePool,6>;
+// Logical extents and native views must come from the same validation.
+NativeTu15RendererCachePoolViews native_tu15_renderer_cache_pool_views(const SourceRuntimeMemory&,
+    NativeTu15RendererCachePools* allocations=nullptr);
 }

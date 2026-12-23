@@ -10,6 +10,7 @@
 // HALO2_REFERENCE_SCORE_LEAD=1 restores the translated body.
 // HALO2_VERIFY_SCORE_LEAD=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_player_walk.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/multiplayer/native_tu15_score_lead_systems.hpp"
 
@@ -132,7 +133,8 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         const std::uint32_t pc=walks++?0x15bfaau:0x15bf5cu;
         gp[esi]=local(logic::local::iterator);
         auto child=[&](State &v){dispatch(v,0x1a8e50u,pc);};
-        this->call(pc,pc+5u,0x1a8e50u,child);
+        if (!native_frame_player_walk::advance(*this, pc, 0x1a8e50u))
+            this->call(pc,pc+5u,0x1a8e50u,child);
         refresh(kept);
         this->test8(gp[eax]&0xffu);
         return gp[eax];

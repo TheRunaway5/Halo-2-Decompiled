@@ -5,14 +5,18 @@
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include <cstdlib>
 #include <thread>
+#include <type_traits>
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include "physics/runtime/native_tu15_mopp_ray_caller_frame.hpp"
+#include "rendering/native_tu15_model_unit_push.hpp"
+#include "rendering/native_tu15_model_parts.hpp"
+#include "halo2/detail/native_tu15_model_unit_stats.hpp"
 #endif
 
 namespace halo2::native_model_draw_submission_detail {
 // Retained ABI view for the shared typed 136A80 submission policy. The body
 // executes no x87/MMX instruction, so provider calls need no FP parking; the
-// 2CBD0 draw unit remains its own owner behind the State's required boundary.
+// 2CBD0 draw unit remains its own owner on both typed and ordered routes.
 struct Noop {static constexpr bool silent_hook=true;template<class State>void operator()(State&,std::uint32_t)const{}};
 inline bool reference(){static const bool value=[]{const auto*p=std::getenv("HALO2_REFERENCE_MODEL_DRAW_SUBMISSION");return p&&*p;}();return value;}
 template<class State>bool policy_admitted(const State&s){
@@ -113,6 +117,12 @@ public:
         g[0]=read(0x136bcfu,g[3]+g[6]);g[7]=s_.flags.logic(g[7]|g[2],4);g[2]=s_.flags.logic(0u,4);g[7]=s_.flags.logic(g[7]|g[1],4);
         s_.flags.logic(g[0],4);write(0x136bdau,g[4]+0x18u,g[2]);return !less_equal();
     }
+    bool try_native_parts() {
+        if constexpr(std::is_same_v<Before,Noop>)
+            return !native_mopp_ray_caller_detail::reference_words() &&
+                !native_raw_x87_detail::scoped_access_reference() && native_model_unit_push::ModelParts::submit(s_);
+        return false;
+    }
     void begin_parts(){auto&g=s_.gp;g[1]=read(0x136be4u,g[4]+0x14u);g[0]=g[1]+g[6]+0xc6u;write(0x136befu,g[4]+0x10u,g[0]);}
     // One part: its texture-slot override, two optional side bytes, then the
     // 21 ordered draw-unit arguments and the 2CBD0 required boundary.
@@ -126,6 +136,18 @@ public:
             g[1]=s_.flags.right(g[1],4u,4,false);byte(1,s_.flags.logic(g[1]&1u,1));
             write(0x136c42u,g[4]+0x2cu,g[0]&255u,1);write(0x136c46u,g[4]+0x30u,g[1]&255u,1);
         }
+        push_arguments();
+        push(0x136ce0u,0x136ce5u);s_.required(0x136ce0u,0x2cbd0u,false);
+    }
+    void push_arguments(){
+        if constexpr(std::is_same_v<Before,Noop>) {
+            const bool grouped=!native_mopp_ray_caller_detail::reference_words() &&
+                !native_raw_x87_detail::scoped_access_reference() &&
+                native_model_unit_push::Scope::try_arguments(s_);
+            halo2::detail::record_model_unit_access(halo2::detail::ModelUnitAccess::Push,grouped);
+            if(grouped)return;
+        }
+        auto&g=s_.gp;
         g[1]=read(0x136c4au,g[6]+0x1a0u);push(0x136c50u,g[1]);g[0]=read(0x136c51u,g[4]+0x14u);g[1]=g[6]+0x194u;push(0x136c5bu,g[1]);
         g[1]=s_.flags.logic(0u,4);s_.set(1,read(0x136c5eu,g[0],2),2,0);g[0]=read(0x136c61u,g[6]+0x1e0u);push(0x136c67u,g[1]);
         g[1]=read(0x136c68u,g[6]+0x1dcu);push(0x136c6eu,g[0]);g[0]=read(0x136c6fu,g[6]+0x1d8u);push(0x136c75u,g[1]);push(0x136c76u,g[0]);
@@ -138,7 +160,6 @@ public:
         g[1]=read(0x136cbfu,g[4]+0x4cu);push(0x136cc3u,g[0]);g[0]=read(0x136cc4u,g[3]+g[6]-0x14u);push(0x136cc8u,g[2]);
         g[2]=read(0x136cc9u,g[1]+g[6]+0x2cu,1);g[1]=read(0x136cceu,g[3]+g[6]+0x44u);push(0x136cd2u,g[0]);
         g[0]=read(0x136cd3u,g[4]+0x70u);push(0x136cd7u,g[1]);s_.set(1,read(0x136cd8u,g[6]+0x16au,2),2,0);push(0x136cdfu,g[7]);
-        push(0x136ce0u,0x136ce5u);s_.required(0x136ce0u,0x2cbd0u,false);
     }
     bool next_part(){
         auto&g=s_.gp;g[0]=read(0x136ce5u,g[4]+0x18u);g[2]=read(0x136ce9u,g[4]+0x10u);g[1]=read(0x136cedu,g[3]+g[6]);

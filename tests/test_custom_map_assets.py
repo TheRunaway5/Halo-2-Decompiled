@@ -124,6 +124,16 @@ class CustomMapAssetTests(unittest.TestCase):
         with self.assertRaises(FormatError):
             assets.source_bundle(self.root)
 
+    def test_catalog_rejects_links_even_in_optional_content(self):
+        content = self.root / 'assets/custom-maps/fixture/content'
+        alias = content / 'native-shaders/maps/fixture/extra'
+        for target in (content / 'provenance.json', content / 'halo2', self.work / 'missing'):
+            with self.subTest(target=target):
+                alias.symlink_to(target, target_is_directory=target.is_dir())
+                with self.assertRaises(FormatError):
+                    assets.source_maps(self.root)
+                alias.unlink()
+
     def test_bound_read_only_resources_remain_the_source(self):
         data = self.work / 'data'
         binding = json.dumps(dict(schema='H2_INSTALLATION_LAYOUT_V1', data=str(data),

@@ -45,4 +45,7 @@ std::array<ShaderVector,7> source_view_shader_constants(
 std::array<ShaderVector,12> source_view_shader_bank(
     const SourceViewProjectionBank&,float actual_w_distance,Vec3 submitting_eye,
     RenderViewport,bool first_person);
+// Complete the same bank when the seven submitting camera rows already exist.
+std::array<ShaderVector,12> source_view_shader_bank(
+    const std::array<ShaderVector,7>& view,Vec3 submitting_eye,RenderViewport);
 }

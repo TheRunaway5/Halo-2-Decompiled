@@ -11,6 +11,7 @@
 // HALO2_VERIFY_CACHE_ENTRY=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_resource_query.hpp"
 #include "rendering/native_tu15_cache_entry_systems.hpp"
 
 namespace halo2::native_cache_entry_detail {
@@ -96,7 +97,12 @@ template<class State,class Ask> struct Entry : Port<State> {
     void ask(std::uint32_t block_address) {
         auto &gp=this->gp;
         (void)this->flags.plus(this->flags.shift(gp[eax],gp[ecx]&0xffu,4),gp[edx],4);
-        gp[eax]=block_address;save(0x130d91u,block_address);
+        gp[eax]=block_address;
+        if (native_frame_resource_query::scan(*this, block_address)) {
+            depth += 4u;
+            return;
+        }
+        save(0x130d91u,block_address);
         this->push(0x130d92u,0x130d97u);
         in_child=true;
         this->enter(0x22a790u,ask_child);

@@ -43,8 +43,14 @@ struct SourceLoopSoundRequestTu15 {
     rel='src/physics/physics_live_world_tu15.cpp';before=(source/rel).read_text();root=(ROOT/rel).read_text()
     if 'request.emitter_owner=word(m,loop+0x10u)' not in before:
         anchor='            m.read(request.arguments[4],request.location);'
-        a=root.index(anchor)+len(anchor);b=root.index('\n            required(m,{c.target,c.target,false},a,o);',a)
-        assert before.count(anchor)==1;save(rel,before.replace(anchor,anchor+root[a:b]).encode())
+        # The pinned cohort still receives the original World callback.
+        # Carry just the pre-submit emitter lookup from the shared helper.
+        a=root.index(anchor.strip(),root.index('void deliver_loop_sound_request('))+len(anchor.strip())
+        b=root.index('\n        submit();',a)
+        lookup=''.join('\n    '+line for line in root[a:b].splitlines()[1:])
+        lookup=lookup.replace('site==','c.instruction==')
+        assert before.count(anchor)==1 and 'request.emitter_owner=' in lookup
+        save(rel,before.replace(anchor,anchor+lookup).encode())
     rel='cmake/MultiplayerAudioContinuation.cmake';before=(source/rel).read_text()
     anchor='            src/audio/sound_fade.cpp';assert before.count(anchor)==1
     if '            src/audio/source_loop_track_control_tu15.cpp' not in before:

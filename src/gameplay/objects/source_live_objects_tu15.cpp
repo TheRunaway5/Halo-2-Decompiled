@@ -55,6 +55,19 @@ SourceModelRegionBank source_live_model_regions_tu15(const SourceRuntimeMemory &
     SourceModelRegionBank result;
     result.selection.variant_index=std::bit_cast<std::int8_t>(std::uint8_t(word(m,body+0xb1,1)));
     result.selection.permutations.reserve(count);result.selection.states.reserve(count);result.looping_effects.reserve(count);
+    // Borrow only a complete, directly readable descriptor. Preserve field
+    // order and the checked reads below for segmented or observed memory.
+    if(count)if(const auto view=m.try_read_view(bank,unsigned(extent))) {
+        const auto byte=[&](unsigned i){return std::to_integer<std::uint8_t>((*view)[i]);};
+        for(unsigned i=0;i<count;++i) {
+            const unsigned state=count*2u+i*8u;
+            result.selection.permutations.push_back(byte(i));
+            result.selection.states.push_back({std::bit_cast<std::int8_t>(byte(state)),byte(state+1),byte(state+2)});
+            result.looping_effects.push_back(std::uint32_t(byte(state+4)) | std::uint32_t(byte(state+5))<<8 |
+                std::uint32_t(byte(state+6))<<16 | std::uint32_t(byte(state+7))<<24);
+        }
+        return result;
+    }
     for(unsigned i=0;i<count;++i) {
         result.selection.permutations.push_back(std::uint8_t(word(m,bank+i,1)));
         const auto state=states+i*8u;

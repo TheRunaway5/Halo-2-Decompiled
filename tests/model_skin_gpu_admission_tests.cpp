@@ -72,7 +72,12 @@ bool compare(std::span<const Vertex> vertices,std::span<const SkinBinding> bindi
     need(allocations.load(std::memory_order_relaxed)==count,"Arithmetic predicate allocated heap storage");
     need(now==old,"Row summary changed source-pinned arithmetic admission");
     const auto summary=model_skin_gpu_admission_static(vertices,bindings);
-    need(model_skin_gpu_arithmetic_admitted(summary,palette)==old,"Static summary changed source-pinned arithmetic admission");
+    const auto warm_count=allocations.load(std::memory_order_relaxed);
+    const auto warm_before=Fp::get();
+    const bool warm=model_skin_gpu_arithmetic_admitted(summary,palette);
+    need(warm_before.same(Fp::get()),"Retained predicate changed full SSE/x87/errno ownership");
+    need(allocations.load(std::memory_order_relaxed)==warm_count,"Retained predicate allocated heap storage");
+    need(warm==old,"Static summary changed source-pinned arithmetic admission");
     ++comparisons;if(now)++accepted;else ++rejected;return now;
 }
 bool compare(const Fixture &fixture) {return compare(fixture.vertices,fixture.bindings,fixture.palette);}
@@ -145,6 +150,55 @@ void lattices() {
         Fixture bank(size);bank.palette[0].fill(1);bank.bindings[0].weights={power(w),0,0,0};
         for(unsigned k:{3u,7u,11u})bank.palette[0][k]=power(t,k==7);
         compare(bank);bank.vertices[0].position={0,-0.f,0};compare(bank);
+    }
+}
+void shared_bone_limits() {
+    // These bounds exceed the permitted nonzero palette range. The
+    // reference still accepts either sign of zero in every loaded lane.
+    Fixture extreme(1);
+    for(unsigned k=0;k<12;++k)attribute(extreme.vertices[0],k)=power(-126);
+    extreme.bindings[0].weights={power(-126),0,0,0};
+    for(unsigned k=0;k<12;++k)extreme.palette[0][k]=k%2 ? -0.f : 0.f;
+    need(compare(extreme.vertices,extreme.bindings,extreme.palette),
+         "Saturated bounds rejected an all-zero matrix");
+    extreme.palette[0][0]=power(20);
+    need(!compare(extreme.vertices,extreme.bindings,extreme.palette),
+         "Saturated bounds allowed a nonzero coefficient");
+    for(unsigned k=0;k<12;++k)attribute(extreme.vertices[0],k)=0.f;
+    need(compare(extreme.vertices,extreme.bindings,extreme.palette),
+         "Empty attribute support retained a dot-product bound");
+    Fixture bank(7);
+    bank.vertices.resize(2,bank.vertices[0]);bank.bindings.resize(2,bank.bindings[0]);
+    // The first vertex sets the tightest translation bound for bone 3.
+    // The second sets its tightest coefficient bound and also loads bone 4
+    // at zero weight. The trailing invalid ID must never be evaluated.
+    for(unsigned k=0;k<12;++k)attribute(bank.vertices[0],k)=power(20);
+    bank.bindings[0].bones={3,65535,65535,65535};
+    bank.bindings[0].weights={power(-30,true),0,0,0};
+    bank.bindings[1].bones={5,4,3,65535};
+    bank.bindings[1].weights={.5f,-0.f,.5f,0};
+    for(unsigned order=0;order<2;++order) {
+        const auto summary=model_skin_gpu_admission_static(bank.vertices,bank.bindings);
+        need(!summary.rejected && summary.rows.size()==6,"Retained limits did not stop at the last loaded bone");
+        const auto check=[&](bool expected) {
+            const bool old=reference::model_skin_gpu_arithmetic_admitted(bank.vertices,bank.bindings,bank.palette);
+            need(old==expected && model_skin_gpu_arithmetic_admitted(summary,bank.palette)==old,
+                 "Shared bone changed arithmetic admission after a palette update");
+        };
+        bank.palette[1][2]=bits(1);bank.palette[6][2]=bits(1);check(true);
+        bank.palette[3][0]=power(-78);check(false);
+        bank.palette[3][0]=power(-77);check(true);
+        bank.palette[3][3]=power(-74);check(false);
+        bank.palette[3][3]=power(-73);check(true);
+        bank.palette[4][7]=bits(1);check(false);
+        bank.palette[4][7]=power(-126);check(true);
+        bank.palette[5][7]=power(-78);check(false);
+        bank.palette[5][7]=power(-77);check(true);
+        bank.palette[6][2]=bits(0x49800001u);check(false);
+        bank.palette[6][2]=0;check(true);
+        bank.palette.resize(5);check(false);
+        bank.palette.resize(7);check(true);
+        std::swap(bank.vertices[0],bank.vertices[1]);std::swap(bank.bindings[0],bank.bindings[1]);
     }
 }
 std::uint32_t random_word(std::uint32_t &state) {state^=state<<13;state^=state>>17;state^=state<<5;return state;}
@@ -278,7 +332,7 @@ int main(int argc,char **argv)try {
 #ifdef HALO2_ADMISSION_MCC_POSES
     need(map,"MCC pose differential requires a prepared MCC map");mcc_poses(map,timing);
 #else
-    need(!map,"Standalone admission differential does not accept a map");boundaries();lattices();varied_banks();environments();if(timing)synthetic_benchmark();
+    need(!map,"Standalone admission differential does not accept a map");boundaries();lattices();shared_bone_limits();varied_banks();environments();if(timing)synthetic_benchmark();
 #endif
     need(accepted && rejected,"Differential did not exercise acceptance and rejection");
     std::cout<<"PASS source-pinned admission differential: "<<comparisons<<" cases, "<<accepted<<" admitted, "<<rejected<<" rejected; heap-free/full FP and errno ownership; reference "<<reference_sha<<'\n';return 0;

@@ -67,6 +67,9 @@ template<class Memory,class Frame> Outcome deliver(Memory &memory,Frame &frame,c
     }
     const auto object_address=memory.load32(object,at(light_address,light::object));
     const auto table_address=memory.load32(table,object_address);
+    if constexpr (requires { frame.try_hand(object_address,table_address); }) {
+        if (frame.try_hand(object_address,table_address)) return outcome;
+    }
     frame.handing(object_address);
     frame.hand(light_address,memory.load32(function,at(table_address,variant.slot)),frame.local(0u));
     return outcome;

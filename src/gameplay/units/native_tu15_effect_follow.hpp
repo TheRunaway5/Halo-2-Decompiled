@@ -13,15 +13,19 @@
 // HALO2_REFERENCE_EFFECT_FOLLOW=1 restores the translated body.
 // HALO2_VERIFY_EFFECT_FOLLOW=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
-#include "gameplay/native_tu15_small_queries_common.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
+#include "gameplay/objects/native_tu15_object_scalar_transfer.hpp"
 #include "gameplay/units/native_tu15_effect_follow_systems.hpp"
+#include "physics/runtime/native_tu15_frame_effect_body.hpp"
+#include "physics/runtime/native_tu15_frame_effect_update.hpp"
+#include "physics/runtime/native_tu15_frame_object_body.hpp"
 
 namespace halo2::native_effect_follow_detail {
 using native_object_tick_detail::Trace;
 using namespace native_object_tick_detail::boundary;
 using native_small_queries_detail::flag;
 using native_small_queries_detail::VerifySummary;
-using native_small_queries_detail::run_owner;
+using native_observed_effect::EffectPort;
 namespace logic=halo2::native_effect_follow;
 using Access=logic::effect_follow::Access;
 using Exit=logic::effect_follow::Exit;
@@ -45,15 +49,34 @@ static_assert(sizeof(sites)/sizeof(sites[0])==unsigned(Access::light_second_stor
 struct Epilogue {std::uint32_t edi,esi,ebp,ebx,ret;};
 inline constexpr Epilogue epilogues[]{{0x17c3c7u,0x17c3ccu,0x17c3cfu,0x17c3d3u,0x17c3d5u},{0x17c527u,0x17c52cu,0x17c52fu,0x17c533u,0x17c535u},
     {0x17c5a4u,0x17c5a7u,0x17c5aau,0x17c5aeu,0x17c5b0u}};
-template<class State,class Dispatch> struct Adapter : Port<State> {
+template<class State,class Dispatch,bool DeathCycle=false> struct Adapter : EffectPort<State> {
     Dispatch &dispatch;
     std::uint32_t depth{};   // bytes pushed beyond ECX, EBX, EBP, ESI and EDI (negative before them)
-    Adapter(State &s,std::uint32_t *c,Trace<State> *t,Dispatch &d):Port<State>(s,c,t,{}),dispatch(d){}
+    const native_frame_effect_update::Inputs *input{};
+    Adapter(State &s,std::uint32_t *c,Trace<State> *t,Dispatch &d):EffectPort<State>(s,c,t,{}),dispatch(d) {
+        if constexpr(DeathCycle)input=native_frame_effect_update::take(s);
+    }
+    std::uint32_t read(std::uint32_t pc,std::uint32_t at,unsigned width) {
+        if constexpr(DeathCycle) {
+            if(pc==0x17c383u && input) {
+                const auto *args=std::exchange(input,nullptr);
+                args->finish();
+                if(width==4u && at==args->entry_sp+4u) {
+                    this->at(pc);
+                    return args->initial_handle();
+                }
+            }
+        }
+        return EffectPort<State>::read(pc,at,width);
+    }
     std::uint32_t local(std::uint32_t offset)const{return this->gp[esp]+depth+offset;}
     void put(std::uint32_t pc,std::uint32_t v){this->push(pc,v);depth+=4u;}
     void routed(std::uint32_t pc,std::uint32_t target,std::uint32_t popped,Kept &kept) {
         auto child=[&](State &v){dispatch(v,target,pc);};
         this->call(pc,pc+5u,target,child);depth-=popped;
+        refresh(kept);
+    }
+    void refresh(Kept &kept) {
         auto &gp=this->gp;
         kept.placed=gp[ebx];kept.effect_address=gp[ebp];kept.object=gp[esi];kept.handle=gp[edi];
     }
@@ -99,8 +122,18 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     bool different(std::uint32_t a,std::uint32_t b){this->compare32(a,b);return a!=b;}                       // CMP
     bool verified(Kept &kept,std::uint32_t,bool light) {                                                 // PUSH ESI / PUSH -1; MOV EAX,ESI; CALL BCDF0; TEST EAX,EAX
         auto &gp=this->gp;
-        if(light){put(0x17c558u,logic::any_type);gp[eax]=kept.object;routed(0x17c55cu,0xbcdf0u,4u,kept);}
-        else{put(0x17c3b6u,kept.object);routed(0x17c3b7u,0xbcdf0u,4u,kept);}
+        bool direct=false;
+        if constexpr(DeathCycle)direct=native_frame_effect_transfer::effect_body(*this,kept.object,light);
+        if(direct)refresh(kept);
+        else if(light){
+            put(0x17c558u,logic::any_type);gp[eax]=kept.object;
+            if(native_frame_object_body::transfer_port(*this,0x17c55cu,0x17c561u)){depth-=4u;refresh(kept);}
+            else routed(0x17c55cu,0xbcdf0u,4u,kept);
+        } else {
+            put(0x17c3b6u,kept.object);
+            if(native_frame_object_body::transfer_port(*this,0x17c3b7u,0x17c3bcu)){depth-=4u;refresh(kept);}
+            else routed(0x17c3b7u,0xbcdf0u,4u,kept);
+        }
         this->test32(gp[eax]);
         return gp[eax]!=0u;
     }
@@ -122,7 +155,7 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     void center_source(std::uint32_t object_address){this->gp[edx]=object_address+logic::object::center;}    // LEA EDX,[ECX+88]
     std::uint32_t center_target(std::uint32_t effect_address){return this->gp[esi]=effect_address+logic::effect::center;}   // LEA ESI,[EBP+30]
     // The markers and the node.
-    std::uint32_t flags_word(std::uint32_t v){this->flags.logic(0u,4);return v;}                             // XOR ECX,ECX (MOV CX loaded)
+    void clear_flags_word(){this->gp[ecx]=this->flags.logic(0u,4);}                                        // XOR ECX,ECX before MOV CX
     bool following(std::uint32_t flags_value) {                                                          // MOV DL,CL; SHR DL,1; TEST DL,1; SHR ECX,9; TEST CL,1
         auto &gp=this->gp;auto &fl=this->flags;
         set_low_byte(gp[edx],fl.right(flags_value&0xffu,logic::effect::kept_bit,1,false));fl.logic(gp[edx]&1u,1);
@@ -138,6 +171,22 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         return low_byte(gp[eax])!=0u;
     }
     bool named(std::uint32_t marker){this->test32(marker);return marker!=0u;}                                 // TEST EAX,EAX
+    bool direct_first(Kept &kept,std::uint32_t name,bool &placed) {
+        if constexpr(DeathCycle) {
+            // The object handle is read after both earlier pushes. The
+            // transfer proves this field disjoint from the entire stack.
+            const auto result=native_object_scalar_transfer::attempt<0x17c47cu>(
+                *this,{0,name,kept.effect_address+logic::effect::first_out},
+                kept.effect_address+logic::effect::owner);
+            if(result.admitted) {
+                refresh(kept);
+                this->test8(this->gp[eax]);
+                placed=result.active;
+                return true;
+            }
+        }
+        return false;
+    }
     void first_output(std::uint32_t effect_address) {                                                   // LEA EDX,[EBP+6C]; PUSH EDX; PUSH EAX
         auto &gp=this->gp;
         gp[edx]=effect_address+logic::effect::first_out;put(0x17c476u,gp[edx]);put(0x17c477u,gp[eax]);
@@ -153,9 +202,16 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         set_low_byte(gp[ebx],placed?1u:this->flags.logic(0u,1));
         return gp[ebx];
     }
-    void second_output(Kept &kept) {                                                                     // LEA ECX,[EBP+70]; PUSH ECX; PUSH EDX; PUSH EAX; CALL BCB70
+    void second_output(Kept &kept,std::uint32_t name,std::uint32_t object) {
         auto &gp=this->gp;
-        gp[ecx]=kept.effect_address+logic::effect::second_out;put(0x17c494u,gp[ecx]);put(0x17c495u,gp[edx]);put(0x17c496u,gp[eax]);
+        gp[ecx]=kept.effect_address+logic::effect::second_out;
+        if constexpr(DeathCycle) {
+            if(native_object_scalar_transfer::attempt<0x17c497u>(*this,{object,name,gp[ecx]}).admitted) {
+                refresh(kept);
+                return;
+            }
+        }
+        put(0x17c494u,gp[ecx]);put(0x17c495u,gp[edx]);put(0x17c496u,gp[eax]);
         routed(0x17c497u,0xbcb70u,12u,kept);
     }
     bool noded(std::uint32_t node){this->flags.logic(node&0xffffu,2);return (node&0xffffu)!=0u;}               // TEST AX,AX
@@ -228,14 +284,22 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         gp[ebx]=this->pop(e.ebx);gp[ecx]=this->pop(e.ebx+1u);
         this->ret(e.ret,4u);this->publish(e.ret);
     }
-    void run() {
+    void run() try {
         auto &gp=this->gp;
         Memory<Adapter> memory{*this};
         finish(logic::effect_follow::update(memory,*this,Kept{gp[ebx],gp[ebp],gp[esi],gp[edi]}));
+    } catch (...) {
+        // Publish local saves and arithmetic up to a failed operand. A
+        // throwing child already supplied its own interrupted ABI.
+        if (!this->in_child) {
+            this->s.gp = this->gp;
+            this->s.flags = this->flags;
+        }
+        throw;
     }
 };
-template<class State,class Reference,class Dispatch> bool bridge(State &s,Reference reference,Dispatch dispatch) {
-    return run_owner(s,0x17c370u,0x17c5b0u,reference_mode(),verify_mode(),coverage(),summary(),reference,
-        [&](State &v,std::uint32_t *c,Trace<State> *t){return Adapter<State,Dispatch>(v,c,t,dispatch);});
+template<bool DeathCycle=false,class State,class Reference,class Dispatch> bool bridge(State &s,Reference reference,Dispatch dispatch, bool resumable = false) {
+    return native_observed_effect::run(s, resumable, 0x17c370u,0x17c5b0u,reference_mode(),verify_mode(),coverage(),summary(),reference,
+        [&](State &v,std::uint32_t *c,Trace<State> *t){return Adapter<State,Dispatch,DeathCycle>(v,c,t,dispatch);});
 }
 } // namespace halo2::native_effect_follow_detail

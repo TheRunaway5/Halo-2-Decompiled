@@ -1,5 +1,8 @@
 #pragma once
 #include "rendering/renderer/frame_vertex_upload_plan.hpp"
+#include <algorithm>
+#include <bitset>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <thread>
@@ -14,10 +17,36 @@ class PresentationCopyWorker {
     std::shared_ptr<Impl> impl_;
     using Copy=void(*)(FrameVertexChunks,void*,std::size_t);
 public:
+    // A block belongs to the current prefix if any of its actual vertex
+    // bytes were uploaded. The last block may also contain editable UI.
+    struct Changes {
+        static constexpr std::size_t bytes=16u*1024u*1024u;
+        static constexpr std::size_t block=64;
+        std::bitset<bytes/(block*sizeof(Vertex))+1> dirty;
+        void changed(std::size_t first,std::size_t count)noexcept {
+            if(!count || first>=bytes/sizeof(Vertex))return;
+            const auto last=first+std::min(count,bytes/sizeof(Vertex)-first)-1;
+            for(auto i=first/block;i<=last/block;++i)dirty[i]=true;
+        }
+        // Copy only blocks with new inputs or previously deformed vertices.
+        // Always restore the late tail. Both buffers use identical offsets.
+        template<class Emit>
+        void ranges(std::size_t prefix,std::size_t total,Emit emit)const {
+            if(prefix>total || total>bytes/sizeof(Vertex))throw FormatError("skin transfer escapes its input buffer");
+            std::size_t start{},i{};
+            for(;i*block<prefix;++i) {
+                if(dirty[i])continue;
+                if(start<i*block)emit(start,i*block-start);
+                start=std::min(prefix,(i+1)*block);
+            }
+            if(start<total)emit(start,total-start);
+        }
+    };
     struct Result {
         std::thread::id executor;
         std::size_t vertices{},uploaded_vertices{};
         std::uint64_t begin_ns{},end_ns{};
+        Changes changes;
     };
     class Ticket {
         friend class PresentationCopyWorker;

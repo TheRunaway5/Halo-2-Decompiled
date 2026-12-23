@@ -1,0 +1,79 @@
+// Validate native TU1.5 UI script startup clear_profile_emblem_state (192A05).
+#include "native_tu15_frame_misc_harness.hpp"
+#include "ui/native_tu15_ui_script_startup_clear_profile_emblem_state.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+
+using namespace frame_misc_harness;
+namespace owner = halo2::native_ui_script_startup_clear_profile_emblem_state_detail;
+
+namespace original {
+using namespace halo2::physics_world_runtime_detail;
+static constexpr std::uint32_t selected(std::uint32_t v, halo2::SourcePhysicsContactImage) { return v; }
+static void dispatch(WorldState &s, std::uint32_t target, std::uint32_t site, bool) {
+    log_call(mix(entry_hash(s, target), site));
+    s.pop();
+}
+#include "body.inc"
+#include "reference.inc"
+} // namespace original
+
+namespace {
+void fill_words(Memory &m, std::uint32_t base, std::uint32_t count, std::mt19937 &rng) {
+    for (std::uint32_t k = 0; k < count; ++k) m.put(base + k * 4u, std::uint32_t(rng()));
+}
+
+Case author(std::mt19937 &rng, unsigned n) {
+    Case c;
+    auto &m = c.memory;
+    const std::uint32_t stack = 0x20010800u + (std::uint32_t(rng() % 32u) * 4u);
+    fill_words(m, stack - 0x40u, 0x20u, rng);
+    m.put(stack, 0x00123456u);
+    random_abi(rng, c, stack);
+    const std::uint32_t idx = n % 4u;
+    c.abi.gp[0] = idx;
+    const std::uint32_t slot = 0x55d770u + idx * 0xc74u;
+    if ((n & 7u) == 7u) c.abi.eflags |= 1024u;
+    else c.abi.eflags &= ~1024u;
+    fill_words(m, slot - 0x200u, 0x120u, rng);
+    const unsigned kind = n % 4u;
+    if (kind == 0u) {
+        m.put(slot, std::uint32_t(rng()) & ~0x10u);
+    } else if (kind == 1u) {
+        m.put(slot, std::uint32_t(rng()) | 0x10u);
+        m.put(slot + 0x1f8u, 0xffffffffu);
+    } else {
+        m.put(slot, std::uint32_t(rng()) | 0x10u);
+        m.put(slot + 0x1f8u, 0x1234u + n);
+    }
+    if ((n % 31u) == 30u) m.drop(slot);
+    return c;
+}
+
+bool native(WorldState &s) {
+    return owner::bridge(
+        s,
+        [](auto &v) { original::native_frame_misc_reference_192a05(v); },
+        [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) { original::dispatch(v, target, site, tail); });
+}
+void reference(WorldState &s) { original::run_192a05(s); }
+} // namespace
+
+int main(int argc, char **argv) try {
+    const unsigned cases = argc > 1 ? unsigned(std::stoul(argv[1])) : 4000;
+    const std::string mode = argc > 2 ? argv[2] : "";
+    set_mode(mode, "HALO2_VERIFY_UI_SCRIPT_STARTUP_CLEAR_PROFILE_EMBLEM_STATE");
+    std::mt19937 rng(0x192a05u + (census_mode ? 1u : 0u) + (mode == "verify" ? 2u : 0u));
+    Totals t;
+    for (unsigned n = 0; n < cases; ++n) {
+        if (!compare(n, author(rng, n), native, reference, t)) return 1;
+    }
+    if (!census_mode) check_refusals(author(rng, 2u), native);
+    report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
+    return 0;
+} catch (const std::exception &e) {
+    std::fprintf(stderr, "%s\n", e.what());
+    return 1;
+}

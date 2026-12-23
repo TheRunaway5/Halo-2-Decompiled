@@ -204,6 +204,8 @@ template<class Memory,class Frame> void draw_fade(Memory &memory,Frame &frame,co
     frame.set_local(faded_object_store,frame.subtract(Op::object_fade,one,ratio));
 }
 
+template<class Memory,class Frame> void write_fades(Memory&,Frame&,Kept&);
+
 // 4BAE0(object in EBX, distance in XMM1; draw fade out, shadow fade out).
 template<class Memory,class Frame> void fade(Memory &memory,Frame &frame) {
     using enum Access;
@@ -254,8 +256,16 @@ template<class Memory,class Frame> void fade(Memory &memory,Frame &frame) {
                            memory.load_float(no_shadow_lod,globals::no_shadow_lod);
     shadow_fade(memory,frame,k.distance,one,band,lod);
     draw_fade(memory,frame,k,k.distance,one);
+    write_fades(memory,frame,k);
+    frame.finish(Exit::faded);
+}
+
+template<class Memory,class Frame> void write_fades(Memory &memory,Frame &frame,Kept &k) {
+    using enum Access;
     // Each fade times 255 (x87), converted by _ftol2; the draw fade's byte is
     // stored after the shadow fade is loaded and its output read.
+    if constexpr(requires{frame.try_final(k);})
+        if(frame.try_final(k))return;
     frame.push_local(object_fade_load);
     frame.scale(object_fade_scale,globals::byte_scale);
     const auto object_byte=frame.to_integer(k);
@@ -266,7 +276,6 @@ template<class Memory,class Frame> void fade(Memory &memory,Frame &frame) {
     const auto shadow_byte=frame.to_integer(k);
     const auto shadow_target=frame.argument(shadow_fade_out_again);
     memory.store8(shadow_byte_store,shadow_target,shadow_byte);
-    frame.finish(Exit::faded);
 }
 } // namespace object_fade
 } // namespace halo2::native_object_fade

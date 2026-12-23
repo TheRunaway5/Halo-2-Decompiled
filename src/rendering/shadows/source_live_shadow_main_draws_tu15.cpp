@@ -17,11 +17,15 @@ SourceShadowMainDrawHandoffTu15 source_live_shadow_main_draws_tu15(
     if(!native_bsp || word(native_bsp+0x140u)!=transforms.size())
         throw FormatError("TU1.5 main draw handoff changed its authored BSP instance bank");
     const auto native_instances=word(native_bsp+0x144u);
-    auto units=state.units;
+    // Only the active prefix is relocated or published. Avoid initializing
+    // and copying the unused tail of the 850-record draw bank.
+    std::array<decltype(SourceCullDrawUnit::words),std::tuple_size_v<decltype(state.units)>> units;
+    static_assert(sizeof(units[0])==sizeof(SourceCullDrawUnit));
     SourceShadowMainDrawHandoffTu15 result{state.draw_count,state.arena.used,unsigned(associations.size()),
         state.override_count,state.section_highwater};
     for(unsigned n=0;n<state.draw_count;++n) {
-        auto& u=units[n].words;
+        auto& u=units[n];
+        u=state.units[n].words;
         if(state.override_slots[n]!=255 && state.override_slots[n]>=state.override_count)
             throw FormatError("TU1.5 main draw consumes an absent override slot");
         if((u[0]&0x40u) && u[5]) {

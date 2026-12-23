@@ -1,7 +1,10 @@
 #include "halo2/source_runtime_host_physical_memory.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
+#include "halo2/detail/source_runtime_physical_guard.hpp"
+#include "halo2/detail/source_runtime_render_fields.hpp"
 #include "runtime/source_runtime_page_copy.hpp"
 #include "runtime/source_runtime_host_physical_pages.hpp"
+#include "source_runtime_staged_physical_guard.hpp"
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -15,63 +18,21 @@
 #include <cstdlib>
 
 namespace halo2 {
+void source_runtime_detail::PhysicalPagesDelete::operator()(void* host) const noexcept {
+  physical_pages::release(host,bytes_);
+}
 namespace {
 constexpr std::uint32_t page = 0x1000;
 constexpr auto allocation_owner="actual host physical allocation pages";
 [[noreturn]] void unsupported() {
   throw std::runtime_error("Required original physical-memory request adapter unavailable");
 }
-struct PhysicalProtection {
-  std::mutex mutex;
-  std::set<std::uint32_t> read_only;
-  // Lock-free mirror of read_only for the per-write guard: one bit per
-  // upper-half 4KiB page (allocate() publishes only upper-half tokens).
-  // Writers hold mutex and change one page bit at a time, so the guard's
-  // acquire loads see each page either before or after its change; it never
-  // takes the mutex for a write that starts inside the namespace.
-  std::unique_ptr<std::array<std::atomic<std::uint64_t>,8192>> bits=
-      std::make_unique<std::array<std::atomic<std::uint64_t>,8192>>();
-  void mark(std::uint32_t address,bool on) noexcept {
-    if(address<0x80000000u)return;
-    const auto index=(address-0x80000000u)>>12;const auto bit=std::uint64_t{1}<<(index&63);
-    if(on)(*bits)[index>>6].fetch_or(bit,std::memory_order_release);
-    else (*bits)[index>>6].fetch_and(~bit,std::memory_order_release);
-  }
-  // Any read-only page overlapping [first,end); first>=0x80000000, end>first.
-  bool protected_in(std::uint64_t first,std::uint64_t end) const noexcept {
-    for(auto index=(first-0x80000000ull)>>12,last=(end-1-0x80000000ull)>>12;index<=last;++index)
-      if((*bits)[index>>6].load(std::memory_order_acquire)&(std::uint64_t{1}<<(index&63)))return true;
-    return false;
-  }
-  void erase_range(std::set<std::uint32_t>::iterator first,std::set<std::uint32_t>::iterator last) noexcept {
-    for(auto at=first;at!=last;++at)mark(*at,false);
-    read_only.erase(first,last);
-  }
-  // Swap in next, changing exactly the pages that differ.
-  void replace(std::set<std::uint32_t> &next) noexcept {
-    auto a=read_only.begin();auto b=next.begin();
-    while(a!=read_only.end() || b!=next.end()) {
-      if(b==next.end() || (a!=read_only.end() && *a<*b)){mark(*a,false);++a;}
-      else if(a==read_only.end() || *b<*a){mark(*b,true);++b;}
-      else{++a;++b;}
-    }
-    read_only.swap(next);
-  }
-};
-struct StagedPhysicalProtection {
-  std::set<std::uint32_t> read_only;
-  bool active=true;
-  void validate(std::uint32_t address,std::size_t bytes) const {
-    if(!active || !bytes)return;
-    const auto first=read_only.lower_bound(address&~(page-1));
-    if(first!=read_only.end() && *first<std::uint64_t(address)+bytes)
-      throw std::runtime_error("Original runtime write to read-only staged physical page");
-  }
-};
+using detail::PhysicalProtection;
+using source_runtime_detail::StagedPhysicalProtection;
 std::shared_ptr<SourceRuntimeMemoryBacking> physical_backing(std::uint32_t bytes,
-    SourceRuntimeMemoryBacking::WriteGuard guard={}) {
+    source_runtime_detail::PhysicalPagesDelete release,SourceRuntimeMemoryBacking::WriteGuard guard={}) {
   auto *host=source_runtime_detail::physical_pages::allocate(bytes);
-  auto lifetime=std::shared_ptr<void>(host,[bytes](void *p){source_runtime_detail::physical_pages::release(p,bytes);});
+  auto lifetime=std::shared_ptr<void>(host,std::move(release));
   return std::make_shared<SourceRuntimeMemoryBacking>(std::move(lifetime),
       std::span(static_cast<std::byte*>(host),bytes),std::move(guard));
 }
@@ -91,25 +52,7 @@ SourceRuntimeHostPhysicalMemory::SourceRuntimeHostPhysicalMemory(SourceRuntimeMe
   try {
     const auto *reference=std::getenv("HALO2_REFERENCE_ALL_PHYSICAL_WRITE_GUARDS");
     const bool all_ranges=reference && *reference;
-    const auto guard=[state,all_ranges](std::uint32_t address,std::size_t bytes) {
-      const auto end=std::uint64_t(address)+bytes;
-      // allocate() publishes only upper-half physical tokens; restored
-      // ownership enforces the same namespace. Ordinary writes ending at
-      // that boundary cannot intersect any physical protection row. Keep
-      // spanning writes, native aliases and every physical write checked.
-      if(!all_ranges && end<=0x80000000ull)return;
-      // A non-empty write starting inside the namespace reads the page
-      // mirror; spanning and empty writes keep the checked set under the mutex.
-      if(address>=0x80000000u && bytes) {
-        if(state->protected_in(address,end))
-          throw std::runtime_error("Original runtime write to read-only physical page");
-        return;
-      }
-      std::lock_guard lock(state->mutex);
-      const auto first=state->read_only.lower_bound(address&~(page-1));
-      if(first!=state->read_only.end() && *first<end)
-        throw std::runtime_error("Original runtime write to read-only physical page");
-    };
+    const detail::PhysicalWriteGuard guard{state,all_ranges};
     // The same boundary lets dispatch skip ordinary low writes without a call.
     if(all_ranges)source_runtime_register_write_guard(memory_,this,guard);
     else source_runtime_register_write_guard(memory_,this,guard,0x80000000ull);
@@ -148,7 +91,8 @@ std::uint32_t SourceRuntimeHostPhysicalMemory::allocate(SourcePhysicalAllocation
                                  std::uint64_t{0x80000000u}) || bytes > UINT32_MAX)
     return 0; // Actual native resource namespace exhaustion.
   const auto token = std::uint32_t(physical) | 0x80000000u;
-  auto backing=physical_backing(std::uint32_t(bytes));
+  auto backing=physical_backing(std::uint32_t(bytes),
+      {memory_,token,std::uint32_t(bytes),protection_of(this)});
   memory_.mount(token,backing,
         SourceRuntimeMemory::Access::ReadWrite, allocation_owner);
   try { allocations_.emplace(token, Allocation{std::move(backing), std::uint32_t(bytes)}); }
@@ -197,6 +141,10 @@ void SourceRuntimeHostPhysicalMemory::protect(std::uint32_t address,
       p<std::uint64_t(found->first)+protected_end;p+=page) {
     if(protection==2)next.insert(std::uint32_t(p));else next.erase(std::uint32_t(p));
   }
+  // A mixed host granule stays writable until its last writable Xbox page
+  // changes. Flush each affected source page at its own permission boundary.
+  if(protection==2)detail::SourceRuntimeRenderFields::before_read_only(memory_,
+      found->first+std::uint32_t(protected_begin),protected_end-protected_begin);
   source_runtime_detail::physical_pages::protect_range(found->second.backing->bytes(),
       found->first,protected_begin,protected_end,protection==2,state->read_only,next);
   state->replace(next);
@@ -300,11 +248,12 @@ SourceRuntimeHostPhysicalMemory::PreparedOwnership SourceRuntimeHostPhysicalMemo
         region->page_bytes || !region->committed.empty())
       throw std::invalid_argument("Physical allocation differs from the incoming source bank");
     const auto policy=prepared.impl_->staged_protection;
-    const auto guard=[policy](auto p,auto n){policy->validate(p,n);};
+    const source_runtime_detail::StagedPhysicalWriteGuard guard(policy);
     auto backing=replacement.prepare_snapshot_backing(*region,
         source_runtime_detail::physical_pages::native_alignment(),guard);
     const bool retained=bool(backing);
-    if(!backing)backing=physical_backing(allocation.bytes,guard);
+    if(!backing)backing=physical_backing(allocation.bytes,
+        {memory_,allocation.base,allocation.bytes,prepared.impl_->protection},guard);
     auto *host=backing->bytes().data();
     prepared.impl_->allocations.emplace(allocation.base,Allocation{backing,allocation.bytes});
     if(retained) {
@@ -331,7 +280,8 @@ bool SourceRuntimeHostPhysicalMemory::commit_ownership(PreparedOwnership &&prepa
   if(!prepared.for_owner(*this) || !prepared.matches_memory(memory_))return false;
   allocations_.swap(prepared.impl_->allocations);
   prepared.impl_->protection->replace(prepared.impl_->read_only);
-  prepared.impl_->staged_protection->active=false;
+  prepared.impl_->staged_protection->physical=prepared.impl_->protection;
+  prepared.impl_->staged_protection->destination=&memory_;
   prepared.impl_->staged_protection->read_only.clear();
   prepared.impl_.reset();return true;
 }

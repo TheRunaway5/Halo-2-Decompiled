@@ -11,6 +11,7 @@
 // HALO2_VERIFY_ENTRY_KIND=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_fixed_queries.hpp"
 #include "physics/runtime/native_tu15_entry_kind_systems.hpp"
 
 namespace halo2::native_entry_kind_detail {
@@ -89,7 +90,10 @@ template<class State,class Route> struct Kind : Port<State> {
         this->compare32(gp[ecx],logic::none);
     }
     std::uint32_t kind(std::uint32_t entry,Kept &kept) {
-        this->call_routed(route,0x1d9f87u,0x1d9f8au,entry);
+        this->call(0x1d9f87u,0x1d9f8au,entry,[&](State &v) {
+            if (this->trace || !native_frame_fixed_queries::complete(v,this->cursor,0x1d9f87u,entry))
+                route(v,entry,0x1d9f87u);
+        });
         kept={this->gp[edi],this->gp[esi]};this->compare32(this->gp[eax],logic::unavailable_kind);   // CMP EAX,6
         return this->gp[eax];
     }

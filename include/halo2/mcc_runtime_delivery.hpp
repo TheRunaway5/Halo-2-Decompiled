@@ -59,6 +59,10 @@ public:
     // Publication is atomic and unavailable while any schema/ownership issue
     // remains. Callers cannot receive a partly relocated original-ABI bank.
     SourceRuntimeCacheTagImage tag_image() const;
+    // Synchronous reads only. The delivery must remain alive and unchanged
+    // until the consumer finishes reading both immutable regions.
+    SourceRuntimeCacheTagView tag_view() const &;
+    SourceRuntimeCacheTagView tag_view() const && = delete;
     SourceRuntimeCacheBspImage bsp_image(std::size_t) const;
     std::uint32_t runtime_address(std::uint32_t source, std::size_t bytes) const;
     std::uint32_t source_address(std::uint32_t logical, std::size_t bytes) const;

@@ -79,7 +79,8 @@ TYPE_HOOKS_RAW = 'a675a2df835011f9d30052b7febd64b59ef28dcbe0dc11c9fedd5ca5571599
 TYPE_HOOKS_PREPARED = '9cfb4f8779ae63dd4fb3eef3dd3c32a33d477a1cf7114fc937cb1a787458d8c8'
 TYPE_HOOKS_REFERENCE = '68d5d3fcdbd353ff587f7928ad1eb1a0f3c7051ec0330aa3c76f2905afb6c54e'
 COLORS_RAW = 'e6a8118ebd03c8c88e2ba1872b0f83abf2e97e323231b370a11edd96c9818fa6'
-COLORS_PREPARED = '6500d3a176c6eb8c343e68decb5fa26736d2ae1736b49f01ae799aa8080917e0'
+COLORS_PREPARED = 'a24230c7be35ec87f6cacffcd7c8cbcc050ba94aed8ea3e185dcb32e6836c57d'
+COLORS_INITIALIZER = '    if (halo2::native_tu15_factory_colors::initialize(s, run_3dd00)) return;\n'
 FUNCTION_COLORS_RAW = '9dd01d7694183232f5707839686fd1176d1808dc49c74990f3fcc7f133f93f26'
 FUNCTION_COLORS_PREPARED = '0f6ac85bbc342603b07a52c1430ddb7e0be3d8a178b2ac5a17c54a28d7930aac'
 
@@ -123,19 +124,26 @@ def install(canonical, output):
     return install_function_colors(canonical, output), [*entries, '10db40']
 
 
+def color_fallback(prepared):
+    # The direct owner can decline before touching state, or hand off
+    # after a child turns on observation. Keep the prior initializer only
+    # on first entry to the fallback. Reentry labels are all downstream.
+    start = prepared.index('s.instruction_literal(0xc0270u)')
+    tail = prepared.index('\n', prepared.index('0xc02d2u')) + 1
+    replacement = prepared[:start] + COLORS_INITIALIZER + prepared[tail:]
+    return replacement.replace('Lc0667: s.instruction_literal', 's.instruction_literal', 1)
+
+
 def install_color_entry(canonical, output):
     entry = 'c0270'
     original = function(canonical, entry)
     prepared = function(output, entry)
-    call = '    if (halo2::native_tu15_factory_colors::initialize(s, run_3dd00)) return;\n'
     if sha256(original.encode()).hexdigest() != COLORS_RAW:
         raise ValueError('Canonical TU1.5 factory change colors changed')
-    if call not in prepared:
+    if COLORS_INITIALIZER not in prepared:
         if sha256(prepared.encode()).hexdigest() != COLORS_PREPARED:
             raise ValueError('Prepared TU1.5 factory change colors changed')
-        prepared_tail = prepared.index('\n', prepared.index('0xc02d2u')) + 1
-        replacement = prepared[:prepared.index('\n') + 1] + call + prepared[prepared_tail:]
-        replacement = replacement.replace('Lc0667: s.instruction_literal', 's.instruction_literal', 1)
+        replacement = color_fallback(prepared)
         output = output.replace(prepared, replacement, 1)
     if COLORS_INCLUDE not in output:
         output = COLORS_INCLUDE + output

@@ -14,10 +14,13 @@ struct Reader {
     std::uint32_t word(){require(cursor<words.size(),"model build fixture truncated");return words[cursor++];}
     void done(){require(cursor==words.size(),"model build fixture trailing words");}
 };
-std::vector<std::uint32_t> solve(std::span<const std::uint32_t> input,unsigned& boundaries,std::uint32_t schema) {
+std::vector<std::uint32_t> solve(std::span<const std::uint32_t> input,unsigned& boundaries,std::uint32_t schema,bool borrow) {
     Reader r{input};std::array<std::uint32_t,6> a{};for(auto& v:a)v=r.word();
     const auto force=r.word(),mode=r.word();SourceModelBuildWorld build;build.scratch=r.word();
     auto& w=build.admission;auto& m=w.memory;
+    build.borrow_bindings=borrow;
+    build.readonly_cache_lookups=borrow;
+    if(borrow)m.temporary_regions=build.scratch+0x3300u;
     m.banks.tag_table=r.word();m.banks.objects=r.word();m.render_cache_pool=r.word();m.render_frame=r.word();m.view=std::bit_cast<std::int32_t>(r.word());
     w.first_person_owner=r.word();w.first_person_models=std::bit_cast<std::int16_t>(std::uint16_t(r.word()));w.view_modifier=r.word()!=0;w.ordinary_maximum=std::bit_cast<std::int32_t>(r.word());w.rasterizer=r.word();
     build.nodes.resource_cache_present=r.word()!=0;build.cached_models=r.word();build.view_owner=r.word();build.view_players=r.word();build.arena_cursor=r.word();build.arena=r.word();
@@ -33,6 +36,11 @@ std::vector<std::uint32_t> solve(std::span<const std::uint32_t> input,unsigned& 
         return std::span(it->second).subspan(offset,extent);
     };
     m.banks.read=[&](std::uint32_t at,std::size_t n)->std::span<const std::byte>{return view(at,n);};m.write=view;
+    if(borrow)w.reset_sort_orders=[&](std::uint32_t at,std::span<const std::uint32_t> words) {
+        require(words.size()==40,"model sort reset extent changed");
+        std::memcpy(view(at,words.size_bytes()).data(),words.data(),words.size_bytes());
+        return true;
+    };
     const auto word=[&](std::uint32_t at){std::uint32_t value;const auto raw=view(at,4);std::memcpy(&value,raw.data(),4);return value;};
     std::vector<std::vector<std::uint32_t>> events(r.word());for(auto& row:events){row.resize(r.word());for(auto& v:row)v=r.word();}r.done();unsigned used=0;
     const auto event=[&](std::initializer_list<std::uint32_t> values)->Reader {
@@ -99,7 +107,14 @@ int main(int argc,char** argv)try {
     std::vector<std::uint32_t> data(std::size_t(size)/4);f.seekg(0);require(bool(f.read(reinterpret_cast<char*>(data.data()),size)),"model build fixture read");
     Reader r{data};require(r.word()==0x42444d53,"model build fixture magic");const auto schema=r.word();require(schema==1 || schema==2,"model build fixture schema");const auto count=r.word();unsigned boundaries=0;std::uint64_t checked=0;
     for(unsigned i=0;i<count;++i){const auto ni=r.word(),no=r.word();require(std::uint64_t(r.cursor)+ni+no<=data.size(),"model build case extent");std::vector<std::uint32_t> result;
-        try{result=solve(r.words.subspan(r.cursor,ni),boundaries,schema);}catch(const std::exception& e){throw FormatError("model build case"+std::to_string(i)+": "+e.what());}
+        try{
+            const auto input=r.words.subspan(r.cursor,ni);
+            const auto before=boundaries;
+            result=solve(input,boundaries,schema,false);
+            unsigned borrowed_events=0;
+            require(solve(input,borrowed_events,schema,true)==result,"borrowed model bindings changed a retained word");
+            require(borrowed_events==boundaries-before,"borrowed model bindings changed the owner event count");
+        }catch(const std::exception& e){throw FormatError("model build case"+std::to_string(i)+": "+e.what());}
         r.cursor+=ni;require(result.size()==no,"model build output size differs");
         for(unsigned j=0;j<no;++j)if(result[j]!=r.words[r.cursor+j])throw FormatError("model build case"+std::to_string(i)+" word"+std::to_string(j)+" got"+std::to_string(result[j])+" expected"+std::to_string(r.words[r.cursor+j]));
         r.cursor+=no;checked+=no;

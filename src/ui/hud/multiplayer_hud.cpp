@@ -1,4 +1,5 @@
 #include "halo2/action_prompt_bindings.hpp"
+#include "halo2/detail/local_presentation_adapters.hpp"
 #include "halo2/hud.hpp"
 #include "halo2/mcc_hud_bitmap_geometry.hpp"
 #include "halo2/slayer.hpp"
@@ -12,9 +13,11 @@
 #include "halo2/frontend_emblem.hpp"
 #include "halo2/gameplay_font_source.hpp"
 #include "halo2/texture.hpp"
+#include "local_hud_images.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <limits>
 #include <string_view>
@@ -432,7 +435,7 @@ bool hud_widget_visible(const HudWidget &w,
   return yes;
 }
 struct MultiplayerHud::Continuity {
-  std::thread::id executor=std::this_thread::get_id();std::uint64_t revision{};bool busy{},alive=true;
+  detail::LocalPresentationAdapters::Owner executor;std::uint64_t revision{};bool busy{},alive=true;
   bool own()const noexcept{return executor==std::this_thread::get_id()&&alive;}
 };
 class MultiplayerHud::Call {
@@ -719,6 +722,9 @@ std::optional<unsigned> MultiplayerHud::motion_sensor_material(unsigned view)con
   return sensors_.at(view).material;
 }
 MultiplayerHud::~MultiplayerHud(){continuity_->alive=false;}
+void MultiplayerHud::attach_presentation(detail::LocalPresentationAdapters& adapters) {
+    adapters.attach(continuity_->executor,continuity_->busy);
+}
 bool MultiplayerHud::Checkpoint::valid()const noexcept{const auto owner=data_?data_->owner.lock():nullptr;return owner&&owner->own();}
 MultiplayerHud::Checkpoint MultiplayerHud::checkpoint()const {
   Call call(*this,false);Checkpoint out;out.data_=std::make_shared<const Checkpoint::Data>(Checkpoint::Data{
@@ -844,6 +850,12 @@ void MultiplayerHud::animate(const MultiplayerState &s, unsigned id,
   }
   win.tick = s.tick;
   win.initialized = true;
+  // The local display must finish HUD composition before releasing gameplay.
+  // Keep the widget order and all writes here, while evaluating each set of
+  // identical image inputs once. No borrowed state escapes this call.
+  static const bool inline_images=std::getenv("HALO2_REFERENCE_INLINE_HUD_IMAGES") ||
+      std::getenv("HALO2_REFERENCE_FRAME_HUD");
+  const bool reuse_images=continuity_->executor.on_display() && !inline_images;
   std::vector<Vec3> palette;
   for(const auto &color:content_.score_appearance_colors)palette.push_back(std::bit_cast<Vec3>(color));
   for (unsigned i = 0; i < content_.widgets.size(); ++i) {
@@ -867,6 +879,9 @@ void MultiplayerHud::animate(const MultiplayerState &s, unsigned id,
       }
       auto &m = mesh_.materials.at(material);
       const auto &pass = m.passes.at(m.forward_pass_index);
+      if(reuse_images && k &&
+         detail::local_hud_images::reuse(w.special,mesh_.materials[materials_[view][i].front()],m))
+        continue;
       m.forward_program = pass.program;
       if(m.ui_emblem_pass) {
         //Special1/2 selects the same salted own/rival datum as the score

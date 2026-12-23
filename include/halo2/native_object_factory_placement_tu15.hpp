@@ -13,6 +13,7 @@
 // live world memory; floating-point steps run under the caller's live x87
 // control word and MXCSR (`fp`). Callees that are not native yet are named
 // refusals (std::runtime_error), never a call into original code.
+namespace halo2 { class SourceRuntimeMemory; }
 namespace halo2::native_object_factory_tu15 {
 using PlacementFp=NativeTu15PhysicsFrameFp;
 
@@ -92,6 +93,10 @@ void object_create_physics_tree(SourcePhysicsContactMemory&,std::uint32_t root,s
 // BA630: reconnect the object to the map (location, clusters, lights,
 // activation, physics on first connection). `location` 0 computes it.
 void object_reconnect_to_map(SourcePhysicsContactMemory&,std::uint32_t object,std::uint32_t location,PlacementFp&);
+// Presentation only. The ordinary active-cluster check and BA630 share
+// the result of one point search. False leaves reconnection to the caller.
+bool reconnect_presented_if_active(SourceRuntimeMemory&,std::uint32_t object,std::uint32_t header,
+                                   std::uint32_t body,std::uint32_t active_bits,PlacementFp&);
 
 // ---- Relocation driver ----
 // A relocation input vector: an original memory address (0: none) or a

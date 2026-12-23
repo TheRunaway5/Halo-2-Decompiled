@@ -129,6 +129,8 @@ public:
   OnlineAccountSnapshot snapshot() const;
 private:
   friend class OnlineVoice;
+  friend class TheaterService;
+  OnlineMatchmakingResponse theater_request(const std::string &,std::stop_token) const;
   friend class DiscordPartyActivity;
   struct DiscordOperation {
     std::uint64_t serial{};

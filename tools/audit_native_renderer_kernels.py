@@ -35,14 +35,15 @@ def sha(data):
 def instructions(data):
     if len(data) < 20 or len(data) % 4 or len(data) > MAX_MODULE_BYTES:
         raise AuditError('SPIR-V extent is invalid or exceeds its declared bound')
-    words = struct.unpack('<' + 'I' * (len(data) // 4), data)
+    count = len(data) // 4
+    words = struct.unpack(f'<{count}I', data)
     if words[0] != 0x07230203 or not 0x10000 <= words[1] <= 0x10600 or words[4]:
         raise AuditError('SPIR-V header is invalid or unsupported')
     result = []
     at = 5
-    while at < len(words):
+    while at < count:
         length, opcode = words[at] >> 16, words[at] & 65535
-        if not length or at + length > len(words):
+        if not length or at + length > count:
             raise AuditError('SPIR-V instruction escapes its module')
         result.append((opcode, words[at + 1:at + length]))
         at += length
@@ -58,6 +59,9 @@ def audit_spirv(data):
 def audit_instructions(ops):
     """Audit an already decoded module from instructions(), without decoding twice."""
     types, constants, variables, names = {}, {}, {}, {}
+    # Keep the original order, but revisit only pointer-producing instructions
+    # during propagation and only read operands after it reaches a fixed point.
+    pointer_ops, reads = [], []
     for op, args in ops:
         if 19 <= op <= 39 and args:
             types[args[0]] = (op, args[1:])
@@ -67,6 +71,12 @@ def audit_instructions(ops):
             variables[args[1]] = args[0]
         elif op == 5 and len(args) >= 2:
             names[args[0]] = struct.pack('<' + 'I' * (len(args) - 1), *args[1:]).split(b'\0', 1)[0].decode('utf-8', 'replace')
+        elif op in (65, 66, 67, 83, 169, 245):
+            pointer_ops.append((op, args))
+        elif op == 61 and len(args) >= 3:
+            reads.append(args[2])
+        elif op in (63, 64) and len(args) >= 2:
+            reads.append(args[1])
 
     def bank_kind(type_id):
         op, args = types.get(type_id, (0, ()))
@@ -106,7 +116,7 @@ def audit_instructions(ops):
     paths = {root: {(root, ())} for root in roots}
     for _ in range(len(ops) + 1):
         changed = False
-        for op, args in ops:
+        for op, args in pointer_ops:
             additions = set()
             if op in (65, 66, 67) and len(args) >= 3:
                 for root, previous in paths.get(args[2], ()):
@@ -166,14 +176,12 @@ def audit_instructions(ops):
 
     violations = set()
     read_count = 0
-    for op, args in ops:
-        pointers = [args[2]] if op == 61 and len(args) >= 3 else [args[1]] if op in (63, 64) and len(args) >= 2 else []
-        for pointer in pointers:
-            for root, path in paths.get(pointer, ()):
-                read_count += 1
-                violation = read_violation(root, path)
-                if violation:
-                    violations.add((violation, root, path))
+    for pointer in reads:
+        for root, path in paths.get(pointer, ()):
+            read_count += 1
+            violation = read_violation(root, path)
+            if violation:
+                violations.add((violation, root, path))
     rows = [{'kind': kind, 'owner_id': root, 'owner_debug_name': names.get(root),
              'constant_index_path': list(path)}
             for kind, root, path in sorted(violations, key=lambda row: (row[0], row[1], str(row[2])))]

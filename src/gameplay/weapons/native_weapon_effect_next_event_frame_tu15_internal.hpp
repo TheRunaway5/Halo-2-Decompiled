@@ -6,6 +6,7 @@ struct Resume {
 };
 
 class Frame {
+    using Input = native_frame_effect_transfer::EventInput;
     Memory &memory;
     Abi &abi;
     const Observer &observer;
@@ -89,16 +90,18 @@ class Frame {
         return !equal();
     }
 
-    void open() {
+    void open(const Input *input) {
         auto &gp = abi.gp;
         gp[4] = iterator_flags(registers, gp[4], 8u, 4, true);
         gp[1] = load(0x17c023u, 0x4f0414u);
         recheck(0x17c029u);
-        save(0x17c029u, gp[3]);
-        recheck(0x17c02au);
-        save(0x17c02au, gp[5]);
-        recheck(0x17c02bu);
-        gp[5] = load(0x17c02bu, gp[4] + 0x14u);
+        if (!input || !input->transfer(Input::Step::saves, memory, abi, observer, services)) {
+            save(0x17c029u, gp[3]);
+            recheck(0x17c02au);
+            save(0x17c02au, gp[5]);
+            recheck(0x17c02bu);
+            gp[5] = load(0x17c02bu, gp[4] + 0x14u);
+        }
         recheck(0x17c02fu);
         gp[0] = load(0x17c02fu, gp[5] + 4u);
         recheck(0x17c032u);
@@ -225,8 +228,13 @@ class Frame {
         return (abi.eflags & 0x41u) != 0;
     }
 
-    void close() {
+    void close(const Input *input) {
         auto &gp = abi.gp;
+        if (input && input->transfer(Input::Step::finish, memory, abi, observer, services)) {
+            gp[4] = iterator_flags(registers, gp[4], 8u, 4, false);
+            gp[4] += 8u;
+            return;
+        }
         gp[7] = restore(0x17c128u);
         recheck(0x17c129u);
         gp[6] = restore(0x17c129u);
@@ -245,15 +253,15 @@ public:
         : memory(memory), abi(abi), observer(observer), services(services),
           cursor(services.instruction ? &services.instruction_cursor : nullptr) {}
 
-    void run() {
-        open();
+    void run(const Input *input) {
+        open(input);
         for (;;) {
             next_candidate();
             if (!needs_random_draw()) break;
             update_random_stream();
             if (accept_draw()) break;
         }
-        close();
+        close(input);
     }
 };
 

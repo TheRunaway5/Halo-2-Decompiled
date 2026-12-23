@@ -1,5 +1,6 @@
 """Check original shared-map routing without copying map or program banks."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -41,9 +42,14 @@ def verify(repo_root, owner, cache=None):
         if cache is not None:
             cache = Path(cache)
             shared = exporter.authenticated_shared_source(cache)
-            expected = json.loads((tools / 'data/mcc-native-character-shared.json').read_bytes())
-            assert exporter.generate(cache)[0] == expected
-            assert exporter.generate(cache, shared)[0] == expected
+            expected = (tools / 'data/mcc-native-character-shared.json').read_bytes()
+            manifest = json.loads((Path(repo_root) / 'tests/fixtures/mcc-native-character-shared-v7.json').read_bytes())
+            for donor in (None, shared):
+                policy, fixture = exporter.generate(cache, donor)
+                # The exporter serializes address pairs as JSON arrays. Check
+                # exactly the bytes its --check mode and the runtime consume.
+                assert (json.dumps(policy, indent=2, sort_keys=True) + '\n').encode() == expected
+                assert hashlib.sha256(exporter.canonical(fixture)).hexdigest() == manifest['source_fixture_sha256']
             try:
                 exporter.generate(cache, override)
             except ValueError as error:

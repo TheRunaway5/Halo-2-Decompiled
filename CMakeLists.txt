@@ -805,18 +805,44 @@ else()
 endif()
 add_library(halo2_systems src/physics/collision/collision.cpp src/campaign/ai/navigation.cpp src/core/kernels.cpp src/campaign/scripting/scripts.cpp src/audio/audio.cpp src/audio/sound_classes.cpp src/assets/residency.cpp src/platform/media/movie.cpp src/gameplay/camera/camera_motion.cpp src/runtime/scene.cpp src/gameplay/simulation.cpp src/gameplay/multiplayer/multiplayer.cpp src/network/multiplayer_network.cpp src/ui/frontend_state.cpp src/ui/frontend_painter.cpp)
 target_sources(halo2_systems PRIVATE src/campaign/scripting/script_null_global.cpp)
-add_library(halo2_theater_film STATIC src/gameplay/theater_film.cpp)
+add_library(halo2_theater_film STATIC src/gameplay/theater_film.cpp src/gameplay/theater_library.cpp)
 target_include_directories(halo2_theater_film PRIVATE src)
 target_link_libraries(halo2_theater_film PUBLIC halo2_game_variant SDL2::SDL2 PRIVATE OpenSSL::Crypto ZLIB::ZLIB)
 target_sources(halo2_systems PRIVATE src/gameplay/theater.cpp src/ui/theater_overlay.cpp)
 target_link_libraries(halo2_systems PUBLIC halo2_theater_film)
+add_library(halo2_forge STATIC src/gameplay/forge_storage.cpp src/gameplay/forge_geometry.cpp
+    src/network/forge_session.cpp)
+target_link_libraries(halo2_forge PUBLIC halo2_game_variant SDL2::SDL2 PRIVATE nlohmann_json::nlohmann_json)
+target_sources(halo2_systems PRIVATE src/gameplay/forge.cpp src/gameplay/forge_world.cpp
+    src/physics/forge_physics.cpp src/physics/forge_dynamics.cpp src/ui/forge_overlay.cpp)
+target_link_libraries(halo2_systems PUBLIC halo2_forge)
 if(BUILD_TESTING)
+    add_executable(forge_geometry_tests tests/forge_geometry_tests.cpp)
+    target_link_libraries(forge_geometry_tests PRIVATE halo2_forge)
+    add_test(NAME forge_geometry COMMAND forge_geometry_tests)
+    add_executable(forge_reticle_tests tests/forge_reticle_tests.cpp)
+    target_include_directories(forge_reticle_tests PRIVATE src include)
+    add_test(NAME forge_reticle COMMAND forge_reticle_tests)
+    add_executable(forge_session_tests tests/forge_session_tests.cpp)
+    target_link_libraries(forge_session_tests PRIVATE halo2_forge)
+    add_test(NAME forge_session COMMAND forge_session_tests)
+    add_library(forge_test_support STATIC src/core/kernels.cpp src/physics/collision/collision.cpp
+        src/runtime/native_parallel.cpp src/gameplay/forge.cpp src/gameplay/forge_world.cpp
+        src/physics/forge_dynamics.cpp)
+    target_link_libraries(forge_test_support PUBLIC halo2_forge Threads::Threads)
+    foreach(test IN ITEMS editor world dynamics)
+        add_executable(forge_${test}_tests tests/forge_${test}_tests.cpp)
+        target_link_libraries(forge_${test}_tests PRIVATE forge_test_support)
+        add_test(NAME forge_${test} COMMAND forge_${test}_tests)
+    endforeach()
     add_executable(theater_film_tests tests/theater_film_tests.cpp)
     target_link_libraries(theater_film_tests PRIVATE halo2_theater_film)
     add_test(NAME theater_film_storage COMMAND theater_film_tests)
-    add_executable(theater_playback_tests tests/theater_playback_tests.cpp src/gameplay/theater.cpp
+    add_library(theater_playback_test_support STATIC src/gameplay/theater.cpp
         src/physics/collision/collision.cpp src/runtime/native_parallel.cpp)
-    target_link_libraries(theater_playback_tests PRIVATE halo2_theater_film SDL2::SDL2 Threads::Threads)
+    target_link_libraries(theater_playback_test_support PUBLIC halo2_theater_film SDL2::SDL2 Threads::Threads)
+    add_executable(theater_playback_tests tests/theater_playback_tests.cpp)
+    target_link_libraries(theater_playback_tests PRIVATE theater_playback_test_support)
     add_test(NAME theater_playback_controls COMMAND theater_playback_tests)
 endif()
 target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/multiplayer_defusal.cpp)
@@ -1968,6 +1994,9 @@ add_test(NAME native_grenade_presentation COMMAND grenade_presentation_tests)
 add_executable(world_presentation_tests tests/world_presentation_tests.cpp src/runtime/source_runtime_memory.cpp)
 target_link_libraries(world_presentation_tests PRIVATE halo2_systems)
 add_test(NAME native_world_presentation COMMAND world_presentation_tests)
+add_test(NAME native_world_presentation_narrow COMMAND world_presentation_tests)
+set_tests_properties(native_world_presentation_narrow PROPERTIES
+    ENVIRONMENT "HALO2_REFERENCE_NARROW_SCENE_FIELDS=1")
 add_executable(vehicle_camera_presentation_tests tests/vehicle_camera_presentation_tests.cpp)
 target_link_libraries(vehicle_camera_presentation_tests PRIVATE halo2_systems)
 add_test(NAME native_vehicle_camera_presentation COMMAND vehicle_camera_presentation_tests)
@@ -2421,14 +2450,612 @@ if(BUILD_TESTING)
     add_executable(source_runtime_memory_tests tests/source_runtime_memory_tests.cpp)
     target_link_libraries(source_runtime_memory_tests PRIVATE halo2_systems)
     add_test(NAME source_runtime_retained_memory COMMAND source_runtime_memory_tests)
+    add_executable(source_runtime_render_fields_tests tests/source_runtime_render_fields_tests.cpp
+        src/runtime/source_runtime_memory.cpp)
+    target_include_directories(source_runtime_render_fields_tests PRIVATE include src)
+    target_link_libraries(source_runtime_render_fields_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8
+       AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+        target_compile_definitions(source_runtime_render_fields_tests PRIVATE HALO2_TEST_RENDER_FIELD_MAPPINGS=1)
+        target_link_options(source_runtime_render_fields_tests PRIVATE
+            "LINKER:--wrap=mmap" "LINKER:--wrap=madvise" "LINKER:--wrap=munmap")
+    endif()
+    add_test(NAME source_runtime_render_fields COMMAND source_runtime_render_fields_tests)
+    if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$")
+        set(frame_tick_reference "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test/tick_reference.inc")
+        set(frame_tick_source "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/physics_live_support_tu15_generated.cpp")
+        set(frame_tick_extractor "${CMAKE_CURRENT_SOURCE_DIR}/tools/extract_native_frame_tick_test.py")
+        add_custom_command(OUTPUT "${frame_tick_reference}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test"
+            COMMAND "${Python3_EXECUTABLE}" -B "${frame_tick_extractor}" "${frame_tick_source}" "${frame_tick_reference}"
+            DEPENDS "${frame_tick_source}" "${frame_tick_extractor}" VERBATIM)
+        add_executable(native_tu15_frame_tick_tests tests/native_tu15_frame_tick_tests.cpp
+            src/runtime/source_runtime_memory.cpp "${frame_tick_reference}")
+        target_include_directories(native_tu15_frame_tick_tests PRIVATE include src
+            "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test")
+        target_link_libraries(native_tu15_frame_tick_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_tick_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_tick COMMAND native_tu15_frame_tick_tests)
+        add_executable(native_tu15_frame_effect_creation_tests
+            tests/native_tu15_frame_effect_creation_tests.cpp
+            src/runtime/source_runtime_memory.cpp
+            src/runtime/source_runtime_host_physical_memory.cpp
+            src/gameplay/weapons/native_weapon_effect_dispatch_tu15.cpp)
+        target_include_directories(native_tu15_frame_effect_creation_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_effect_creation_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_effect_creation_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_effect_creation COMMAND native_tu15_frame_effect_creation_tests)
+        add_executable(native_tu15_frame_effect_systems_tests tests/native_tu15_frame_effect_systems_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_effect_systems_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_effect_systems_tests PRIVATE
+            halo2_snapshot_storage halo2_native_weapon_effect_dispatch_tu15 Threads::Threads)
+        target_compile_options(native_tu15_frame_effect_systems_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_effect_systems COMMAND native_tu15_frame_effect_systems_tests)
+        add_test(NAME native_tu15_frame_effect_systems_reference COMMAND native_tu15_frame_effect_systems_tests)
+        add_test(NAME native_tu15_frame_effect_systems_iterator_reference COMMAND native_tu15_frame_effect_systems_tests)
+        set_tests_properties(native_tu15_frame_effect_systems_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_EFFECT_SYSTEMS=1")
+        set_tests_properties(native_tu15_frame_effect_systems_iterator_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_WEAPON_EFFECT_LOCATION_ITERATOR=1")
+        add_executable(native_tu15_frame_effect_transfer_tests tests/native_tu15_frame_effect_transfer_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_effect_transfer_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_effect_transfer_tests PRIVATE
+            halo2_snapshot_storage halo2_native_weapon_effect_dispatch_tu15 Threads::Threads)
+        target_compile_options(native_tu15_frame_effect_transfer_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_effect_transfer COMMAND native_tu15_frame_effect_transfer_tests)
+        add_test(NAME native_tu15_frame_effect_transfer_reference COMMAND native_tu15_frame_effect_transfer_tests)
+        add_test(NAME native_tu15_frame_effect_transfer_location_reference COMMAND native_tu15_frame_effect_transfer_tests)
+        set_tests_properties(native_tu15_frame_effect_transfer_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_EFFECT_TRANSFER=1")
+        set_tests_properties(native_tu15_frame_effect_transfer_location_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_LOCATION_TRANSFER=1")
+        add_test(NAME native_tu15_frame_effect_transfer_particle_reference COMMAND native_tu15_frame_effect_transfer_tests)
+        set_tests_properties(native_tu15_frame_effect_transfer_particle_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_PARTICLE_TRANSFER=1")
+        add_executable(native_tu15_frame_effect_event_tests tests/native_tu15_frame_effect_event_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_effect_event_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_effect_event_tests PRIVATE
+            halo2_snapshot_storage halo2_native_weapon_effect_dispatch_tu15 Threads::Threads)
+        target_compile_options(native_tu15_frame_effect_event_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_effect_event COMMAND native_tu15_frame_effect_event_tests)
+        add_test(NAME native_tu15_frame_effect_event_reference COMMAND native_tu15_frame_effect_event_tests)
+        set_tests_properties(native_tu15_frame_effect_event_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_EVENT_TRANSFER=1")
+        add_test(NAME native_tu15_frame_effect_event_vector_reference COMMAND native_tu15_frame_effect_event_tests)
+        set_tests_properties(native_tu15_frame_effect_event_vector_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_EFFECT_VECTOR_TRANSFER=1")
+        add_executable(native_tu15_frame_effect_iterator_tests tests/native_tu15_frame_effect_iterator_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_effect_iterator_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_effect_iterator_tests PRIVATE
+            halo2_snapshot_storage halo2_native_weapon_effect_dispatch_tu15 Threads::Threads)
+        target_compile_options(native_tu15_frame_effect_iterator_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_effect_iterator COMMAND native_tu15_frame_effect_iterator_tests)
+        add_test(NAME native_tu15_frame_effect_iterator_reference COMMAND native_tu15_frame_effect_iterator_tests)
+        set_tests_properties(native_tu15_frame_effect_iterator_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_ITERATOR_TRANSFER=1")
+        add_executable(native_tu15_frame_steering_power_tests tests/native_tu15_frame_steering_power_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_steering_power_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_steering_power_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_steering_power_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_steering_power COMMAND native_tu15_frame_steering_power_tests)
+        add_test(NAME native_tu15_frame_steering_power_reference COMMAND native_tu15_frame_steering_power_tests)
+        set_tests_properties(native_tu15_frame_steering_power_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_STEERING_POWER=1")
+        add_executable(native_tu15_gameplay_ray_transfer_tests tests/native_tu15_gameplay_ray_transfer_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_gameplay_ray_transfer_tests PRIVATE include src)
+        target_link_libraries(native_tu15_gameplay_ray_transfer_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_gameplay_ray_transfer_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_gameplay_ray_transfer COMMAND native_tu15_gameplay_ray_transfer_tests)
+        add_test(NAME native_tu15_gameplay_ray_transfer_reference COMMAND native_tu15_gameplay_ray_transfer_tests reference)
+        set_tests_properties(native_tu15_gameplay_ray_transfer_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_GAMEPLAY_RAY=1")
+        add_executable(native_tu15_frame_agent_pair_tests tests/native_tu15_frame_agent_pair_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_agent_pair_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_agent_pair_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_agent_pair_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_agent_pair COMMAND native_tu15_frame_agent_pair_tests)
+        add_test(NAME native_tu15_frame_agent_pair_reference COMMAND native_tu15_frame_agent_pair_tests)
+        set_tests_properties(native_tu15_frame_agent_pair_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_AGENT_PAIR=1")
+        add_executable(native_tu15_frame_ray_handoff_tests tests/native_tu15_frame_ray_handoff_tests.cpp)
+        target_include_directories(native_tu15_frame_ray_handoff_tests PRIVATE include src)
+        target_compile_options(native_tu15_frame_ray_handoff_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_ray_handoff COMMAND native_tu15_frame_ray_handoff_tests)
+        add_executable(native_tu15_frame_projected_ray_tests tests/native_tu15_frame_projected_ray_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/rendering/models/source_model_inline_cpu_bitmap_tu15.cpp
+            src/assets/cache.cpp)
+        target_include_directories(native_tu15_frame_projected_ray_tests PRIVATE include src)
+        target_compile_options(native_tu15_frame_projected_ray_tests PRIVATE -ffunction-sections -fdata-sections
+            -fno-fast-math -ffp-contract=off -frounding-math)
+        target_link_libraries(native_tu15_frame_projected_ray_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        if(APPLE)
+            target_link_options(native_tu15_frame_projected_ray_tests PRIVATE -Wl,-dead_strip)
+        else()
+            target_link_options(native_tu15_frame_projected_ray_tests PRIVATE -Wl,--gc-sections)
+        endif()
+        add_test(NAME native_tu15_frame_projected_ray COMMAND native_tu15_frame_projected_ray_tests)
+        add_test(NAME native_tu15_frame_projected_ray_reference COMMAND native_tu15_frame_projected_ray_tests)
+        set_tests_properties(native_tu15_frame_projected_ray_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_LIGHTMAP_RAY=1")
+        add_executable(native_tu15_frame_light_model_tests tests/native_tu15_frame_light_model_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_light_model_tests PRIVATE include src)
+        target_compile_options(native_tu15_frame_light_model_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        target_link_libraries(native_tu15_frame_light_model_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        add_test(NAME native_tu15_frame_light_model COMMAND native_tu15_frame_light_model_tests)
+        add_test(NAME native_tu15_frame_light_model_reference COMMAND native_tu15_frame_light_model_tests)
+        set_tests_properties(native_tu15_frame_light_model_reference PROPERTIES ENVIRONMENT "HALO2_REFERENCE_FRAME_LIGHT_MODEL=1")
+        add_executable(native_tu15_frame_particle_ray_tests tests/native_tu15_frame_particle_ray_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_particle_ray_tests PRIVATE include src)
+        target_compile_options(native_tu15_frame_particle_ray_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        target_link_libraries(native_tu15_frame_particle_ray_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        add_test(NAME native_tu15_frame_particle_ray COMMAND native_tu15_frame_particle_ray_tests)
+        add_test(NAME native_tu15_frame_particle_ray_reference COMMAND native_tu15_frame_particle_ray_tests)
+        set_tests_properties(native_tu15_frame_particle_ray_reference PROPERTIES ENVIRONMENT "HALO2_REFERENCE_FRAME_PARTICLE_RAY=1")
+        add_test(NAME native_tu15_frame_particle_root_reference COMMAND native_tu15_frame_particle_ray_tests)
+        set_tests_properties(native_tu15_frame_particle_root_reference PROPERTIES ENVIRONMENT "HALO2_REFERENCE_FRAME_PARTICLE_ROOT=1")
+        add_test(NAME native_tu15_frame_lightmap_ray_reference COMMAND native_tu15_frame_particle_ray_tests)
+        set_tests_properties(native_tu15_frame_lightmap_ray_reference PROPERTIES ENVIRONMENT "HALO2_REFERENCE_FRAME_LIGHTMAP_RAY=1")
+        add_test(NAME native_tu15_frame_gameplay_ray_reference COMMAND native_tu15_frame_particle_ray_tests)
+        set_tests_properties(native_tu15_frame_gameplay_ray_reference PROPERTIES ENVIRONMENT "HALO2_REFERENCE_FRAME_GAMEPLAY_RAY=1")
+        add_executable(native_tu15_frame_stores_tests tests/native_tu15_frame_stores_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_runtime_host_physical_memory.cpp)
+        target_include_directories(native_tu15_frame_stores_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_stores_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        add_test(NAME native_tu15_frame_stores COMMAND native_tu15_frame_stores_tests)
+        add_executable(native_tu15_particle_curve_tests tests/native_tu15_particle_curve_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_runtime_host_physical_memory.cpp)
+        target_include_directories(native_tu15_particle_curve_tests PRIVATE include src)
+        target_link_libraries(native_tu15_particle_curve_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_particle_curve_tests PRIVATE -ffunction-sections -fdata-sections
+            -fno-fast-math -ffp-contract=off -frounding-math)
+        target_link_options(native_tu15_particle_curve_tests PRIVATE -Wl,--gc-sections)
+        add_test(NAME native_tu15_particle_curve COMMAND native_tu15_particle_curve_tests)
+        add_executable(native_tu15_frame_node_chain_tests tests/native_tu15_frame_node_chain_tests.cpp
+            src/rendering/models/source_model_node_bank.cpp src/rendering/models/source_model_palette.cpp
+            src/core/transform.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_runtime_host_physical_memory.cpp)
+        target_include_directories(native_tu15_frame_node_chain_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_node_chain_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_node_chain_tests PRIVATE -ffunction-sections -fdata-sections
+            -fno-fast-math -ffp-contract=off -frounding-math)
+        if(APPLE)
+            target_link_options(native_tu15_frame_node_chain_tests PRIVATE -Wl,-dead_strip)
+        else()
+            target_link_options(native_tu15_frame_node_chain_tests PRIVATE -Wl,--gc-sections)
+        endif()
+        add_test(NAME native_tu15_frame_node_chain COMMAND native_tu15_frame_node_chain_tests)
+        add_test(NAME native_tu15_frame_deferred_rows_reference
+            COMMAND native_tu15_frame_node_chain_tests --deferred-children)
+        set_tests_properties(native_tu15_frame_deferred_rows_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_DEFERRED_RENDER_ROWS=1")
+        add_executable(native_tu15_frame_codec_tests tests/native_tu15_frame_codec_tests.cpp
+            src/gameplay/objects/native_object_factory_deviceanim_tu15.cpp src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_codec_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_codec_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_codec_tests PRIVATE -ffunction-sections -fdata-sections
+            -fno-fast-math -ffp-contract=off -frounding-math)
+        if(APPLE)
+            target_link_options(native_tu15_frame_codec_tests PRIVATE -Wl,-dead_strip)
+        else()
+            target_link_options(native_tu15_frame_codec_tests PRIVATE -Wl,--gc-sections)
+        endif()
+        add_test(NAME native_tu15_frame_codec COMMAND native_tu15_frame_codec_tests)
+        add_test(NAME native_tu15_frame_codec_reference COMMAND native_tu15_frame_codec_tests)
+        set_tests_properties(native_tu15_frame_codec_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_CODEC_SAMPLING=1")
+        add_test(NAME native_tu15_frame_codec_scalar_rotation COMMAND native_tu15_frame_codec_tests)
+        set_tests_properties(native_tu15_frame_codec_scalar_rotation PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_CODEC_ROTATIONS=1")
+        add_executable(native_tu15_frame_iterator_tests tests/native_tu15_frame_iterator_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_iterator_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_iterator_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        add_test(NAME native_tu15_frame_iterator COMMAND native_tu15_frame_iterator_tests)
+        add_executable(native_tu15_frame_definition_tests tests/native_tu15_frame_definition_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_frame_definition_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_definition_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_definition_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_definition COMMAND native_tu15_frame_definition_tests)
+        add_executable(native_tu15_placement_point_leaf_tests tests/native_tu15_placement_point_leaf_tests.cpp)
+        target_include_directories(native_tu15_placement_point_leaf_tests PRIVATE include src)
+        target_compile_options(native_tu15_placement_point_leaf_tests PRIVATE -ffunction-sections -fdata-sections
+            -fno-fast-math -ffp-contract=off -frounding-math)
+        if(APPLE)
+            target_link_options(native_tu15_placement_point_leaf_tests PRIVATE -Wl,-dead_strip)
+        else()
+            target_link_options(native_tu15_placement_point_leaf_tests PRIVATE -Wl,--gc-sections)
+        endif()
+        add_test(NAME native_tu15_placement_point_leaf COMMAND native_tu15_placement_point_leaf_tests)
+        add_executable(native_tu15_spatial_direct_pages_tests tests/native_tu15_spatial_direct_pages_tests.cpp
+            src/physics/native_tu15_object_detachment.cpp src/physics/native_tu15_object_spatial_packet.cpp
+            src/physics/native_tu15_object_deletion.cpp src/physics/native_tu15_activation_services.cpp)
+        target_include_directories(native_tu15_spatial_direct_pages_tests PRIVATE include)
+        add_test(NAME native_tu15_spatial_direct_pages COMMAND native_tu15_spatial_direct_pages_tests)
+        foreach(frame_part IN ITEMS marker effect_reset trigger bitmap search descriptor_nodes gather resource_query geometry_read item_detach slots pair_cache simplex lift)
+            set(frame_extractor "${frame_tick_extractor}")
+            if(frame_part STREQUAL marker)
+                set(frame_origin src/physics/vehicles/physics_vehicle_motion_generated.cpp)
+                set(frame_body marker_reference.inc)
+            elseif(frame_part STREQUAL search OR frame_part STREQUAL descriptor_nodes)
+                set(frame_origin "${frame_tick_source}")
+                set(frame_body "${frame_part}_reference.inc")
+            elseif(frame_part STREQUAL geometry_read)
+                set(frame_origin src/physics/physics_live_world_tu15.cpp)
+                set(frame_body geometry_read_reference.inc)
+            elseif(frame_part STREQUAL item_detach)
+                set(frame_origin src/rendering/renderer/source_scene_device_constructor_tu15_generated.cpp)
+                set(frame_body item_detach_reference.inc)
+            elseif(frame_part STREQUAL resource_query)
+                set(frame_origin
+                    src/gameplay/units/source_combat_action_tu15_generated.cpp
+                    src/gameplay/units/death_cycle_runtime_tu15_generated.cpp
+                    src/rendering/source_geometry_cache_frame_tu15_generated.cpp
+                    src/rendering/models/source_model_render_tu15_generated.cpp
+                    src/runtime/source_map_world_support_tu15_generated.cpp
+                    tools/native_live_support_leaves_replacements.py
+                    tools/native_resource_busy_replacements.py
+                    tools/native_selected_operand_binding.py)
+                set(frame_body resource_query_reference.inc)
+            elseif(frame_part STREQUAL slots)
+                set(frame_origin
+                    src/rendering/effects/source_effect_particle_frame_tu15_generated.cpp
+                    src/rendering/effects/source_effect_light_view_tu15_generated.cpp
+                    src/campaign/ai/source_ai_frame_tu15_generated.cpp
+                    src/gameplay/units/source_combat_action_tu15_generated.cpp
+                    src/gameplay/units/death_cycle_runtime_tu15_generated.cpp
+                    src/gameplay/multiplayer/source_ctf_player_iterator_tu15_generated.cpp
+                    src/rendering/source_geometry_cache_frame_tu15_generated.cpp
+                    src/rendering/effects/source_contrail_geometry_tu15_generated.cpp
+                    src/rendering/effects/source_effect_particle_draw_tu15_generated.cpp
+                    src/rendering/shadows/source_shadow_frame_tu15_generated.cpp
+                    src/rendering/effects/source_lens_flare_tu15_generated.cpp
+                    tools/native_frame_misc_replacements.py
+                    tools/specialize_native_operands.py)
+                set(frame_body slots_reference.inc)
+            elseif(frame_part STREQUAL pair_cache OR frame_part STREQUAL simplex)
+                set(frame_origin src/physics/runtime/physics_world_runtime_generated.cpp
+                    tools/native_collision_pair_2f88d0_replacements.py)
+                if(frame_part STREQUAL pair_cache)
+                    list(APPEND frame_origin src/gameplay/units/death_cycle_runtime_tu15_generated.cpp)
+                endif()
+                set(frame_body "${frame_part}_reference.inc")
+            elseif(frame_part STREQUAL bitmap)
+                set(frame_origin "${frame_tick_source}")
+                set(frame_body bitmap_reference.inc)
+                set(frame_extractor "${CMAKE_CURRENT_SOURCE_DIR}/tools/extract_native_frame_bitmap_test.py")
+            elseif(frame_part STREQUAL lift)
+                set(frame_origin src/physics/physics_phantom_force_tu15_generated.cpp
+                    src/physics/physics_phantom_world_tu15_generated.cpp tools/native_vehicle_contact_updates_tu15.py)
+                set(frame_body lift_reference.inc)
+                set(frame_extractor "${CMAKE_CURRENT_SOURCE_DIR}/tools/extract_native_frame_lift.py")
+            elseif(frame_part STREQUAL gather)
+                set(frame_origin src/gameplay/objects/source_sandbox_special_tu15_generated.cpp
+                    src/rendering/renderer/source_scene_device_constructor_tu15_generated.cpp)
+                set(frame_body gather_reference.inc)
+                set(frame_extractor "${CMAKE_CURRENT_SOURCE_DIR}/tools/extract_native_frame_gather_test.py")
+            else()
+                set(frame_origin src/gameplay/units/death_cycle_runtime_tu15_generated.cpp)
+                if(frame_part STREQUAL trigger)
+                    set(frame_body trigger_reference.inc)
+                else()
+                    set(frame_body reset_reference.inc)
+                endif()
+            endif()
+            set(frame_file "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test/${frame_body}")
+            if(frame_part STREQUAL bitmap)
+                set(frame_args --source "${frame_tick_source}" --output "${frame_file}")
+            else()
+                set(frame_args "${frame_tick_source}" "${frame_file}")
+            endif()
+            add_custom_command(OUTPUT "${frame_file}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test"
+                COMMAND "${Python3_EXECUTABLE}" -B "${frame_extractor}" ${frame_args}
+                DEPENDS "${frame_tick_source}" "${frame_extractor}" ${frame_origin} VERBATIM)
+            set(frame_target "native_tu15_frame_${frame_part}_tests")
+            add_executable(${frame_target} tests/${frame_target}.cpp src/runtime/source_runtime_memory.cpp "${frame_file}")
+            target_include_directories(${frame_target} PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test")
+            target_link_libraries(${frame_target} PRIVATE halo2_snapshot_storage Threads::Threads)
+            if(frame_part STREQUAL effect_reset OR frame_part STREQUAL gather)
+                target_link_libraries(${frame_target} PRIVATE halo2_native_weapon_effect_dispatch_tu15)
+            elseif(frame_part STREQUAL simplex)
+                target_link_libraries(${frame_target} PRIVATE halo2_native_contact_features)
+            endif()
+            target_compile_options(${frame_target} PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+            add_test(NAME "native_tu15_frame_${frame_part}" COMMAND ${frame_target})
+            if(frame_part STREQUAL geometry_read OR frame_part STREQUAL item_detach)
+                string(TOUPPER "${frame_part}" frame_part_upper)
+                add_test(NAME native_tu15_frame_${frame_part}_reference COMMAND ${frame_target})
+                set_tests_properties(native_tu15_frame_${frame_part}_reference PROPERTIES
+                    ENVIRONMENT "HALO2_REFERENCE_FRAME_${frame_part_upper}=1")
+            endif()
+            if(frame_part STREQUAL resource_query OR frame_part STREQUAL slots OR frame_part STREQUAL pair_cache)
+                add_test(NAME native_tu15_frame_${frame_part}_verify COMMAND ${frame_target} verify)
+            endif()
+            if(frame_part MATCHES "^(resource_query|slots|pair_cache|simplex|lift)$")
+                add_test(NAME native_tu15_frame_${frame_part}_reference COMMAND ${frame_target} reference)
+            endif()
+            if(frame_part STREQUAL pair_cache)
+                add_test(NAME native_tu15_frame_pair_cache_collection_reference COMMAND ${frame_target})
+                set_tests_properties(native_tu15_frame_pair_cache_collection_reference PROPERTIES
+                    ENVIRONMENT "HALO2_REFERENCE_FRAME_COLLECTION_ARGUMENTS=1")
+                add_test(NAME native_tu15_frame_pair_cache_weld_reference COMMAND ${frame_target})
+                set_tests_properties(native_tu15_frame_pair_cache_weld_reference PROPERTIES
+                    ENVIRONMENT "HALO2_REFERENCE_FRAME_WELD=1")
+            endif()
+            if(frame_part STREQUAL simplex)
+                add_test(NAME native_tu15_frame_simplex_pair_reference COMMAND ${frame_target})
+                set_tests_properties(native_tu15_frame_simplex_pair_reference PROPERTIES
+                    ENVIRONMENT "HALO2_REFERENCE_FRAME_PAIR_SIMPLEX=1")
+            endif()
+        endforeach()
+        set(slide_reference "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test/slide_reference.inc")
+        add_custom_command(OUTPUT "${slide_reference}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test"
+            COMMAND "${Python3_EXECUTABLE}" -B "${frame_tick_extractor}" "${frame_tick_source}" "${slide_reference}"
+            DEPENDS "${frame_tick_source}" "${frame_tick_extractor}" VERBATIM)
+        add_executable(native_tu15_slide_contacts_tests tests/native_tu15_slide_contacts_tests.cpp
+            src/runtime/source_runtime_memory.cpp "${slide_reference}")
+        target_include_directories(native_tu15_slide_contacts_tests PRIVATE include src
+            "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test")
+        target_link_libraries(native_tu15_slide_contacts_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_slide_contacts_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_slide_contacts COMMAND native_tu15_slide_contacts_tests)
+        set(motion_reference "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test/motion_reference.inc")
+        add_custom_command(OUTPUT "${motion_reference}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test"
+            COMMAND "${Python3_EXECUTABLE}" -B "${frame_tick_extractor}" "${frame_tick_source}" "${motion_reference}"
+            DEPENDS "${frame_tick_source}" "${frame_tick_extractor}"
+                src/gameplay/multiplayer/source_multiplayer_engines_tu15_generated.cpp VERBATIM)
+        add_executable(native_tu15_motion_basis_tests tests/native_tu15_motion_basis_tests.cpp
+            src/runtime/source_runtime_memory.cpp "${motion_reference}")
+        target_include_directories(native_tu15_motion_basis_tests PRIVATE include src
+            "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test")
+        target_link_libraries(native_tu15_motion_basis_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_motion_basis_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_motion_basis COMMAND native_tu15_motion_basis_tests)
+        set(support_reference "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test/support_reference.inc")
+        add_custom_command(OUTPUT "${support_reference}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test"
+            COMMAND "${Python3_EXECUTABLE}" -B "${frame_tick_extractor}" "${frame_tick_source}" "${support_reference}"
+            DEPENDS "${frame_tick_source}" "${frame_tick_extractor}" VERBATIM)
+        add_executable(native_tu15_platform_support_tests tests/native_tu15_platform_support_tests.cpp
+            src/runtime/source_runtime_memory.cpp "${support_reference}")
+        target_include_directories(native_tu15_platform_support_tests PRIVATE include src
+            "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test")
+        target_link_libraries(native_tu15_platform_support_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_platform_support_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_platform_support COMMAND native_tu15_platform_support_tests)
+        set(display_reference "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test/display_reference.inc")
+        add_custom_command(OUTPUT "${display_reference}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test"
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/extract_native_display_test.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}" "${display_reference}"
+            DEPENDS "${frame_tick_source}" src/gameplay/units/source_combat_action_tu15_generated.cpp
+                tools/extract_native_display_test.py tools/native_frame_misc_replacements.py
+                tools/native_frame_display.py VERBATIM)
+        add_executable(native_tu15_display_resources_tests tests/native_tu15_display_resources_tests.cpp
+            "${display_reference}")
+        target_include_directories(native_tu15_display_resources_tests PRIVATE include src
+            "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test")
+        target_link_libraries(native_tu15_display_resources_tests PRIVATE Threads::Threads)
+        target_compile_options(native_tu15_display_resources_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_display_resources COMMAND native_tu15_display_resources_tests)
+        set(cache_reference "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test/cache_reference.inc")
+        add_custom_command(OUTPUT "${cache_reference}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test"
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/extract_native_display_test.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}" "${cache_reference}"
+            DEPENDS src/gameplay/units/source_combat_action_tu15_generated.cpp
+                src/gameplay/units/death_cycle_runtime_tu15_generated.cpp
+                tools/extract_native_display_test.py tools/native_frame_misc_replacements.py
+                tools/specialize_native_operands.py VERBATIM)
+        add_executable(native_tu15_display_cache_tests tests/native_tu15_display_cache_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_execution_inputs.cpp "${cache_reference}")
+        target_include_directories(native_tu15_display_cache_tests PRIVATE include src
+            "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test")
+        target_link_libraries(native_tu15_display_cache_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_display_cache_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_display_cache COMMAND native_tu15_display_cache_tests)
+        set(lens_draw_reference "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test/lens_draw_reference.inc")
+        set(lens_draw_source "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/effects/source_lens_draw_tu15_generated.cpp")
+        set(lens_draw_extractor "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_lens_frame_draw.py")
+        add_custom_command(OUTPUT "${lens_draw_reference}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test"
+            COMMAND "${Python3_EXECUTABLE}" -B "${lens_draw_extractor}" "${lens_draw_source}" "${lens_draw_reference}"
+            DEPENDS "${lens_draw_source}" "${lens_draw_extractor}"
+                tools/native_model_marker_lookup_replacements.py tools/native_lens_draw_device_state_replacements.py
+                tools/native_selected_operand_binding.py VERBATIM)
+        add_executable(native_tu15_lens_frame_draw_tests tests/native_tu15_lens_frame_draw_tests.cpp
+            "${lens_draw_reference}")
+        target_include_directories(native_tu15_lens_frame_draw_tests PRIVATE include src
+            "${CMAKE_CURRENT_BINARY_DIR}/native-frame-test")
+        target_link_libraries(native_tu15_lens_frame_draw_tests PRIVATE Threads::Threads)
+        target_compile_options(native_tu15_lens_frame_draw_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_lens_frame_draw COMMAND native_tu15_lens_frame_draw_tests)
+        add_executable(native_tu15_presented_placement_tests tests/native_tu15_presented_placement_tests.cpp)
+        target_include_directories(native_tu15_presented_placement_tests PRIVATE include src)
+        target_compile_options(native_tu15_presented_placement_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_presented_placement COMMAND native_tu15_presented_placement_tests)
+        add_executable(native_tu15_presented_transform_tests tests/native_tu15_presented_transform_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_presented_transform_tests PRIVATE include src)
+        target_link_libraries(native_tu15_presented_transform_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_presented_transform_tests PRIVATE -ffunction-sections -fdata-sections
+            -fno-fast-math -ffp-contract=off -frounding-math)
+        if(APPLE)
+            target_link_options(native_tu15_presented_transform_tests PRIVATE -Wl,-dead_strip)
+        else()
+            target_link_options(native_tu15_presented_transform_tests PRIVATE -Wl,--gc-sections)
+        endif()
+        add_test(NAME native_tu15_presented_transform COMMAND native_tu15_presented_transform_tests)
+        add_test(NAME native_tu15_presented_transform_observed COMMAND native_tu15_presented_transform_tests)
+        set_tests_properties(native_tu15_presented_transform_observed PROPERTIES ENVIRONMENT "HALO2_REFERENCE_WRITE_DISPATCH=1")
+        add_executable(native_tu15_collection_exchange_tests tests/native_tu15_collection_exchange_tests.cpp
+            src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_tu15_collection_exchange_tests PRIVATE include src)
+        target_link_libraries(native_tu15_collection_exchange_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_collection_exchange_tests PRIVATE -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_collection_exchange COMMAND native_tu15_collection_exchange_tests)
+        if(HALO2_SANITIZERS)
+            foreach(frame_test IN ITEMS source_runtime_render_fields_tests native_tu15_frame_tick_tests
+                    native_tu15_frame_marker_tests native_tu15_frame_effect_reset_tests native_tu15_frame_trigger_tests
+                    native_tu15_frame_search_tests native_tu15_frame_stores_tests native_tu15_particle_curve_tests
+                    native_tu15_frame_iterator_tests native_tu15_frame_definition_tests
+                    native_tu15_placement_point_leaf_tests native_tu15_spatial_direct_pages_tests
+                    native_tu15_frame_descriptor_nodes_tests native_tu15_frame_gather_tests
+                    native_tu15_frame_resource_query_tests native_tu15_frame_slots_tests
+                    native_tu15_frame_geometry_read_tests
+                    native_tu15_frame_item_detach_tests
+                    native_tu15_frame_pair_cache_tests native_tu15_frame_simplex_tests
+                    native_tu15_frame_node_chain_tests native_tu15_frame_codec_tests
+                    native_tu15_frame_effect_creation_tests native_tu15_frame_bitmap_tests native_tu15_frame_ray_handoff_tests
+                    native_tu15_frame_particle_ray_tests native_tu15_frame_effect_systems_tests
+                    native_tu15_frame_projected_ray_tests
+                    native_tu15_frame_effect_transfer_tests native_tu15_frame_effect_event_tests
+                    native_tu15_frame_agent_pair_tests native_tu15_frame_effect_iterator_tests
+                    native_tu15_frame_steering_power_tests native_tu15_gameplay_ray_transfer_tests
+                    native_tu15_slide_contacts_tests native_tu15_motion_basis_tests native_tu15_lens_frame_draw_tests
+                    native_tu15_display_resources_tests native_tu15_display_cache_tests native_tu15_platform_support_tests
+                    native_tu15_presented_placement_tests native_tu15_presented_transform_tests
+                    native_tu15_collection_exchange_tests)
+                target_compile_options(${frame_test} PRIVATE -fsanitize=address,undefined
+                    -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+                target_link_options(${frame_test} PRIVATE -fsanitize=address,undefined)
+            endforeach()
+        endif()
+        add_test(NAME native_tu15_collection_exchange_observed COMMAND native_tu15_collection_exchange_tests)
+        set_tests_properties(native_tu15_collection_exchange_observed PROPERTIES ENVIRONMENT "HALO2_REFERENCE_WRITE_DISPATCH=1")
+        add_executable(native_tu15_receiver_transfers_tests tests/native_tu15_receiver_transfers_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_execution_inputs.cpp)
+        target_include_directories(native_tu15_receiver_transfers_tests PRIVATE include src)
+        target_compile_options(native_tu15_receiver_transfers_tests PRIVATE
+            -Wno-ignored-attributes -fno-fast-math -ffp-contract=off -frounding-math)
+        target_link_libraries(native_tu15_receiver_transfers_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        if(HALO2_SANITIZERS)
+            target_compile_options(native_tu15_receiver_transfers_tests PRIVATE
+                -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(native_tu15_receiver_transfers_tests PRIVATE -fsanitize=address,undefined)
+        endif()
+        add_test(NAME native_tu15_receiver_transfers COMMAND native_tu15_receiver_transfers_tests)
+        add_test(NAME native_tu15_receiver_transfers_single COMMAND native_tu15_receiver_transfers_tests)
+        set_tests_properties(native_tu15_receiver_transfers_single PROPERTIES ENVIRONMENT "HALO2_REFERENCE_SHADOW_OBJECT_RUN=1")
+        add_test(NAME native_tu15_receiver_transfers_fields COMMAND native_tu15_receiver_transfers_tests)
+        set_tests_properties(native_tu15_receiver_transfers_fields PROPERTIES ENVIRONMENT "HALO2_REFERENCE_SHADOW_OBJECT_FIELDS=1")
+        add_test(NAME native_tu15_receiver_transfers_rows COMMAND native_tu15_receiver_transfers_tests)
+        set_tests_properties(native_tu15_receiver_transfers_rows PROPERTIES ENVIRONMENT "HALO2_REFERENCE_RENDER_OBJECT_ROWS=1")
+        add_executable(native_tu15_frame_facing_basis_tests tests/native_tu15_frame_facing_basis_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_execution_inputs.cpp)
+        target_include_directories(native_tu15_frame_facing_basis_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_facing_basis_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_facing_basis_tests PRIVATE
+            -Wno-ignored-attributes -fno-fast-math -ffp-contract=off -frounding-math)
+        if(HALO2_SANITIZERS)
+            target_compile_options(native_tu15_frame_facing_basis_tests PRIVATE
+                -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+            target_link_options(native_tu15_frame_facing_basis_tests PRIVATE -fsanitize=address,undefined)
+        endif()
+        add_test(NAME native_tu15_frame_facing_basis COMMAND native_tu15_frame_facing_basis_tests)
+        set_tests_properties(native_tu15_frame_facing_basis PROPERTIES ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1")
+        add_test(NAME native_tu15_frame_facing_basis_reference COMMAND native_tu15_frame_facing_basis_tests)
+        set_tests_properties(native_tu15_frame_facing_basis_reference PROPERTIES
+            ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1;HALO2_REFERENCE_FRAME_FACING_BASIS=1")
+        add_executable(native_tu15_frame_camera_aim_tests tests/native_tu15_frame_camera_aim_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_execution_inputs.cpp)
+        target_include_directories(native_tu15_frame_camera_aim_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_camera_aim_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_camera_aim_tests PRIVATE
+            -Wno-ignored-attributes -fno-fast-math -ffp-contract=off -frounding-math)
+        if(HALO2_SANITIZERS)
+            target_compile_options(native_tu15_frame_camera_aim_tests PRIVATE
+                -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+            target_link_options(native_tu15_frame_camera_aim_tests PRIVATE -fsanitize=address,undefined)
+        endif()
+        add_test(NAME native_tu15_frame_camera_aim COMMAND native_tu15_frame_camera_aim_tests)
+        set_tests_properties(native_tu15_frame_camera_aim PROPERTIES ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1")
+        add_test(NAME native_tu15_frame_camera_aim_reference COMMAND native_tu15_frame_camera_aim_tests)
+        set_tests_properties(native_tu15_frame_camera_aim_reference PROPERTIES
+            ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1;HALO2_REFERENCE_FRAME_CAMERA_AIM=1")
+        add_executable(native_tu15_frame_aim_targets_tests tests/native_tu15_frame_aim_targets_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_execution_inputs.cpp)
+        target_include_directories(native_tu15_frame_aim_targets_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_aim_targets_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_aim_targets_tests PRIVATE
+            -Wno-ignored-attributes -fno-fast-math -ffp-contract=off -frounding-math)
+        if(HALO2_SANITIZERS)
+            target_compile_options(native_tu15_frame_aim_targets_tests PRIVATE
+                -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+            target_link_options(native_tu15_frame_aim_targets_tests PRIVATE -fsanitize=address,undefined)
+        endif()
+        add_test(NAME native_tu15_frame_aim_targets COMMAND native_tu15_frame_aim_targets_tests)
+        set_tests_properties(native_tu15_frame_aim_targets PROPERTIES ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1")
+        add_test(NAME native_tu15_frame_aim_targets_reference COMMAND native_tu15_frame_aim_targets_tests)
+        set_tests_properties(native_tu15_frame_aim_targets_reference PROPERTIES
+            ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1;HALO2_REFERENCE_FRAME_AIM_TARGETS=1")
+        add_executable(native_tu15_frame_player_sphere_tests tests/native_tu15_frame_player_sphere_tests.cpp
+            src/runtime/source_runtime_memory.cpp src/runtime/source_execution_inputs.cpp)
+        target_include_directories(native_tu15_frame_player_sphere_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_player_sphere_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        target_compile_options(native_tu15_frame_player_sphere_tests PRIVATE
+            -Wno-ignored-attributes -fno-fast-math -ffp-contract=off -frounding-math)
+        if(HALO2_SANITIZERS)
+            target_compile_options(native_tu15_frame_player_sphere_tests PRIVATE
+                -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+            target_link_options(native_tu15_frame_player_sphere_tests PRIVATE -fsanitize=address,undefined)
+        endif()
+        add_test(NAME native_tu15_frame_player_sphere COMMAND native_tu15_frame_player_sphere_tests)
+        set_tests_properties(native_tu15_frame_player_sphere PROPERTIES ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1")
+        add_test(NAME native_tu15_frame_player_sphere_reference COMMAND native_tu15_frame_player_sphere_tests)
+        set_tests_properties(native_tu15_frame_player_sphere_reference PROPERTIES
+            ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1;HALO2_REFERENCE_FRAME_PLAYER_SPHERE=1")
+        add_test(NAME native_tu15_frame_player_sphere_flood_reference COMMAND native_tu15_frame_player_sphere_tests)
+        set_tests_properties(native_tu15_frame_player_sphere_flood_reference PROPERTIES
+            ENVIRONMENT "HALO2_NATIVE_FRAME_TICK_STATS=1;HALO2_REFERENCE_FRAME_SPHERE_FLOOD=1")
+    endif()
     add_executable(native_parallel_tests tests/native_parallel_tests.cpp src/runtime/native_parallel.cpp)
     target_include_directories(native_parallel_tests PRIVATE include)
     target_link_libraries(native_parallel_tests PRIVATE Threads::Threads)
     set_source_files_properties(tests/native_parallel_tests.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
     add_test(NAME native_parallel_fork_join COMMAND native_parallel_tests)
+    add_executable(local_presentation_executor_tests tests/local_presentation_executor_tests.cpp src/runtime/native_parallel.cpp)
+    target_include_directories(local_presentation_executor_tests PRIVATE include src)
+    target_link_libraries(local_presentation_executor_tests PRIVATE Threads::Threads)
+    add_test(NAME native_local_presentation_executor COMMAND local_presentation_executor_tests)
+    add_test(NAME native_local_presentation_executor_serial COMMAND local_presentation_executor_tests)
+    add_test(NAME native_local_presentation_executor_serial_pool COMMAND local_presentation_executor_tests)
+    set_tests_properties(native_local_presentation_executor native_local_presentation_executor_serial
+        native_local_presentation_executor_serial_pool PROPERTIES TIMEOUT 20)
+    set_tests_properties(native_local_presentation_executor_serial_pool PROPERTIES ENVIRONMENT "HALO2_REFERENCE_SERIAL_POOL=1")
+    set_tests_properties(native_local_presentation_executor_serial PROPERTIES ENVIRONMENT "HALO2_REFERENCE_SERIAL_NATIVE=1")
+    add_executable(source_depth_material_jobs_tests tests/source_depth_material_jobs_tests.cpp src/runtime/native_parallel.cpp)
+    target_include_directories(source_depth_material_jobs_tests PRIVATE include src)
+    target_link_libraries(source_depth_material_jobs_tests PRIVATE Threads::Threads)
+    add_test(NAME native_source_depth_material_jobs COMMAND source_depth_material_jobs_tests)
+    add_test(NAME native_source_depth_material_jobs_serial COMMAND source_depth_material_jobs_tests)
+    add_test(NAME native_source_depth_material_jobs_pool COMMAND source_depth_material_jobs_tests)
+    add_test(NAME native_source_depth_material_jobs_inline COMMAND source_depth_material_jobs_tests)
+    add_test(NAME native_source_depth_material_jobs_observer COMMAND source_depth_material_jobs_tests)
+    set_tests_properties(native_source_depth_material_jobs_serial PROPERTIES ENVIRONMENT "HALO2_REFERENCE_SERIAL_NATIVE=1")
+    set_tests_properties(native_source_depth_material_jobs_pool PROPERTIES ENVIRONMENT "HALO2_REFERENCE_SERIAL_POOL=1")
+    set_tests_properties(native_source_depth_material_jobs_inline PROPERTIES ENVIRONMENT "HALO2_REFERENCE_INLINE_DEPTH_MATERIALS=1")
+    set_tests_properties(native_source_depth_material_jobs_observer PROPERTIES ENVIRONMENT "HALO2_VERIFY_DEPTH_MATERIAL_OWNERS=1")
     add_executable(model_section_index_tests tests/model_section_index_tests.cpp)
     target_link_libraries(model_section_index_tests PRIVATE halo2_cache)
     add_test(NAME native_model_section_index COMMAND model_section_index_tests)
+    add_executable(view_section_bindings_tests tests/view_section_bindings_tests.cpp)
+    target_include_directories(view_section_bindings_tests PRIVATE include src)
+    add_test(NAME native_view_section_bindings COMMAND view_section_bindings_tests)
+    add_test(NAME native_view_section_bindings_reference COMMAND view_section_bindings_tests)
+    set_tests_properties(native_view_section_bindings_reference PROPERTIES ENVIRONMENT "HALO2_REFERENCE_VIEW_SECTION_BINDINGS=1")
     add_executable(source_runtime_immutable_tests tests/source_runtime_immutable_tests.cpp src/runtime/source_runtime_memory.cpp)
     add_executable(native_tu15_physics_branch_ownership_tests
         tests/native_tu15_physics_branch_ownership_tests.cpp
@@ -2484,6 +3111,12 @@ if(BUILD_TESTING)
     target_link_libraries(source_runtime_policy_hold_tests PRIVATE halo2_snapshot_storage Threads::Threads)
     add_test(NAME source_runtime_policy_publication COMMAND source_runtime_policy_hold_tests)
     set_tests_properties(source_runtime_policy_publication PROPERTIES TIMEOUT 20)
+    add_test(NAME source_runtime_policy_dispatch_recursion COMMAND source_runtime_policy_hold_tests dispatch_recursion)
+    add_test(NAME source_runtime_policy_dispatch_recursion_reference COMMAND source_runtime_policy_hold_tests dispatch_recursion)
+    set_tests_properties(source_runtime_policy_dispatch_recursion source_runtime_policy_dispatch_recursion_reference
+        PROPERTIES TIMEOUT 10)
+    set_tests_properties(source_runtime_policy_dispatch_recursion_reference
+        PROPERTIES ENVIRONMENT "HALO2_REFERENCE_WRITE_DISPATCH=1")
     add_executable(source_runtime_write_dispatch_reentrancy_tests tests/source_runtime_write_dispatch_reentrancy_tests.cpp)
     target_include_directories(source_runtime_write_dispatch_reentrancy_tests PRIVATE include src)
     target_link_libraries(source_runtime_write_dispatch_reentrancy_tests PRIVATE halo2_snapshot_storage Threads::Threads)
@@ -2872,6 +3505,7 @@ target_link_libraries(halo2_renderer PUBLIC halo2_shadow_render halo2_menu_world
 target_sources(halo2_renderer PRIVATE src/gameplay/objects/source_machine_scene.cpp)
 target_sources(halo2_renderer PRIVATE src/gameplay/objects/source_prop_scene.cpp src/gameplay/objects/source_object_geometry.cpp)
 target_sources(halo2_renderer PRIVATE src/gameplay/objects/source_dynamic_object_scene.cpp)
+target_sources(halo2_renderer PRIVATE src/gameplay/forge_monitor.cpp)
 target_sources(halo2_renderer PRIVATE src/gameplay/objects/source_scenery_scene.cpp)
 target_sources(halo2_renderer PRIVATE src/gameplay/weapons/source_netgame_weapon_scene.cpp)
 target_link_libraries(halo2_renderer PUBLIC halo2_systems Vulkan::Vulkan)
@@ -2898,7 +3532,7 @@ set_property(SOURCE src/rendering/renderer/renderer_shader_directory.cpp
     HALO2_SHADER_DIR="${HALO2_RUNTIME_SHADER_DIR}")
 target_compile_options(halo2_renderer PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic;-Wno-missing-field-initializers>)
 add_dependencies(halo2_renderer halo2_shaders)
-add_executable(halo2_native src/app/main.cpp src/app/steam_workshop.cpp src/ui/frontend.cpp src/gameplay/multiplayer/multiplayer_runtime.cpp)
+add_executable(halo2_native src/app/main.cpp src/network/theater_service.cpp src/app/steam_workshop.cpp src/ui/frontend.cpp src/gameplay/multiplayer/multiplayer_runtime.cpp)
 set_source_files_properties(src/app/steam_workshop.cpp PROPERTIES COMPILE_DEFINITIONS
     "HALO2_WORKSHOP_TOOL_ROOT=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 if(TARGET halo2_mcc_loading_audio)
@@ -2989,13 +3623,52 @@ target_compile_definitions(theater_runtime_tests PRIVATE HALO2_SHADER_DIR="${HAL
 add_dependencies(theater_runtime_tests halo2_shaders)
 set(HALO2_THEATER_TEST_MAP "" CACHE FILEPATH "Imported MCC Lockout map for local Theater playback")
 find_program(HALO2_THEATER_XVFB_RUN xvfb-run)
+set(HALO2_FORGE_TEST_MAP "" CACHE FILEPATH "Imported MCC Lockout map for Forge tests")
+add_executable(forge_monitor_tests tests/forge_monitor_tests.cpp)
+target_link_libraries(forge_monitor_tests PRIVATE halo2_renderer)
+add_test(NAME forge_monitor COMMAND forge_monitor_tests "${HALO2_FORGE_TEST_MAP}")
+set_tests_properties(forge_monitor PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(forge_world_runtime_tests tests/forge_world_runtime_tests.cpp)
+target_link_libraries(forge_world_runtime_tests PRIVATE halo2_systems)
+add_test(NAME forge_world_runtime COMMAND forge_world_runtime_tests "${HALO2_FORGE_TEST_MAP}")
+add_executable(forge_physics_tests tests/forge_physics_tests.cpp)
+target_link_libraries(forge_physics_tests PRIVATE halo2_systems)
+add_test(NAME forge_physics COMMAND forge_physics_tests)
+add_executable(forge_trace_tests tests/forge_trace_tests.cpp)
+target_link_libraries(forge_trace_tests PRIVATE halo2_systems)
+add_test(NAME forge_trace COMMAND forge_trace_tests "${HALO2_FORGE_TEST_MAP}")
+set_tests_properties(forge_trace PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE)
+add_executable(forge_online_frontend_tests tests/forge_online_frontend_tests.cpp)
+target_link_libraries(forge_online_frontend_tests PRIVATE halo2_systems CURL::libcurl nlohmann_json::nlohmann_json)
+add_test(NAME forge_online_frontend COMMAND forge_online_frontend_tests "${HALO2_FORGE_TEST_MAP}")
+set_tests_properties(forge_online_frontend PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+add_executable(forge_runtime_tests tests/forge_runtime_tests.cpp src/gameplay/multiplayer/multiplayer_runtime.cpp)
+target_link_libraries(forge_runtime_tests PRIVATE halo2_renderer SDL2::SDL2 Vulkan::Vulkan halo2_glm)
+target_compile_definitions(forge_runtime_tests PRIVATE HALO2_SHADER_DIR="${HALO2_RUNTIME_SHADER_DIR}")
+add_dependencies(forge_runtime_tests halo2_shaders)
+if(HALO2_THEATER_XVFB_RUN)
+    add_test(NAME forge_runtime COMMAND "${HALO2_THEATER_XVFB_RUN}" -a
+        $<TARGET_FILE:forge_runtime_tests> "${HALO2_FORGE_TEST_MAP}")
+else()
+    add_test(NAME forge_runtime COMMAND forge_runtime_tests "${HALO2_FORGE_TEST_MAP}")
+endif()
+set_tests_properties(forge_world_runtime forge_runtime PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 RUN_SERIAL TRUE)
 if(HALO2_THEATER_XVFB_RUN)
     add_test(NAME theater_local_multiplayer COMMAND "${HALO2_THEATER_XVFB_RUN}" -a
         $<TARGET_FILE:theater_runtime_tests> "${HALO2_THEATER_TEST_MAP}")
 else()
     add_test(NAME theater_local_multiplayer COMMAND theater_runtime_tests "${HALO2_THEATER_TEST_MAP}")
 endif()
-set_tests_properties(theater_local_multiplayer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE)
+set_tests_properties(theater_local_multiplayer PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 RUN_SERIAL TRUE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(HALO2_THEATER_XVFB_RUN)
+        add_test(NAME theater_system_link COMMAND "${HALO2_THEATER_XVFB_RUN}" -a
+            $<TARGET_FILE:theater_runtime_tests> "${HALO2_THEATER_TEST_MAP}" --lan)
+    else()
+        add_test(NAME theater_system_link COMMAND theater_runtime_tests "${HALO2_THEATER_TEST_MAP}" --lan)
+    endif()
+    set_tests_properties(theater_system_link PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
 add_executable(two_player_split_runtime_tests tests/two_player_split_runtime_tests.cpp src/gameplay/multiplayer/multiplayer_runtime.cpp)
 target_link_libraries(two_player_split_runtime_tests PRIVATE halo2_renderer SDL2::SDL2 Vulkan::Vulkan halo2_glm)
 target_compile_definitions(two_player_split_runtime_tests PRIVATE HALO2_SHADER_DIR="${HALO2_RUNTIME_SHADER_DIR}")
@@ -3326,6 +3999,18 @@ if(BUILD_TESTING)
                     "${HALO2_MCC_PAUSE_MAPS}" "${HALO2_MCC_PAUSE_MAPS}/mainmenu.map"
                     "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/default.xbe" --end-match)
                 set_tests_properties(native_mcc_split_screen_one_player_end_match_roundtrip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+                if(EXISTS "${HALO2_MCC_PAUSE_MAPS}/zanzibar.map")
+                    add_test(NAME native_mcc_offline_presentation COMMAND native_vista_flow_tests
+                        "${HALO2_MCC_PAUSE_MAPS}" "${HALO2_MCC_PAUSE_MAPS}/mainmenu.map"
+                        native-mcc --local-presentation)
+                    add_test(NAME native_mcc_split_screen_presentation COMMAND native_vista_flow_tests
+                        "${HALO2_MCC_PAUSE_MAPS}" "${HALO2_MCC_PAUSE_MAPS}/mainmenu.map"
+                        native-mcc --local-presentation --two-players)
+                    set_tests_properties(native_mcc_offline_presentation native_mcc_split_screen_presentation
+                        PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RESOURCE_LOCK native_mcc_offline_presentation
+                        ENVIRONMENT "SDL_VIDEODRIVER=x11;SDL_AUDIODRIVER=dummy;HALO2_REFERENCE_RENDER_SAMPLES=2;HALO2_LOCAL_PUBLICATION_STATS=1;HALO2_VERIFY_LOCAL_PRESENTATION_WORLD=1"
+                        FAIL_REGULAR_EXPRESSION "VUID-|Validation Error")
+                endif()
             endif()
             add_test(NAME native_game_pause_window COMMAND ${HALO2_LAUNCHER_XVFB} -a
                 $<TARGET_FILE:game_pause_window_tests> ${CMAKE_CURRENT_SOURCE_DIR}/assets/disc/maps
@@ -3394,6 +4079,20 @@ if(BUILD_TESTING)
     add_test(NAME live_smg_muzzle_lifetimes COMMAND muzzle_effects_tests
         "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map")
     set_tests_properties(live_smg_muzzle_lifetimes PROPERTIES SKIP_RETURN_CODE 77)
+    # Exercise the production particle presenter with both cache formats
+    # independently of the multiplayer network and physics executables.
+    add_executable(energy_blade_visual_tests tests/energy_blade_visual_tests.cpp
+        src/rendering/effects/muzzle_effects.cpp src/rendering/effects/effect_sound.cpp
+        src/core/datum_pool.cpp src/gameplay/objects/raw_datum_pool.cpp
+        src/gameplay/objects/raw_datum_pool_startup.cpp src/runtime/source_runtime_memory.cpp)
+    target_link_libraries(energy_blade_visual_tests PRIVATE halo2_cache
+        halo2_raw_datum_pool_identity halo2_native_tu15_effect_part_admission)
+    set(HALO2_ENERGY_BLADE_MCC_MAP "" CACHE FILEPATH "Prepared MCC Lockout for paired sword effects")
+    add_test(NAME original_energy_blade_visuals COMMAND energy_blade_visual_tests
+        "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map")
+    add_test(NAME mcc_energy_blade_visuals COMMAND energy_blade_visual_tests
+        "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map" "${HALO2_ENERGY_BLADE_MCC_MAP}")
+    set_tests_properties(original_energy_blade_visuals mcc_energy_blade_visuals PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME native_muzzle_presentation_handoff COMMAND muzzle_effects_tests
         "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map" "${HALO2_TU15_GAMEPLAY_XBE}")
     set_tests_properties(native_muzzle_presentation_handoff PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
@@ -5464,6 +6163,12 @@ if(BUILD_TESTING)
     target_link_libraries(source_model_resources_tests PRIVATE halo2_cache)
     target_compile_definitions(source_model_resources_tests PRIVATE HALO2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME original_model_resource_selection COMMAND source_model_resources_tests)
+    add_executable(model_cache_link_tests tests/model_cache_link_tests.cpp)
+    target_link_libraries(model_cache_link_tests PRIVATE halo2_cache)
+    add_test(NAME native_model_cache_links COMMAND model_cache_link_tests)
+    add_test(NAME native_model_cache_links_reference COMMAND model_cache_link_tests)
+    set_tests_properties(native_model_cache_links_reference PROPERTIES
+        ENVIRONMENT "HALO2_REFERENCE_MODEL_CACHE_LINKS=1")
     add_executable(source_model_build_inputs_tests tests/source_model_build_inputs_tests.cpp)
     target_link_libraries(source_model_build_inputs_tests PRIVATE halo2_cache)
     target_compile_definitions(source_model_build_inputs_tests PRIVATE HALO2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -5591,6 +6296,11 @@ if(BUILD_TESTING)
     add_test(NAME original_tu15_live_bsp_effect_light_draws COMMAND source_bsp_effect_lights_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/disc/maps/lockout.map"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_bsp_effect_light.tu15.original.json")
+    add_test(NAME original_tu15_model_light_packets COMMAND source_bsp_effect_lights_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/disc/maps/lockout.map"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_bsp_effect_light.tu15.original.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tu15_full_light_selection.original.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tu15_full_light_commands.original.json")
     add_executable(rumble_asset_tests tests/rumble_asset_tests.cpp)
     add_executable(player_screen_flash_tests tests/player_screen_flash_tests.cpp)
     add_executable(player_screen_flash_kernel_tests tests/player_screen_flash_tests.cpp src/gameplay/units/player_screen_flash.cpp src/core/kernels.cpp)
@@ -5916,8 +6626,8 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tu15_matchmaking_readiness_original.json
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tu15_matchmaking_errors_original.json)
     add_test(NAME online_search_qos_client COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/online_search_qos_http_test.py $<TARGET_FILE:online_search_qos_tests>)
-    add_executable(online_account_tests tests/online_account_tests.cpp)
-    target_link_libraries(online_account_tests PRIVATE halo2_online_account CURL::libcurl nlohmann_json::nlohmann_json)
+    add_executable(online_account_tests tests/online_account_tests.cpp tests/theater_service_tests.cpp src/network/theater_service.cpp)
+    target_link_libraries(online_account_tests PRIVATE halo2_online_account theater_playback_test_support OpenSSL::Crypto CURL::libcurl nlohmann_json::nlohmann_json)
     add_test(NAME online_account_client COMMAND online_account_tests)
     # HTTP fixtures exercise retries without making live EOS identity calls.
     set_tests_properties(online_account_client PROPERTIES ENVIRONMENT "H2_EOS_PROFILES=0")
@@ -9301,6 +10011,16 @@ if(BUILD_TESTING)
         target_link_libraries(source_visibility_tests PRIVATE halo2_cache)
         add_test(NAME retail_source_visibility COMMAND source_visibility_tests)
         set_tests_properties(retail_source_visibility PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        add_executable(render_visibility_proof_tests tests/render_visibility_proof_tests.cpp)
+        target_include_directories(render_visibility_proof_tests PRIVATE include src)
+        target_compile_features(render_visibility_proof_tests PRIVATE cxx_std_20)
+        target_link_libraries(render_visibility_proof_tests PRIVATE Threads::Threads)
+        if(HALO2_SANITIZERS AND NOT MSVC)
+            target_compile_options(render_visibility_proof_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(render_visibility_proof_tests PRIVATE -fsanitize=address,undefined)
+        endif()
+        add_test(NAME render_visibility_proof COMMAND render_visibility_proof_tests)
+        set_tests_properties(render_visibility_proof PROPERTIES ENVIRONMENT "HALO2_RENDER_VISIBILITY_STATS=1")
         add_executable(source_portal_clip_tests tests/source_portal_clip_tests.cpp)
         target_link_libraries(source_portal_clip_tests PRIVATE halo2_cache)
         add_test(NAME retail_source_portal_clip COMMAND source_portal_clip_tests
@@ -11110,6 +11830,24 @@ add_executable(native_covenant_weapon_runtime_tests tests/native_covenant_weapon
 target_link_libraries(native_covenant_weapon_runtime_tests PRIVATE halo2_renderer SDL2::SDL2 Vulkan::Vulkan halo2_glm)
 target_compile_definitions(native_covenant_weapon_runtime_tests PRIVATE HALO2_SHADER_DIR="${HALO2_RUNTIME_SHADER_DIR}")
 add_dependencies(native_covenant_weapon_runtime_tests halo2_shaders)
+if(BUILD_TESTING AND EXISTS "${HALO2_ENERGY_BLADE_MCC_MAP}")
+    get_filename_component(energy_blade_maps "${HALO2_ENERGY_BLADE_MCC_MAP}" DIRECTORY)
+    add_test(NAME native_mcc_energy_blade_world COMMAND native_covenant_weapon_runtime_tests
+        "${HALO2_ENERGY_BLADE_MCC_MAP}" "${energy_blade_maps}" native-mcc sword
+        "@HALO2_TEST_SCRATCH@/sword-world.ppm" world)
+    foreach(representation 2 3)
+        add_test(NAME native_mcc_energy_blade_ready_${representation} COMMAND native_covenant_weapon_runtime_tests
+            "${HALO2_ENERGY_BLADE_MCC_MAP}" "${energy_blade_maps}" native-mcc sword "" ready)
+        set_tests_properties(native_mcc_energy_blade_ready_${representation} PROPERTIES
+            ENVIRONMENT "HALO2_TEST_REPRESENTATION=${representation}")
+    endforeach()
+    set(energy_blade_scenes native_mcc_energy_blade_world native_mcc_energy_blade_ready_2 native_mcc_energy_blade_ready_3)
+    set_tests_properties(${energy_blade_scenes} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL TRUE)
+    set_property(TEST ${energy_blade_scenes} APPEND PROPERTY ENVIRONMENT
+        "HALO2_TEST_VIEWPORT_WIDTH=640" "HALO2_TEST_VIEWPORT_HEIGHT=480" "SDL_AUDIODRIVER=dummy"
+        "XDG_DATA_HOME=@HALO2_TEST_SCRATCH@/data" "XDG_CONFIG_HOME=@HALO2_TEST_SCRATCH@/config"
+        "XDG_CACHE_HOME=@HALO2_TEST_SCRATCH@/cache")
+endif()
 
 add_executable(weapon_compound_tests tests/weapon_compound_tests.cpp)
 target_link_libraries(weapon_compound_tests PRIVATE halo2_cache)
@@ -12272,6 +13010,8 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_bsp_cluster_flood.py)
     add_test(NAME native_geometry_request_bindings COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_geometry_request_bindings.py)
+    add_test(NAME native_object_component_tick_bindings COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_object_component_tick_bindings.py)
     add_test(NAME native_async_order_bindings COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_async_order_bindings.py)
     add_test(NAME native_async_insert_bindings COMMAND ${Python3_EXECUTABLE}
@@ -12566,6 +13306,57 @@ include(cmake/MccCpuModelBasis.cmake)
 include(cmake/SoundClassReadOrder.cmake)
 include(cmake/CampaignMaterialWiring.cmake)
 include(cmake/NativeTu15RenderObjectOwnership.cmake)
+if(BUILD_TESTING AND NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$")
+    # Use the engine's prepared Lens owner, including its real priority and
+    # request children. The original and typed callers share this object.
+    set(frame_submission_source "${CMAKE_CURRENT_BINARY_DIR}/native-operands/${HALO2_NATIVE_LENS_FLARE_SOURCE}")
+    get_source_file_property(frame_submission_prepared "${frame_submission_source}" GENERATED)
+    if(frame_submission_prepared)
+        add_executable(native_tu15_frame_marked_submission_tests
+            tests/native_tu15_frame_marked_submission_tests.cpp
+            src/runtime/source_runtime_memory.cpp
+            src/rendering/effects/native_tu15_lens_query_slots.cpp
+            "${frame_submission_source}")
+        target_include_directories(native_tu15_frame_marked_submission_tests PRIVATE include src)
+        target_link_libraries(native_tu15_frame_marked_submission_tests PRIVATE
+            halo2_snapshot_storage halo2_native_tu15_render_ownership Threads::Threads)
+        target_compile_options(native_tu15_frame_marked_submission_tests PRIVATE
+            -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_marked_submission COMMAND native_tu15_frame_marked_submission_tests)
+        add_test(NAME native_tu15_frame_marked_submission_reference COMMAND native_tu15_frame_marked_submission_tests)
+        set_tests_properties(native_tu15_frame_marked_submission_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_MARKED_SUBMISSION=1")
+    endif()
+    # Exercise CombatAction's 179CD0 with the prepared DeathCycle
+    # children at 17C370 and 17C5C0 and the native event entry.
+    set(frame_combat_source "${CMAKE_CURRENT_BINARY_DIR}/native-operands/${HALO2_NATIVE_COMBAT_ACTION_SOURCE}")
+    set(frame_death_source "${CMAKE_CURRENT_BINARY_DIR}/native-operands/gameplay/units/death_cycle_runtime_tu15_generated.cpp")
+    get_source_file_property(frame_combat_prepared "${frame_combat_source}" GENERATED)
+    get_source_file_property(frame_death_prepared "${frame_death_source}" GENERATED)
+    if(frame_combat_prepared AND frame_death_prepared)
+        add_executable(native_tu15_frame_effect_update_tests
+            tests/native_tu15_frame_effect_update_tests.cpp
+            "${frame_combat_source}" "${frame_death_source}"
+            src/runtime/source_runtime_memory.cpp
+            src/physics/native_tu15_activation_services.cpp
+            src/physics/native_tu15_physical_callbacks.cpp
+            src/rendering/effects/source_effect_compiled_symbols_tu15.cpp
+            src/rendering/models/source_presented_model_input_tu15.cpp
+            src/gameplay/weapons/source_weapon_animation_query_symbols_tu15.cpp)
+        target_include_directories(native_tu15_frame_effect_update_tests PRIVATE include src src/gameplay/units)
+        target_link_libraries(native_tu15_frame_effect_update_tests PRIVATE halo2_snapshot_storage
+            halo2_native_tu15_render_ownership halo2_native_weapon_effect_dispatch_tu15 Threads::Threads)
+        target_compile_options(native_tu15_frame_effect_update_tests PRIVATE
+            -fno-fast-math -ffp-contract=off -frounding-math)
+        add_test(NAME native_tu15_frame_effect_update COMMAND native_tu15_frame_effect_update_tests)
+        add_test(NAME native_tu15_frame_effect_update_reference COMMAND native_tu15_frame_effect_update_tests)
+        add_test(NAME native_tu15_frame_effect_update_verify COMMAND native_tu15_frame_effect_update_tests)
+        set_tests_properties(native_tu15_frame_effect_update_reference PROPERTIES
+            ENVIRONMENT "HALO2_REFERENCE_FRAME_EFFECT_UPDATE=1")
+        set_tests_properties(native_tu15_frame_effect_update_verify PROPERTIES
+            ENVIRONMENT "HALO2_VERIFY_MATRIX_LEAVES=1")
+    endif()
+endif()
 include(cmake/NativeTu15LightUpVector.cmake)
 include(cmake/NativeTu15NormalizeVector.cmake)
 include(cmake/NativeTu15ShadowBasis.cmake)

@@ -9,6 +9,7 @@
 // HALO2_VERIFY_SMALL_CALLS=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
 #include "physics/runtime/native_tu15_small_calls_systems.hpp"
 
 namespace halo2::native_header_unanswered_detail {
@@ -59,7 +60,10 @@ template<class State,class Child> struct Query : Port<State> {
     }
     // CALL BBD10 (dispatched); TEST AL,AL.
     std::uint32_t ask(std::uint32_t) {
-        this->call_routed(child,0x17c351u,0x17c356u,0xbbd10u);this->test8(this->gp[eax]);
+        auto route=[&](State &s,auto target,auto pc) {
+            if(this->trace || !native_frame_integer_queries::complete(s,pc,target))child(s,target,pc);
+        };
+        this->call_routed(route,0x17c351u,0x17c356u,0xbbd10u);this->test8(this->gp[eax]);
         this->reached((this->gp[eax]&0xffu)?Branch::answered:Branch::unanswered);
         return this->gp[eax]&0xffu;
     }

@@ -7,6 +7,7 @@
 // HALO2_VERIFY_UNIT_ACTIVITY_UPDATE=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_unit_activity_update_systems.hpp"
+#include "physics/runtime/native_tu15_frame_wake_tree.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
@@ -814,7 +815,8 @@ struct Adapter : Port<State> {
 
     void call_bda50_active() {
         this->gp[eax] = this->gp[edi];
-        this->call_routed(route, 0xdfc9fu, 0xdfca4u, 0xbda50u);
+        if (!native_frame_wake_tree::transfer_port(*this, 0xdfc9fu, 0xdfca4u, this->gp[eax]))
+            this->call_routed(route, 0xdfc9fu, 0xdfca4u, 0xbda50u);
     }
 
     std::uint32_t mask_cb_fc(std::uint32_t cb) {
@@ -823,7 +825,8 @@ struct Adapter : Port<State> {
 
     void call_bda50_inactive() {
         this->gp[eax] = this->gp[edi];
-        this->call_routed(route, 0xdfcc5u, 0xdfccau, 0xbda50u);
+        if (!native_frame_wake_tree::transfer_port(*this, 0xdfcc5u, 0xdfccau, this->gp[eax]))
+            this->call_routed(route, 0xdfcc5u, 0xdfccau, 0xbda50u);
     }
 
     bool check_child_d4_valid(std::uint32_t child_d4) {

@@ -33,6 +33,7 @@
 #include <map>
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -42,6 +43,24 @@ inline constexpr unsigned online_server_browser_context = 1;
 inline constexpr unsigned multiplayer_options_context = 1;
 // Reuse the Halo 2 map list, preview and button key for local saved films.
 inline constexpr unsigned theater_menu_context = 0x54480000u;
+enum class TheaterPage : unsigned {
+  library = theater_menu_context, all, recent, saved, campaign, multiplayer, clips, screenshots,
+  shared, lobby, screenshot, shared_item, party, invite, recommend, viewer, controls
+};
+enum class ForgePage : unsigned { maps = 0x46470000u, slots, actions, online_slots, sign_in };
+// The catalog can be refreshed or reordered while the slot picker is open.
+// Bind the chosen slot to the particular playlist the player reviewed.
+struct ForgePlaylist {
+  static constexpr std::string_view edit_prefix = "forge-", play_prefix = "forge-play-";
+  std::string id, revision;
+  unsigned slot{};
+  bool editing() const { return !id.starts_with(play_prefix); }
+  std::string map() const { return id.substr((editing() ? edit_prefix : play_prefix).size()) + ".map"; }
+  bool matches(const OnlinePlaylist &row) const {
+    return id.starts_with(edit_prefix) && id == row.id && revision == row.revision && row.eligible && !row.ranked &&
+           !row.quickmatch && !row.clan_match;
+  }
+};
 class DesktopSession;
 class FrontendSession;
 // Literal wigl sound-table indices used by original236299 / Vista61DD04.
@@ -372,7 +391,16 @@ struct VistaLeaveTaskScreenOwner {
 struct MenuFrame {
   unsigned screen = 9, selected{}, context{};
   bool multiplayer_options() const { return screen == 218 && context == multiplayer_options_context; }
-  bool theater() const { return screen == 206 && context == theater_menu_context; }
+  bool theater() const {
+    return screen == 206 && context >= theater_menu_context && context <= unsigned(TheaterPage::controls);
+  }
+  bool theater(TheaterPage page) const { return screen == 206 && context == unsigned(page); }
+  bool forge() const {
+    return screen == 206 && context >= unsigned(ForgePage::maps) && context <= unsigned(ForgePage::online_slots);
+  }
+  bool forge(ForgePage page) const {
+    return screen == (page == ForgePage::sign_in ? 30u : 206u) && context == unsigned(page);
+  }
   std::uint32_t parameter{};
   std::string title, description;
   std::vector<MenuEntry> entries;
@@ -391,6 +419,7 @@ struct MenuFrame {
   // Original233423/23A0F3 screen lifetime uses a monotonic GetTickCount
   // service; pane changes and report allocation do not restart this clock.
   std::uint32_t pcr_open_clock{};
+  std::shared_ptr<const ForgePlaylist> forge_playlist;
 };
 // Source constructors2306CF/237758/23768D/2BB477/2519F7+251AA6 use
 // null layout containers and focus-driven230427 pane reconstruction.
@@ -428,7 +457,23 @@ struct FrontendLocalPlayer {
 struct TheaterEntry {
   std::filesystem::path path;
   std::string title, detail, map;
+  std::string name, description;
+  bool campaign{}, clip{}, recent{}, screenshot{}, shared{};
+  std::string owner, id, recipient;
+  bool mine{}, recommended{};
+  bool operator==(const TheaterEntry &) const = default;
 };
+enum class TheaterAction { save, edit, remove, share, download, recommend, refresh, host, join, leave, start, invite };
+struct TheaterSocialState {
+  bool online{}, busy{}, leader{}, watching{}, playing{};
+  std::string status;
+  std::vector<std::string> viewers;
+  std::vector<TheaterEntry> shared;
+  std::filesystem::path playing_path;
+  bool operator==(const TheaterSocialState &) const = default;
+};
+using TheaterCommand = std::function<void(TheaterAction, const TheaterEntry &)>;
+using TheaterSocial = std::function<TheaterSocialState(std::shared_ptr<OnlineAccount>)>;
 struct FrontendLaunch {
   std::filesystem::path map;
   bool campaign{};
@@ -449,6 +494,8 @@ struct FrontendLaunch {
   std::filesystem::path prepared_cache_root;
   bool workshop_preview{};
   std::filesystem::path theater_film;
+  unsigned forge_slot{}; // One-based per stock map. Zero requests unmodified gameplay.
+  bool forge_edit{};
 };
 enum class FrontendLobbySessionAction { Start, Setup, Back, Auxiliary };
 // Native pointer actions share the menu's existing command handlers. Prompt
@@ -526,10 +573,18 @@ public:
   void set_theater_scanner(std::function<std::vector<TheaterEntry>()> scan) {
     theater_scanner_ = std::move(scan);
   }
+  void set_theater_services(TheaterCommand action, TheaterSocial social) {
+    theater_action_ = std::move(action);
+    theater_social_ = std::move(social);
+  }
+  void update_theater();
   void return_to_theater();
+  void return_to_forge();
   void return_from_campaign();
+  void forge_launch_error(const std::string &error) { unavailable(error); }
   void theater_playback_error(const std::string &error) { unavailable(error); }
   const TheaterEntry *focused_film(const MenuFrame &) const;
+  std::string theater_detail(const MenuFrame &) const;
   void set_workshop_scanner(std::function<WorkshopCatalog()> scan) {
     workshop_scanner_ = std::move(scan);
   }
@@ -750,8 +805,23 @@ private:
   std::function<std::string(std::int16_t)> game_pause_change_team_;
   std::string game_pause_objectives_;
   const FrontendContent &content_;
+  void build_forge(MenuFrame &) const;
+  void accept_forge(const MenuEntry &);
+  std::optional<ForgePlaylist> online_forge_;
+  bool playlist_selectable(const OnlinePlaylist &) const;
+  void bind_online_forge(FrontendLaunch &) const;
   std::function<std::vector<TheaterEntry>()> theater_scanner_;
+  TheaterCommand theater_action_;
+  TheaterSocial theater_social_;
+  TheaterSocialState theater_session_;
   std::vector<TheaterEntry> films_;
+  std::optional<TheaterEntry> theater_item_;
+  std::vector<std::string> theater_recipients_;
+  std::string theater_error_;
+  void build_theater(MenuFrame &) const;
+  void accept_theater(const MenuEntry &);
+  bool theater_command(TheaterAction, const TheaterEntry &);
+  void reload_theater();
   void open_theater(bool returning = false);
   std::function<WorkshopCatalog()> workshop_scanner_;
   WorkshopCatalog workshop_catalog_;
@@ -923,11 +993,14 @@ struct FrontendOptions {
   // Retained configuration/content. A later invocation requires an explicit
   // source factory request; the old navigation stack cannot resume implicitly.
   std::shared_ptr<FrontendSession> session;
-  enum class Entry { initial, postgame_report, fresh_lobby, session_return, online_return, system_link_browser, theater_return, campaign_return };
+  enum class Entry { initial, postgame_report, fresh_lobby, session_return, online_return, system_link_browser, theater_return, campaign_return, forge_return };
   Entry entry=Entry::initial;
   std::shared_ptr<const VistaPcrScreenOwner> postgame_report;
   std::function<std::vector<TheaterEntry>()> theater_scan;
+  TheaterCommand theater_action;
+  TheaterSocial theater_social;
   std::string theater_error;
+  std::string forge_error;
   // Called after actual mainmenu Cache/GPU initialization and before any old
   // frame is presented. The live source observer must request a new factory.
   std::function<void(MenuState&)> session_mainmenu_ready;
@@ -966,6 +1039,7 @@ public:
                   const FrontendUiAssetPack &ui_assets = {},
                   const std::filesystem::path &sampled_fonts = {});
   ~FrontendPainter();
+  void theater_preview(unsigned material, unsigned width, unsigned height);
   void prompt_device(PromptDevice);
   UiDraw draw(const MenuState &, float seconds, int pane_override = -1,
               std::uint32_t ui_clock_ms = 0,

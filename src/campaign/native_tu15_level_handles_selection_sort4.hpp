@@ -6,6 +6,7 @@
 // HALO2_VERIFY_LEVEL_HANDLES_SELECTION_SORT4=1 records the native run and replays
 // the unmodified translated body against it.
 #include "campaign/native_tu15_level_handles_selection_sort4_systems.hpp"
+#include "audio/native_tu15_portal_gain_transfer.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 
 namespace halo2::native_level_handles_selection_sort4_detail {
@@ -65,13 +66,18 @@ template<class State, class Route> struct Adapter : Port<State> {
         this->gp[ebx] = best;
         return this->flags.cf || this->flags.zf;
     }
+    bool try_compare(std::uint32_t ctx, std::uint32_t best_val, std::uint32_t cand_val) {
+        return native_portal_gain_transfer::compare(*this, {ctx, best_val, cand_val});
+    }
     void push_cmp_args(std::uint32_t ctx, std::uint32_t best_val, std::uint32_t cand_val) {
         this->push(0x140be8u, ctx);
         this->push(0x140be9u, best_val);
         this->push(0x140beau, cand_val);
     }
-    void call_cmp_and_update_best(std::uint32_t cmp_fn, std::uint32_t cur, std::uint32_t &best) {
+    void call_cmp(std::uint32_t cmp_fn) {
         this->call_routed(route, 0x140bebu, 0x140befu, cmp_fn);
+    }
+    void update_best(std::uint32_t cur, std::uint32_t &best) {
         const std::uint8_t al = std::uint8_t(this->gp[eax] & 0xffu);
         this->flags.logic(al & al, 1);
         if (!this->flags.zf) {

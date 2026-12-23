@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +48,51 @@ class HealthTests(unittest.TestCase):
     def test_ready_requires_actual_underlying_resource_admission(self):
         self.assertTrue(self.inspect())
         (self.f.cache/'halo2/h2_maps_win64_dx11/shared.map').write_bytes(b'changed')
+        self.assertFalse(self.inspect())
+
+    def test_large_frontend_files_and_custom_assets_overlap_runtime_validation(self):
+        import frontend_runtime_selection
+        import native_gameplay_test
+        original = native_gameplay_test._file_digest
+        select = frontend_runtime_selection.selected_frontend_owner
+        checked = {name: threading.Event() for name in ('textures.dat', 'sounds_neutral.dat')}
+        bundle = threading.Event()
+        reads = []
+
+        def digest(path, **kwargs):
+            result = original(path, **kwargs)
+            if path.name in checked:
+                reads.append(path.name)
+                checked[path.name].set()
+            return result
+
+        def owner(*args):
+            self.assertTrue(bundle.wait(2))
+            for event in checked.values():
+                self.assertTrue(event.wait(2))
+            return select(*args)
+
+        with patch('custom_asset_cache.verify', side_effect=lambda *_: bundle.set()), \
+                patch.object(native_gameplay_test, '_file_digest', side_effect=digest), \
+                patch.object(frontend_runtime_selection, 'selected_frontend_owner', side_effect=owner):
+            self.assertTrue(self.inspect())
+        self.assertCountEqual(reads, checked.keys())
+
+    def test_large_resource_replaced_after_hashing_does_not_enable_play(self):
+        import native_gameplay_test
+        original = native_gameplay_test._file_digest
+        target = self.f.cache / 'halo2/h2_maps_win64_dx11/textures.dat'
+
+        def replace(path, **kwargs):
+            result = original(path, **kwargs)
+            if path == target:
+                replacement = path.with_suffix('.new')
+                replacement.write_bytes(b'x' * path.stat().st_size)
+                replacement.replace(path)
+            return result
+
+        with patch.object(native_gameplay_test, '_file_digest', side_effect=replace):
+            self.assertFalse(self.inspect())
         self.assertFalse(self.inspect())
 
     def test_repair_verifies_existing_cache_and_does_not_reimport_it(self):

@@ -79,6 +79,8 @@ template<class Memory,class Frame> Outcome seek(Memory &memory,Frame &frame,Kept
     const auto c=memory.load32(Access::c_value,frame.argument(argument::c));
     const auto b=memory.load32(Access::b_value,frame.argument(argument::b));
     const auto a=memory.load32(Access::a_value,frame.argument(argument::a));
+    if constexpr (requires { frame.seek_direct(kept); })
+        if (frame.seek_direct(kept)) return used ? Outcome::seeked : Outcome::unused;
     frame.pushing(c);
     const auto frame_value=memory.load32(frame_load,frame.argument(argument::fraction));
     frame.advance(b,a,frame_value,kept);

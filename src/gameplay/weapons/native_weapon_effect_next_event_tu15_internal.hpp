@@ -2,7 +2,8 @@
 // primary/auxiliary RNG, including aliased operands and the live x87 file.
 #include "native_weapon_effect_next_event_frame_tu15_internal.hpp"
 
-void next_effect_event(Memory &m,Abi &a,const Observer &o,const Services &s) {
+std::uint32_t next_effect_event(Memory &m,Abi &a,const Observer &o,const Services &s,
+                               const native_frame_effect_transfer::EventInput *input = nullptr) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};
     IteratorRegisters r{a.gp,a.eflags};
     const auto low=[&](unsigned reg,std::uint32_t value,unsigned width=1) {
@@ -25,8 +26,8 @@ void next_effect_event(Memory &m,Abi &a,const Observer &o,const Services &s) {
     if (!reference && (!s.instruction || s.immutable_instruction_cursor.identifies(s)) &&
         native_model_marker_lookup_detail::protocol(s, o)) {
         try {
-            effect_next_event::Frame(m, a, o, s).run();
-            return;
+            effect_next_event::Frame(m, a, o, s).run(input);
+            return a.gp[0];
         } catch (effect_next_event::Resume next) {
             switch (next.pc) {
             case 0x17c029u: goto resume_17c029;
@@ -209,4 +210,5 @@ resume_17c12b:
 resume_17c12c:
     instruction(0x17c12c);a.gp[4]=iterator_flags(r,a.gp[4],8,4,false);
     instruction(0x17c12f);(void)pop(m,a);a.gp[4]+=4;
+    return a.gp[0];
 }

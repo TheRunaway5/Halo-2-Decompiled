@@ -1,8 +1,16 @@
 #include "halo2/native_tu15_object_lighting_3daf0.hpp"
 #include "halo2/native_tu15_function_evaluation_extended.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
+#include "model_page_reads.hpp"
+#include "retained_lighting_conversion.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <memory>
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include <emmintrin.h>
 #include <xmmintrin.h>
@@ -38,12 +46,35 @@ constexpr std::uint64_t k_d4c8=0xbff41b2f80000000ull/*46A4C8*/,k_d0f0=0/*46A0F0*
 
 struct Bank {
     SourcePhysicsContactMemory& m;
-    u32 r32(u32 a)const{std::array<std::byte,4>b;m.read(a,b);return u32(b[0])|u32(b[1])<<8|u32(b[2])<<16|u32(b[3])<<24;}
-    u32 r16(u32 a)const{std::array<std::byte,2>b;m.read(a,b);return u32(b[0])|u32(b[1])<<8;}
-    u32 r8(u32 a)const{std::array<std::byte,1>b;m.read(a,b);return u32(b[0]);}
-    void w32(u32 a,u32 v){const std::array b{std::byte(v),std::byte(v>>8),std::byte(v>>16),std::byte(v>>24)};m.write(a,b);}
-    void w16(u32 a,u32 v){const std::array b{std::byte(v),std::byte(v>>8)};m.write(a,b);}
-    void w8(u32 a,u32 v){const std::array b{std::byte(v)};m.write(a,b);}
+    const bool direct=model_page_reads::enabled();
+    model_writes::Scope* stores{};
+    model_lighting::Conversion* conversion{};
+    template<unsigned Width> u32 read(u32 a)const {
+        if(direct) {
+            const auto value=physics_step_detail::r(m,a,Width);
+            if(conversion)conversion->read(a,&value,Width);
+            return value;
+        }
+        // This implementation is x86-only. Preserve the original single
+        // virtual read of each operand when comparing with the reference.
+        u32 value{};
+        m.read(a,std::as_writable_bytes(std::span(&value,1)).first(Width));
+        return value;
+    }
+    u32 r32(u32 a)const{return read<4>(a);}
+    u32 r16(u32 a)const{return read<2>(a);}
+    u32 r8(u32 a)const{return read<1>(a);}
+    template<class T>void write(u32 a,T v) {
+        const auto bytes=std::as_bytes(std::span(&v,1)); // x86 little endian
+        if(conversion) {
+            if constexpr(sizeof(T)==4)conversion->store(a,v);
+            else conversion->decline();
+        }
+        if(!stores || !stores->store(a,bytes))m.write(a,bytes);
+    }
+    void w32(u32 a,u32 v){write(a,v);}
+    void w16(u32 a,u32 v){write(a,std::uint16_t(v));}
+    void w8(u32 a,u32 v){write(a,std::uint8_t(v));}
     void copy(u32 to,u32 from,unsigned words){for(unsigned n=0;n<words;++n)w32(to+4*n,r32(from+4*n));}
     std::array<u32,3> f3(u32 a)const{return{r32(a),r32(a+4),r32(a+8)};}
     void f3(u32 a,const std::array<u32,3>& v){w32(a,v[0]);w32(a+4,v[1]);w32(a+8,v[2]);}
@@ -54,6 +85,56 @@ struct Bank {
 };
 i32 sx16(u32 v){return std::bit_cast<std::int16_t>(std::uint16_t(v));}
 i32 s32(u32 v){return std::bit_cast<i32>(v);}
+
+bool reuse_lighting() {
+    static const bool enabled=[]{
+        const auto* p=std::getenv("HALO2_REFERENCE_LIGHTING_REUSE");
+        return !(p && *p && *p!='0') && model_page_reads::enabled();
+    }();
+    return enabled;
+}
+
+// A miss must not perform an observable read. In particular, a custom
+// adapter that can return a different word on its next read keeps the
+// original scalar call sequence and all of its fault boundaries.
+const std::byte* ordinary(const SourcePhysicsContactMemory& m,u32 at,std::size_t bytes) {
+    if(const auto* page=m.direct_page(at,bytes))return page->bytes+(at&4095u);
+    const auto view=m.try_read_view(at,bytes);
+    return view && view->size()==bytes?view->data():nullptr;
+}
+
+// 3DDC0's successful lookup and the unchanged/frozen returns of 3DFD0
+// contain no FP operations. Re-read the token and full object identity on
+// every visit. The source's own live cache remains the only lighting bank.
+struct Resident {u32 token,record,body;};
+bool resident_record(const Bank& b,u32 object,Resident& found) {
+    const auto word=[&](u32 at,u32& value){
+        const auto* p=ordinary(b.m,at,4);
+        if(p)std::memcpy(&value,p,4);
+        return p!=nullptr;
+    };
+    u32 pool,rows,cache,records,owner;
+    if(!word(0x4ecbd0u,pool) || !word(pool+0x44u,rows) ||
+       !word(rows+(object&65535u)*12u+8u,found.body) ||
+       !word(found.body+0xccu,found.token) || found.token==none ||
+       !word(0x515f14u,cache) || !word(cache+0x44u,records))return false;
+    found.record=records+((found.token&65535u)<<8);
+    return word(found.record+4u,owner) && owner==object;
+}
+bool already_current(const Bank& b,const Resident& found,NativeTu15ObjectLightingStats* stats) {
+    const auto* frame=ordinary(b.m,0x4c6854u,4);
+    const auto* header=ordinary(b.m,found.record+2u,14);
+    if(!frame || !header)return false;
+    if(std::memcmp(frame,header+6,4)==0) {
+        if(stats){++stats->updates;++stats->unchanged;}
+        return true;
+    }
+    if(header[0]==std::byte{} || header[1]==std::byte{})return false;
+    const auto* frozen=ordinary(b.m,found.body+0xc1u,1);
+    if(!frozen || (*frozen&std::byte{1})==std::byte{})return false;
+    if(stats){++stats->updates;++stats->frozen;}
+    return true;
+}
 
 // SSE scalar arithmetic on raw single bits, two-address order.
 __m128 X(u32 b){return _mm_castsi128_ps(_mm_cvtsi32_si128(s32(b)));}
@@ -135,6 +216,12 @@ public:
         _mm_setcsr(host_mxcsr_);active_=false;
     }
     void resume(){if(!active_)enter();}
+    NativeTu15PhysicsFrameFp snapshot() const {
+        NativeTu15PhysicsFrameFp state;
+        asm volatile("fnstcw %0\n\tfnstsw %1":"=m"(state.control_word),"=m"(state.status)::"memory");
+        state.mxcsr=_mm_getcsr();
+        return state;
+    }
     ~Arithmetic(){leave();}
 };
 
@@ -452,19 +539,127 @@ Rotation sine_cosine(u32 degrees) {
         :[s]"=m"(r.sine),[c]"=m"(r.cosine):[d]"m"(degrees),[k]"m"(scale):H2_X87_CLOBBERS);
     return r;
 }
-// 13DE70 through the native evaluator (refusals use the service; the
-// evaluator and 13DE70 store nothing), then the D63..D65 output remap.
-u32 authored(Context& c,u32 reference,u32 parameter) {
+// 13DE70 is read-only, but the reference, blob, curve constants and control
+// points can change independently, even at the same address. Keep a bounded
+// record of the exact scalar inputs consumed on the successful path. Never
+// retain pointers into a map, and recheck each operand against today's bank.
+struct FunctionRead {
+    u32 address;
+    unsigned width;
+    std::array<std::byte,8> bytes;
+};
+// Bounded for two-layer curves, including kind 10's independent points,
+// coefficients, flags and power constants. Longer traces stay uncached.
+using FunctionReads=std::array<FunctionRead,40>;
+struct FunctionInputs final : SourcePhysicsContactMemory {
+    SourcePhysicsContactMemory& source;
+    mutable FunctionReads reads;
+    mutable unsigned count{};
+    mutable bool eligible=true;
+    explicit FunctionInputs(SourcePhysicsContactMemory& m):source(m){}
+    void read(u32 at,std::span<std::byte> output) const override {
+        if(eligible && output.size()<=8u) {
+            if(const auto* p=ordinary(source,at,output.size())) {
+                // Control-point lookups repeatedly fetch the reference,
+                // kind and stride. Keep each distinct input once, only
+                // after observing the same bytes on every actual read.
+                std::memcpy(output.data(),p,output.size());
+                for(auto i=count;i;--i) {
+                    const auto& prior=reads[i-1];
+                    if(prior.address!=at || prior.width!=output.size())continue;
+                    if(std::memcmp(prior.bytes.data(),p,output.size()))eligible=false;
+                    return;
+                }
+                if(count==reads.size()){eligible=false;return;}
+                auto& r=reads[count++];
+                r.address=at;r.width=unsigned(output.size());r.bytes={};
+                std::memcpy(r.bytes.data(),p,r.width);
+                return;
+            }
+        }
+        eligible=false;
+        source.read(at,output);
+    }
+    void write(u32 at,std::span<const std::byte> input) override {
+        eligible=false;
+        source.write(at,input);
+    }
+};
+bool same_fp(const NativeTu15PhysicsFrameFp& a,const NativeTu15PhysicsFrameFp& b) {
+    return a.control_word==b.control_word && a.status==b.status && a.mxcsr==b.mxcsr;
+}
+struct FunctionResult {
+    u32 reference,parameter,value;
+    NativeTu15PhysicsFrameFp before,after;
+    unsigned count;
+    FunctionReads reads;
+    bool matches(const SourcePhysicsContactMemory& m,u32 ref,u32 param,const NativeTu15PhysicsFrameFp& fp) const {
+        if(!count || reference!=ref || parameter!=param || !same_fp(before,fp))return false;
+        for(unsigned i=0;i<count;++i) {
+            const auto& r=reads[i];
+            const auto* p=ordinary(m,r.address,r.width);
+            if(!p || std::memcmp(p,r.bytes.data(),r.width)!=0)return false;
+        }
+        return true;
+    }
+};
+u32 evaluate(Context& c,u32 reference,u32 parameter) {
+    // The hash only selects a slot. The value, all exception flags and
+    // the x87 status are reusable solely on a full bitwise input match.
+    static thread_local std::array<FunctionResult,128> cache{};
+    const auto index=((reference*0x9e3779b9u)^(parameter*0x85ebca6bu))>>25;
+    auto& slot=cache[index];
+    const bool reuse=reuse_lighting();
+    // A retained 13DE70 result can be replaced before the next D65C0.
+    // Include its actual successful inputs in this conversion, on both
+    // paths. The remap bounds below are ordinary Bank reads as well.
+    const auto remember=[&] {
+        if(c.b.conversion)for(unsigned i=0;i<slot.count;++i) {
+            const auto& read=slot.reads[i];
+            c.b.conversion->read(read.address,read.bytes.data(),read.width);
+        }
+    };
+    if(reuse && slot.matches(c.b.m,reference,parameter,c.arithmetic.snapshot())) {
+        remember();
+        if(!same_fp(slot.before,slot.after)) {
+            c.arithmetic.leave();
+            c.fp=slot.after;
+            c.arithmetic.resume();
+        }
+        c.count(&NativeTu15ObjectLightingStats::reused);
+        return slot.value;
+    }
     u32 value;
     c.arithmetic.leave();
-    try {value=native_tu15_evaluate_authored_function_extended(c.b.m,reference,parameter,k_one,c.fp,0);}
+    try {
+        const auto before=c.fp;
+        FunctionInputs inputs(c.b.m);
+        value=native_tu15_evaluate_authored_function_extended(reuse?inputs:c.b.m,reference,parameter,k_one,c.fp,0);
+        if(reuse && inputs.eligible) {
+            slot.reference=reference;slot.parameter=parameter;slot.value=value;
+            slot.before=before;slot.after=c.fp;slot.count=inputs.count;
+            std::copy_n(inputs.reads.begin(),slot.count,slot.reads.begin());
+            remember();
+        } else if(c.b.conversion) {
+            using Refusal=model_lighting::Conversion::Refusal;
+            c.b.conversion->decline(inputs.count==inputs.reads.size()?Refusal::FunctionLimit:Refusal::FunctionMemory);
+        }
+    }
     catch(const std::invalid_argument&){c.arithmetic.resume();throw;}
     catch(const std::exception&) {
+        if(c.b.conversion)c.b.conversion->decline(model_lighting::Conversion::Refusal::Service);
         c.count(&NativeTu15ObjectLightingStats::function_refusals);
         if(!c.services.function){c.arithmetic.resume();throw;}
+        if(c.b.stores)c.b.stores->close();
         value=c.services.function(reference,parameter,k_one);
     }
     c.arithmetic.resume();
+    return value;
+}
+// The D63..D65 output remap still reads its own current bounds. Refused
+// evaluations, including their service calls, never populate the cache.
+u32 authored(Context& c,u32 reference,u32 parameter) {
+    auto value=evaluate(c,reference,parameter);
     const auto blob=c.b.r32(reference+4u);
     if(c.b.r8(blob+1u)&0xf0u)return value;
     const auto minimum=c.b.r32(blob+4u),maximum=c.b.r32(blob+8u);
@@ -584,6 +779,7 @@ void convert(Context& c,const std::array<u32,5>& sample,i32 type,u32 out) {
     else {
         // D6704..D6BC7: the undefined-variable fallback.
         c.count(&NativeTu15ObjectLightingStats::conversion_fallbacks);
+        if(b.conversion)b.conversion->fallback=true;
         b.f3(out+0x20u,lightmap);
         limit_direction(b,out+0x2cu,incident,b.r32(0x4739e4u));
         for(u32 n=0;n<3;++n)b.w32(out+0x2cu+4u*n,sub(k_zero,b.r32(out+0x2cu+4u*n)));
@@ -644,6 +840,88 @@ void convert(Context& c,const std::array<u32,5>& sample,i32 type,u32 out) {
     for(const auto at:{0x20u,0x24u,0x28u,0x38u,0x3cu,0x40u,0u,4u,8u}) {
         const auto value=b.r32(out+at);
         b.w32(out+at,gt(k_zero,value)?k_zero:(gt(value,k_one)?k_one:value));
+    }
+}
+// A private display world may revisit the same 3DFD0 sample across several
+// actual render frames. Never retain the query, the movement test or the
+// interpolation that produced it. There are 256 native render-cache slots.
+// Keep at most one completed conversion per slot on this executor.
+struct ConversionTable {
+    static bool flag(const char* name) {
+        const auto* p=std::getenv(name);return p && *p && *p!='0';
+    }
+    using Conversion=model_lighting::Conversion;
+    using Refusal=Conversion::Refusal;
+    std::array<std::unique_ptr<Conversion>,256> slots;
+    const bool report=flag("HALO2_MODEL_LIGHTING_RETENTION_STATS");
+    const bool enabled=reuse_lighting() && !flag("HALO2_REFERENCE_MODEL_LIGHTING_RETENTION");
+    std::uint64_t builds{},hits{},new_frames{},unavailable{},refusals{};
+    std::uint64_t disabled{},unbound{},no_window{},no_extent{},bad_slot{};
+    std::array<std::uint64_t,unsigned(Refusal::Count)> rejected{};
+    ~ConversionTable() {
+        if(!report)return;
+        std::fprintf(stderr,"Retained model lighting builds=%" PRIu64 " hits=%" PRIu64
+            " new_frames=%" PRIu64 " unavailable=%" PRIu64 " refused=%" PRIu64
+            " disabled=%" PRIu64 " unbound=%" PRIu64 " no_window=%" PRIu64
+            " no_extent=%" PRIu64 " bad_slot=%" PRIu64
+            " ranges=%" PRIu64 " bytes=%" PRIu64 " stores=%" PRIu64 " function_limit=%" PRIu64
+            " function_memory=%" PRIu64 " service=%" PRIu64 " unsafe=%" PRIu64 " recheck=%" PRIu64 "\n",
+            builds,hits,new_frames,unavailable,refusals,disabled,unbound,no_window,no_extent,bad_slot,
+            rejected[unsigned(Refusal::Ranges)],rejected[unsigned(Refusal::Bytes)],rejected[unsigned(Refusal::Stores)],
+            rejected[unsigned(Refusal::FunctionLimit)],rejected[unsigned(Refusal::FunctionMemory)],
+            rejected[unsigned(Refusal::Service)],rejected[unsigned(Refusal::Unsafe)],rejected[unsigned(Refusal::None)]);
+    }
+};
+void convert_sample(Context& c,const std::array<u32,5>& sample,i32 type,u32 out,
+                    u32 object,u32 token,u32 frame) {
+    static thread_local ConversionTable table;
+    if(!table.enabled || !c.b.stores || !c.b.stores->active() || (token&65535u)>=table.slots.size()) {
+        if(table.report) {
+            ++table.unavailable;
+            if(!table.enabled)++table.disabled;
+            else if(!c.services.native_stores.begin)++table.unbound;
+            else if(!c.b.stores || !c.b.stores->active()) {
+                ++table.no_window;
+                if(!c.b.m.try_write_extent(out-0x54u+3u,0xa8u-3u))++table.no_extent;
+            } else ++table.bad_slot;
+        }
+        return convert(c,sample,type,out);
+    }
+    auto& stored=table.slots[token&65535u];
+    const model_lighting::Conversion::Input input{object,token,out,type,sample,c.arithmetic.snapshot()};
+    const auto view=[&](u32 at,unsigned bytes){return ordinary(c.b.m,at,bytes);};
+    if(stored && stored->matches(input,view)) {
+        c.count(&NativeTu15ObjectLightingStats::conversions);
+        if(stored->fallback)c.count(&NativeTu15ObjectLightingStats::conversion_fallbacks);
+        // The original callback-free record window remains active through
+        // all stores. Its exact write serial and dirty ranges still advance.
+        stored->replay([&](u32 at,u32 value){c.b.w32(at,value);});
+        if(!same_fp(input.fp,stored->after)) {
+            c.arithmetic.leave();
+            c.fp=stored->after;
+            c.arithmetic.resume();
+        }
+        if(table.report){++table.hits;table.new_frames+=stored->frame!=frame;}
+        stored->frame=frame;
+        return;
+    }
+    model_lighting::Conversion result;
+    result.input=input;
+    Context recording=c;
+    recording.b.conversion=&result;
+    convert(recording,sample,type,out);
+    // A refused authored evaluation may invoke an external service, closing
+    // the window and changing backing. Publish only a complete native path.
+    if(!c.b.stores->active() || !result.matches(input,view)) {
+        if(table.report){++table.refusals;++table.rejected[unsigned(result.refusal())];}
+        return;
+    }
+    result.after=c.arithmetic.snapshot();
+    result.frame=frame;
+    if(!stored)stored.reset(new(std::nothrow) model_lighting::Conversion);
+    if(stored) {
+        *stored=result;
+        if(table.report)++table.builds;
     }
 }
 // BC200(EAX object, ECX linear): the root's linear velocity.
@@ -707,6 +985,12 @@ void native_tu15_object_lighting_update_3dfd0(SourcePhysicsContactMemory& memory
         }
     }
     if(!b.r8(record+2u))return;
+    // The query can replace the backing. Only borrow after that edge and
+    // release before any 13DE70 refusal callback. The native evaluator is
+    // read-only. All intermediate writes and reads still use the live record.
+    model_writes::Scope stores;
+    stores.begin(services.native_stores,record+3u,0xa8u-3u);
+    b.stores=&stores;
     if(b.r8(record+3u) && b.r8(0x4739c4u) && !snap) {
         c.count(&NativeTu15ObjectLightingStats::interpolations);
         // 3E18E..3E278: speed-dependent interpolation toward the target.
@@ -748,7 +1032,7 @@ void native_tu15_object_lighting_update_3dfd0(SourcePhysicsContactMemory& memory
         type=sx16(b.r16(b.definition(b.r32(row))));
     }
     std::array<u32,5> sample;for(u32 n=0;n<5;++n)sample[n]=b.r32(record+0x1cu+4u*n);
-    convert(c,sample,type,record+0x54u);
+    convert_sample(c,sample,type,record+0x54u,object,token,frame);
     b.w8(record+3u,1);
 }
 
@@ -765,18 +1049,33 @@ std::uint32_t native_tu15_object_lighting_3daf0(SourcePhysicsContactMemory& memo
     if(probe!=0xffffu){if(stats)++stats->probe_banks;return u32(sx16(probe))*0x5cu+b.r32(b.r32(0x4ecc18u)+0x230u)+8u;}
     const auto owner=root(b,object);
     // A missing root record stores nothing first; see the header.
-    const auto token=native_tu15_object_lighting_acquire_3ddc0(memory,owner,fp,stats);
-    if(token==none)throw NativeTu15ObjectLightingDecline("Native TU1.5 object lighting root has no render-cache record");
-    const auto record=b.record(token);
+    const auto acquire=[&](u32 who,Resident& found) {
+        if(reuse_lighting() && resident_record(b,who,found)) {
+            if(stats){++stats->acquisitions;++stats->resident;}
+            return true;
+        }
+        found.token=native_tu15_object_lighting_acquire_3ddc0(memory,who,fp,stats);
+        if(found.token!=none)found.record=b.record(found.token);
+        return false;
+    };
+    Resident parent;
+    const auto retained=acquire(owner,parent);
+    if(parent.token==none)throw NativeTu15ObjectLightingDecline("Native TU1.5 object lighting root has no render-cache record");
+    const auto record=parent.record;
     if(owner==object) {
         if(stats)++stats->roots;
-        native_tu15_object_lighting_update_3dfd0(memory,token,object,metric,fp,services,stats);
+        if(!retained || !already_current(b,parent,stats))
+            native_tu15_object_lighting_update_3dfd0(memory,parent.token,object,metric,fp,services,stats);
         return record+0x54u;
     }
     if(stats)++stats->children;
-    const auto child=native_tu15_object_lighting_acquire_3ddc0(memory,object,fp,stats);
-    if(child==none){if(stats)++stats->uncached_children;return record+0x54u;}
-    const auto copy=b.r32(b.r32(0x515f14u)+0x44u)+((child&65535u)<<8);
+    Resident child;
+    acquire(object,child);
+    if(child.token==none){if(stats)++stats->uncached_children;return record+0x54u;}
+    const auto copy=child.record;
+    model_writes::Scope stores;
+    stores.begin(services.native_stores,copy+0x1cu,0xa8u-0x1cu);
+    b.stores=&stores;
     b.copy(copy+0x54u,record+0x54u,21);
     b.copy(copy+0x30u,record+0x1cu,5);
     b.copy(copy+0x1cu,record+0x1cu,5);

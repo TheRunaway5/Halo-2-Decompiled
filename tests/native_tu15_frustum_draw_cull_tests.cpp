@@ -1,5 +1,6 @@
 #include "halo2/native_tu15_frustum_draw_cull.hpp"
 #include "halo2/source_bsp_ranges.hpp"
+#include "native_tu15_main_cull_work_tests.hpp"
 #include <nlohmann/json.hpp>
 #include <bit>
 #include <iostream>
@@ -12,6 +13,8 @@ Transform transform(const J& input) {
 float scalar(const J& v){return std::bit_cast<float>(v.get<std::uint32_t>());}
 }
 int main()try {
+    main_cull_test::masks();
+    main_cull_test::products();
     for(std::string line;std::getline(std::cin,line);)if(!line.empty()) {
         const auto input=J::parse(line);const auto& spec=input.at("spec");
         SourceBspRangeArena arena;arena.words=spec.at("arena").get<decltype(arena.words)>();arena.used=spec.at("arena_used");
@@ -48,6 +51,7 @@ int main()try {
             std::bit_cast<std::uint32_t>(b.center.x),std::bit_cast<std::uint32_t>(b.center.y),
             std::bit_cast<std::uint32_t>(b.center.z),std::bit_cast<std::uint32_t>(b.radius)}));};
         const auto fp=input.at("before_fp").get<std::array<unsigned,3>>();const auto control=std::uint16_t(fp[0]);const auto mxcsr=fp[2];
+        const auto input_units=units;const auto initial_arena=arena;
         asm volatile("fninit; fldcw %0"::"m"(control):"memory");asm volatile("ldmxcsr %0"::"m"(mxcsr):"memory");
         std::vector<NativeTu15FrustumDrawCall> calls;
         bool rejected{};
@@ -71,6 +75,9 @@ int main()try {
         // ptrace's original ABI retains the caller's exact supplied bits.
         if(after_control!=std::uint16_t(control|0x40u))throw FormatError("Frustum kernel changed an x87 control field");
         after_control=control;
+        if(!rejected && !context.mode)
+            main_cull_test::replay(input_units,initial_arena,banks,calls,visibility,mask_base,{control,0,mxcsr},
+                                  units,arena,{after_control,after_status,after_mxcsr});
         J output_units=J::array(),output_calls=J::array();
         for(const auto& unit:units)output_units.push_back(unit.words);
         for(const auto& call:calls)output_calls.push_back(J::array({call.argument,call.entry}));

@@ -10,6 +10,8 @@ replay (native_object_tick_detail::replay). A changed body keeps its
 translated route.
 """
 import hashlib
+import importlib.util
+from pathlib import Path
 import re
 
 DETAIL = 'halo2::native_object_tick_detail'
@@ -454,7 +456,7 @@ OWNERS = {
         pin='f92ef191ead14f90a4e2e3370a17a9a25702022505162718adc9702e4dfc112d',
         unit='void source_run_physics_live_support_tu15(',
         include='#include "physics/runtime/native_tu15_kind_entry.hpp"\n',
-        bridge='halo2::native_kind_entry_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        bridge='halo2::native_kind_entry_detail::bridge(s,[](auto &v){{{reference}(v);}},[](std::uint32_t p,auto image){{return canonical_branch(p,image);}})',
         direct=(), dispatched=()),
     'd2330': dict(
         pin='87225c5b1875cd5a01dc1ec3ae13a1306b85fb3767e849b86d104570df6d37b3',
@@ -1611,7 +1613,8 @@ OWNERS = {
         direct=(), dispatched=()),
     '1459b0': dict(
         pin='6d0126d2ec3e4b70d695a3ba966f1458851c3efbbf3ee575431feeb464015edc',
-        unit='#include "halo2/source_scene_device_constructor_tu15.hpp"',
+        unit=('#include "halo2/source_scene_device_constructor_tu15.hpp"',
+              '#include "halo2/source_effect_particle_frame_tu15.hpp"'),
         include='#include "rendering/renderer/native_tu15_rotation_product.hpp"\n',
         bridge='halo2::native_rotation_product_detail::bridge(s,[](auto &v){{{reference}(v);}})',
         direct=(), dispatched=()),
@@ -1941,9 +1944,18 @@ OWNERS = {
     'cd4a0': dict(
         pin=('e318a21af0a147fcd558af448fb786d7db53e09c916921bfc608f1e62c2fbca9', 'aef9ce4ce0265b71f51da61f8c46c02c7c4a7233b5d45309a2e3e9a8bd6d0264', 'a432ffbefbc3c18de98006c7c28c8ca7da081f78afada0c6da6b23153c48403f'),
         unit=('void source_run_physics_live_support_tu15(', '#include "halo2/source_ai_frame_tu15.hpp"', '#include "halo2/source_sandbox_special_tu15.hpp"'),
-        include='#include "gameplay/units/native_tu15_unit_camera_position.hpp"\n',
-        bridge='halo2::native_unit_camera_position_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
-        direct=(), dispatched=()),
+        include=('#include "gameplay/units/native_tu15_unit_camera_position.hpp"\n'
+                 '#include "physics/runtime/native_tu15_frame_camera_aim.hpp"\n'),
+        bridge=(
+            'halo2::native_unit_camera_position_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
+            '        halo2::native_frame_camera_aim::Route{{\n'
+            '            [](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}},\n'
+            '            [](auto &v){{run_b1720(v);}},[](auto &v){{run_32ccd8(v);}},\n'
+            '            [](auto &v){{run_17f8a0(v);}},[](auto &v){{run_e05d0(v);}}}})',
+            'halo2::native_unit_camera_position_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+            'halo2::native_unit_camera_position_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
+            '        halo2::native_frame_camera_aim::Forwarded{{[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}}}})'),
+        direct=(('e18d0', 'b1720', '32ccd8', '17f8a0', 'e05d0'), (), ()), dispatched=()),
     '17ead0': dict(
         pin='80ef6fca25f8719a1525823f798747fd71e0e57b9d8e0af113f8e630d0e1b36b',
         unit='#include "halo2/source_contrail_geometry_tu15.hpp"',
@@ -2198,10 +2210,12 @@ OWNERS = {
              'f4ba78b30c4a18278c28aa22a7094c70226b97f7e842caba9cc3448a93e438b0'),
         unit=('void source_run_physics_live_support_tu15(',
               '#include "halo2/source_ai_frame_tu15.hpp"'),
-        include='#include "physics/runtime/native_tu15_unit_facing_clamp.hpp"\n',
+        include=('#include "physics/runtime/native_tu15_unit_facing_clamp.hpp"\n'
+                 '#include "physics/runtime/native_tu15_frame_facing_basis.hpp"\n'),
         bridge=(
             'halo2::native_unit_facing_clamp_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
-            '        [](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0xbbff0u:run_bbff0(v);break;case 0x30bd0u:run_30bd0(v);break;case 0x11f9c0u:run_11f9c0(v);break;default:dispatch(v,target,site,false);break;}}}},\n'
+            '        [](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0xbbff0u:run_bbff0(v);break;case 0x30bd0u:run_30bd0(v);break;case 0x11f9c0u:run_11f9c0(v);break;\n'
+            '            default:if(!halo2::native_frame_facing_basis::invoke(v,target,site))dispatch(v,target,site,false);break;}}}},\n'
             '        [](long double value,std::uint16_t &){{return halo2::physics_step_detail::u(halo2::physics_step_detail::spill(value));}},false)',
             'halo2::native_unit_facing_clamp_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
             '        [](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0xbbff0u:run_bbff0(v);break;case 0x30bd0u:run_30bd0(v);break;case 0x144bf0u:run_144bf0(v);break;default:dispatch(v,target,site,false);break;}}}},\n'
@@ -2634,9 +2648,17 @@ OWNERS = {
              '346b2949c5320b69094f6a46b49ef750f0d77cce607d5b23012604a2c6660ea9'),
         unit=('void source_run_physics_live_support_tu15(', '#include "halo2/source_map_world_support_tu15.hpp"'),
         include='#include "physics/runtime/native_tu15_player_relation.hpp"\n',
-        bridge=('halo2::native_player_relation_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
-                '        [](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})'),
-        direct=(), dispatched=()),
+        bridge=(
+            'halo2::native_player_relation_detail::route(s,[](auto &v){{{reference}(v);}},\n'
+            '        [](auto &v,std::uint32_t target,std::uint32_t){{\n'
+            '            if(target==0x158290u)run_158290(v);\n'
+            '            else if(target==0xbcfe0u)run_bcfe0(v);\n'
+            '            else throw std::logic_error("Unknown TU1.5 player relation child");\n'
+            '        }})',
+            'halo2::native_player_relation_detail::route<true>(s,[](auto &v){{{reference}(v);}},\n'
+            '        [](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})'),
+        direct=(('158290', 'bcfe0'), ()), dispatched=((), ('158290', 'bcfe0')),
+        selected_identity=True, continuations=('190329', '190363', '190370')),
     'b1720': dict(
         pin=('8d581f59035b5a72960f34609aa0d5c58c32d0adaf9b8a934724b5c1a5d75a7d',
              '8840a42109da383911309942dda52ee3ee506d83c8cd735fa8c9772a1376b5db'),
@@ -5057,13 +5079,26 @@ OWNERS = {
         direct=(), dispatched=()),
     '37cde8': dict(
         pin=('ee361c48fa1fc8abc3b6fdd263ec3d64d6f36ac9eed9c887278ed95e28421659',
-             '620095a74eff6a7e1be49ec8729b4eec8eba2b685a61e0c85207f4fcfe89e314'),
+             '620095a74eff6a7e1be49ec8729b4eec8eba2b685a61e0c85207f4fcfe89e314',
+             'e73c66e8fd0f54b1933e2b484673245930a58cc2a8913a4774841f2c4a1c647c',
+             '3f15b23f3d347a65e9cdbbcf339fcc427299d7c154a7fd91c47a2185736e02ea'),
         unit=('#include "halo2/source_vehicle_director_tu15.hpp"',
-              '#include "halo2/source_scene_device_constructor_tu15.hpp"'),
+              '#include "halo2/source_scene_device_constructor_tu15.hpp"',
+              '#include "halo2/source_campaign_dof_recipe_tu15.hpp"',
+              '#include "halo2/source_ai_frame_tu15.hpp"'),
         include='#include "gameplay/vehicles/native_tu15_crt_x87_pow_thunk.hpp"\n',
-        bridge=('halo2::native_crt_x87_pow_thunk_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
-                '        [](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})'),
-        direct=(), dispatched=('37ce0c',)),
+        bridge=(
+            'halo2::native_crt_x87_pow_thunk_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
+            '        [](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+            'halo2::native_crt_x87_pow_thunk_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
+            '        [](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+            'halo2::native_crt_x87_pow_thunk_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
+            '        [](auto &v,std::uint32_t target,std::uint32_t site){{if(target==0x37ce0cu)run_37ce0c(v);else dispatch(v,target,site,false);}})',
+            'halo2::native_crt_x87_pow_thunk_detail::bridge(s,[](auto &v){{{reference}(v);}},\n'
+            '        [](auto &v,std::uint32_t target,std::uint32_t site){{if(target==0x37ce0cu)run_37ce0c(v);else dispatch(v,target,site,false);}})',
+        ),
+        direct=((), (), ('37ce0c',), ('37ce0c',)),
+        dispatched=(('37ce0c',), ('37ce0c',), (), ())),
     '245400': dict(
         pin='73ec11d7ccd629e2da7ac602d81df8ff4578bb9a3efc3944dc527b380048013b',
         unit='#include "halo2/source_vehicle_director_tu15.hpp"',
@@ -5860,11 +5895,15 @@ OWNERS = {
         bridge='halo2::native_startup_sound_alloc_dsp_state_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
         direct=(), dispatched=('166a80',)),
     '22c440': dict(
-        pin='4ad9cc636671d281b92e043d43f1cb0a14f16a9ce34993a1ce0170a2e41685f1',
-        unit='#include "halo2/source_startup_sound_storage_tu15.hpp"',
+        pin=('4ad9cc636671d281b92e043d43f1cb0a14f16a9ce34993a1ce0170a2e41685f1', 'f8c1856972086afcbe30891fd716f82ec60d9e42d4494ab7d412890db7b885a0'),
+        unit=('#include "halo2/source_startup_sound_storage_tu15.hpp"',
+              '#include "halo2/source_effect_particle_frame_tu15.hpp"'),
         include='#include "audio/native_tu15_startup_sound_alloc_voice_pool.hpp"\n',
-        bridge='halo2::native_startup_sound_alloc_voice_pool_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
-        direct=(), dispatched=('166a80',)),
+        bridge=(
+            'halo2::native_startup_sound_alloc_voice_pool_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+            'halo2::native_startup_sound_alloc_voice_pool_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{if(target==0x166a80u)run_166a80(v);}})',
+        ),
+        direct=((), ('166a80',)), dispatched=(('166a80',), ())),
     '53840': dict(
         pin='90944fd863349d5255c1099b849f71b71fd1537fbb36319447a27b615310d56e',
         unit='#include "halo2/source_profile_binding_tu15.hpp"',
@@ -6423,12 +6462,1128 @@ OWNERS = {
     '165610': {'pin': '508750ef80aa9878c09cabb66b89742a47a40b42cd743f9be19d41ac370cc44c', 'unit': '#include "halo2/source_ctf_activation_tu15.hpp"', 'include': '#include "gameplay/multiplayer/native_tu15_ctf_activation_point_below_kill_plane.hpp"\n', 'bridge': 'halo2::native_ctf_activation_point_below_kill_plane_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('fce50',)},
     '1a87c0': {'pin': '782bbe08dfe9aaa2d295b1d74449680db94ae05495f987c558f7854c82774e60', 'unit': '#include "halo2/source_ctf_activation_tu15.hpp"', 'include': '#include "gameplay/multiplayer/native_tu15_ctf_activation_init_spawn_descriptor.hpp"\n', 'bridge': 'halo2::native_ctf_activation_init_spawn_descriptor_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
     '1f1a60': {'pin': '5d0b8472cdb8c77de43066022d4b42b72c3084f476f941b3d9e140b4c41f6c1e', 'unit': '#include "halo2/source_ctf_activation_tu15.hpp"', 'include': '#include "gameplay/multiplayer/native_tu15_ctf_activation_flush_round_stats.hpp"\n', 'bridge': 'halo2::native_ctf_activation_flush_round_stats_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    # Round 29: sound_frontend_dpc (26) + sound_sdk (30) + ui_script_startup (52) = 108 owners
+    '383da9': {'pin': 'dfa453a8efab1d891486f337dec3985f5a353d1e1b4f1bb8e4afd351ea7b5115', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_enter_lock.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_enter_lock_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ()},
+    '383dce': {'pin': '88d0a418fd5b01aa74b6f9a42f5e4c29b7e6f659e1f145c442038eda364bd28d', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_leave_lock.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_leave_lock_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ()},
+    '383dec': {'pin': 'e8644cd7ba80f69d185592cb0cd69030536a88f9a13274cf16dbbb8a8214e0ee', 'unit': ('#include "halo2/source_sound_frontend_dpc_tu15.hpp"', '#include "halo2/source_sound_sdk_tu15.hpp"'), 'include': '#include "audio/native_tu15_sound_frontend_dpc_com_add_ref.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_com_add_ref_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '38405a': {'pin': '942eca878acec0d5d46e07cb2960773ae6c75d405e8db8cdccfa04f72d600a1d', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_hz_to_pitch.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_hz_to_pitch_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x383da9u) {{ run_383da9(v); return; }} if (target == 0x383dceu) {{ run_383dce(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('383da9', '383dce'), 'dispatched': ('38a2bf',)},
+    '38524f': {'pin': 'a29f1a26ff8ec4d4067151e4a1e4aeeef24ea6fac171d9d90661f0927ec8cffe', 'unit': ('#include "halo2/source_sound_frontend_dpc_tu15.hpp"', '#include "halo2/source_sound_sdk_tu15.hpp"'), 'include': '#include "audio/native_tu15_sound_frontend_dpc_add_ref_nullable.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_add_ref_nullable_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ()},
+    '385d69': {'pin': 'e176720d0f98ab80b451996cdbc78685ffdb993ecbf9f7132fee2411dd6500af', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_set_mix_bins.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_set_mix_bins_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('3845e0',)},
+    '386905': {'pin': '75420cb86cc77acd49d9c8c013b9300aeb46013daee9754b3d83ead86a6adf08', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_set_format.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_set_format_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x387b67u) {{ run_387b67(v); return; }} if (target == 0x385d69u) {{ run_385d69(v); return; }} if (target == 0x38405au) {{ run_38405a(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('387b67', '385d69', '38405a'), 'dispatched': ('383e7d',)},
+    '386eaa': {'pin': 'fdf26ecf9bdbbd552d98a54d6b61bea1e9857196f51dd3a86d72cc982cf79058', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_init_voice_settings.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_init_voice_settings_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x386905u) {{ run_386905(v); return; }} if (target == 0x385d69u) {{ run_385d69(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('386905', '385d69'), 'dispatched': ('387a32',)},
+    '386fd1': {'pin': 'bf6b7204a21b6db6d74f35645cd307e6e947bd85a87e6f203d39a585ec048bdd', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_init_buffer_settings.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_init_buffer_settings_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x386eaau) {{ run_386eaa(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('386eaa',), 'dispatched': ('38698b',)},
+    '387ace': {'pin': '17247a09ac1258787b5e30927938960562e3197e5e47540ca8bb60ef9e2a4e33', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_unpack_pcm_format.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_unpack_pcm_format_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '387b67': {'pin': 'befe6c87229ba0fdc59d747dbdc749577c0ff4408af0a0663f300d2cc5b3efdd', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_unpack_wave_format.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_unpack_wave_format_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x387aceu) {{ run_387ace(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('387ace',), 'dispatched': ('387b1e', '387af7')},
+    '388915': {'pin': 'fa1daa7f203ee9b56838c0f98f6ba9638f3a5cb3b5eb4bf1875654aca490686b', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_wait_dsp_idle.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_wait_dsp_idle_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38e574u) {{ run_38e574(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38e574',), 'dispatched': ()},
+    '388978': {'pin': 'c4b82e090bde3022b57bbab80b7b14e980e07443742aa39cf4bc5a9915cbfcc7', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_service_voice_lists.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_service_voice_lists_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x388915u) {{ run_388915(v); return; }} if (target == 0x383d40u) {{ run_383d40(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('388915', '383d40'), 'dispatched': ()},
+    '3890f0': {'pin': '40cf34dd5ef1d95a5669199c1fedbc6ae0869746d83f505297fc5d778e5d5912', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_run_dpc_work.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_run_dpc_work_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x388978u) {{ run_388978(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('388978',), 'dispatched': ()},
+    '389148': {'pin': '4caa133a5647716ce55a8f3ca6b533d8035eae1bd8e201982776502d0b96aa84', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_unlink_scheduled_voice.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_unlink_scheduled_voice_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x383d70u) {{ run_383d70(v); return; }} if (target == 0x383d40u) {{ run_383d40(v); return; }} if (target == 0x383d92u) {{ run_383d92(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('383d70', '383d40', '383d92'), 'dispatched': ('388be7',)},
+    '38918c': {'pin': 'e2890cca64edc077113829ded981691916bc606a2aac062770e594a4aa21a12e', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_callback_entry.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_callback_entry_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x3890f0u) {{ run_3890f0(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('3890f0',), 'dispatched': ()},
+    '389325': {'pin': 'c74bc07e25187066f0148a7f21c37abc9ff969d14473048a7748ba76d7cdedc3', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_schedule_voice_update.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_schedule_voice_update_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x383d70u) {{ run_383d70(v); return; }} if (target == 0x383d92u) {{ run_383d92(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('383d70', '383d92'), 'dispatched': ('388bc2', '3891fa')},
+    '3894e7': {'pin': '8d08dab75754955f369d51370a02b3db2287fa1752ddc5032584c5c40ce977cc', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_check_notifier_event.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_check_notifier_event_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '38a99e': {'pin': '3011691086b13e09cf294b68a59f33e99a1c44a692083273c5ff998a94820082', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_set_status_bits.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_set_status_bits_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '38b2da': {'pin': 'b2ac0a3f179e947f7e12f10abc7c6d628d7771f8aea2f1593f416afbed1dd80e', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_update_pause_state.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_update_pause_state_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x383d70u) {{ run_383d70(v); return; }} if (target == 0x38a99eu) {{ run_38a99e(v); return; }} if (target == 0x383d92u) {{ run_383d92(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('383d70', '38a99e', '383d92'), 'dispatched': ('388def', '388e16', '38c5ca')},
+    '38bf73': {'pin': '27f194b9aba596ca13fc76f7157a02f5adff6e3713d192f2916c72eb7c4a0e29', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_construct_base_voice.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_construct_base_voice_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38524fu) {{ run_38524f(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38524f',), 'dispatched': ()},
+    '38bfd8': {'pin': '4e898212ee73852da27f3366c566de0e5966845370d4cfb944299ce15709753c', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_stop_voice.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_stop_voice_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38b2dau) {{ run_38b2da(v); return; }} if (target == 0x383d70u) {{ run_383d70(v); return; }} if (target == 0x38a99eu) {{ run_38a99e(v); return; }} if (target == 0x383d92u) {{ run_383d92(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38b2da', '383d70', '38a99e', '383d92'), 'dispatched': ('38c5ca', '38ceb2', '38beee')},
+    '38cad7': {'pin': '488de22c0f72d47537f983d7597d143415279c7c795d5f0b8f64c9556d8cca24', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_service_buffer_notifier.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_service_buffer_notifier_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x3894e7u) {{ run_3894e7(v); return; }} if (target == 0x38bfd8u) {{ run_38bfd8(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('3894e7', '38bfd8'), 'dispatched': ()},
+    '38cbb9': {'pin': '1ed3788e55e7072ab3ea00ece635abe345a6b7d5656fc842fa92011584072957', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_schedule_buffer_deferred.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_schedule_buffer_deferred_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x389325u) {{ run_389325(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('389325',), 'dispatched': ()},
+    '38cbe8': {'pin': '69e0aeb9aeddf307a079f2596534e66d025be42b5f07fe462ffdd2940f9ced39', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_cancel_buffer_deferred.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_cancel_buffer_deferred_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x389148u) {{ run_389148(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('389148',), 'dispatched': ()},
+    '38cc02': {'pin': '91730f38abf1a3b1ff27ec009f7fcb91e214ed6a03ee41f584e09236dca0b8b3', 'unit': '#include "halo2/source_sound_frontend_dpc_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_frontend_dpc_construct_buffer_voice.hpp"\n', 'bridge': 'halo2::native_sound_frontend_dpc_construct_buffer_voice_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38bf73u) {{ run_38bf73(v); return; }} if (target == 0x38524fu) {{ run_38524f(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38bf73', '38524f'), 'dispatched': ()},
+    '37da9a': {'pin': '367e64d748c07d005a5f6d45f8cbfaf5eea9f9920b5733fcaa283cae7ca484be', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_query_surround_caps.hpp"\n', 'bridge': 'halo2::native_sound_sdk_query_surround_caps_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x2e101cu) {{ run_2e101c(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('2e101c',), 'dispatched': ()},
+    '383d5f': {'pin': 'fdbc9a59f4c4e777f8c679c81ed00d2b6404c69b6a8c2d25dca3c4dad1a1dc7b', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_alloc_object.hpp"\n', 'bridge': 'halo2::native_sound_sdk_alloc_object_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x387a32u) {{ run_387a32(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('387a32',), 'dispatched': ()},
+    '383f7e': {'pin': '1de1d7c799f7d364221fdfbc9aee788198feefa3ca67fb2b4def6c942b481174', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_enter_api_lock.hpp"\n', 'bridge': 'halo2::native_sound_sdk_enter_api_lock_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ()},
+    '3841f0': {'pin': 'dcc74664e0d622fee6c3184d3f4161d0dc787922938c1ae5e9b2a2c09f0eca88', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_set_3d_pair.hpp"\n', 'bridge': 'halo2::native_sound_sdk_set_3d_pair_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '384212': {'pin': 'd5a1c77b724dee93b1ac1568c40c64b7ace4570e708b21a5f87fc24b92bd9199', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_construct_directsound.hpp"\n', 'bridge': 'halo2::native_sound_sdk_construct_directsound_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '3842b0': {'pin': '35792571f3223e3916a401304fc75da061668b8c7fc39926b5bee255c6c5aa06', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_get_caps.hpp"\n', 'bridge': 'halo2::native_sound_sdk_get_caps_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x383f7eu) {{ run_383f7e(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('383f7e',), 'dispatched': ()},
+    '38568e': {'pin': '13ac51460549dd78a6889738583ec571938842b568f9f8b011709cec1e726c8c', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_com_get_caps.hpp"\n', 'bridge': 'halo2::native_sound_sdk_com_get_caps_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x3842b0u) {{ run_3842b0(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('3842b0',), 'dispatched': ()},
+    '386d4a': {'pin': '35dd4bddbafcaf92666ab891ae1cafa209157f474b2399d07e1e2f51fde0f199', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_construct_core_settings.hpp"\n', 'bridge': 'halo2::native_sound_sdk_construct_core_settings_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x37da9au) {{ run_37da9a(v); return; }} if (target == 0x3841f0u) {{ run_3841f0(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('37da9a', '3841f0'), 'dispatched': ()},
+    '3876d1': {'pin': 'b48cf5ba65f58c42ca828f6119d17e008a7994578bcef08808875fa097747ae4', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_initialize_core.hpp"\n', 'bridge': 'halo2::native_sound_sdk_initialize_core_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x383d5fu) {{ run_383d5f(v); return; }} if (target == 0x386d4au) {{ run_386d4a(v); return; }} if (target == 0x38871cu) {{ run_38871c(v); return; }} if (target == 0x389378u) {{ run_389378(v); return; }} if (target == 0x387a32u) {{ run_387a32(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('383d5f', '386d4a', '38871c', '389378', '387a32'), 'dispatched': ('387239', '386d2a', '3857bf')},
+    '38780a': {'pin': 'd75e73e485c5fd06cca723487dc738904ae618b605d231e2a7864e5a610f32e0', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_create_singleton.hpp"\n', 'bridge': 'halo2::native_sound_sdk_create_singleton_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38524fu) {{ run_38524f(v); return; }} if (target == 0x383d5fu) {{ run_383d5f(v); return; }} if (target == 0x384212u) {{ run_384212(v); return; }} if (target == 0x3876d1u) {{ run_3876d1(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38524f', '383d5f', '384212', '3876d1'), 'dispatched': ()},
+    '387877': {'pin': '581e4b80b8e12a456d796843d5e6f34265eaba8df2b7b591f3617f08f52affb5', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_directsound_create.hpp"\n', 'bridge': 'halo2::native_sound_sdk_directsound_create_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x383f7eu) {{ run_383f7e(v); return; }} if (target == 0x38780au) {{ run_38780a(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('383f7e', '38780a'), 'dispatched': ()},
+    '38796c': {'pin': 'c900ab3f18e9a56b79a834a68f59ffc67c124b41e6fd152ac571d942f80f9d3e', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_alloc_pool_block.hpp"\n', 'bridge': 'halo2::native_sound_sdk_alloc_pool_block_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ()},
+    '387a32': {'pin': '471e70ab3d51a0c024cd4010d21ceec275b507a24642633e18db0a9328f86e05', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_alloc_tracked_memory.hpp"\n', 'bridge': 'halo2::native_sound_sdk_alloc_tracked_memory_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38796cu) {{ run_38796c(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38796c',), 'dispatched': ('38a687',)},
+    '387baa': {'pin': 'efe61ca8cf40559fe5366a5f5d82299439144865e6b0b82e123209a7dfe75d0a', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_init_pool_counter.hpp"\n', 'bridge': 'halo2::native_sound_sdk_init_pool_counter_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '3886f2': {'pin': 'e3d18f55cfd084b9c639560d27b9105f72d9c76ff86993ed8c8b30cea337d037', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_list_move_node.hpp"\n', 'bridge': 'halo2::native_sound_sdk_list_move_node_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '38871c': {'pin': '33252e981539c5b4776a42478c49556b0c405679a97912f734039971cc172fe0', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_construct_apu_core.hpp"\n', 'bridge': 'halo2::native_sound_sdk_construct_apu_core_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38e801u) {{ run_38e801(v); return; }} if (target == 0x38a33au) {{ if (static_cast<LiveState &>(v).route_mapping_pool_to_owner) v.required(site, target, false); else run_38a33a(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38e801', '38a33a'), 'dispatched': ()},
+    '388817': {'pin': 'e006041fdc0d61e013bd812fd2bcf48b4bdbf835ee57faeb6b2887b1b1667670', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_alloc_hw_voices.hpp"\n', 'bridge': 'halo2::native_sound_sdk_alloc_hw_voices_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('383d70', '383d92')},
+    '3888a8': {'pin': '5d560a03fd6d022cb4a920a6673842bfa44b5c730d6b35a76c88a59d5bc1cce0', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_free_hw_voices.hpp"\n', 'bridge': 'halo2::native_sound_sdk_free_hw_voices_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('383d70', '383d92')},
+    '389378': {'pin': '6b37689f19c4cf2498c4b1a29aebf9c0f7025341dbe3ea2a5bafad01b981cdc5', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_initialize_apu_core.hpp"\n', 'bridge': 'halo2::native_sound_sdk_initialize_apu_core_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38ec8bu) {{ run_38ec8b(v); return; }} if (target == 0x38a37cu) {{ if (static_cast<LiveState &>(v).route_mapping_pool_to_owner) v.required(site, target, false); else run_38a37c(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38ec8b', '38a37c'), 'dispatched': ('38e53d', '388d73', '388daa')},
+    '38a2dd': {'pin': '4efde3f47e21914c2684173ac46f3adb304eaace487ad5cd447a8693ec74d354', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_insert_mapping_entry.hpp"\n', 'bridge': 'halo2::native_sound_sdk_insert_mapping_entry_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '38a33a': {'pin': 'ed0463044135033176ce585e0cd2de5b5fe3297c96d82d3420b03772746db10c', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_construct_mapping_pool.hpp"\n', 'bridge': 'halo2::native_sound_sdk_construct_mapping_pool_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '38a37c': {'pin': '5a041a7d796f7fc9b6a99926bf177fafdd41d77fa64cd610f67a9c04cf39c860', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_initialize_mapping_pool.hpp"\n', 'bridge': 'halo2::native_sound_sdk_initialize_mapping_pool_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x387a32u) {{ run_387a32(v); return; }} if (target == 0x38a2ddu) {{ run_38a2dd(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('387a32', '38a2dd'), 'dispatched': ()},
+    '38a407': {'pin': 'ba8ea477c9e65d73d0eda242cff8cb1b3482258047d2cd43da0bc270545f9946', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_alloc_mapping_range.hpp"\n', 'bridge': 'halo2::native_sound_sdk_alloc_mapping_range_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x383d40u) {{ run_383d40(v); return; }} if (target == 0x38a2ddu) {{ run_38a2dd(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('383d40', '38a2dd'), 'dispatched': ()},
+    '38a4d8': {'pin': '6a19df5e9b9b5e93e3659c3cd26fca9170ad0345d4ba1663329780e3d54ab3e8', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_coalesce_mapping_entry.hpp"\n', 'bridge': 'halo2::native_sound_sdk_coalesce_mapping_entry_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x3886f2u) {{ run_3886f2(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('3886f2',), 'dispatched': ()},
+    '38a988': {'pin': '145e87eb475c31bcf9b798211ca35abbf5b6f3b2893453daf8e3e10606931ad8', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_init_mixer_counter.hpp"\n', 'bridge': 'halo2::native_sound_sdk_init_mixer_counter_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '38a993': {'pin': 'cbf4912d13e97d8ca3fa402efb7c21be2330cf33b8eb0b03af1712ee92a836bf', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_init_voice_counter.hpp"\n', 'bridge': 'halo2::native_sound_sdk_init_voice_counter_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '38e801': {'pin': '99209f4ecbe2ac69f5f88bcd7571fcd52086f0b73e18877394b3e78ba66776d1', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_construct_apu_base.hpp"\n', 'bridge': 'halo2::native_sound_sdk_construct_apu_base_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ if (target == 0x38ecf7u) {{ run_38ecf7(v); return; }} if (target == 0x38524fu) {{ run_38524f(v); return; }} dispatch(v, target, site, false); }})', 'direct': ('38ecf7', '38524f'), 'dispatched': ()},
+    '38ec8b': {'pin': '4e1c752ec75808dbc8d8e8a7580bcc1acfd47e4cdfb5d1c7fabc4183458d48d6', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_init_apu_hardware.hpp"\n', 'bridge': 'halo2::native_sound_sdk_init_apu_hardware_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('38ec0e', '38e996', '38e8c9', '38e0ce', '38e484', '38e7d5', '38e606', '38f0aa')},
+    '38ecf7': {'pin': 'fddff10d18810bc1af97a965de3195fc6df87297ebc371315c0b3fa7893dd612', 'unit': '#include "halo2/source_sound_sdk_tu15.hpp"', 'include': '#include "audio/native_tu15_sound_sdk_bind_ac97_global.hpp"\n', 'bridge': 'halo2::native_sound_sdk_bind_ac97_global_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '20650': {'pin': ('4be25d99ef185f4fd6187c0110e3eaa45a1619cf398bbaefc146d19b051af904', '584dd3540fb1c015e45832e7d56b760475b16517b6191c508568669c268fec01'), 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'), 'include': '#include "ui/native_tu15_ui_script_startup_construct_array_elements.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_array_elements_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ dispatch(v, target, site, tail); }})', 'direct': (), 'dispatched': ()},
+    '59670': {'pin': 'bf02f78d66178f9b0f06cb413304f1a971e93139ad173c1d882bf9ddc77e72a7', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_player_ui_slot_table.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_player_ui_slot_table_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '84890': {'pin': '3a22eeb4d3914fbffff1d0d5b178a0777621ec20187f954516b840eb96242244', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_init_dynamic_stream_header.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_init_dynamic_stream_header_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x848b0u) {{ run_848b0(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('848b0',), 'dispatched': ()},
+    '848b0': {'pin': '4dc18a917f604a27c3e85014293bfd4992d89a44370993fd306516281896920e', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_stream_descriptor.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_stream_descriptor_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    'd7320': {'pin': '82f0ca641c50657f4fba8a864d18589fa714315b59340b114ea17783cf9ddeeb', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_allocate_tag_memory_block.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_allocate_tag_memory_block_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x166a80u) {{ run_166a80(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('166a80',), 'dispatched': ()},
+    '11f390': {'pin': '184da5bb504fbd463ef676acd59ebdb40ea9348362440575229aed9344981fd3', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_format_bounded_string.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_format_bounded_string_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ dispatch(v, target, site, tail); }})', 'direct': (), 'dispatched': ('32ba80',)},
+    '126890': {'pin': '320d756e5e2a8239e0300099d391a2dcbc217db39b8b4a19733802f1b68a5922', 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', 'void source_run_physics_live_support_tu15('), 'include': '#include "ui/native_tu15_ui_script_startup_allocate_aligned_runtime_buffer.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_allocate_aligned_runtime_buffer_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x166a80u) {{ run_166a80(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('166a80',), 'dispatched': ()},
+    '13bc10': {'pin': '91dd74b8878867870d84ab86358a951083407c1690c78de4c3a81fd65e37ee7f', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_init_ui_screen_globals.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_init_ui_screen_globals_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x126850u) {{ run_126850(v); return; }} if (target == 0x13d710u) {{ run_13d710(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('126850', '13d710'), 'dispatched': ()},
+    '13bc32': {'pin': 'f70f4787d043253253a862d1e69bf0341a8fb76d0d1b5fd9f9bb1d3bcb3e7649', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_ui_screen_state.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_ui_screen_state_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x231048u) {{ run_231048(v); return; }} if (target == 0x13d710u) {{ run_13d710(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('231048', '13d710'), 'dispatched': ()},
+    '13d710': {'pin': '5074558e7d027426b276ea48ea1991b75b0f17686e4cd7de4cb349bf7f762b5c', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_all_ui_screen_slots.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_all_ui_screen_slots_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x13d722u) {{ run_13d722(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('13d722',), 'dispatched': ()},
+    '13d722': {'pin': '7e27db647c6ea8c71b33ce148ae475ed2e0989889ba066ccb1bf5397dd7af8eb', 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', 'void source_run_physics_live_support_tu15('), 'include': '#include "ui/native_tu15_ui_script_startup_reset_ui_screen_slot.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_ui_screen_slot_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1410a7': {'pin': '5de543b79685927e4f9159a9697353d4ecc5102a5c9c2c3cab6e40a1111b9315', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_init_ui_runtime_subsystems.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_init_ui_runtime_subsystems_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x1976cfu) {{ run_1976cf(v); return; }} if (target == 0x168ba3u) {{ run_168ba3(v); return; }} if (target == 0x232a33u) {{ run_232a33(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('1976cf', '168ba3', '232a33'), 'dispatched': ()},
+    '1410f5': {'pin': 'f70c1888a5191f2aa335fff8a13e40f429df067f0523ac9ee1f1a1a33b5fdd21', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_resolve_global_ui_tag_datum.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_resolve_global_ui_tag_datum_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '14a17d': {'pin': '314feb56aa3cffba3050225303dc3418ff111451cb0102cfb618bcfd2b794c41', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_ui_context.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_ui_context_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b649u) {{ run_23b649(v); return; }} if (target == 0x20650u) {{ run_20650(v); return; }} if (target == 0x23c17au) {{ run_23c17a(v); return; }} if (target == 0x23c1beu) {{ run_23c1be(v); return; }} if (target == 0x23b823u) {{ run_23b823(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b649', '20650', '23c17a', '23c1be', '23b823'), 'dispatched': ()},
+    '14a1ff': {'pin': '32b1d53593b563a55e50007a0438986f4e6a4545dc3120d98a9775cad1cb4f59', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_saved_game_ui_globals.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_saved_game_ui_globals_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b670u) {{ run_23b670(v); return; }} if (target == 0x23b844u) {{ run_23b844(v); return; }} if (target == 0x192380u) {{ run_192380(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b670', '23b844', '192380'), 'dispatched': ()},
+    '168ba3': {'pin': 'e5b947b95f1dace2a868818520548ba42f786848cbbc413d188562a33788d2da', 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', 'void source_run_physics_live_support_tu15('), 'include': '#include "ui/native_tu15_ui_script_startup_allocate_ui_bitmap_cache.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_allocate_ui_bitmap_cache_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x126850u) {{ run_126850(v); return; }} if (target == 0x126890u) {{ run_126890(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('126850', '126890'), 'dispatched': ()},
+    '16e3d0': {'pin': '4491fcf10b3b8b668cc549e6cdc3ce1d9514bd91d3061b791195bf7ae4857996', 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', 'void source_run_physics_live_support_tu15('), 'include': '#include "ui/native_tu15_ui_script_startup_allocate_datum_array.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_allocate_datum_array_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e450u) {{ run_16e450(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('16e450',), 'dispatched': ()},
+    '192380': {'pin': '568d46bc4f18a160aaf76c60a632212c71aef646e59fe25f19b34c6574106a96', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_user_profile_slots.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_user_profile_slots_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x59670u) {{ run_59670(v); return; }} if (target == 0x193b63u) {{ run_193b63(v); return; }} if (target == 0x19307au) {{ run_19307a(v); return; }} if (target == 0x19e0abu) {{ run_19e0ab(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('59670', '193b63', '19307a', '19e0ab'), 'dispatched': ()},
+    '192a05': {'pin': '5f01a47a981155cb62e1f72f6a4ae8eff3c67cd2b07bb7339b4a42220dfe9e0d', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_clear_profile_emblem_state.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_clear_profile_emblem_state_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ dispatch(v, target, site, tail); }})', 'direct': (), 'dispatched': ('21dcb0',)},
+    '19307a': {'pin': '3a146149be869f75fa96910b671ba687748055d5bf4b15b2de70c93235275a74', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_next_controller_slot.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_next_controller_slot_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '193b22': {'pin': 'f8a3f7e39b95ce1c35a4d7699ad23bfb0483e57a922130757717f68964ffa6e7', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_release_profile_custom_bitmaps.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_release_profile_custom_bitmaps_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ dispatch(v, target, site, tail); }})', 'direct': (), 'dispatched': ('6cd00',)},
+    '193b63': {'pin': 'b7ed2b4e3bcb2e4790592756c51b6f90a983fee2f28c5c77cdd10c3c1267afd5', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_profile_slot_runtime.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_profile_slot_runtime_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x193bc3u) {{ run_193bc3(v); return; }} if (target == 0x192a05u) {{ run_192a05(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('193bc3', '192a05'), 'dispatched': ('65710',)},
+    '193bc3': {'pin': 'ad18233eb58256968c10c41dd9feb56b69759c4f61df888ecba0f33d298ec6f1', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_profile_slot_payload.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_profile_slot_payload_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x193b22u) {{ run_193b22(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('193b22',), 'dispatched': ()},
+    '1976cf': {'pin': 'e11bbcf0eed77ce9979cafdf9c6996990851ceaedb1413aa5b9126a6924ea952', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_init_ui_globals_and_screens.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_init_ui_globals_and_screens_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x126850u) {{ run_126850(v); return; }} if (target == 0x25a71cu) {{ run_25a71c(v); return; }} if (target == 0x25b5cau) {{ run_25b5ca(v); return; }} if (target == 0x1ab975u) {{ run_1ab975(v); return; }} if (target == 0x13bc10u) {{ run_13bc10(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('126850', '25a71c', '25b5ca', '1ab975', '13bc10'), 'dispatched': ()},
+    '1976fe': {'pin': '2b73331d49c719e962b89bb69500f9d28490f4aade9f0633edcd56f80c0975b9', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_ui_globals_and_screens.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_ui_globals_and_screens_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x1410f5u) {{ run_1410f5(v); return; }} if (target == 0x13bc32u) {{ run_13bc32(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('1410f5', '13bc32'), 'dispatched': ()},
+    '19e0ab': {'pin': '2cdc060dde8d1de25505123fa8f942045da16236748ba5200f0b0151076e3e9e', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_init_saved_game_streams.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_init_saved_game_streams_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x25d841u) {{ run_25d841(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('25d841',), 'dispatched': ()},
+    '1ab975': {'pin': 'ede2ceeacb897a9bfa148a47d6726e81bca85af5dfb615b62ff8acbd65978090', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_allocate_ui_alert_buffer.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_allocate_ui_alert_buffer_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x126850u) {{ run_126850(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('126850',), 'dispatched': ()},
+    '1e6fb0': {'pin': ('b16ec1a0f637ebfb1d70091daae22b4aae542229cf125d64f89035406480ee85', '864a410f485665ebfa7c5f53dd37805db0b526ed6c8045c37e51e1e60684c7a6'), 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', '#include "halo2/source_campaign_runtime_tu15.hpp"'), 'include': '#include "ui/native_tu15_ui_script_startup_init_script_globals_tables.hpp"\n', 'bridge': ('halo2::native_ui_script_startup_init_script_globals_tables_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e450u) {{ run_16e450(v); return; }} if (target == 0x29ff80u) {{ run_29ff80(v); return; }} dispatch(v, target, site, tail); }})', 'halo2::native_ui_script_startup_init_script_globals_tables_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ dispatch(v, target, site, tail); }})'), 'direct': (('16e450', '29ff80'), ()), 'dispatched': ((), ('16e450', '29ff80'))},
+    '2112b0': {'pin': ('4a56136d5a8663039f3ddbd380d1893897ed6ce0a5c8f68fe6baa543d533847c', '141f57516e58994eb2aa7bd68d0c95683fe600922d21466c808cd6c795e39405'), 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', '#include "halo2/source_campaign_runtime_tu15.hpp"'), 'include': '#include "ui/native_tu15_ui_script_startup_init_hs_runtime_tables.hpp"\n', 'bridge': ('halo2::native_ui_script_startup_init_hs_runtime_tables_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e450u) {{ run_16e450(v); return; }} if (target == 0x16e600u) {{ run_16e600(v); return; }} if (target == 0x16e7f0u) {{ run_16e7f0(v); return; }} if (target == 0x212470u) {{ run_212470(v); return; }} dispatch(v, target, site, tail); }})', 'halo2::native_ui_script_startup_init_hs_runtime_tables_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e7f0u) {{ run_16e7f0(v); return; }} if (target == 0x212470u) {{ run_212470(v); return; }} dispatch(v, target, site, tail); }})'), 'direct': (('16e450', '16e600', '16e7f0', '212470'), ('16e7f0', '212470')), 'dispatched': ((), ('16e450', '16e600'))},
+    '211360': {'pin': ('0027f8e31500ad6845747c49076cecca4294ea6e6f0bd6210d0b564f548acb33', '153bfc5abc888882ca88d10ec5854646ab678fe6788a174ad9448fc97f70bceb'), 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', '#include "halo2/source_campaign_runtime_tu15.hpp"'), 'include': '#include "ui/native_tu15_ui_script_startup_reset_hs_runtime_for_new_map.hpp"\n', 'bridge': ('halo2::native_ui_script_startup_reset_hs_runtime_for_new_map_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e600u) {{ run_16e600(v); return; }} if (target == 0x16e7f0u) {{ run_16e7f0(v); return; }} dispatch(v, target, site, tail); }})', 'halo2::native_ui_script_startup_reset_hs_runtime_for_new_map_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x211a80u) {{ run_211a80(v); return; }} if (target == 0x16e7f0u) {{ run_16e7f0(v); return; }} if (target == 0x211cb0u) {{ run_211cb0(v); return; }} if (target == 0x211b10u) {{ run_211b10(v); return; }} dispatch(v, target, site, tail); }})'), 'direct': (('16e600', '16e7f0'), ('211a80', '16e7f0', '211cb0', '211b10')), 'dispatched': (('211a80', '211cb0', '211b10', '2125b0', '212760', '16e8a0'), ('16e600', '2125b0', '212760', '16e8a0'))},
+    '212470': {'pin': ('c62692628c8948695810abb3f93ca33994492ca7bf6424c0f5d10dcab46cb85c', 'd489af0538bd8077b1c1c68f24003f620c94dd43ada018f28478639af7934f1c'), 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', '#include "halo2/source_campaign_runtime_tu15.hpp"'), 'include': '#include "ui/native_tu15_ui_script_startup_init_hs_type_parser_table.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_init_hs_type_parser_table_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '2129d0': {'pin': ('6764589cb095b6d6622454eb499d13d668e5bae10dc62ce5011544ff44170ead', 'f87d833778c61db08dd6912b695113e1dea977fd21d4958ae617c5af77f09d9d'), 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', '#include "halo2/source_campaign_runtime_tu15.hpp"'), 'include': '#include "ui/native_tu15_ui_script_startup_init_hs_scripting_system.hpp"\n', 'bridge': ('halo2::native_ui_script_startup_init_hs_scripting_system_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e4b0u) {{ run_16e4b0(v); return; }} if (target == 0x1e6fb0u) {{ run_1e6fb0(v); return; }} if (target == 0x2112b0u) {{ run_2112b0(v); return; }} if (target == 0x212a20u) {{ run_212a20(v); return; }} dispatch(v, target, site, tail); }})', 'halo2::native_ui_script_startup_init_hs_scripting_system_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x1e6fb0u) {{ run_1e6fb0(v); return; }} if (target == 0x2112b0u) {{ run_2112b0(v); return; }} if (target == 0x212a20u) {{ run_212a20(v); return; }} dispatch(v, target, site, tail); }})'), 'direct': (('16e4b0', '1e6fb0', '2112b0', '212a20'), ('1e6fb0', '2112b0', '212a20')), 'dispatched': ((), ('16e4b0',))},
+    '212a20': {'pin': ('ebee41ee25df727d464512a8e89d1b710640ddf748ad9b5bcbf577af984ce9f1', '196aa9e2e30d21a3aa30fdfe51e7efbb78af7f6f5ecddf719284c9634425a293'), 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', '#include "halo2/source_campaign_runtime_tu15.hpp"'), 'include': '#include "ui/native_tu15_ui_script_startup_reset_hs_scripting_system.hpp"\n', 'bridge': ('halo2::native_ui_script_startup_reset_hs_scripting_system_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e600u) {{ run_16e600(v); return; }} if (target == 0x211360u) {{ run_211360(v); return; }} dispatch(v, target, site, tail); }})', 'halo2::native_ui_script_startup_reset_hs_scripting_system_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e510u) {{ run_16e510(v); return; }} if (target == 0x2aa6d0u) {{ run_2aa6d0(v); return; }} if (target == 0x211360u) {{ run_211360(v); return; }} dispatch(v, target, site, tail); }})'), 'direct': (('16e600', '211360'), ('16e510', '2aa6d0', '211360')), 'dispatched': (('16e510', '2aa6d0'), ('16e600',))},
+    '231048': {'pin': '57a85719df71fdaee3539548551f4b12b8df22bbeff25018a864ebf54c01f46f', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_ui_camera_transition.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_ui_camera_transition_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ dispatch(v, target, site, tail); }})', 'direct': (), 'dispatched': ('2c390',)},
+    '232a33': {'pin': '6d27d0560146d52c9ba61c11283a1244e6dc46ab19f13bea031f1224368bf0f0', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_allocate_ui_input_state.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_allocate_ui_input_state_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x126850u) {{ run_126850(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('126850',), 'dispatched': ()},
+    '23b649': {'pin': '59003a9e3eeefc382671257b6d6aff958664e2f1c1b171a3acfafcd37dbd1d89', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_header_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_header_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b823u) {{ run_23b823(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b823',), 'dispatched': ()},
+    '23b670': {'pin': '52e0f04d320e621ed29c19d7b9769cc7b5726c322d91c9e93d1f918bc20e9d94', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_saved_game_header_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_saved_game_header_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b844u) {{ run_23b844(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b844',), 'dispatched': ()},
+    '23b813': {'pin': '87ed472138552c1edcbdbd8a3a9bf91996d3df0d4a0b7eba0d14395af795d0b2', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_slot_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_slot_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23be50u) {{ run_23be50(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23be50',), 'dispatched': ()},
+    '23b823': {'pin': '324342e4ab84b6f9130d8ae464564ff752cb48e66b84193bf827088be7b085a5', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_base_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_base_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '23b844': {'pin': '04530f62fd25edda23b21e720c5295f338e76d5fcfd9515fbc257c7e3eb7144a', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_saved_game_base_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_saved_game_base_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '23b861': {'pin': 'aad761bfee2b24ebddb2201e118e623016cc8e1515e87790acb3195f6bbf14a0', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_invoke_widget_vtable_slot3.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_invoke_widget_vtable_slot3_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ dispatch(v, target, site, tail); }})', 'direct': (), 'dispatched': ()},
+    '23be50': {'pin': 'a344e8368b526d98420200c2801e9af6c36b207fc27f471dbb8e321ee91f9f43', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_profile_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_profile_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b823u) {{ run_23b823(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b823',), 'dispatched': ()},
+    '23be6b': {'pin': '83deed3fdd2a3af92e2c964cf742387be520be61ea374534b04f8a62b3fe4209', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_reset_saved_game_profile_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_reset_saved_game_profile_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b844u) {{ run_23b844(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b844',), 'dispatched': ()},
+    '23c17a': {'pin': '821e331e529789eacd1d753e83c759731b5dc8b49b4bcc996476f5e0780c6fc1', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_metadata_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_metadata_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b823u) {{ run_23b823(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b823',), 'dispatched': ()},
+    '23c1ae': {'pin': 'b8d9c4ceb882e859c1cf0982fa3e57c4dd473e4074a1450de6c2db85855d45a5', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_item_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_item_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b823u) {{ run_23b823(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b823',), 'dispatched': ()},
+    '23c1be': {'pin': '0cd921b3d48afe79a1bb4ca1819e406eb0db62de287b9b574ad5555dc50ab69f', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_list_widget.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_list_widget_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x23b823u) {{ run_23b823(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('23b823',), 'dispatched': ()},
+    '25a71c': {'pin': 'c081b56df8c2ab076fffe2ed26ad5684b206669ed9610eafbe69e514314afbb6', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_allocate_ui_dialog_state.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_allocate_ui_dialog_state_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x126850u) {{ run_126850(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('126850',), 'dispatched': ()},
+    '25b5ca': {'pin': '46cd666ec5cfe3bff7642bcf17caac080383e6a6c9d495b02d8a4b6917aac4a8', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_allocate_ui_toast_buffer.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_allocate_ui_toast_buffer_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x126850u) {{ run_126850(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('126850',), 'dispatched': ()},
+    '25d841': {'pin': '87b6d043a71f8faab8739700619dbe68ff9305a62c58446dd96346ddafb828a8', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_init_saved_game_file_streams.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_init_saved_game_file_streams_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x25d886u) {{ run_25d886(v); return; }} if (target == 0x19307au) {{ run_19307a(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('25d886', '19307a'), 'dispatched': ()},
+    '25d886': {'pin': '3ef99b8b58307e87ae07ef63718e11c29d56d127532d9b8eea6db63443ac1d62', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_init_saved_game_stream_slot.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_init_saved_game_stream_slot_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x84890u) {{ run_84890(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('84890',), 'dispatched': ()},
+    '29ff80': {'pin': ('ffd92000372361cb31f84470d6be19fa37ca28c4a17572697769248d8bed4b83', 'bb4738bc2bb56e26867389b845ee88562c65230e696c44acb89b16153651e738'), 'unit': ('#include "halo2/source_ui_script_startup_tu15.hpp"', 'void source_run_physics_live_support_tu15('), 'include': '#include "ui/native_tu15_ui_script_startup_create_named_datum_array.hpp"\n', 'bridge': ('halo2::native_ui_script_startup_create_named_datum_array_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x11f390u) {{ run_11f390(v); return; }} if (target == 0x16e3d0u) {{ run_16e3d0(v); return; }} dispatch(v, target, site, tail); }})', 'halo2::native_ui_script_startup_create_named_datum_array_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x16e3d0u) {{ run_16e3d0(v); return; }} dispatch(v, target, site, tail); }})'), 'direct': (('11f390', '16e3d0'), ('16e3d0',)), 'dispatched': ((), ('11f390',))},
+    '381390': {'pin': '1e9233a7cdeaa70b491bd31b49053daada516dc4d311ee8eaa602c487045ab08', 'unit': '#include "halo2/source_ui_script_startup_tu15.hpp"', 'include': '#include "ui/native_tu15_ui_script_startup_construct_saved_game_ui_singleton.hpp"\n', 'bridge': 'halo2::native_ui_script_startup_construct_saved_game_ui_singleton_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site, bool tail) {{ if (target == 0x14a17du) {{ run_14a17d(v); return; }} dispatch(v, target, site, tail); }})', 'direct': ('14a17d',), 'dispatched': ()},
+    # Round 30 Part 1: vehicle_director (1) + vehicle_look (1) + lens_query (12) = 14 owners
+    '247140': {'pin': 'a1df376f3e724163cadba897cfa85adb43f934337433167064cf818066f7e312', 'unit': '#include "halo2/source_vehicle_director_tu15.hpp"', 'include': '#include "gameplay/vehicles/native_tu15_vehicle_director_update_camera.hpp"\n', 'bridge': 'halo2::native_vehicle_director_update_camera_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x247020u: run_247020(v); break; case 0x247090u: run_247090(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('247020', '247090'), 'dispatched': ('11fa50', '172200', '175380', '30bd0', 'bcdf0')},
+    '18a300': {'pin': ('29490903979e9ce2fe04617fada1ac7592361425bd2df6f5aebecbdb48e2cbee', '837d8fe98db0d90714fcf66591609904c3dfd85c654a798ebeacfaae44b57af4'), 'unit': ('#include "halo2/source_vehicle_look_tu15.hpp"', '#include "halo2/source_sandbox_special_tu15.hpp"'), 'include': '#include "gameplay/vehicles/native_tu15_vehicle_look_update_camera_angles.hpp"\n', 'bridge': ('halo2::native_vehicle_look_update_camera_angles_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x11f7e0u: run_11f7e0(v); break; default: dispatch(v, target, site, false); break; }} }})', 'halo2::native_vehicle_look_update_camera_angles_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0xbad60u: run_bad60(v); break; default: dispatch(v, target, site, false); break; }} }})'), 'direct': (('11f7e0',), ('bad60',)), 'dispatched': (('189fd0', 'bad60'), ('11f7e0', '189fd0'))},
+    '3803b0': {'pin': 'fccf7919f72128b059fe49e430e0f4f66ee989fb46c49bad27094642e2724a97', 'unit': '#include "halo2/source_lens_query_tu15.hpp"', 'include': '#include "rendering/effects/native_tu15_lens_query_init_occlusion_reciprocal.hpp"\n', 'bridge': 'halo2::native_lens_query_init_occlusion_reciprocal_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '402650': {'pin': '2f41bca0b448c6e6795f4381aaa5fdbe97a3a204a88fc5aa2fdf5e166d95377a', 'unit': '#include "halo2/source_lens_query_tu15.hpp"', 'include': '#include "rendering/effects/native_tu15_lens_query_resolve_visibility_query_slot.hpp"\n', 'bridge': 'halo2::native_lens_query_resolve_visibility_query_slot_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('2da8b0',)},
+    '4026b0': {'pin': '6db894743dec1ca680b5c683abab8dcba4feaf2d0e9d02364893e0cd606269b7', 'unit': '#include "halo2/source_lens_query_tu15.hpp"', 'include': '#include "rendering/effects/native_tu15_lens_query_begin_visibility_query.hpp"\n', 'bridge': 'halo2::native_lens_query_begin_visibility_query_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x402650u: run_402650(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('402650',), 'dispatched': ('404bc0',)},
+    '402710': {'pin': '31128fb3ec861540bf450ebfdf4d026694537e6526a7b994f06af04873b013e8', 'unit': '#include "halo2/source_lens_query_tu15.hpp"', 'include': '#include "rendering/effects/native_tu15_lens_query_read_visibility_query_result.hpp"\n', 'bridge': 'halo2::native_lens_query_read_visibility_query_result_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('404760',)},
+    '405560': {'pin': '5ae5077dfe319439a0623b0f279ccc7f15f193283edb1536dc90de9fe42fa204', 'unit': ('#include "halo2/source_lens_query_tu15.hpp"', '#include "halo2/source_lens_draw_tu15.hpp"'), 'include': '#include "rendering/effects/native_tu15_lens_query_end_visibility_query.hpp"\n', 'bridge': 'halo2::native_lens_query_end_visibility_query_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('404760', '404bc0')},
+    '40b080': {'pin': ('2d7b653b4523847f78521b12886af6ef06ac3ca3c4529a0e8ae8bdc5b06ba0dd', '416748a1718c325aa459497c2c21fc09b38b346c6b4bbfe80a6d014b0a1a8810'), 'unit': ('#include "halo2/source_lens_query_tu15.hpp"', '#include "halo2/source_lens_draw_tu15.hpp"'), 'include': '#include "rendering/effects/native_tu15_lens_query_flush_dirty_render_states.hpp"\n', 'bridge': ('halo2::native_lens_query_flush_dirty_render_states_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'halo2::native_lens_query_flush_dirty_render_states_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x409b60u: run_409b60(v); break; case 0x409ee0u: run_409ee0(v); break; case 0x40d4e0u: run_40d4e0(v); break; default: dispatch(v, target, site, false); break; }} }})'), 'direct': ((), ('409b60', '409ee0', '40d4e0')), 'dispatched': (('409a00', '409b60', '409ee0', '40a0e0', '40a2d0', '40ab00', '40ae70', '40d4e0'), ('409a00', '40a0e0', '40a2d0', '40ab00', '40ae70'))},
+    '32ea95': {'pin': '6496f0a9df6713532c42ccdbcdd790bad06523a12f26778bb6f7b8e2926c29c2', 'unit': '#include "halo2/source_lens_query_tu15.hpp"', 'include': '#include "rendering/effects/native_tu15_lens_query_crt_math_raise_domain_error.hpp"\n', 'bridge': 'halo2::native_lens_query_crt_math_raise_domain_error_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x32ece9u: run_32ece9(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('32ece9',), 'dispatched': ('32e9f7', '32f1e5')},
+    '32eae8': {'pin': '0f545ddb5d4efa4fa96b17e348893697cb094c2435b89764718005dd0a05fef3', 'unit': '#include "halo2/source_lens_query_tu15.hpp"', 'include': '#include "rendering/effects/native_tu15_lens_query_crt_math_handle_exception.hpp"\n', 'bridge': 'halo2::native_lens_query_crt_math_handle_exception_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x32ece9u: run_32ece9(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('32ece9',), 'dispatched': ('32e511', '32e7b5', '32e9a2', '32e9ca', '32e9f7')},
+    '20d60': {'pin': '8d9b8e7f36180e247f52946b1702e0017741649ae2d014e54dbcb50f70637d2c', 'unit': ('#include "halo2/source_lens_query_tu15.hpp"', '#include "halo2/source_lens_draw_tu15.hpp"'), 'include': '#include "rendering/effects/native_tu15_lens_query_sample_occlusion_factor.hpp"\n', 'bridge': 'halo2::native_lens_query_sample_occlusion_factor_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '48af0': {'pin': 'a46268088754dd5f46f0a675563fe5cd8583f533bb135f9e42e0f89a3af95f75', 'unit': ('#include "halo2/source_lens_query_tu15.hpp"', '#include "halo2/source_lens_draw_tu15.hpp"'), 'include': '#include "rendering/effects/native_tu15_lens_query_project_world_point_to_viewport.hpp"\n', 'bridge': 'halo2::native_lens_query_project_world_point_to_viewport_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '20750': {'pin': '6c92a594b5707b10d1e54d94c477b3bd472ecfb8fbb234b83b9adf73026bea0f', 'unit': '#include "halo2/source_lens_query_tu15.hpp"', 'include': '#include "rendering/effects/native_tu15_lens_query_update_occlusion_queries.hpp"\n', 'bridge': 'halo2::native_lens_query_update_occlusion_queries_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x20e30u: run_20e30(v); break; case 0x32cc0cu: run_32cc0c(v); break; case 0x402710u: run_402710(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('20e30', '32cc0c', '402710'), 'dispatched': ()},
+    '2e520': {'pin': 'db62d2c3ae1ccfc2302e7a7c9b65ed09827af012763048e6c1513734d9573e02', 'unit': '#include "halo2/source_lens_query_tu15.hpp"', 'include': '#include "rendering/effects/native_tu15_lens_query_issue_occlusion_quad.hpp"\n', 'bridge': 'halo2::native_lens_query_issue_occlusion_quad_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x32b199u: run_32b199(v); break; case 0x405560u: run_405560(v); break; case 0x40b080u: run_40b080(v); break; case 0x48af0u: run_48af0(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('32b199', '405560', '40b080', '48af0'), 'dispatched': ('404bc0',)},
+    # Round 30 Unit 4: campaign_environment (18 owners)
+    '381010': {'pin': '91cc97f4d1786e38cf624c53ac837042361d0beae7a5b5ff62475195af016206', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_init_pi_constant.hpp"\n', 'bridge': 'halo2::native_campaign_environment_init_pi_constant_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '3811b0': {'pin': 'e4d669b85b74afca089d35ecda6d51ba1c9962a28cf829d589677f46f7275dae', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_init_one_constant.hpp"\n', 'bridge': 'halo2::native_campaign_environment_init_one_constant_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1378b0': {'pin': 'fc0d94b3074aad06027fcc33a5e713b118a10bda3b2a5458966d65a01727a235', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_detach_controllers.hpp"\n', 'bridge': 'halo2::native_campaign_environment_detach_controllers_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1378c0': {'pin': 'b2cc834eac8dbf2df231a5f4918685f704cfe38a7065c9b69be5a3462e2e998a', 'unit': ('#include "halo2/source_campaign_environment_tu15.hpp"', '#include "halo2/source_campaign_activation_tu15.hpp"'), 'include': '#include "campaign/native_tu15_campaign_environment_reset_controllers.hpp"\n', 'bridge': 'halo2::native_campaign_environment_reset_controllers_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1343b0': {'pin': '3df1d88cb005243dafc67e727997a4b776290cd6f955609cd66bd117fed6ced0', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_lookup_fog_palette.hpp"\n', 'bridge': 'halo2::native_campaign_environment_lookup_fog_palette_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '137800': {'pin': '05a8f1aece034024b0097e1df37531db00397d744341aaa0dc7bc91f9fa19794', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_find_controller.hpp"\n', 'bridge': 'halo2::native_campaign_environment_find_controller_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '137bf0': {'pin': 'fff36336902dd2dd3213c1680a71d3d270eec2bd2680812a773dd566866f8f7d', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_start_controller_linear.hpp"\n', 'bridge': 'halo2::native_campaign_environment_start_controller_linear_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x137800u: run_137800(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('137800',), 'dispatched': ()},
+    '137c60': {'pin': '70fa265e67fc1e71de87cf094070aaa47eb6a00048f7ff8d3b8c8b163764d690', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_start_controller_eased.hpp"\n', 'bridge': 'halo2::native_campaign_environment_start_controller_eased_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x137bf0u: run_137bf0(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('137bf0',), 'dispatched': ()},
+    '137730': {'pin': 'f83aa110abb7095bbd4658bdaedb0c554eba954ce57187c74f2f6a891307b668', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_cosine_ease.hpp"\n', 'bridge': 'halo2::native_campaign_environment_cosine_ease_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1378e0': {'pin': '5af6efb6d379ada1d7c20fc8c96399ba42ac62af332160c34c24c3267550da84', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_update_controllers.hpp"\n', 'bridge': 'halo2::native_campaign_environment_update_controllers_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x137730u: run_137730(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('137730',), 'dispatched': ()},
+    '137ac0': {'pin': '51409e6147c4ccd94fd344c948e38b20798f0d42cbc3574cf9a588b10852d6f5', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_eval_controller.hpp"\n', 'bridge': 'halo2::native_campaign_environment_eval_controller_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x137ac0u: run_137ac0(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('137ac0',), 'dispatched': ('13de70', '13e670')},
+    '14de90': {'pin': '978f34018166c4d805a8ca2308fe8ff75d6d30f1d6129cb01f72214e2311286e', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_query_cluster_fog_color.hpp"\n', 'bridge': 'halo2::native_campaign_environment_query_cluster_fog_color_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1310f0': {'pin': 'f30ca238cf7def2eb9043463316ef632fa7599a6963f6bf9c3d67ed39fe11185', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_evaluate_fog_state.hpp"\n', 'bridge': 'halo2::native_campaign_environment_evaluate_fog_state_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x131ac0u: run_131ac0(v); break; case 0x1329b0u: run_1329b0(v); break; case 0x132cd0u: run_132cd0(v); break; case 0x1330e0u: run_1330e0(v); break; case 0x1336c0u: run_1336c0(v); break; case 0x1338f0u: run_1338f0(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('131ac0', '1329b0', '132cd0', '1330e0', '1336c0', '1338f0'), 'dispatched': ()},
+    '1329b0': {'pin': '9e75c4cc886ee837f0df8dd0d1713f5442929d16fa37310d430910969aaa7b56', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_select_planar_fog.hpp"\n', 'bridge': 'halo2::native_campaign_environment_select_planar_fog_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x1343b0u: run_1343b0(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('1343b0',), 'dispatched': ()},
+    '132cd0': {'pin': '27b22179e48b82d491b8a0914b9b40121ffcd26fc8260c48ca92f7d1ea0f37cc', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_clamp_fog_parameters.hpp"\n', 'bridge': 'halo2::native_campaign_environment_clamp_fog_parameters_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1330e0': {'pin': '2cdcc88d4afe6b3ca8d406f6f2fbac055936ec76a6eb52340c3dca35ec2cffc4', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_blend_fog_layers.hpp"\n', 'bridge': 'halo2::native_campaign_environment_blend_fog_layers_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('171070',)},
+    '1336c0': {'pin': '8a937785ab5b211d317b8199bb4347ec2eb878df9cfb372d98a2dd71f98d42ab', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_clamp_patchy_fog.hpp"\n', 'bridge': 'halo2::native_campaign_environment_clamp_patchy_fog_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1338f0': {'pin': '0f9b48dc49a3ba4a72cbcb82c363901ac46e25c8c6604fcbca5651682d396b86', 'unit': '#include "halo2/source_campaign_environment_tu15.hpp"', 'include': '#include "campaign/native_tu15_campaign_environment_classify_fog_mode.hpp"\n', 'bridge': 'halo2::native_campaign_environment_classify_fog_mode_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    # Round 30 Unit 6: campaign_ai_object_callbacks (22 owners)
+    '267a40': {'pin': '571e2c91cc366fe98fd85694ee22cbe521d4338080cc7413b432c19cd111aa57', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_handles_equal.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_handles_equal_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1b92d0': {'pin': 'a5580a28fb6c3e1f82fa992cf0695a230b37977c4106950e134871febc1c3860', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_query_grenade_danger_radius.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_query_grenade_danger_radius_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '1bec60': {'pin': '62314c21f47f4e4379794e5448752e4eebac14caad4ae5c4c2151ed2d2a7b0cb', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_point_in_firing_position_set.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_point_in_firing_position_set_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    'ce260': {'pin': 'fc64be948e5e503bef19455f46fd6cc9ff4629b0630518c12fbbd7784351b9fa', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_find_unit_active_weapon.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_find_unit_active_weapon_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0xce260u: run_ce260(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('ce260',), 'dispatched': ()},
+    'e77d0': {'pin': '80db7c16416307c3732a2625426b770a741895d7a3a22d0724ba127cb028d293', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_resolve_unit_or_vehicle_weapon.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_resolve_unit_or_vehicle_weapon_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0xce260u: run_ce260(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('ce260',), 'dispatched': ()},
+    '268490': {'pin': '6807f4f71c6adf4e02f142b36345d46f5ec7b85e4c8f228d73998b05b11efc44', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_firing_positions_by_time.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_firing_positions_by_time_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '268810': {'pin': '3de8fe3f69c4e52fbfd1d22d30e18ea4ca796b9618b0a0a8a678c7f594cac3d8', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_weight_positions_by_facing_dot.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_weight_positions_by_facing_dot_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '268880': {'pin': '837bb45915763c1b3167c114e549ff9f27ec3ae8709bfd45cd68d44511f5b241', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_positions_by_distance_bands.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_positions_by_distance_bands_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '268a70': {'pin': '62681706295ca848a641172bac7cee93869f5438592b23d21d432159371f0528', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_positions_by_openness.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_positions_by_openness_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '268ae0': {'pin': 'bc09f7f1254d5208fbb8556b5173342d2a833585cf3152a41d3d91203e2a4ca4', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_positions_by_enemy_proximity.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_positions_by_enemy_proximity_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '269940': {'pin': '59030881a56936e672c01b58ccca4cee1e8fc72388b3c01389d75d78f4b2d160', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_cover_recent_fire.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_cover_recent_fire_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '269a60': {'pin': '4d4fd33d4f006d6dab97f2036e09f790d175181aeea537e8bd1a3788146c262f', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_cover_stance_table.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_cover_stance_table_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '269b60': {'pin': '88a16e85ed7fe9e54d27a69f221b1b8fcb5bd5a5286381e9cf089823de84c69f', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_cover_height_table.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_cover_height_table_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '269bf0': {'pin': 'ed8de3c27d49881fdea1569f99ba30dc708d1176a9b1e478c9eb308d9478cb8c', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_cover_combat_range.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_cover_combat_range_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '269ca0': {'pin': '51ac3edc1c9945a394bd867aaaa3ce61bd14ba118184290593f88586e75d716b', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_cover_crouch_bonus.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_cover_crouch_bonus_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '2a7450': {'pin': 'c2ec231158c9975a1d85848c3c280a0cc8feef2451228620092666511861a1c8', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_compute_edge_normal_2d.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_compute_edge_normal_2d_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ dispatch(v, target, site, false); }})', 'direct': (), 'dispatched': ('30bd0',)},
+    '271790': {'pin': '04a54d9b1fd3a110f3b88a7c429d949e7655df142147749ea5b9325aada384ee', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_classify_firing_arc.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_classify_firing_arc_detail::bridge(s, [](auto &v) {{ {reference}(v); }})', 'direct': (), 'dispatched': ()},
+    '2a74c0': {'pin': '07e6c64cdac647e97aaca9fc48cfd4068dd2fc324f5827392e290c1d48de43f2', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_project_to_nav_edge.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_project_to_nav_edge_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x2a7450u: run_2a7450(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('2a7450',), 'dispatched': ('218a40', '30bd0')},
+    '268510': {'pin': 'be35bc769b717507144ac77f6550fd90781c202fdeb548b07a0abf4962bac15c', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_firing_positions.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_firing_positions_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x1bec60u: run_1bec60(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('1bec60',), 'dispatched': ('26c850',)},
+    '268140': {'pin': '85736047e1cd3c035b87ef4a81ec06983b8c0363b4cc4e79efcea00dbc16409f', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_update_cover_positions.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_update_cover_positions_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x2a74c0u: run_2a74c0(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('2a74c0',), 'dispatched': ('218780', '218960', '218a40', '2762a0')},
+    '268bb0': {'pin': '8269b81f6c17d6c69ae0c8d2b882c0bdb2edca3e6a5b7bcde606a83f440030d0', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_weapon_range_and_los.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_weapon_range_and_los_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0xe77d0u: run_e77d0(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('e77d0',), 'dispatched': ('1ea1d0', '1ed530', '27c710', 'd2b60', 'd2bd0')},
+    '268fa0': {'pin': '877982269f52deb099f1966ab7e9ad8779dbdbfd572f57525b248253c190f13f', 'unit': '#include "halo2/source_campaign_ai_object_callbacks_tu15.hpp"', 'include': '#include "campaign/ai/native_tu15_ai_object_callbacks_score_cover_and_threats.hpp"\n', 'bridge': 'halo2::native_ai_object_callbacks_score_cover_and_threats_detail::bridge(s, [](auto &v) {{ {reference}(v); }}, [](auto &v, std::uint32_t target, std::uint32_t site) {{ switch (target) {{ case 0x1b92d0u: run_1b92d0(v); break; case 0x271790u: run_271790(v); break; default: dispatch(v, target, site, false); break; }} }})', 'direct': ('1b92d0', '271790'), 'dispatched': ('1e7810', '1ed4f0', 'bbe00')},
+    '22ac50': dict(
+        pin='2e611616c206c56e0359519c87d4c45eddbfab47ca8c8b22b72ac1f5c941a47e',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_6c.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_6c_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22ac60': dict(
+        pin='d40f4c6c8a0635efae57542f6114d1c7cb890e0cb5d58f2eaf64dc12edd5c4e7',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_70.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_70_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22ac70': dict(
+        pin='601c739c142e0772e2d6f03bf28053629786b052feef74eb35dd93ade983a65e',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_74.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_74_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22ac80': dict(
+        pin='f4fa5ffc8a623e0b39a22d168040b36287297868ec56ebe3faea41634197cac6',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_78.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_78_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22acc0': dict(
+        pin='5a9fe78a64c7bd205b1489a314a782ff33959087166f8d99abadefdf8448c6b4',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_7c.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_7c_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22acd0': dict(
+        pin='03bc3dea9cbc2ba18c71387259f8f7b86be47fb351d9ce8ef5a8269d94014e8a',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_80.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_80_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22b6e0': dict(
+        pin='d35ab14ea4155adb6da37b980088077f6f22d5250e8d67331c6f5abc3c98d7a6',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_60.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_60_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22b6f0': dict(
+        pin='230f8c0a91db25ece6c6427a5f5c14360173fe17e60b8c8d0725e66094a297e5',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_64.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_64_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22b700': dict(
+        pin='5ea8afcee4ac5b2bdb34375d26999c12923decee9c7b6fcff194da99d5b19b95',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_read_emitter_param_68.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_read_emitter_param_68_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22ad20': dict(
+        pin='9f74f1f0345fef5342c3cee7e655c373659d0a8cf7a4d24a84efebff1c7136f9',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_test_emitter_flag_bit14.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_test_emitter_flag_bit14_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22ad30': dict(
+        pin='b29a5bc9c9b5dc2ad2ece5d017a8829256ffdae06e38f94c11f8e5b45683d705',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_test_emitter_flag_bit9.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_test_emitter_flag_bit9_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22ad40': dict(
+        pin='e4bc61a55133d3fe6a51f5031c7bf237a47f13b6125f64e030196c6a8572f67b',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_test_emitter_flag_bit7.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_test_emitter_flag_bit7_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22ad50': dict(
+        pin='0bf8e5a3fcca9f3895520b82ca3d0a0b9fa0bc296fc70353f6f19d70dbe6d9d4',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_test_emitter_flag_bit8.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_test_emitter_flag_bit8_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22b750': dict(
+        pin='cbabc82026bcefdea100236b1d65f5cb82a5e9bceb79bb7df99c46a985ff7aed',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_test_emitter_flag_bit10.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_test_emitter_flag_bit10_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22b760': dict(
+        pin='0abdd0c5891699fc8429d793fd1f8388a92a1bba3aeb928542df694aabb0d737',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_test_emitter_flag_bit11.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_test_emitter_flag_bit11_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22b780': dict(
+        pin='204ce114dd3aedaa4e892f0e5dc60fcfe8a479040aeb77b6c1172dee5354ad4a',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_push_unit_scale_x87.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_push_unit_scale_x87_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '22c480': dict(
+        pin='e70171c8bc633d6543a2416cea9d80145cfc644297b2a081583ab4aff74d03b9',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_reset_render_counters.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_reset_render_counters_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '17ba10': dict(
+        pin='439e654203bd00e6bfef4f5f37dcaace87e4433a20040be85631ab9bf6189a3f',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_clear_effect_event_slot.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_clear_effect_event_slot_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '148de0': dict(
+        pin='b9a0ec7e80d6af68bb3512b7c03c7b900b9e5049a67b2b5d34725518bd4f1bf1',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/source_combat_action_tu15.hpp"', '#include "halo2/source_map_world_support_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_sample_unit_direction_table.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_sample_unit_direction_table_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '17de10': dict(
+        pin='1509fa92dc6f4dc03482d0a58494e14dd40539a9e55773c08de56cf7983921ff',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_unlink_effect_event_and_clear.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_unlink_effect_event_and_clear_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{switch(target){{case 0x177fa0u:run_177fa0(v);break;case 0x17ba10u:run_17ba10(v);break;default:break;}}}})',
+        direct=('177fa0', '17ba10'), dispatched=()),
+    '16e940': dict(
+        pin='5b74bbd7be9e3a297211f0c2981ea93dbf4a0fb4048848d7bb797961a5b788b9',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/source_ai_frame_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_lookup_datum_slot_by_handle.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_lookup_datum_slot_by_handle_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '178290': dict(
+        pin='57d11cdd552df31b376610c3ef25f2f91937a03efc436cc50b38a4e17066da70',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_clear_event_particle_list.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_clear_event_particle_list_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{switch(target){{case 0x2519f0u:run_2519f0(v);break;default:break;}}}})',
+        direct=('2519f0',), dispatched=()),
+    '2502b0': dict(
+        pin=('b4ebfc62182f1a08d9a8bfdf0f86785a74bbd9ac5c152b7f1801f50366a13a1e', '2e336d057755aa42290514699e0c47bbb7b80dd9bffb3b15d796d740785d891e'),
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_spawn_particle_impact_effect.hpp"\n',
+        bridge=('halo2::native_effect_particle_frame_spawn_particle_impact_effect_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x178e30u:run_178e30(v);break;case 0x2501c0u:run_2501c0(v);break;case 0x250220u:run_250220(v);break;default:dispatch(v,target,site,false);break;}}}})', 'halo2::native_effect_particle_frame_spawn_particle_impact_effect_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{switch(target){{case 0x178e30u:run_178e30(v);break;case 0x1798e0u:run_1798e0(v);break;case 0x2501c0u:run_2501c0(v);break;case 0x250220u:run_250220(v);break;default:break;}}}})'),
+        direct=(('178e30', '2501c0', '250220'), ('178e30', '1798e0', '2501c0', '250220')), dispatched=(('1798e0',), ())),
+    '250310': dict(
+        pin=('4ed72c58cc66306d6d41e43c0df75e5fadfaed4ae6ff6740f68f639705806c16', '3b7f60f67e6865efdc41e01e65c153a2697bdca1de09287e114f3c7b0c1d2250'),
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_play_particle_impact_sound.hpp"\n',
+        bridge=('halo2::native_effect_particle_frame_play_particle_impact_sound_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x18bbc0u:run_18bbc0(v);break;case 0x2501c0u:run_2501c0(v);break;default:dispatch(v,target,site,false);break;}}}})', 'halo2::native_effect_particle_frame_play_particle_impact_sound_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2501c0u:run_2501c0(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=(('18bbc0', '2501c0'), ('2501c0',)), dispatched=(('11e600', '18c3e0'), ('11e600', '18bbc0', '18c3e0'))),
+    '2501c0': dict(
+        pin='c0085e0428e82cc324926e0a0a32ad7fb9c0b6ca8d72fe9d3c589fdfc93a19d1',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_compute_particle_speed_clamped.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_compute_particle_speed_clamped_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '380e70': dict(
+        pin='6d8a9ca16c82ff94e8a7607a31bb40de96b7c81b7657663822b78cca828237a5',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_init_effect_render_globals.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_init_effect_render_globals_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '2c4110': dict(
+        pin='4fbfb5c762dcba9829cdf3426195a53f9b8645812ad766cdcb0fc0e926deaf87',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_build_particle_orientation_frame.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_build_particle_orientation_frame_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('122b60',)),
+    '250380': dict(
+        pin='b9458a2c80a7f0c08f172ac22f786c193244057d069ebbd140e8589fc260fc41',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_emit_particle_collision_decal.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_emit_particle_collision_decal_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x13a6b0u:run_13a6b0(v);break;case 0x2501c0u:run_2501c0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('13a6b0', '2501c0'), dispatched=('11e600', '18af70')),
+    '250220': dict(
+        pin=('a8308c330ab342cf5159f5e72eb93010f6838b3aab6dc7d7b176362d93cf8a84', 'd047c6c03448375f7f190f71256db223b8243f201c94dd96e4427ded109528e2'),
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_build_particle_impact_basis.hpp"\n',
+        bridge=('halo2::native_effect_particle_frame_build_particle_impact_basis_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})', 'halo2::native_effect_particle_frame_build_particle_impact_basis_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x179230u:run_179230(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=((), ('179230',)), dispatched=(('122b60', '179230'), ('122b60',))),
+    '11f9c0': dict(
+        pin='79092a00d252ebf35f7871ae02b928f6027b42ca900907e0048e908eaa0c4327',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_compute_perpendicular_vector.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_compute_perpendicular_vector_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '177fa0': dict(
+        pin='50e56c7596e4438308ea806308acaeb947b7fef047cce5fdb48ebbb09abe2056',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_unlink_event_list_node.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_unlink_event_list_node_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '17ba50': dict(
+        pin=('1e3dda4ca23cee7156d9eed59f5a3adb26cba65a252a73fdc2d63b9a04426ef8', '900f8ae686e4125422e8321726a8020f6f50b0050394408f6187b014269e6fe1', 'b150ee5ff1f12bf6b821c850498743e544ead1843f5c369ce99427d3fad958df'),
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"', '#include "halo2/source_combat_action_tu15.hpp"', 'void source_run_physics_live_support_tu15('),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_resolve_event_location_basis.hpp"\n',
+        bridge=('halo2::native_effect_particle_frame_resolve_event_location_basis_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x145560u:run_145560(v);break;case 0x17ddc0u:run_17ddc0(v);break;case 0x3eb10u:run_3eb10(v);break;default:dispatch(v,target,site,false);break;}}}})', 'halo2::native_effect_particle_frame_resolve_event_location_basis_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x17ddc0u:run_17ddc0(v);break;default:dispatch(v,target,site,false);break;}}}})', 'halo2::native_effect_particle_frame_resolve_event_location_basis_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x145560u:run_145560(v);break;case 0x3eb10u:run_3eb10(v);break;case 0x3ebc0u:run_3ebc0(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=(('145560', '17ddc0', '3eb10'), ('17ddc0',), ('145560', '3eb10', '3ebc0')), dispatched=(('3ebc0',), ('145560', '3eb10', '3ebc0'), ('17ddc0',))),
+    '177020': dict(
+        pin=('304f472b7e4a0d1e9f1c0099c2fff6bc1c22c6f995506cdd64c9ec2022e7f7a0', 'b5c0616ea771b327d854deb211cd51585e85cc5656bbff43989bb9a2fb2399c6'),
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_delete_event_tree_recursive.hpp"\n',
+        bridge=('halo2::native_effect_particle_frame_delete_event_tree_recursive_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{switch(target){{case 0x16e8a0u:run_16e8a0(v);break;case 0x177020u:run_177020(v);break;case 0x177fa0u:run_177fa0(v);break;case 0x178290u:run_178290(v);break;case 0x17ba10u:run_17ba10(v);break;default:break;}}}})', 'halo2::native_effect_particle_frame_delete_event_tree_recursive_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x177020u:run_177020(v);break;case 0x177fa0u:run_177fa0(v);break;case 0x178290u:run_178290(v);break;case 0x17ba10u:run_17ba10(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=(('16e8a0', '177020', '177fa0', '178290', '17ba10'), ('177020', '177fa0', '178290', '17ba10')), dispatched=((), ('16e8a0',))),
+    '178920': dict(
+        pin='941b943efb558c9120c5ae5c51fefb50b053b872e2054f071730168c7da28927',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_blend_event_color_channel.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_blend_event_color_channel_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('1346c0', '1349e0')),
+    '1458a0': dict(
+        pin='339d76af745aae9d9b458e17307f74fab5efe50d45a17e73faabd93e238782e2',
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/source_combat_action_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_euler_angles_to_rotation_matrix.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_euler_angles_to_rotation_matrix_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '17e160': dict(
+        pin='9da89115bc02e21018bb8603b61e42a109c22b9706d943f2202e81ea094a53e9',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_query_effect_event_transform.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_query_effect_event_transform_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{switch(target){{case 0x145560u:run_145560(v);break;case 0x17dce0u:run_17dce0(v);break;case 0x17dd50u:run_17dd50(v);break;default:break;}}}})',
+        direct=('145560', '17dce0', '17dd50'), dispatched=()),
+    '2c3e30': dict(
+        pin='f7ae7e711199ac28500a71c6b1c3f26a31fe0c17119bed67f0f470fc66a27784',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_apply_particle_turbulence_forces.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_apply_particle_turbulence_forces_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=('176a40', '24ffe0'), dispatched=('17f790', '219e40')),
+    '252100': dict(
+        pin=('2a3e64f69f7a817e6d9c1053ebb1518c92147f57a929702d590a0231da628427', 'd5ac4ac2180567668e0d597684f0d70a36bcb2a3f1d0fb06758e745d0c9cba8f'),
+        unit=('#include "halo2/source_effect_particle_frame_tu15.hpp"', '#include "halo2/source_combat_action_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_evaluate_particle_property_input.hpp"\n',
+        bridge=('halo2::native_effect_particle_frame_evaluate_particle_property_input_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{switch(target){{case 0x4efa0u:run_4efa0(v);break;default:break;}}}},[](std::uint32_t p,SourcePhysicsContactImage image){{return canonical_branch(p,image);}})', 'halo2::native_effect_particle_frame_evaluate_particle_property_input_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}},[](std::uint32_t p,SourcePhysicsContactImage image){{return canonical_branch(p,image);}})'),
+        direct=(('4efa0',), ()), dispatched=((), ('4efa0',))),
+    '230b10': dict(
+        pin='88acfc3c82d0f401df6f859bc39dcf0a344aac80241f96830c90f549dd27916a',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_init_particle_emitter_sound_params.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_init_particle_emitter_sound_params_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x18bbc0u:run_18bbc0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('18bbc0',), dispatched=('b87d0', 'bad60', 'bbe00')),
+    '250450': dict(
+        pin='23a056be893036ac4b0516b34326623a11fb9b5c2063326e7cd0232f6daf3660',
+        unit='#include "halo2/source_effect_particle_frame_tu15.hpp"',
+        include='#include "rendering/effects/native_tu15_effect_particle_frame_step_particle_emitter_list.hpp"\n',
+        bridge='halo2::native_effect_particle_frame_step_particle_emitter_list_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x13a6b0u:run_13a6b0(v);break;case 0x16e8a0u:run_16e8a0(v);break;case 0x251650u:run_251650(v);break;case 0x2c40d0u:run_2c40d0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('13a6b0', '16e8a0', '251650', '2c40d0'), dispatched=()),
+    # Round 31 Batch A: source_constraint_instance (3), source_campaign_dof_recipe (3 + extended 37cde8)
+    '2fbba0': dict(
+        pin=('8f76232ddeb10faf928422b4ddbb4ae587627f25a6e6f8753697948831130bd3',
+             '50a3a35141ba864b7a44cd0d8f24bbd9c8256d211c4420b0d3490fed7e1f76cc'),
+        unit=('#include "halo2/source_constraint_instance_tu15.hpp"',
+              '#include "halo2/source_scene_device_constructor_tu15.hpp"'),
+        include='#include "physics/native_tu15_havok_box_sphere_process_collision.hpp"\n',
+        bridge=(
+            'halo2::native_havok_box_sphere_process_collision_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+            'halo2::native_havok_box_sphere_process_collision_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2e3250u:run_2e3250(v);break;case 0x2e46e0u:run_2e46e0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        ),
+        direct=((), ('2e3250', '2e46e0')),
+        dispatched=(('2e3250', '2e46e0'), ())),
+    '2fbec0': dict(
+        pin='9b98a9c5ef114d60a95f16cfaaa66d2e0b78c1e310935aa1de0fce69acdd57b5',
+        unit='#include "halo2/source_constraint_instance_tu15.hpp"',
+        include='#include "physics/native_tu15_havok_box_sphere_get_closest_points.hpp"\n',
+        bridge='halo2::native_havok_box_sphere_get_closest_points_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('2e46e0',)),
+    '308ca0': dict(
+        pin='eaa194b9958b7f58adbb31e2c06a09bcf1d1b882a29675ea27147dea091dc3b0',
+        unit='#include "halo2/source_constraint_instance_tu15.hpp"',
+        include='#include "physics/native_tu15_havok_linear_cast_iterative_sweep.hpp"\n',
+        bridge='halo2::native_havok_linear_cast_iterative_sweep_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{if(target==0x2f1da0u)run_2f1da0(v);else dispatch(v,target,site,false);}})',
+        direct=('2f1da0',), dispatched=()),
+    '21a60': dict(
+        pin='d7dfa3e3b84277ce9658f617f56bfed7682d1c32e65318d95b02c6eb68bb4bac',
+        unit='#include "halo2/source_campaign_dof_recipe_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_dof_render_composite_recipe.hpp"\n',
+        bridge='halo2::native_campaign_dof_render_composite_recipe_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x21180u:run_21180(v);break;case 0x37cde8u:run_37cde8(v);break;case 0x134ad0u:run_134ad0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('21180', '37cde8', '134ad0'),
+        dispatched=('4044b0', '34a80', '14f40', '1ccd0', '15760', '222b0')),
+    '33216d': dict(
+        pin=('026fadfd50bea5d0f14767d72a3398dfb2f8d88090fbfa346dceceda4115663b',
+             'ada31a5feaffb661f68bae9d21a0209c6fee039c5930be3185949c84b73eb12c'),
+        unit=('#include "halo2/source_campaign_dof_recipe_tu15.hpp"',
+              '#include "halo2/source_ai_frame_tu15.hpp"'),
+        include='#include "campaign/native_tu15_crt_x87_math_range_check.hpp"\n',
+        bridge='halo2::native_crt_x87_math_range_check_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('332030', '332047')),
+    '37ce0c': dict(
+        pin=('57686a0b4ed53a7a040a1ad03d46c6b0343d2201f5cb548ae920895b93a11732',
+             'f7676b201a4f552f48a92803579ef8bace7c9ab118e442c609d06bc125027850',
+             'e43014a4dc40ce20051d534f9c08be07bcb6aff3bfc781b4e468e905ac60b1fc'),
+        unit=('#include "halo2/source_campaign_dof_recipe_tu15.hpp"',
+              '#include "halo2/source_ai_frame_tu15.hpp"',
+              '#include "halo2/physics_live_support_tu15.hpp"'),
+        include='#include "campaign/native_tu15_crt_x87_pow_core.hpp"\n',
+        bridge=(
+            'halo2::native_crt_x87_pow_core_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site,bool tail){{switch(target){{case 0x332084u:run_332084(v);break;case 0x332099u:run_332099(v);break;case 0x3320c9u:run_3320c9(v);break;case 0x332122u:run_332122(v);break;case 0x33216du:run_33216d(v);break;case 0x37cfd1u:run_37cfd1(v);break;default:dispatch(v,target,site,tail);break;}}}})',
+            'halo2::native_crt_x87_pow_core_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site,bool tail){{switch(target){{case 0x332084u:run_332084(v);break;case 0x3320c9u:run_3320c9(v);break;case 0x33216du:run_33216d(v);break;default:dispatch(v,target,site,tail);break;}}}})',
+            'halo2::native_crt_x87_pow_core_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site,bool tail){{switch(target){{case 0x332030u:run_332030(v);break;case 0x332084u:run_332084(v);break;case 0x332099u:run_332099(v);break;case 0x3320c9u:run_3320c9(v);break;case 0x332122u:run_332122(v);break;case 0x33216du:run_33216d(v);break;case 0x37cfd1u:run_37cfd1(v);break;default:dispatch(v,target,site,tail);break;}}}})',
+        ),
+        direct=(('332084', '332099', '3320c9', '332122', '33216d', '37cfd1'),
+                ('332084', '3320c9', '33216d'),
+                ('332030', '332084', '332099', '3320c9', '332122', '33216d', '37cfd1')),
+        dispatched=(('332030', '37d948'),
+                    ('332030', '332099', '332122', '37cfd1', '37d948'),
+                    ('37d948',))),
+    # Round 31 Batch B: native_light_portal (26 owners)
+    '1769f0': dict(
+        pin='2fa5a3f2f75731d6a4171316dd46215f8268f01d8ff44366c2339e3f74d48394',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_queue_push.hpp"\n',
+        bridge='halo2::native_light_portal_queue_push_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '1761b0': dict(
+        pin='8c45250bf2fe16dd89997a54a0cfb07a6510f50f8764f3185f99efd95276ca64',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_node_find.hpp"\n',
+        bridge='halo2::native_light_portal_node_find_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '30d80': dict(
+        pin='9d4d9e19525158c89ec3af8730620a2311bec9634412afeef02fdf91bf403245',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_visibility_mode.hpp"\n',
+        bridge='halo2::native_light_portal_visibility_mode_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '176990': dict(
+        pin='159c6a9f508f5df18f421bf0d641cbb9ef172c3553722cd1ed10e2a5b147b6e7',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_bucket_insert.hpp"\n',
+        bridge='halo2::native_light_portal_bucket_insert_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '1761e0': dict(
+        pin='e56792e1469e3dd527c873ae9bfe184d48957ac56e7bda79021c856b46d2f046',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_clip_polygon.hpp"\n',
+        bridge='halo2::native_light_portal_clip_polygon_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2435a0(v);}})',
+        direct=('2435a0',), dispatched=()),
+    '175f00': dict(
+        pin='d2032dcc3c0188c7457331b5aaa1f461b69a61cefff083bf3e87377dbf349248',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_traverse_nodes.hpp"\n',
+        bridge='halo2::native_light_portal_traverse_nodes_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_175d40(v);}})',
+        direct=('175d40',), dispatched=()),
+    '176720': dict(
+        pin='6134e0fe22a767bc7db860605c0d9eff5ebe40b88d6d2808ffddf112cbd89124',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_classify_plane_side.hpp"\n',
+        bridge='halo2::native_light_portal_classify_plane_side_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_1767a0(v);}})',
+        direct=('1767a0',), dispatched=()),
+    '242fa0': dict(
+        pin='718b35bbd26b5cc5e0438a25344ce4433763559d0e9d5c5520e9afe83c64fbe5',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_project_polygon_2d.hpp"\n',
+        bridge='halo2::native_light_portal_project_polygon_2d_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_243040(v);}})',
+        direct=('243040',), dispatched=()),
+    '175a10': dict(
+        pin='2c69f42d7d9a9a97925f1e074a199b26f6aeabb2096bbe9fc12d0908b5847b9f',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_alloc_node.hpp"\n',
+        bridge='halo2::native_light_portal_alloc_node_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '242e70': dict(
+        pin='b40bf54417643be59db7df7ccbbb8895ef73844ebd89888820ac5e0788ab782e',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_point_set_dimension.hpp"\n',
+        bridge='halo2::native_light_portal_point_set_dimension_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '135410': dict(
+        pin='e9ad69d7c11b9d39b59c7ad872da61791efed273b2f8292ae847ba0730f983a0',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_merge_cluster_pairs.hpp"\n',
+        bridge='halo2::native_light_portal_merge_cluster_pairs_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_135290(v);}})',
+        direct=('135290',), dispatched=()),
+    '243040': dict(
+        pin='872cb3e75d8ba2e6c54621feceaf5b54dce45025303e41126b381a473a651459',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_build_hull_2d.hpp"\n',
+        bridge='halo2::native_light_portal_build_hull_2d_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_243140(v);}})',
+        direct=('243140',), dispatched=()),
+    '135290': dict(
+        pin='87b121744a3bb83751e5d49ecd4edc2da1b7e1d5b57ee4e0e2a5e5691d27dc16',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_collect_intersections.hpp"\n',
+        bridge='halo2::native_light_portal_collect_intersections_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_1677b0(v);}})',
+        direct=('1677b0',), dispatched=()),
+    '2435a0': dict(
+        pin='9a130e783cabefe71d447159b50ad7bcc4729a49989587e4242d7375ede04a60',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_clip_polygon_2d.hpp"\n',
+        bridge='halo2::native_light_portal_clip_polygon_2d_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}},[](auto &v){{run_243720(v);}})',
+        direct=('243720',), dispatched=('32a660',)),
+    '121fb0': dict(
+        pin='f52fa7f83b8095a50dcec04a892b8cd1eb4ab23d12531fc04b6140db6a2f334e',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_expand_bounds_2d.hpp"\n',
+        bridge='halo2::native_light_portal_expand_bounds_2d_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '175d40': dict(
+        pin='1a7c09c11f448cf204e6fc88e94f5094544e403aae671e86d8c932f42bf0cc36',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_emit_cluster_volumes.hpp"\n',
+        bridge='halo2::native_light_portal_emit_cluster_volumes_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('166c90',)),
+    '1767a0': dict(
+        pin='8c3d53504cc0ce24ea2c2500a55807731d10e0935c5a29be91a0f41dfc9e5c0e',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_near_plane_contains.hpp"\n',
+        bridge='halo2::native_light_portal_near_plane_contains_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}},[](auto &v){{run_243510(v);}})',
+        direct=('243510',), dispatched=('123210',)),
+    '175f90': dict(
+        pin='5b0ff22b6b160fcfdf1f5dc1a306aa3254d21decf0355353efdcc6a01ac708af',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_build_visibility_set.hpp"\n',
+        bridge='halo2::native_light_portal_build_visibility_set_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x175a10u:run_175a10(v);break;case 0x176990u:run_176990(v);break;case 0x1756a0u:run_1756a0(v);break;case 0x175ad0u:run_175ad0(v);break;case 0x175f00u:run_175f00(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('1756a0', '175a10', '175ad0', '175f00', '176990'), dispatched=('140910', '32a660')),
+    '175ad0': dict(
+        pin='57ea904581bb1141b07b903fcd3e454e951f13a3bc30c67db14a38e96b2ea133',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_merge_cluster_bounds.hpp"\n',
+        bridge='halo2::native_light_portal_merge_cluster_bounds_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '243720': dict(
+        pin='185c9f645a69ae0cfeb69be02156fe19cb20eb0656c2c90f0a3d1f35bd127023',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_clip_polygon_halfplane.hpp"\n',
+        bridge='halo2::native_light_portal_clip_polygon_halfplane_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '31650': dict(
+        pin='47c6a31b2639c8f76ccf1dacbe47d08427f76b0fc159c7a0c7819206de315da4',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_apply_light_flags.hpp"\n',
+        bridge='halo2::native_light_portal_apply_light_flags_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '243140': dict(
+        pin='74f0ffd326b80af2b677bbcbeedf611250e109c43ee154b61d758372bab06ec5',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_convex_hull_indices_2d.hpp"\n',
+        bridge='halo2::native_light_portal_convex_hull_indices_2d_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{switch(target){{case 0x242e70u:run_242e70(v);break;case 0x32a990u:run_32a990(v);break;default:break;}}}})',
+        direct=('242e70', '32a990'), dispatched=()),
+    '1756a0': dict(
+        pin='010cc398768c3125aca5168dbd6b7472320a92872002da1feca258e954fe2a0e',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_expand_bfs.hpp"\n',
+        bridge='halo2::native_light_portal_expand_bfs_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t){{switch(target){{case 0x1763b0u:run_1763b0(v);break;case 0x1761b0u:run_1761b0(v);break;case 0x1761e0u:run_1761e0(v);break;case 0x121fb0u:run_121fb0(v);break;case 0x176990u:run_176990(v);break;case 0x1769f0u:run_1769f0(v);break;default:break;}}}})',
+        direct=('121fb0', '1761b0', '1761e0', '1763b0', '176990', '1769f0'), dispatched=()),
+    '1763b0': dict(
+        pin='4f5cd1948a5fb7717f0373c10fe2593e842e6ef78cc3eaa88796687f7a944107',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_project_view_portal.hpp"\n',
+        bridge='halo2::native_light_portal_project_view_portal_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x122640u:run_122640(v);break;case 0x176720u:run_176720(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('122640', '176720'), dispatched=('1454d0',)),
+    '122640': dict(
+        pin='db547c44ada0f1ed5f8d1244830e7ffbaddd0356ef0b639a4f2cd201bc831cb1',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_clip_polygon_3d_plane.hpp"\n',
+        bridge='halo2::native_light_portal_clip_polygon_3d_plane_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '1677b0': dict(
+        pin='bc0f0b1402b89006d883510997843f08fa4f9bcec885f8bb68d1b8644a3a8ebc',
+        unit='#include "halo2/pstencil/native_light_portal_tu15.hpp"',
+        include='#include "pstencil/native_tu15_light_portal_intersect_volumes.hpp"\n',
+        bridge='halo2::native_light_portal_intersect_volumes_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x242fa0u:run_242fa0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('242fa0',), dispatched=('1681c0',)),
+    '3040d0': dict(
+        pin='1eacb24e1c4356b83e0c422a6e0147d811aa3c7a8c90fbada27a82ffe5bcfc48',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_alloc_mopp_agent.hpp"\n',
+        bridge='halo2::native_collision_query_alloc_mopp_agent_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('2f3620',)),
+    '2fc150': dict(
+        pin='7dcdcef9b89b1ca79f792b6996150a07cc070d83102b560711249ed7f36b41c5',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_box_sphere_get_closest_points.hpp"\n',
+        bridge='halo2::native_collision_query_box_sphere_get_closest_points_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2e46e0u:run_2e46e0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('2e46e0',), dispatched=()),
+    '2fc3e0': dict(
+        pin='7234403552ba28c4477c4e467f2ec6f6283608da03a6fb3c99a7026296e0ca46',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_box_sphere_penetrating.hpp"\n',
+        bridge='halo2::native_collision_query_box_sphere_penetrating_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2e46e0u:run_2e46e0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('2e46e0',), dispatched=()),
+    '2ee660': dict(
+        pin='8fee788de9fa75c714999a55bc48d8618ddb27d3e961770eb66c0dea8569651b',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_broadphase_cast_aabb.hpp"\n',
+        bridge='halo2::native_collision_query_broadphase_cast_aabb_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2ebbe0u:run_2ebbe0(v);break;case 0x2ebc70u:run_2ebc70(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('2ebbe0', '2ebc70'), dispatched=()),
+    '2f1590': dict(
+        pin='505191d4aaa9870c228d763187eeb33e5ee5a46b818488d43437daa8f278ca0d',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_bv_shape_get_closest_points.hpp"\n',
+        bridge='halo2::native_collision_query_bv_shape_get_closest_points_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=()),
+    '2f4880': dict(
+        pin='7f3c354869e110fef2cc9ecaea65a2c8ac7ce015e93a6ef468f1601537d4d6b5',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_bv_tree_closest_points.hpp"\n',
+        bridge='halo2::native_collision_query_bv_tree_closest_points_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('2f36f0',)),
+    '2f4de0': dict(
+        pin=('78cd5cee6921d6d5693c6c77e64e34f52b7dc9717f2d10695b1e77a75f151100', 'c606d7eec89530119178c36ac93726857c5112ab76530479107e5f2e5a774226'),
+        unit=('#include "halo2/source_collision_query_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"'),
+        include='#include "physics/collision/native_tu15_collision_query_bv_tree_get_penetrations.hpp"\n',
+        bridge=('halo2::native_collision_query_bv_tree_get_penetrations_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})', 'halo2::native_collision_query_bv_tree_get_penetrations_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x176a10u:run_176a10(v);break;case 0x186c00u:run_186c00(v);break;case 0x186c90u:run_186c90(v);break;case 0x186ca0u:run_186ca0(v);break;case 0x1d6590u:run_1d6590(v);break;case 0x2f3210u:run_2f3210(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=((), ('176a10', '186c00', '186c90', '186ca0', '1d6590', '2f3210')), dispatched=(('176a10', '186c00', '186c90', '186ca0', '1d6590', '2f3210', '46210'), ('46210',))),
+    '2f4690': dict(
+        pin='c47279e1a45a52c098f59a8639cc45fff62908c216fe030af031463a69dec240',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_bv_tree_linear_cast_stateless.hpp"\n',
+        bridge='halo2::native_collision_query_bv_tree_linear_cast_stateless_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2f3190u:run_2f3190(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('2f3190',), dispatched=()),
+    '2f4580': dict(
+        pin='d4de4cce681f57c3d6054b178207888f8ec9a77034217084b4ab407e51166ccb',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_bv_tree_linear_cast.hpp"\n',
+        bridge='halo2::native_collision_query_bv_tree_linear_cast_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2f3de0u:run_2f3de0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('2f3de0',), dispatched=()),
+    '2f3de0': dict(
+        pin='0b2fdfd9a5952c87da069ae753fd6936cf188fbed6e2b43772bdc13c8c7ff28f',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_bv_tree_update_child_agents.hpp"\n',
+        bridge='halo2::native_collision_query_bv_tree_update_child_agents_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2f3190u:run_2f3190(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('2f3190',), dispatched=('2e31e0', '2f33b0', '2f3430', '2f34d0', '30bad0')),
+    '2f3260': dict(
+        pin='c3f5738e33ea7a63b934b204bf84d7d0452a6968cf0c91af19cce92e264f4d8d',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_bv_tree_update_filter.hpp"\n',
+        bridge='halo2::native_collision_query_bv_tree_update_filter_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('30bad0',)),
+    '2f3190': dict(
+        pin='d193a004068b79b8928803d74eed8619ba2f81daf4a11a4fb236aa057d9c5967',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_compute_swept_aabb.hpp"\n',
+        bridge='halo2::native_collision_query_compute_swept_aabb_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('2e4550', '2e47b0')),
+    '303ea0': dict(
+        pin='f76daf397f67ec204ee0440e491ef94ef98d08849651ac6bde009fc03413eb73',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_dispatch_cd_body_2f3260.hpp"\n',
+        bridge='halo2::native_collision_query_dispatch_cd_body_2f3260_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2f3260(v);}})',
+        direct=('2f3260',), dispatched=()),
+    '1ce2c0': dict(
+        pin='77cd9634ee78d6fb36fcff953f409a944b2fb2b2472f4b1b276e21b4e9f04f94',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_filter_dynamic_object_contact.hpp"\n',
+        bridge='halo2::native_collision_query_filter_dynamic_object_contact_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('1d7530', '3161e0', 'bbbc0')),
+    '303f80': dict(
+        pin='29f66d2c17adfd1abbd0d9e6cc3663fb245b8a4c895d764063f995c801bea028',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_linear_cast_swap_wrapper_2f4580.hpp"\n',
+        bridge='halo2::native_collision_query_linear_cast_swap_wrapper_2f4580_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2f4580(v);}})',
+        direct=('2f4580',), dispatched=()),
+    '303a30': dict(
+        pin='ad116f3acf45a5b0f26b1818cccf5aebd79b65897d2fb77e410f9f8250dca44e',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_linear_cast_swap_wrapper_2f4690.hpp"\n',
+        bridge='halo2::native_collision_query_linear_cast_swap_wrapper_2f4690_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2f4690(v);}})',
+        direct=('2f4690',), dispatched=()),
+    '304ac0': dict(
+        pin='67870555a0e3aa21c2361e8c9ffe287fa574669f84ff0bf0987f62307a4a3df6',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_mopp_swap_and_negate_normals.hpp"\n',
+        bridge='halo2::native_collision_query_mopp_swap_and_negate_normals_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('304350',)),
+    '325d80': dict(
+        pin='79e7967fe606692c7b9581c6203bfd6554da9d2d656d194525a444e5c8682413',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_set_hit_flag.hpp"\n',
+        bridge='halo2::native_collision_query_set_hit_flag_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '2f9d70': dict(
+        pin='fb28916d8ba99fa16d12c9831fe6058220678274369f813a8b82588df16ec8c9',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_sphere_sphere_penetrating.hpp"\n',
+        bridge='halo2::native_collision_query_sphere_sphere_penetrating_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=()),
+    '2ebbe0': dict(
+        pin='ded71bfda39a6aa2d0b2037b8cbf7b7da26d49ed28ba0c9665792f58f36525ce',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_temp_array_alloc.hpp"\n',
+        bridge='halo2::native_collision_query_temp_array_alloc_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=()),
+    '2ebc70': dict(
+        pin='f2f684856def0b0cbc2ac132613b6d7636c9bc116a0b33be1d7169064eebfd8c',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_temp_array_free.hpp"\n',
+        bridge='halo2::native_collision_query_temp_array_free_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=()),
+    '2f6ca0': dict(
+        pin=('b139805c28f657554028d09e32e9930a311517ee698f882b28d91b4e003c1ea5', '81d77e0ff2e678a7081140fe101d9b81f5652a29efd2d25d7e7d1319d06d2916', 'e2467e1d9e89f3af8aebf4a9b16a606c7779a1da69ac87f7829600e4c69bacf7'),
+        unit=('#include "halo2/source_collision_query_tu15.hpp"', '#include "halo2/death_cycle_runtime_tu15.hpp"', '#include "halo2/source_map_world_support_tu15.hpp"'),
+        include='#include "physics/collision/native_tu15_collision_query_transform_agent_closest_points.hpp"\n',
+        bridge=('halo2::native_collision_query_transform_agent_closest_points_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2e44d0u:run_2e44d0(v);break;default:dispatch(v,target,site,false);break;}}}})', 'halo2::native_collision_query_transform_agent_closest_points_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})', 'halo2::native_collision_query_transform_agent_closest_points_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x2e44d0u:run_2e44d0(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=(('2e44d0',), (), ('2e44d0',)), dispatched=((), ('2e44d0',), ())),
+    '2f7480': dict(
+        pin=('7f5af063536775227b42bf657f867d62f32b9b263f86bfddac250c53ecb14f9f', '4e3468c0d8416344332f75b020192863d354b6c5ef468e85e296762e7245ff43'),
+        unit=('#include "halo2/source_collision_query_tu15.hpp"', '#include "halo2/source_map_world_support_tu15.hpp"'),
+        include='#include "physics/collision/native_tu15_collision_query_transform_swap_and_negate_normals.hpp"\n',
+        bridge=('halo2::native_collision_query_transform_swap_and_negate_normals_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2f6ca0(v);}})', 'halo2::native_collision_query_transform_swap_and_negate_normals_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2f6ca0(v);}})'),
+        direct=(('2f6ca0',), ('2f6ca0',)), dispatched=((), ())),
+    '303e20': dict(
+        pin='65ffd7f43b1e284c3ecd0218c43cfeef1b7ec384fb118d1b97fecf0cb99eec56',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_cd_body_2f4880.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_cd_body_2f4880_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2f4880(v);}})',
+        direct=('2f4880',), dispatched=()),
+    '3039b0': dict(
+        pin='37b62b1eed89aa35576d6fecb840823986889d43e07e2f460ef84758a2c55db0',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_cd_body_2f4990.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_cd_body_2f4990_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('2f4990',)),
+    '2f1930': dict(
+        pin='fe083549260d8aa2f0640f62c4cc96ab6f095553130d958c217500e7fe173b27',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_collector_2f1590.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_collector_2f1590_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2f1590(v);}})',
+        direct=('2f1590',), dispatched=()),
+    '2fc690': dict(
+        pin='8b193a5bc6d9e4fc0eb8cb8ae32533ac7cf84ed99d523bdb214066119f598f03',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_collector_2fc150.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_collector_2fc150_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2fc150(v);}})',
+        direct=('2fc150',), dispatched=()),
+    '303da0': dict(
+        pin='5d5311c8a2f84d8557613b874750ef6a59ca80ee5ec551d0be63407ea58729df',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_flag_cd_body_2f4bc0.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_flag_cd_body_2f4bc0_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('2f4bc0',)),
+    '303930': dict(
+        pin='e8e3a1167177ab3d9ff905b89a6be76202f893a984c149896ef99eb028b56800',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_flag_cd_body_2f4de0_disp.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_flag_cd_body_2f4de0_disp_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=()),
+    '304c90': dict(
+        pin='7ad1c19cd6b7cc3316980388daefa1b1efd9920ab35fc1098fb43604f8ac2b48',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_flag_cd_body_2f4de0.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_flag_cd_body_2f4de0_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2f4de0(v);}})',
+        direct=('2f4de0',), dispatched=()),
+    '2f70d0': dict(
+        pin='d45c2e7e32634f2a77bddd62f964cebda404311b4a9f6ac5c9cf44716803398e',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_flag_collector_2f6fc0.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_flag_collector_2f6fc0_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('2f6fc0',)),
+    '2fc5d0': dict(
+        pin='7e1f922945ac30f92c42ef9234088b0fbeb778496b427641907ff763afd6b1fd',
+        unit='#include "halo2/source_collision_query_tu15.hpp"',
+        include='#include "physics/collision/native_tu15_collision_query_wrap_flag_collector_2fc3e0.hpp"\n',
+        bridge='halo2::native_collision_query_wrap_flag_collector_2fc3e0_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_2fc3e0(v);}})',
+        direct=('2fc3e0',), dispatched=()),
+    # Round 32: source_object_loop_audio (22) + source_campaign_camera (28)
+    '129170': dict(
+        pin=('45b250772bd484af8d64ff53181226f7cf153b79a0789a750a8d6da2e31d9fc3', '7994c6e8c2355419a0306e499e3b24e8526a9b820282edb4f25e9eba8a15d8e3'),
+        unit=('#include "halo2/source_object_loop_audio_tu15.hpp"', '#include "halo2/source_scene_device_constructor_tu15.hpp"'),
+        include='#include "audio/native_tu15_object_loop_audio_blend_reverb_slots.hpp"\n',
+        bridge='halo2::native_object_loop_audio_blend_reverb_slots_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '18f9b0': dict(
+        pin='5bd12ff48146ab62bc6c05493e4c48a635a3117e5fe6904b442f7971682daf0b',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_build_sound_parameters.hpp"\n',
+        bridge='halo2::native_object_loop_audio_build_sound_parameters_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x18b580u:run_18b580(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('18b580',), dispatched=('11e600', '17e160', '18bbc0', '1902e0', '230b10', 'bac70', 'bad60', 'bc200', 'bc330', 'bcb70')),
+    '226370': dict(
+        pin='916964dc9fd9d8ff33ff0c2117f595a8e1364b43a3d2f3441f8b7c6e32ccaab9',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_commit_dsp_blocks.hpp"\n',
+        bridge='halo2::native_object_loop_audio_commit_dsp_blocks_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('3856ed', '385b4f')),
+    '190a80': dict(
+        pin=('f6db048bd75a561f30cf7836a78ca75fd4f5b7e87b734eade1c699a4f995d818', '2954fc06cceb63c530f7a78abda10201bae6c7f8a6f1f7d41f69ea13ea326d66'),
+        unit=('#include "halo2/source_object_loop_audio_tu15.hpp"', '#include "halo2/source_scene_device_constructor_tu15.hpp"'),
+        include='#include "audio/native_tu15_object_loop_audio_find_reverb_clusters.hpp"\n',
+        bridge=('halo2::native_object_loop_audio_find_reverb_clusters_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x253070u:run_253070(v);break;default:dispatch(v,target,site,false);break;}}}})', 'halo2::native_object_loop_audio_find_reverb_clusters_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x14dd70u:run_14dd70(v);break;case 0x220200u:run_220200(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=(('253070',), ('14dd70', '220200')), dispatched=(('140910', '14dd70', '220200'), ('140910', '253070'))),
+    '18ffb0': dict(
+        pin='3760d7a31dc490ea5b3d96f59bb743314298ae15208b2cfe6ab0acfbaf137258',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_find_tagged_loop.hpp"\n',
+        bridge='halo2::native_object_loop_audio_find_tagged_loop_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('16ea60',)),
+    '223da0': dict(
+        pin='9152cc8ad10be7ce3d352aa005ec25b608509c738e0612c5bf751bc704d406a5',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_gc_sound_effects.hpp"\n',
+        bridge='halo2::native_object_loop_audio_gc_sound_effects_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('16e8a0', '223fb0', '224040')),
+    '1904d0': dict(
+        pin='39646bdec61a14243509b1f46cb5c6f81708f4eeb779e404ff1cd1c155067546',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_listener_gain_scale.hpp"\n',
+        bridge='halo2::native_object_loop_audio_listener_gain_scale_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '18d3d0': dict(
+        pin='be13cf03cc3202aca377f2be7069773393481cfbc1b93230b6221d52b97aa623',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_mark_active.hpp"\n',
+        bridge='halo2::native_object_loop_audio_mark_active_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '18f900': dict(
+        pin='9b11a3ff0e587825be0c1abfe45f658bde0ce733a3cf62ff826ed6775e61320b',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_mark_audible_clusters.hpp"\n',
+        bridge='halo2::native_object_loop_audio_mark_audible_clusters_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v){{run_253070(v);}})',
+        direct=('253070',), dispatched=()),
+    '190460': dict(
+        pin='16c0c78526929a86d03711c8191e3c668c7e1b3d47029d1980fa30316c8f5940',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_point_within_listener_radius.hpp"\n',
+        bridge='halo2::native_object_loop_audio_point_within_listener_radius_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '18d960': dict(
+        pin=('012c8c201c4a6db47555bc13abbacbd453ff51d10f9ca321fc0e156ca864269a', '91ef77c66a1c95eb3e8cabd3d0455d226cda93049600e1e39527a324b354e24a'),
+        unit=('#include "halo2/source_object_loop_audio_tu15.hpp"', '#include "halo2/source_scene_device_constructor_tu15.hpp"'),
+        include='#include "audio/native_tu15_object_loop_audio_project_portal_arc.hpp"\n',
+        bridge=('halo2::native_object_loop_audio_project_portal_arc_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})', 'halo2::native_object_loop_audio_project_portal_arc_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x14dd70u:run_14dd70(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=((), ('14dd70',)), dispatched=(('14dd70', '32ccd8'), ('32ccd8',))),
+    '18b580': dict(
+        pin='058fdbb8b8ff7346c51295aca1505798267a39eb590740bae05d6f3c4bfc2500',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_quantize_gain_word.hpp"\n',
+        bridge='halo2::native_object_loop_audio_quantize_gain_word_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '129dd0': dict(
+        pin='028de37678b0443c185fcf48a0e658c4e99ff46417aa329442d8aa40456f2a42',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_set_active_environment.hpp"\n',
+        bridge='halo2::native_object_loop_audio_set_active_environment_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '220640': dict(
+        pin='773cd75eccee344827023dfa29eeaa8e831b863c5f11e95e739c72e0351093c0',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_stop_looping_sound.hpp"\n',
+        bridge='halo2::native_object_loop_audio_stop_looping_sound_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('220320', '220370', '2208e0')),
+    '220c60': dict(
+        pin='53dfc3e25c8d5a6052c0d7053b8f0e3f225d72b198a0f6dab315b5a9add4a9fb',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_submit_looping_sound.hpp"\n',
+        bridge='halo2::native_object_loop_audio_submit_looping_sound_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('129900', '12a810', '12d320', '12d6f0', '145200', '198cf0', '198d80', '21f960', '2218c0', '221a80', '222280', '222320', '222350', '222710', '222830', '223990', '223a70', '30bd0')),
+    '18ed80': dict(
+        pin='79d51df6aef4562b27203973e31a71268725263bf82c16542532326079440aff',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_tick_impulse_slots.hpp"\n',
+        bridge='halo2::native_object_loop_audio_tick_impulse_slots_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x18f510u:run_18f510(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('18f510',), dispatched=('213690', 'bcdf0')),
+    '18dc70': dict(
+        pin=('21050b42006ac38e17d8519c50744762b7260501e48facfcaa70b54733027dff', '22f0d1e6f1b700ea3c382b3240246b6cfff7ac7fa0a7b380c827c3f50fa96f88'),
+        unit=('#include "halo2/source_object_loop_audio_tu15.hpp"', '#include "halo2/source_scene_device_constructor_tu15.hpp"'),
+        include='#include "audio/native_tu15_object_loop_audio_update_background_sounds.hpp"\n',
+        bridge=('halo2::native_object_loop_audio_update_background_sounds_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})', 'halo2::native_object_loop_audio_update_background_sounds_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x14dd70u:run_14dd70(v);break;case 0x16e6a0u:run_16e6a0(v);break;case 0x190520u:run_190520(v);break;default:dispatch(v,target,site,false);break;}}}})'),
+        direct=((), ('14dd70', '16e6a0', '190520')), dispatched=(('14dd70', '16e6a0', '190520'), ())),
+    '18ee50': dict(
+        pin='38f1b62ba240fc1960c441fe6c64e23630a9c175f2b6827ce5daefc4cb34f9d0',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_update_frame.hpp"\n',
+        bridge='halo2::native_object_loop_audio_update_frame_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x129dd0u:run_129dd0(v);break;case 0x18d5a0u:run_18d5a0(v);break;case 0x18e970u:run_18e970(v);break;case 0x18ed80u:run_18ed80(v);break;case 0x18f900u:run_18f900(v);break;case 0x18ffb0u:run_18ffb0(v);break;case 0x223da0u:run_223da0(v);break;case 0x22c560u:run_22c560(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('129dd0', '18d5a0', '18e970', '18ed80', '18f900', '18ffb0', '223da0', '22c560'), dispatched=('129f10', '16e8a0', 'bbd50', 'bc330', 'bcdf0')),
+    '18d390': dict(
+        pin='dc27dc2ec79a01bbc3ea606a9a6ae4f3a9ec96bf7ec0ca4198fb502920b75430',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_update_gain.hpp"\n',
+        bridge='halo2::native_object_loop_audio_update_gain_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('18bd80',)),
+    '18e970': dict(
+        pin=('ec8f8eba295fa5e918c37e7a4ad65769aeb04bf1644c5b9d9e1cd823eacf7f88', 'd39f594e0178e5394fbde41b4934a8254bd91852156da5cdb1c0783380377e6b'),
+        unit=('#include "halo2/source_object_loop_audio_tu15.hpp"', '#include "halo2/source_scene_device_constructor_tu15.hpp"'),
+        include='#include "audio/native_tu15_object_loop_audio_update_listener_reverb.hpp"\n',
+        bridge='halo2::native_object_loop_audio_update_listener_reverb_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x129170u:run_129170(v);break;case 0x18d960u:run_18d960(v);break;case 0x18dc70u:run_18dc70(v);break;case 0x190a80u:run_190a80(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('129170', '18d960', '18dc70', '190a80'), dispatched=('18cdd0',)),
+    '18d5a0': dict(
+        pin='fb8a82eb0f97c976b4862d4a67ea957289403235afbf301fd7fbbc5577ebcce7',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_update_looping_sound.hpp"\n',
+        bridge='halo2::native_object_loop_audio_update_looping_sound_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x18f9b0u:run_18f9b0(v);break;case 0x18ffb0u:run_18ffb0(v);break;case 0x190460u:run_190460(v);break;case 0x1904d0u:run_1904d0(v);break;case 0x220640u:run_220640(v);break;case 0x220c60u:v.required(site,0x220c60u,false);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('18f9b0', '18ffb0', '190460', '1904d0', '220640'), dispatched=('16e8a0', '18bbc0', 'bbe00', 'bbff0', 'bc200', 'bcb70')),
+    '22c560': dict(
+        pin='84e348b457ddc9a1cb24d24cf7a79ba9e3f09014b8a86196ad2c139092285376',
+        unit='#include "halo2/source_object_loop_audio_tu15.hpp"',
+        include='#include "audio/native_tu15_object_loop_audio_update_sound_effects.hpp"\n',
+        bridge='halo2::native_object_loop_audio_update_sound_effects_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x226370u:run_226370(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('226370',), dispatched=('13de70', '18fe80', '1903a0', '224040', '2292e0')),
+    '157220': dict(
+        pin='6988011e00bfdf4c6a034d25fc9db0d2027241943920af3c6387af3af68e5059',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_accumulate_camera_shake.hpp"\n',
+        bridge='halo2::native_campaign_camera_accumulate_camera_shake_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x157010u:run_157010(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('157010',), dispatched=('1447e0', '145560', '17f790', '17f8a0')),
+    '3f440': dict(
+        pin='2db8f52896d6f21638ef4169e714dc3fb1847c21b861f043518390fc1d80a68c',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_activate_cluster_pvs.hpp"\n',
+        bridge='halo2::native_campaign_camera_activate_cluster_pvs_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('171440',)),
+    '171a50': dict(
+        pin='1d901cd1fdce29b601aaa0e1381b7ea4756f49a6b2f76668a0cff19982741653',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_apply_camera_shake_and_clip.hpp"\n',
+        bridge='halo2::native_campaign_camera_apply_camera_shake_and_clip_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x157220u:run_157220(v);break;case 0x174b60u:run_174b60(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('157220', '174b60'), dispatched=('11e600', '122b60', '145560', '158290', 'b1720')),
+    '174690': dict(
+        pin='6a7951e04cbc68cc7f8f6245381cdfc9c170e79cbcc96238c4d0f84aee3e8942',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_bisect_camera_collision_distance.hpp"\n',
+        bridge='halo2::native_campaign_camera_bisect_camera_collision_distance_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x174b60u:run_174b60(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('174b60',), dispatched=('11e600', '16c620')),
+    '173a60': dict(
+        pin='7d01616a0bbebcc48a8072179c19239cd79a559561934f21a43975cf30f35945',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_compute_camera_orientation_delta.hpp"\n',
+        bridge='halo2::native_campaign_camera_compute_camera_orientation_delta_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x144ff0u:run_144ff0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('144ff0',), dispatched=()),
+    '16f550': dict(
+        pin='7cc458ada6d561a7f19b82254601760e7a21bd370d2552f349dcdec95fd46f99',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_copy_object_camera_block.hpp"\n',
+        bridge='halo2::native_campaign_camera_copy_object_camera_block_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('bcdf0',)),
+    '173a10': dict(
+        pin='a1f7d166f1081a4c62a0355510f943e1876dea122ff7cf2d1363411d9335410a',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_diff_camera_pose_state.hpp"\n',
+        bridge='halo2::native_campaign_camera_diff_camera_pose_state_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x173a60u:run_173a60(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('173a60',), dispatched=()),
+    '16fe00': dict(
+        pin='593e9ae6b74ab728369f20d76c5cebb70823034fbc962b209775df57b863511b',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_evaluate_animated_camera_pose.hpp"\n',
+        bridge='halo2::native_campaign_camera_evaluate_animated_camera_pose_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('11e010', '11fa50', '144bf0', '145560', '1751b0', '1d3180', '1d3350', '1d3380', '1d4200', '1e3150', '1e5360', 'bcdf0')),
+    '173050': dict(
+        pin='08daac223459a87bc83a5feddd31132947968586dc118ebdfbf6188d511c1a42',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_evaluate_camera_cubic_splines.hpp"\n',
+        bridge='halo2::native_campaign_camera_evaluate_camera_cubic_splines_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '173250': dict(
+        pin='1e7994331ea0a526696e6d24d701c5c988256bd8f6ad666f99ed586b30e18cc7',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_evaluate_camera_quartic_splines.hpp"\n',
+        bridge='halo2::native_campaign_camera_evaluate_camera_quartic_splines_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '16f6a0': dict(
+        pin='ac1d4c8879d0ec56c4655bc26dda552db6cf89fae9c748b299218d31ca46bfb4',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_evaluate_scripted_camera_mode.hpp"\n',
+        bridge='halo2::native_campaign_camera_evaluate_scripted_camera_mode_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x16f110u:run_16f110(v);break;case 0x16f550u:run_16f550(v);break;case 0x16fe00u:run_16fe00(v);break;default:dispatch(v,target,site,false);break;}}}},[](std::uint32_t p,SourcePhysicsContactImage image){{return canonical_branch(p,image);}})',
+        direct=('16f110', '16f550', '16fe00'), dispatched=('1203d0', '144910', '144a60', '145810', '16ecb0', '175380', '2453d0', 'bcdf0')),
+    '16f110': dict(
+        pin='bdcca531e7ce643efea11221026cec9be10dba4ff9e1b75a08d23376c2d2d1bb',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_get_cinematic_camera_object.hpp"\n',
+        bridge='halo2::native_campaign_camera_get_cinematic_camera_object_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('bcdf0',)),
+    '173490': dict(
+        pin='70b3595206eab9755feb453333d8d9b5dbdcb748e5af7a0bba1703b119bf1e90',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_integrate_camera_quintic_splines.hpp"\n',
+        bridge='halo2::native_campaign_camera_integrate_camera_quintic_splines_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x173bd0u:run_173bd0(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('173bd0',), dispatched=()),
+    '174b60': dict(
+        pin='a9301c5b0e6bc2265e7c5266e83e12e8a7c18b6e048cb4850a762618dde2d34a',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_raycast_camera_segment.hpp"\n',
+        bridge='halo2::native_campaign_camera_raycast_camera_segment_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('16c620',)),
+    '173e30': dict(
+        pin='7f7a25e85d7a6e7b4bc0e74d150ad19823e0094bcb8fb546178ae9a178eb6fe3',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_resolve_camera_collision_and_pvs.hpp"\n',
+        bridge='halo2::native_campaign_camera_resolve_camera_collision_and_pvs_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x174690u:run_174690(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('174690',), dispatched=('11e600', '174bf0', '3f4f0', 'b1720')),
+    '11e720': dict(
+        pin='9ade5fe0c795cb81c8b60db93affeda4cfe77b02dbd376e3416c22aa58bd5d27',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_resolve_leaf_cluster.hpp"\n',
+        bridge='halo2::native_campaign_camera_resolve_leaf_cluster_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '16fd40': dict(
+        pin='b05f41b1e2892c910b9c10731b93213fa6ebcf9ec2ba2fb7e980538a63e84330',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_resolve_scripted_camera_cluster.hpp"\n',
+        bridge='halo2::native_campaign_camera_resolve_scripted_camera_cluster_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x11e720u:run_11e720(v);break;case 0x16f110u:run_16f110(v);break;case 0x16fe00u:run_16fe00(v);break;default:dispatch(v,target,site,false);break;}}}},[](std::uint32_t p,SourcePhysicsContactImage image){{return canonical_branch(p,image);}})',
+        direct=('11e720', '16f110', '16fe00'), dispatched=('14cdb0', '244f80')),
+    '173bd0': dict(
+        pin='9ad74d29f990c25f044e3c7bfefd82ef609d092569891caf8029de8ee4c8b53f',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_rotate_camera_basis_by_axis_angle.hpp"\n',
+        bridge='halo2::native_campaign_camera_rotate_camera_basis_by_axis_angle_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '157010': dict(
+        pin='f0043c00b87ae792a0253e357019f9460ac9536ef3a65cec0b7a1ca5da352f1d',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_sample_camera_shake_transform.hpp"\n',
+        bridge='halo2::native_campaign_camera_sample_camera_shake_transform_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '144ff0': dict(
+        pin='c7ab40e155392e74b053125d4a5783eb5b3ba5f30bf0a66f534366651f66e153',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_scale_relative_camera_basis.hpp"\n',
+        bridge='halo2::native_campaign_camera_scale_relative_camera_basis_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('120150', '144090', '144a60', '145560')),
+    '158560': dict(
+        pin='22a3954e9d4b13ca34c9c9b77a0afc232aa777f91b480cc6c8534d0ea657348c',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_set_director_cinematic_mode.hpp"\n',
+        bridge='halo2::native_campaign_camera_set_director_cinematic_mode_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x158340u:run_158340(v);break;case 0x158900u:run_158900(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('158340', '158900'), dispatched=()),
+    '16f5a0': dict(
+        pin='1eb8fa496ba438764c4e88c6bdf99dbd6ac25f9aa039aca3ec79d72eff54cf38',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_set_scripted_camera_fov.hpp"\n',
+        bridge='halo2::native_campaign_camera_set_scripted_camera_fov_detail::bridge(s,[](auto &v){{{reference}(v);}})',
+        direct=(), dispatched=()),
+    '16f150': dict(
+        pin='69eb6b88a8a0e8e81f14a247c9ed5571b79587f8688a2d713941773441714de5',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_set_scripted_camera_point.hpp"\n',
+        bridge='halo2::native_campaign_camera_set_scripted_camera_point_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x16f550u:run_16f550(v);break;case 0x1720e0u:run_1720e0(v);break;default:dispatch(v,target,site,false);break;}}}},[](std::uint32_t p,SourcePhysicsContactImage image){{return canonical_branch(p,image);}})',
+        direct=('16f550', '1720e0'), dispatched=('120920', '145070', '145140', '157fe0', '30bd0')),
+    '172d70': dict(
+        pin='2439f29c207ba19ee298ec2e80640ae2667805059910ba59e4d6771a11518ce9',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_solve_camera_spline_coefficients.hpp"\n',
+        bridge='halo2::native_campaign_camera_solve_camera_spline_coefficients_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('175380',)),
+    '16edd0': dict(
+        pin='d93e14c3f261d926e528bdf6abece2de7d37cac6fb5986ab27526e48f4c340cc',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_start_animated_camera_track.hpp"\n',
+        bridge='halo2::native_campaign_camera_start_animated_camera_track_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('11e010', '1d3180', '1d3350', '1d3380', '1e3150', '1e5360', 'bcdf0')),
+    '1723d0': dict(
+        pin='ccf1cdd036c0aae03cb0af41a2d86d3fb704e5058708a9904c61f8f3dfce07a5',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_step_camera_mode_frame.hpp"\n',
+        bridge='halo2::native_campaign_camera_step_camera_mode_frame_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{dispatch(v,target,site,false);}})',
+        direct=(), dispatched=('144090', '145560', '175380')),
+    '172cf0': dict(
+        pin='557b2abb75f157923d73add717503b3a8268072a9168d6e26ec77b14e320e1c8',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_tick_camera_controller.hpp"\n',
+        bridge='halo2::native_campaign_camera_tick_camera_controller_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x172d70u:run_172d70(v);break;case 0x173050u:run_173050(v);break;case 0x173250u:run_173250(v);break;case 0x173490u:run_173490(v);break;case 0x173a10u:run_173a10(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('172d70', '173050', '173250', '173490', '173a10'), dispatched=()),
+    '1720e0': dict(
+        pin='01aae452325dea8ac7abca4803f6cab120e4bccc3eeeac57123efd3f5c35fb58',
+        unit='#include "halo2/source_campaign_camera_tu15.hpp"',
+        include='#include "campaign/native_tu15_campaign_camera_update_player_cameras.hpp"\n',
+        bridge='halo2::native_campaign_camera_update_player_cameras_detail::bridge(s,[](auto &v){{{reference}(v);}},[](auto &v,std::uint32_t target,std::uint32_t site){{switch(target){{case 0x171a50u:run_171a50(v);break;case 0x1723d0u:run_1723d0(v);break;case 0x172cf0u:run_172cf0(v);break;case 0x173e30u:run_173e30(v);break;case 0x3f440u:run_3f440(v);break;default:dispatch(v,target,site,false);break;}}}})',
+        direct=('171a50', '1723d0', '172cf0', '173e30', '3f440'), dispatched=('14cdb0', '3f4f0')),
 }
 
 
 def body(text, name, *, complete_cfg=False):
     opening = r'static void run_' + name + r'\((\w+) &s\) \{'
-    if not complete_cfg:
+    # The 1CD7F0 body already contains a braced native row handler in
+    # the canonical unit. Authenticate the return path following it too.
+    if not complete_cfg and name != '1cd7f0':
         return re.search(opening + r'.*?\n\}', text, re.S)
     start = re.search(opening, text)
     if start is None:
@@ -6472,10 +7627,47 @@ def children(name, found, route):
     return routes
 
 
+# These effects may run under the temporary weapon-birth collector.
+# A service can change the instruction policy or the outer store observer.
+# Resume at its actual return address without replaying the child.
+EFFECT_RETURNS = {
+    '17bd40': ('17bd9b', '17bdad', '17bddf', '17bdfa', '17be16', '17be7c', '17be96'),
+    '17c370': ('17c3bc', '17c3c7', '17c3e8', '17c468', '17c481', '17c49c', '17c4b3', '17c4d6', '17c523', '17c53e', '17c561', '17c56c', '17c572'),
+    '17ba50': ('17ba7d', '17ba8a', '17ba93', '17baf9'),
+    '17c5c0': ('17c604', '17c62f', '17c63c', '17c678'),
+    '178920': ('178939', '178977', '17898f', '17899a', '1789d7'),
+}
+
+
+def effect_return_labels(text, name):
+    for pc in EFFECT_RETURNS[name]:
+        site = (rf'^(?:L{pc}: )?(?=(?:s\.instruction_literal|'
+                rf'if\(s\.services\.instruction\)\{{s\.services\.instruction)\(0x{pc}u\))')
+        text, count = re.subn(site, f'L{pc}: ', text, flags=re.M)
+        if count != 1:
+            raise ValueError(f'Changed {name} effect return at {pc}')
+    return text
+
+
 def prefix(name, found=None):
     begin, end = markers(name)[2:]
     invoke = bridge(name, found).format(reference=reference_name(name))
+    # DeathCycle calls 3EB10 and BCB70 through the World. CombatAction shares the
+    # 17BA50 source pin, so the pin alone cannot authorize this transfer.
+    if (name in ('17ba50', '17c5c0', '17c370') and found is not None and
+            '#include "halo2/death_cycle_runtime_tu15.hpp"' in found.string):
+        invoke = invoke.replace('::bridge(', '::bridge<true>(', 1)
+    # CombatAction shares the dispatched 145560 product, but keeps its own
+    # 3EB10 path. The other two 17BA50 units call their local matrix owner.
+    if (name == '17ba50' and found is not None and
+            '#include "halo2/source_combat_action_tu15.hpp"' in found.string):
+        invoke = invoke.replace('::bridge(', '::bridge<false,true>(', 1)
     continuations = OWNERS[name].get('continuations', ())
+    if name in EFFECT_RETURNS:
+        if not invoke.endswith(')') or continuations:
+            raise ValueError(f'Changed {name} effect bridge')
+        continuations = EFFECT_RETURNS[name]
+        invoke = 'halo2::native_observed_effect::enter([&]{return ' + invoke[:-1] + ',true);})'
     if not continuations:
         return begin + f'    if({invoke})return;' + end
     # The original entry remains available. A partially native call resumes
@@ -6521,12 +7713,20 @@ SAVE_PROFILE_COMPARE = re.compile(
 SAVE_PROFILE_COMPARE_ORDERED = (
     r'\g<1>const auto left=r(s.memory,s.gp[6],4);'
     'const auto right=r(s.memory,s.gp[7],4);s.flags.minus(left,right,4);')
+COMMIT_DSP_BLOCKS_COMPARE = re.compile(
+    r'(0x22645du\);\}? while\(s\.gp\[1\]\)\{)'
+    r's\.flags\.minus\(r\(s\.memory,s\.gp\[6\],1\),r\(s\.memory,s\.gp\[7\],1\),1\);')
+COMMIT_DSP_BLOCKS_COMPARE_ORDERED = (
+    r'\g<1>const auto left=r(s.memory,s.gp[6],1);'
+    'const auto right=r(s.memory,s.gp[7],1);s.flags.minus(left,right,1);')
 
 # Scalar SSE preserves the destination's upper lanes and selects its NaN
 # payload when both inputs are NaNs. Pin distinct-operand commutative
 # instructions in the retained body and in its verification reference.
 SCALAR_ARITHMETIC_SITES = {
     '_mm_sub_ss': ('halo2::native_tu15_leaves::ordered_difference_ss', {
+        '333f0': (('33512', 1),),
+        '3d7e0': (('3d997', 2), ('3d9a2', 0), ('3da23', 2), ('3dab3', 1)),
         'e1c10': (('e1d1e', 0), ('e1d2b', 0), ('e1d3a', 0)),
         '1aef30': (('1aef5c', 5), ('1aef69', 6), ('1aef76', 7), ('1aefb0', 4), ('1aefba', 3), ('1aefc8', 1),
                    ('1aefd8', 2), ('1aeff2', 0), ('1aeffe', 1), ('1af086', 0), ('1af08f', 3), ('1af0a2', 1),
@@ -6538,6 +7738,8 @@ SCALAR_ARITHMETIC_SITES = {
         '1aece0': (('1aecfd', 1), ('1aed05', 3), ('1aed0a', 2)),
     }),
     '_mm_mul_ss': ('halo2::native_tu15_leaves::ordered_mul_ss', {
+        '333f0': (('334d8', 1), ('334e2', 0), ('334f8', 1), ('33535', 1), ('33539', 1)),
+        '3d7e0': (('3d946', 0), ('3d992', 2), ('3da2b', 2), ('3dab7', 1)),
         'e1c10': (('e1cae', 1), ('e1cc0', 1), ('e1cd9', 1), ('e1d76', 0), ('e1d94', 1), ('e1da1', 1), ('e1daf', 1)),
         '1aef30': (('1aef3d', 0), ('1aef42', 5), ('1aef4c', 6), ('1aef54', 7), ('1aef64', 0), ('1aef71', 0),
                    ('1aef7d', 0), ('1aef84', 1), ('1aef8f', 1), ('1aefcf', 0), ('1aefd4', 2), ('1aefe0', 0),
@@ -6780,6 +7982,67 @@ FIRST_PERSON_STACK_UPDATES = {
 FIRST_PERSON_IDENTITY_OPERAND = re.compile(r'selected\((0x[0-9a-f]+u),s\.image\)')
 
 def retained(text, name):
+    if name == '30a020':
+        # The six bounds each subtract a float origin and multiply by the
+        # float scale. Pin the memory operand in retained bodies and replay.
+        pairs = (('30a0b1', '30a0bb', 2, 0), ('30a0d9', '30a0db', 0, 0),
+                 ('30a0f9', '30a0fc', 0, 4), ('30a11a', '30a11d', 0, 4),
+                 ('30a13b', '30a13e', 0, 8), ('30a15c', '30a15f', 0, 8))
+        for subtract, scale, reg, origin in pairs:
+            for pc, op, offset, multiply in ((subtract, 'sub', origin, 'false'), (scale, 'mul', 12, 'true')):
+                prefix = rf'(0x{pc}u\);\}}? s\.fp\.st\(0\)=)'
+                load = f'r(s.memory,(0x{offset:x}u+s.gp[{reg}]),4)'
+                operand = re.escape(f'{op}(s.fp.st(0),ext(f({load})));')
+                call = f'halo2::native_mopp_oriented_aabb_query_detail::memory_operand<{multiply}>(s.fp.st(0),{load});'
+                text, count = re.subn(prefix + operand, r'\g<1>' + call, text)
+                if count != 1:
+                    raise ValueError(f'{name} retained x87 m32 operand at {pc} changed')
+        # Replay already chooses the original destination for packed dual
+        # NaNs. Keep the same order in the retained (including forced)
+        # 30A020 body. Match every PC, opcode and input register pair.
+        packed = (('30a064', 'mul', 4, 3), ('30a072', 'mul', 5, 3), ('30a07b', 'mul', 6, 3),
+                  ('30a08f', 'add', 6, 5), ('30a095', 'add', 0, 4), ('30a098', 'add', 0, 1),
+                  ('30a0a5', 'add', 1, 2), ('30a0b3', 'add', 0, 2))
+        for pc, op, dest, src in packed:
+            prefix = rf'(0x{pc}u\);\}}? s\.xmm\[{dest}\]=)'
+            intrinsic = f'_mm_{op}_ps('
+            ordered = PACKED[intrinsic]
+            operands = re.escape(f's.xmm[{dest}],s.xmm[{src}]);')
+            choices = f'(?:{re.escape(intrinsic)}|{re.escape(ordered)})'
+            text, count = re.subn(prefix + choices + f'({operands})', r'\g<1>' + ordered + r'\g<2>', text)
+            if count != 1:
+                raise ValueError(f'{name} retained packed operand at {pc} changed')
+    if name == '3d7e0':
+        # Both distance calculations consume x87 m32 operands in-place.
+        # Match either the canonical selected() address or its bound literal.
+        for pc, address in (('3d867', '4c65c0'), ('3d879', '4c65c4'), ('3d888', '4c65c8'),
+                            ('3d8ab', '4c65ec'), ('3d8ec', '4c65c0'), ('3d8fb', '4c65c4'),
+                            ('3d90a', '4c65c8'), ('3d928', '4c65ec')):
+            op, multiply = ('mul', 'true') if address == '4c65ec' else ('sub', 'false')
+            at = rf'(?:selected\(0x{address}u,s\.image\)|0x{address}u)'
+            prefix = rf'(0x{pc}u\);\}}? s\.fp\.st\(0\)=)'
+            operand = rf'{op}\(s\.fp\.st\(0\),ext\(f\((r\(s\.memory,\({at}\),4\))\)\)\)'
+            call = rf'halo2::native_shadow_fade::scalar::memory_operand<{multiply}>(s.fp.st(0),\g<2>)'
+            text, count = re.subn(prefix + operand, r'\g<1>' + call, text)
+            if count != 1:
+                raise ValueError(f'{name} retained x87 m32 operand at {pc} changed')
+    if name == '333f0':
+        for pc in ('334e8', '334fe', '33502'):
+            site = rf'(0x{pc}u\);\}}? s\.xmm\[0\]=)_mm_add_ss\('
+            text, count = re.subn(site, r'\g<1>halo2::native_tu15_leaves::ordered_add_ss(', text)
+            if count != 1:
+                raise ValueError(f'{name} retained ADDSS at {pc} changed')
+    if name in EFFECT_RETURNS:
+        text = effect_return_labels(text, name)
+    if name in MOVEMENT_RESUME:
+        text = MOVEMENT_RESUME[name](text, name)
+    if name == '1902e0' and text.startswith('static void run_'):
+        for pc in OWNERS[name]['continuations']:
+            site = (rf'^(?:L{pc}: )?(?=(?:if\(s\.services\.instruction\)\{{s\.services\.instruction'
+                    rf'|s\.instruction_literal|s\.instruction)\(0x{pc}u\);)')
+            text, count = re.subn(site, f'L{pc}: ', text, flags=re.MULTILINE)
+            if count != 1:
+                raise ValueError(f'Player relation continuation {pc} changed')
     if name == '168ded':
         for pc, (offset, operation) in FIRST_PERSON_STACK_UPDATES.items():
             address = f'(selected(0x{offset}u,s.image)+s.gp[5])'
@@ -6801,6 +8064,14 @@ def retained(text, name):
         text, count = re.subn(r'ext\(f\((r\(s\.memory,[^\n]*?,4\))\)\)', rf'{loader}(\1)', text)
         if count != expected:
             raise ValueError(f'{name} retained x87 operands changed')
+        if name == '2e4350':
+            # The original last store on the positive branch publishes
+            # its C1 rounding direction. Keep replay and native in step.
+            store = '0x2e43a7u,(0xcu+s.gp[1]),4,u(spill(s.fp.st(0))))'
+            if text.count(store) != 1:
+                raise ValueError('2E43A7 quaternion spill changed')
+            text = text.replace(store, store.replace('u(spill(s.fp.st(0)))',
+                'halo2::native_rotation_quaternion_detail::positive_spill(s.fp.st(0),s.fp.status)'))
     if name == '19ae70':
         text, count = DEPARTURE_COMPARE.subn(DEPARTURE_COMPARE_ORDERED, text)
         if count != 1:
@@ -6817,6 +8088,10 @@ def retained(text, name):
         text, count = SAVE_PROFILE_COMPARE.subn(SAVE_PROFILE_COMPARE_ORDERED, text)
         if count != 1:
             raise ValueError('192ac1 retained REPE CMPSD changed')
+    if name == '226370':
+        text, count = COMMIT_DSP_BLOCKS_COMPARE.subn(COMMIT_DSP_BLOCKS_COMPARE_ORDERED, text)
+        if count != 1:
+            raise ValueError('226370 retained REPE CMPSB changed')
     for intrinsic, (ordered, sites) in SCALAR_ARITHMETIC_SITES.items():
         for pc, register in sites.get(name, ()):
             instruction = rf'(0x{pc}u\);\}}? s\.xmm\[{register}\]=){intrinsic}\('
@@ -6959,8 +8234,28 @@ def authored_clamp_reference(found):
     return f'void {reference_name("13de70")}_clamp(WorldState &s) {{\n{low}{high}\n}}\n'
 
 
+def install_authored_transition(text):
+    start = authored_site(text, '13dee5')
+    action = """    {
+        using NextTransition = halo2::native_authored_transition::Next;
+        switch (halo2::native_authored_transition::evaluate(s, [](auto &v) { run_17f8a0(v); })) {
+        case NextTransition::after_base: goto native_authored_first_return;
+        case NextTransition::after_blend: goto native_authored_second_return;
+        case NextTransition::clamp: goto L13e0d2;
+        case NextTransition::original: break;
+        }
+    }
+"""
+    text = text.replace(start, start + action, 1)
+    for site, label in (('13def5', 'first'), ('13df29', 'second')):
+        marker = authored_site(text, site, label=False)
+        text = text.replace(marker, f'\nnative_authored_{label}_return: {marker[1:]}', 1)
+    return text
+
+
 def install_authored_residuals(text):
     text = authored_residual_operands(text)
+    text = install_authored_transition(text)
     clamp = authored_site(text, '13e0d2')
     clamp_call = f'halo2::native_authored_function_detail::bridge_clamp(s,{reference_name("13de70")}_clamp)'
     text = text.replace(clamp, f'{clamp}if({clamp_call})return;\n', 1)
@@ -7077,7 +8372,15 @@ def admitted(canonical, name):
         return False
     if digest(found) not in alternatives(owner['pin']):
         return False
-    if name in ('2aa6d0', '145b70', '168ded') or (name == '130d20' and children(name, found, 'dispatched')):
+    if name == 'cd4a0' and digest(found) == owner['pin'][0]:
+        # Only the live camera can call E18D0 directly. Require its exact
+        # live correction body before bypassing the World dispatch.
+        correction = body(canonical, 'e18d0')
+        if (owner['unit'][0] not in canonical or not correction or
+                digest(correction) != OWNERS['e18d0']['pin'][0]):
+            return False
+    if (owner.get('selected_identity') or name in ('2aa6d0', '145b70', '168ded') or
+            (name == '130d20' and children(name, found, 'dispatched'))):
         resolver = re.search(r'^std::uint32_t selected\(std::uint32_t p,SourcePhysicsContactImage image\)\{[^\n]*$',
                              canonical, re.M)
         operands = set(re.findall(r'\bselected\(0x([0-9a-f]+)u,s\.image\)', found[0])) | {name}
@@ -8910,7 +10213,81 @@ BOUND = ('1306b0', 'd7230', '1eee80', '41970', '133a70', '153ba0', '131610', '14
          '29be40', '3879b3', '388275', '388294', '388309', '38850a', '388576', '38dd0c', '38dd26', '38dd54',
          '38de07', '38de59', '38de81', '38df59', '38dfd2', '38dfff', '38e668', '38e6df', '38f544', '38f5f3',
          'a6780', 'b1a10', '106350', '15a500', '15a560', '15afb0', '15b3b0', '15b840', '15d750', '15f5e0',
-         '160680', '160a90', '160d40', '160da0', '160e50', '160f10', '164930', '165610', '1a87c0', '1f1a60')
+         '160680', '160a90', '160d40', '160da0', '160e50', '160f10', '164930', '165610', '1a87c0', '1f1a60',
+         # Round 29: sound_frontend_dpc (26+2), sound_sdk (29), ui_script_startup (52+12)
+         '383da9', '383dce', '383dec', '38405a', '38524f', '385d69', '386905', '386eaa', '386fd1', '387ace',
+         '387b67', '388915', '388978', '3890f0', '389148', '38918c', '389325', '3894e7', '38a99e', '38b2da',
+         '38bf73', '38bfd8', '38cad7', '38cbb9', '38cbe8', '38cc02',
+         '37da9a', '383d5f', '383f7e', '3841f0', '384212', '3842b0', '38568e', '386d4a', '3876d1', '38780a',
+         '387877', '38796c', '387a32', '387baa', '3886f2', '38871c', '388817', '3888a8', '389378', '38a2dd',
+         '38a33a', '38a37c', '38a407', '38a4d8', '38a988', '38a993', '38e801', '38ec8b', '38ecf7',
+         '20650', '59670', '84890', '848b0', 'd7320', '11f390', '126890', '13bc10', '13bc32', '13d710',
+         '13d722', '1410a7', '1410f5', '14a17d', '14a1ff', '168ba3', '16e3d0', '192380', '192a05', '19307a',
+         '193b22', '193b63', '193bc3', '1976cf', '1976fe', '19e0ab', '1ab975', '1e6fb0', '2112b0', '211360',
+         '212470', '2129d0', '212a20', '231048', '232a33', '23b649', '23b670', '23b813', '23b823', '23b844',
+         '23b861', '23be50', '23be6b', '23c17a', '23c1ae', '23c1be', '25a71c', '25b5ca', '25d841', '25d886',
+         '29ff80', '381390',
+         # Round 30: vehicle_director (1), vehicle_look (1), lens_query (12), campaign_environment (18),
+         #           campaign_ai_object_callbacks (22), effect_particle_frame (40 + 2 shared 1459b0/22c440)
+         '247140', '18a300',
+         '3803b0', '402650', '4026b0', '402710', '405560', '40b080',
+         '32ea95', '32eae8', '20d60', '48af0', '20750', '2e520',
+         '381010', '3811b0', '1378b0', '1378c0', '1343b0', '137800',
+         '137bf0', '137c60', '137730', '1378e0', '137ac0', '14de90',
+         '1310f0', '1329b0', '132cd0', '1330e0', '1336c0', '1338f0',
+         '267a40', '1b92d0', '1bec60', 'ce260', 'e77d0', '268490',
+         '268810', '268880', '268a70', '268ae0', '269940', '269a60',
+         '269b60', '269bf0', '269ca0', '2a7450', '271790', '2a74c0',
+         '268510', '268140', '268bb0', '268fa0',
+         '22ac50', '22ac60', '22ac70', '22ac80', '22acc0', '22acd0',
+         '22b6e0', '22b6f0', '22b700', '22ad20', '22ad30', '22ad40',
+         '22ad50', '22b750', '22b760', '22b780', '22c480',
+         '17ba10', '148de0', '17de10', '16e940', '178290', '2502b0',
+         '250310', '2501c0', '380e70', '2c4110', '250380', '250220',
+         '11f9c0', '177fa0', '17ba50', '177020', '178920', '1458a0',
+         '17e160', '2c3e30', '252100', '230b10', '250450',
+         # Round 31: constraint_instance (3), campaign_dof_recipe (3 + 1 shared 37cde8),
+         #           light_portal (26), collision_query (32 + 4 cross-unit copies)
+         '2fbba0', '2fbec0', '308ca0',
+         '21a60', '33216d', '37ce0c',
+         '1769f0', '1761b0', '30d80', '176990', '1761e0', '175f00', '176720', '242fa0',
+         '175a10', '242e70', '135410', '243040', '135290', '2435a0', '121fb0', '175d40',
+         '1767a0', '175f90', '175ad0', '243720', '31650', '243140', '1756a0', '1763b0',
+         '122640', '1677b0',
+         '325d80', '303ea0', '2f1930', '2fc690', '2f70d0', '2fc5d0', '3040d0', '3039b0',
+         '303e20', '303930', '303da0', '304c90', '2f7480', '304ac0', '1ce2c0', '2f6ca0',
+         '2ebbe0', '2ebc70', '2f3190', '2f9d70', '303a30', '303f80', '2f4880', '2f4580',
+         '2fc3e0', '2f1590', '2f3260', '2f4690', '2fc150', '2f4de0', '2f3de0', '2ee660',
+         # Round 32: source_object_loop_audio (22) + source_campaign_camera (28)
+         '11e720', '129170', '129dd0', '144ff0', '157010', '157220', '158560', '16edd0', '16f110', '16f150',
+         '16f550', '16f5a0', '16f6a0', '16fd40', '16fe00', '171a50', '1720e0', '1723d0', '172cf0', '172d70',
+         '173050', '173250', '173490', '173a10', '173a60', '173bd0', '173e30', '174690', '174b60', '18b580',
+         '18d390', '18d3d0', '18d5a0', '18d960', '18dc70', '18e970', '18ed80', '18ee50', '18f900', '18f9b0',
+         '18ffb0', '190460', '1904d0', '190a80', '220640', '220c60', '223da0', '226370', '22c560', '3f440',
+         )
+
+def _movement_module(name):
+    # This installer is also imported by path with no tools directory on sys.path.
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+MOVEMENT_RESUME = {}
+for _module in ('native_frame_move_11ece0', 'native_frame_move_unit', 'native_frame_move_queries',
+                'native_frame_animation', 'native_frame_move_services', 'native_frame_update_axes',
+                'native_frame_animation_queries', 'native_frame_update_queries', 'native_frame_display',
+                'native_frame_player_commands', 'native_frame_update_motion', 'native_frame_update_common',
+                'native_frame_control_projection', 'native_frame_update_actions',
+                'native_frame_prediction'):
+    _provider = _movement_module(_module)
+    _entries = _provider.owners()
+    if OWNERS.keys() & _entries.keys() or not _provider.RESUME.keys() <= _entries.keys():
+        raise ValueError(f'Inconsistent TU1.5 movement entry in {_module}')
+    MOVEMENT_RESUME.update(dict.fromkeys(_provider.RESUME, _provider.resume_labels))
+    OWNERS.update(_entries)
+    BOUND += tuple(_entries)
 
 
 PICKUP_QUERY_INCLUDE = '#include "gameplay/units/native_tu15_pickup_queries.hpp"\n'
@@ -10552,13 +11929,21 @@ def install_object_damage_entry(canonical, output):
             hashlib.sha256(retained.encode()).hexdigest())
 
 
+def admit_frame_wake(canonical, installed, names):
+    # Only this Scene unit owns the inspected LiveState, selector and BCFB0.
+    # Partial fixture bindings must never provide the live external entry.
+    return (names is None and 'bda50' in installed and 'b9390' in installed and 'be7e0' in installed and
+            hashlib.sha256(canonical.encode()).hexdigest() ==
+            'f517aae9c1e5581dda02dd7d81509f9f1845e4b49e0f71a90739ca802233f61a')
+
+
 def install(canonical, output, names=None, *, authored_residuals=False, authored_powered=False):
     """Return the installed entries; authored residuals are opt-in for validation."""
     installed = []
     for name in (BOUND if names is None else names):
         if not admitted(canonical, name):
             continue
-        current = body(output, name)
+        current = body(output, name, complete_cfg=OWNERS[name].get('complete_cfg', False))
         begin, end, prefix_begin, _ = markers(name)
         if not current or prefix_begin in current[0]:
             continue
@@ -10570,6 +11955,11 @@ def install(canonical, output, names=None, *, authored_residuals=False, authored
         if powered:
             current_text = install_authored_powered(current_text, body(canonical, name), authored)
         start = current_text.index('{') + 1
+        # Scoped query lifetimes enclose native work and resumed instructions.
+        prologue = OWNERS[name].get('prologue', '')
+        if not current_text.startswith(prologue, start):
+            raise ValueError(f'Frame owner {name} query scope changed')
+        start += len(prologue)
         output = output[:current.start()] + current_text[:start] + prefix(name, body(canonical, name)) + current_text[start:] + output[current.end():]
         first = FIRST_BODY.search(output)
         if not first or begin in output:
@@ -10586,11 +11976,20 @@ def install(canonical, output, names=None, *, authored_residuals=False, authored
         include = OWNERS[name]['include']
         if authored:
             include += AUTHORED_RESIDUAL_HEADERS
+            include += '#include "core/native_tu15_authored_transition.hpp"\n'
         if powered:
             include += AUTHORED_POWERED_HEADER
         if include not in output:
             output = include + output
         installed.append(name)
+    # This TU has its own LiveState and dispatch. Bind our typed caller only
+    # to the inspected specialization that owns the original model routine.
+    if ('168ded' in installed and names is None and
+            hashlib.sha256(canonical.encode()).hexdigest() ==
+            '371ca2b82b0d79ae8aaaa98cd503bc9b5e484e25c8e6f28341cc4f889cd1d9d0'):
+        output += '\n#include "gameplay/objects/native_tu15_frame_first_person_models_entry.hpp"\n'
+    if admit_frame_wake(canonical, installed, names):
+        output += '\n#include "physics/runtime/native_tu15_frame_wake_entry.hpp"\n'
     if names is None:
         output, melee = install_melee_action(canonical, output)
         output, melee_impact = install_melee_impact(canonical, output)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_hull_support.hpp"
+#include "physics/runtime/native_tu15_frame_live_state.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 
 namespace halo2::native_swept_support_world_detail {
@@ -23,8 +25,8 @@ struct VerifySummary {
     }
 };
 
-template<class State, class Dispatch>
-void support(world::Port<State> &port, Dispatch &dispatch) {
+template<class State, class Dispatch, class Packet = std::nullptr_t>
+void support(world::Port<State> &port, Dispatch &dispatch, Packet packet = nullptr) {
     auto &state = port.s;
     auto &gp = port.gp;
     auto &x = state.xmm;
@@ -36,18 +38,37 @@ void support(world::Port<State> &port, Dispatch &dispatch) {
     gp[esp] = port.flags.logic(gp[esp] & 0xfffffff0u, 4);
     port.push(0x2e5db6u, gp[ecx]);
     port.push(0x2e5db7u, gp[ebx]);
-    gp[ebx] = port.read(0x2e5db8u, gp[ebp] + 8u, 4);
+    if constexpr (std::is_same_v<Packet, std::nullptr_t>)
+        gp[ebx] = port.read(0x2e5db8u, gp[ebp] + 8u, 4);
+    else { port.at(0x2e5db8u); gp[ebx] = packet->args.direction; }
     port.push(0x2e5dbbu, gp[esi]);
     port.push(0x2e5dbcu, gp[edi]);
-    gp[edi] = port.read(0x2e5dbdu, gp[ebp] + 12u, 4);
+    if constexpr (std::is_same_v<Packet, std::nullptr_t>)
+        gp[edi] = port.read(0x2e5dbdu, gp[ebp] + 12u, 4);
+    else {
+        port.at(0x2e5dbdu);
+        gp[edi] = packet->args.output;
+        packet->release(); // no lease across an arbitrary virtual child
+    }
     gp[esi] = gp[ecx];
     gp[ecx] = port.read(0x2e5dc2u, gp[esi] + 0x30u, 4);
     gp[eax] = port.read(0x2e5dc5u, gp[ecx], 4);
+    native_frame_hull_support::Ticket box;
+    if constexpr (requires { state.selected_observation_pcs; }) {
+        if (state.selected_observation_pcs && !port.trace && port.publication.remapped.empty())
+            box.begin(state,{0x2e5dc9u,gp[esp],gp[ebx],gp[edi]});
+    }
     port.push(0x2e5dc7u, gp[edi]);
     port.push(0x2e5dc8u, gp[ebx]);
     const auto target = port.read(0x2e5dc9u, gp[eax] + 0x30u, 4);
     port.push(0x2e5dc9u, 0x2e5dccu);
-    world::call_dispatch(port, target, 0x2e22c9u, dispatch);
+    if (!box.provider) world::call_dispatch(port, target, 0x2e22c9u, dispatch);
+    else {
+        auto route = [&](State &s) {
+            if (!box.consume(s,target,0x2e5dc9u)) dispatch(s,target,0x2e22c9u);
+        };
+        port.call_child(target,route);
+    }
 
     // The dot product selects which end of the sweep contributes the support
     // point. The stack spill is read back before the x87 comparison.
@@ -90,6 +111,27 @@ void support(world::Port<State> &port, Dispatch &dispatch) {
     gp[ebp] = port.pop(0x2e5e1cu);
     port.ret(0x2e5e1du, 8u);
     port.publish(0x2e5e1du);
+}
+
+// Only the pinned World translation supplies this entry's state and
+// dispatcher. Non-box support children still execute on that same owner.
+template<class Observed, class Dispatch>
+bool enter(native_frame_hull_support::State &parent, native_frame_hull_support::Ticket &ticket, Dispatch dispatch) {
+    Observed state{parent.memory,parent.observe,parent.services,parent.image};
+    state.selected_observation_pcs = true;
+    native_frame_tick::copy_live_state(state,parent);
+    world::Publication publication;
+    if (world::verify_mode() || !world::admitted(state,functions,publication) ||
+        publication.cursor != parent.services.instruction_cursor.position || !publication.remapped.empty()) return false;
+    auto kernel = [&](world::Port<Observed> &port) { support(port,dispatch,&ticket); };
+    try {
+        world::run_kernel(state,publication,kernel);
+    } catch (...) {
+        native_frame_tick::copy_live_state(parent,state);
+        throw;
+    }
+    native_frame_tick::copy_live_state(parent,state);
+    return true;
 }
 
 template<class State, class Reference, class Dispatch>

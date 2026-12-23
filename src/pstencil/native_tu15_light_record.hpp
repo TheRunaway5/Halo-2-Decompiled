@@ -13,6 +13,8 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "pstencil/native_tu15_light_record_systems.hpp"
+#include "physics/runtime/native_tu15_frame_light_shape_source.hpp"
+#include "physics/runtime/native_tu15_frame_light_shape.hpp"
 
 namespace halo2::native_light_record_detail {
 using native_object_tick_detail::Trace;
@@ -78,10 +80,18 @@ template<class State,class Steps> struct Adapter : Port<State> {
         auto child=[&](State &v){steps(v,target,pc);};
         this->call(pc,pc+5u,target,child);
     }
-    void shape(std::uint32_t handle,Kept &kept){this->gp[eax]=handle;step(0xc389bu,0xc3a20u);refresh(kept);}   // MOV EAX,EDX; CALL C3A20
+    void shape(std::uint32_t handle,Kept &kept) {                                                        // MOV EAX,EDX; CALL C3A20
+        this->gp[eax]=handle;
+        if(!native_frame_light_shape_source::transfer_port(*this,0xc389bu,0xc38a0u,handle,this->gp[edi]))
+            step(0xc389bu,0xc3a20u);
+        refresh(kept);
+    }
     void complete(std::uint32_t source,Kept &kept) {                                                   // PUSH EBX; LEA ECX,[ESI+84]; MOV EDX,EDI; CALL C3AB0
         auto &gp=this->gp;
-        put(0xc38a0u,kept.definition);gp[ecx]=source;gp[edx]=kept.record;step(0xc38a9u,0xc3ab0u);depth-=4u;refresh(kept);
+        put(0xc38a0u,kept.definition);gp[ecx]=source;gp[edx]=kept.record;
+        if(!native_frame_light_shape::transfer_port(*this,0xc38a9u,0xc38aeu))
+            step(0xc38a9u,0xc3ab0u);
+        depth-=4u;refresh(kept);
     }
     void measured(std::uint32_t y_squared,std::uint32_t length){auto &x=this->s.xmm;x[2]=lane0(length);x[1]=lane0(y_squared);}
     void run() {

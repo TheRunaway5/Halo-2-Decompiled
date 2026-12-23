@@ -1,4 +1,4 @@
-// Native TU1.5 device update callbacks (1179C0 machine update, 10B840 device
+// Native TU1.5 updates (118350 component, 1179C0 machine, 10B840 device
 // update) against the unmodified translated bodies, extracted by
 // tools/validate_native_device_update_tu15.py into device_<owner>.inc with
 // the unit's own operand resolver, sign extension and single spill
@@ -53,6 +53,8 @@ std::vector<std::uint64_t> *call_log{};std::vector<Entry> *entry_log{};
 struct Expect {unsigned bytes;std::set<std::uint32_t> returns;};
 const std::map<std::uint32_t,Expect> &expectations() {
     static const std::map<std::uint32_t,Expect> value{
+        {0x334400u,{0,{0x1183afu}}},{0x334420u,{0,{0x1183afu}}},
+        {0x1d9080u,{4,{0x1183c1u}}},{0x1d9100u,{4,{0x1183cfu}}},
         {0x1da750u,{8,{0x117a91u}}},{0x1ce8d0u,{4,{0x117af6u,0x117ba3u,0x10b9e5u,0x10bd01u}}},
         {0x1cebd0u,{16,{0x117b9cu,0x117c0au,0x10bc1cu,0x10bd89u}}},{0xb7e50u,{8,{0x117bd5u}}},
         {0x10c5d0u,{4,{0x117be2u,0x10b937u,0x10b94fu,0x10bbedu,0x10bc79u,0x10bd5du}}},{0xbd080u,{28,{0x117ce4u}}},
@@ -124,6 +126,15 @@ void stub(WorldState &s,std::uint32_t target) {
     std::uint32_t result=std::uint32_t(rng());
     if(rng()%3)result&=0xffffff00u;   // most children report false in AL
     switch(target) {
+    case 0x334400u:case 0x334420u:
+        result=target==0x334400u?6u:7u;
+        if((policy&8u) && s.gp[7]==0) {
+            // The next iteration must read both the size and the body list
+            // from the component after the indirect call.
+            w(s.memory,s.observe,target+2u,records+0x70u,4,records+0x800u);
+            w(s.memory,s.observe,target+3u,records+0x74u,4,2u);
+        }
+        break;
     // BD080(flags, types, location, center, radius, output, capacity): AX units.
     case 0xbd080u: {
         const auto output=arg(s,6);const int count=int(rng()%19)-2;
@@ -172,6 +183,14 @@ void stub(WorldState &s,std::uint32_t target) {
 
 #define DEVICE_CHILD(name) static void run_##name(WorldState &s){stub(s,0x##name##u);}
 #define DEVICE_DISPATCH static void dispatch(WorldState &s,std::uint32_t target,std::uint32_t,bool){stub(s,target);}
+namespace t_118350 {
+using halo2::physics_world_runtime_detail::WorldState;
+#include "device_prelude.inc"
+DEVICE_DISPATCH
+DEVICE_CHILD(1d9080) DEVICE_CHILD(1d9100)
+#include "device_118350.inc"
+#include "device_118350_reference.inc"
+}
 namespace t_1179c0 {
 using halo2::physics_world_runtime_detail::WorldState;
 #include "device_prelude.inc"
@@ -221,7 +240,7 @@ struct Memory : SourcePhysicsContactMemory {
     }
 };
 
-enum Owner : unsigned {machine,device,owners};
+enum Owner : unsigned {machine,device,component,owners};
 struct Case {Memory memory;SourcePhysicsWorldRuntimeAbi abi{};Owner owner{};std::uint32_t policy{},objects{},mxcsr{0x1f80u};bool nan_dense{};};
 
 std::uint32_t handle(std::mt19937 &rng,std::uint32_t index){return (std::uint32_t(rng()%0x10000u)<<16)|index;}
@@ -338,6 +357,35 @@ Case author(std::mt19937 &rng,unsigned n) {
     static constexpr std::uint32_t modes[]{0x1f80u,0x3f80u,0x5f80u,0x7f80u,0x9fc0u,0x1fc0u,0x9f80u,0x1fbfu};
     c.mxcsr=modes[pick(8)];
     // Fault injection: remove one authored page (not the stack).
+    if(n==0) {
+        // The exact boundary is reachable with finite binary fractions.
+        // 0.75 + 0.25 * 1.0 must wrap on equality, not one tick later.
+        m.put(stack+4u,0x33330000u);
+        m.put(elements+8u,data);m.put(data,0x12340000u);
+        m.put(data+0xc0u,0,2);m.put(data+0x12au,0xffffu,2);
+        m.put(data+0x134u,0u);m.put(data+0x140u,0x3f400000u);
+        m.put(tagdata+0x11cu,2u,2);m.put(tagdata+0xd0u,0x3f800000u);
+        m.put(tagdata+0xc8u,0x3f800000u);m.put(clock+4u,0x3e800000u);
+    }
+    if(c.owner==component) {
+        c.abi.gp[0]=0xaba00000u;
+        m.put(elements+8u,data);
+        m.put(data+0x1ccu,(std::uint32_t(rng())&~0x40u)|(shape==0?0u:0x40u));
+        m.put(data+0xb4u,shape==1?0xffffffffu:0xccc00000u);
+        m.put(0x474d04u,std::uint32_t(rng()));
+        m.put(records+0x70u,records+0x400u);
+        m.put(records+0x74u,shape==2?0u:shape==3?0xffffffffu:1u+pick(6));
+        for(unsigned i=0;i<6;++i) {
+            for(unsigned list=0;list<2;++list) {
+                const auto body=records+0xc00u+0x50u*(i+6*list);
+                const auto vtable=records+0x200u+0x20u*((i+list+shape)%2);
+                m.put(records+0x400u*(1+list)+i*0x60u+0x40u,body);
+                m.put(body+0x3cu,body+0x44u);
+                m.put(body+0x44u,vtable);
+                m.put(vtable+0x18u,0x334400u+(vtable-records-0x200u));
+            }
+        }
+    }
     if(shape==15) {
         static constexpr std::uint32_t regions[]{elements,data,tagdata,records,groupdata,clock,bsp,portals,indices,openness,bits,
             0x46a000u,game,tags};
@@ -357,6 +405,9 @@ template<class V> bool native(Owner owner,V &s) {
     const auto dispatch_machine=[](auto &v,std::uint32_t target,std::uint32_t site){t_1179c0::dispatch(v,target,site,false);};
     const auto dispatch_device=[](auto &v,std::uint32_t target,std::uint32_t site){t_10b840::dispatch(v,target,site,false);};
     switch(owner) {
+    case component:return dev::bridge_118350(s,[](auto &v){t_118350::native_device_update_reference_118350(v);},
+        [](auto &v,std::uint32_t target,std::uint32_t site){t_118350::dispatch(v,target,site,false);},
+        [](auto &v){t_118350::run_1d9080(v);},[](auto &v){t_118350::run_1d9100(v);});
     case machine:return dev::bridge_1179c0(s,[](auto &v){t_1179c0::native_device_update_reference_1179c0(v);},dispatch_machine,
         [](auto &v){t_1179c0::run_1da750(v);},[](auto &v){t_1179c0::run_1ce8d0(v);},[](auto &v){t_1179c0::run_1cebd0(v);},
         [](auto &v){t_1179c0::run_10c5d0(v);},[](auto &v){t_1179c0::run_bd080(v);},[](auto &v){t_1179c0::run_bad60(v);},
@@ -371,6 +422,7 @@ template<class V> bool native(Owner owner,V &s) {
 }
 void translated(Owner owner,WorldState &s) {
     if(owner==machine)t_1179c0::run_1179c0(s);
+    else if(owner==component)t_118350::run_118350(s);
     else t_10b840::run_10b840(s);
 }
 Result execute(Memory &memory,const Case &c,bool is_native,bool debug) {
@@ -513,9 +565,11 @@ int main(int argc,char **argv)try {
         if(unmasked)throw std::runtime_error("Unmasked MXCSR exceptions admitted");
     }
     std::printf("{\"cases\":%u,\"compared\":%llu,\"faults\":%llu,\"ordered_stores\":%llu,\"children\":%llu,"
-        "\"per_owner\":[%llu,%llu],\"machine_coverage\":[%llu,%llu],\"device_coverage\":[%llu,%llu],\"mode\":\"%s\"}\n",
+                "\"per_owner\":[%llu,%llu,%llu],\"component_coverage\":%llu,"
+                "\"machine_coverage\":[%llu,%llu],\"device_coverage\":[%llu,%llu],\"mode\":\"%s\"}\n",
         cases,(unsigned long long)compared,(unsigned long long)faults,(unsigned long long)stores,(unsigned long long)children,
-        (unsigned long long)per[0],(unsigned long long)per[1],
+        (unsigned long long)per[0],(unsigned long long)per[1],(unsigned long long)per[2],
+        (unsigned long long)dev::component_coverage.load(),
         (unsigned long long)dev::machine_coverage()[0].load(),(unsigned long long)dev::machine_coverage()[1].load(),
         (unsigned long long)dev::device_coverage()[0].load(),(unsigned long long)dev::device_coverage()[1].load(),mode.c_str());
     return 0;

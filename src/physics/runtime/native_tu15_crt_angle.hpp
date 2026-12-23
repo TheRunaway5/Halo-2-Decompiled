@@ -23,6 +23,25 @@ void angle(State &state, Exponent exponent, Evaluate evaluate, SpillDouble spill
     p.ret(0x32ccebu, 0u);
 }
 
+template<bool TrackX87Status, class Stack, class At>
+void interior(Stack &fp, At at) {
+    using physics_step_detail::add;
+    using physics_step_detail::mul;
+    using physics_step_detail::sub;
+    const auto clear_c1 = [&] {
+        if constexpr (TrackX87Status) fp.status &= ~0x200u;
+    };
+    // acos(x) = atan2(sqrt((1 + x) * (1 - x)), x).
+    at(0x32cd10u); fp.push(1.L); clear_c1();
+    at(0x32cd12u); fp.st(0) = add(fp.st(0), fp.st(1));
+    at(0x32cd14u); fp.push(1.L); clear_c1();
+    at(0x32cd16u); fp.st(0) = sub(fp.st(0), fp.st(2));
+    at(0x32cd18u); fp.st(1) = mul(fp.st(1), fp.st(0)); fp.pop();
+    at(0x32cd1au); fp.st(0) = physics_solver_detail::root(fp.st(0));
+    at(0x32cd1cu); std::swap(fp.st(0), fp.st(1)); clear_c1();
+    at(0x32cd1eu); fp.st(1) = native_tu15_x87::fpatan(fp.st(1), fp.st(0), fp.status); fp.pop();
+}
+
 template<bool LiteralCallbacks, bool TrackX87Status, class State, class Route,
          class ControlWord, class Pi, class LoadExtended>
 void evaluate(State &state, Route route, ControlWord control_word, Pi pi, LoadExtended load_extended) {
@@ -75,15 +94,7 @@ void evaluate(State &state, Route route, ControlWord control_word, Pi pi, LoadEx
         p.at(0x32cd09u); flags.minus(g[eax], 0x3ff00000u, 4);
         p.at(0x32cd0eu);
         if (flags.cf) {
-            // acos(x) = atan2(sqrt((1 + x) * (1 - x)), x).
-            p.at(0x32cd10u); fp.push(1.L); clear_c1();
-            p.at(0x32cd12u); fp.st(0) = add(fp.st(0), fp.st(1));
-            p.at(0x32cd14u); fp.push(1.L); clear_c1();
-            p.at(0x32cd16u); fp.st(0) = sub(fp.st(0), fp.st(2));
-            p.at(0x32cd18u); fp.st(1) = mul(fp.st(1), fp.st(0)); fp.pop();
-            p.at(0x32cd1au); fp.st(0) = physics_solver_detail::root(fp.st(0));
-            p.at(0x32cd1cu); std::swap(fp.st(0), fp.st(1)); clear_c1();
-            p.at(0x32cd1eu); fp.st(1) = native_tu15_x87::fpatan(fp.st(1), fp.st(0), fp.status); fp.pop();
+            interior<TrackX87Status>(fp,[&](std::uint32_t site) { p.at(site); });
             finish_angle();
             return;
         }

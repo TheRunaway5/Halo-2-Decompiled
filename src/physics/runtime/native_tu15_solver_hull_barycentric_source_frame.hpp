@@ -1,9 +1,10 @@
 #pragma once
 #include "physics/runtime/native_tu15_solver_hull_barycentric_frame.hpp"
 
-#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+#include "physics/runtime/native_tu15_register_block.hpp"
+
 namespace halo2::native_solver_hull_barycentric_detail {
-template<bool Fresh,class State,class Checkpoint,class Spill> class SourceIo {
+template<bool Fresh,class State,class Checkpoint,class Spill,bool Live=false> class SourceIo {
     State& s_;
     Checkpoint& checkpoint_;
     Spill& spill_;
@@ -11,6 +12,11 @@ template<bool Fresh,class State,class Checkpoint,class Spill> class SourceIo {
     void retired(std::uint32_t pc){checkpoint_(s_,pc);}
 public:
     SourceIo(State& s,Checkpoint& checkpoint,Spill& spill):s_(s),checkpoint_(checkpoint),spill_(spill){}
+    void step(std::uint32_t pc) { if constexpr (Live) at(pc); }
+    template<class F> void vectors(F block) {
+        if constexpr (Live) native_tu15_contact::register_block(s_, block);
+        else block([](std::uint32_t) {});
+    }
     void load(std::uint32_t pc,unsigned reg,std::uint32_t address) {
         at(pc);s_.gp[reg]=physics_step_detail::r(s_.memory,address,4u);retired(pc);
     }
@@ -58,5 +64,16 @@ template<bool Fresh,class State,class Checkpoint,class Spill> void run_private_s
     SourceIo<Fresh,State,Checkpoint,Spill> io{s,checkpoint,spill};Schedule<State,decltype(io)> view{s,io};
     native_tu15_solver_hull_barycentric_kernel(view);
 }
+// Use the live world's own x87 stack operations, including their TOP
+// and status updates. No extra physical-frame status adjustment is needed.
+template<class State> void project_live(State &s) {
+    auto checkpoint = [](State &, std::uint32_t) {};
+    auto spill = [](State &state) {
+        using namespace physics_step_detail;
+        return u(physics_step_detail::spill(state.fp.st(0)));
+    };
+    SourceIo<false, State, decltype(checkpoint), decltype(spill), true> io{s, checkpoint, spill};
+    Schedule<State, decltype(io)> view{s, io};
+    native_tu15_solver_hull_barycentric_kernel(view);
+}
 } // namespace halo2::native_solver_hull_barycentric_detail
-#endif

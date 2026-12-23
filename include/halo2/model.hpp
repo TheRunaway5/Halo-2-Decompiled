@@ -6,6 +6,7 @@
 namespace halo2 {
 struct FirstPersonIkDefinition;
 struct ModelSkinAdmissionCache;
+struct ModelSkinRepeats;
 struct ModelSectionIndex;
 // Copying an immutable model may race with a pose publishing its lazy cache.
 // A new owner starts empty without reading the source owner's mutable slot.
@@ -62,6 +63,9 @@ struct RenderModel {
   // Immutable arithmetic summaries belong to this model's lifetime. Copies
   // and moves start empty and bind lazily to their own bank storage.
   ModelSkinAdmissionCacheSlot skin_admission_cache;
+  // CPU skinning can share transformed attributes between repeated triangle
+  // corners of the same immutable vertex and skin banks. No pose is retained.
+  ModelLazySlot<ModelSkinRepeats> skin_repeats;
   // Per-section vertex ordinals of this bank (model_section_index.hpp).
   ModelLazySlot<ModelSectionIndex> section_index;
 };

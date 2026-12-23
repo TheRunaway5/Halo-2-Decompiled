@@ -42,6 +42,7 @@
 // yet rewritten to the code standard (groups E and F); new code uses
 // boundary::Port.
 #include "physics/runtime/physics_step_internal.hpp"
+#include "physics/runtime/native_tu15_frame_direct_dispatch.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
 #include "physics/runtime/native_tu15_object_tick_systems.hpp"
 #include <array>
@@ -131,7 +132,7 @@ inline Event wide_event(std::uint32_t kind,std::uint32_t pc,std::uint32_t addres
 }
 template<class State> struct Trace {
     struct Call {std::uint32_t target;std::size_t at;Registers<State> entry,exit;};
-    std::vector<Event> events;std::vector<Call> calls;
+    std::vector<Event> events;std::vector<Call> calls;std::vector<std::uint64_t> timestamps;
 };
 
 // The register-file closure base of the owners not yet rewritten to the code
@@ -187,11 +188,39 @@ inline std::uint32_t low_byte(std::uint32_t reg){return reg&0xffu;}
 // follows `from` among the owner's accesses (any instruction when from is 0).
 struct Edge {std::uint32_t from,to;unsigned branch;};
 
+// Static owners with many accesses can index their coverage by destination.
+// Each chain keeps the original edge order. Check the full PC and predecessor
+// for every candidate, including any additional matches from wildcard rows.
+template<const auto &Rows> struct IndexedEdges {
+    static_assert(std::size(Rows)>0 && std::size(Rows)<=255);
+    static constexpr auto table=[] {
+        struct Table {
+            std::array<std::uint8_t,128> first{};
+            std::array<std::uint8_t,std::size(Rows)> next{};
+        } result{};
+        for(std::size_t n=std::size(Rows);n>0;--n) {
+            auto &slot=result.first[Rows[n-1].to&127u];
+            result.next[n-1]=slot;
+            slot=std::uint8_t(n);
+        }
+        return result;
+    }();
+    static constexpr std::uint64_t match(std::uint32_t previous,std::uint32_t pc) noexcept {
+        std::uint64_t result=0;
+        for(auto index=table.first[pc&127u];index;index=table.next[index-1]) {
+            const auto &e=Rows[index-1];
+            if(e.to==pc && (!e.from || e.from==previous))result|=std::uint64_t(1)<<e.branch;
+        }
+        return result;
+    }
+};
+
 // The original's memory, general registers, flags and cursor as one owner
 // call sees them. Reads and stores use the unit's helpers; each first
 // publishes its instruction to the cursor (so a faulting access reports the
 // original instruction) and, in verify mode, is recorded.
-template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true> struct Port {
+template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true,
+         class EdgeRows=std::span<const Edge>> struct Port {
     using Flags=std::remove_cvref_t<decltype(std::declval<State&>().flags)>;
     using GeneralRegisters=std::array<std::uint32_t,8>;
     template<class T> using Retained=std::conditional_t<PublishInstructions,T&,T>;
@@ -200,11 +229,11 @@ template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true
         else return {};
     }
     State &s;std::uint32_t *cursor;Trace<State> *trace;
-    std::span<const Edge> edges;
+    [[no_unique_address]] EdgeRows edges;
     Retained<GeneralRegisters> gp;
     Retained<Flags> flags;
     std::uint64_t hit{};std::uint32_t previous{};
-    Port(State &state,std::uint32_t *c,Trace<State> *t,std::span<const Edge> e)
+    Port(State &state,std::uint32_t *c,Trace<State> *t,EdgeRows e)
         :s(state),cursor(c),trace(t),edges(e),gp(registers(state.gp)),flags(registers(state.flags)){}
     // execute() loads the entry registers, runs the owner and reads `hit`.
     void load(){if constexpr(!PublishInstructions){gp=s.gp;flags=s.flags;}}
@@ -215,7 +244,9 @@ template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true
             else if(s.services.instruction)s.services.instruction(pc);
         }
         if(cursor)*cursor=pc;
-        for(const auto &e:edges)if(e.to==pc && (!e.from || e.from==previous))reached(e.branch);
+        if constexpr(std::is_same_v<EdgeRows,std::span<const Edge>>) {
+            for(const auto &e:edges)if(e.to==pc && (!e.from || e.from==previous))reached(e.branch);
+        } else hit|=edges.match(previous,pc);
         previous=pc;
     }
     std::uint32_t read(std::uint32_t pc,std::uint32_t address,unsigned width) {
@@ -280,6 +311,16 @@ template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true
         if(trace)trace->events.push_back(wide_event(0,pc,address,8,bytes.data()+offset));
         std::memcpy(&value,bytes.data(),16);return value;
     }
+    // FLD m64fp: one 8-byte read, matching native_read64.
+    std::uint64_t read64(std::uint32_t pc,std::uint32_t address) {
+        at(pc);
+        std::array<std::byte,8> bytes;
+        s.memory.read(address,bytes);
+        if(trace)trace->events.push_back(wide_event(0,pc,address,8,bytes.data()));
+        std::uint64_t value=0;
+        for(unsigned i=0;i<8;++i)value|=std::uint64_t(std::to_integer<unsigned>(bytes[i]))<<(i*8u);
+        return value;
+    }
     // MOVLPS/MOVHPS [m],xmm: one 8-byte store of a half, as the unit's native_store_half.
     void store_half(std::uint32_t pc,std::uint32_t address,__m128 value,unsigned offset) {
         at(pc);
@@ -312,19 +353,31 @@ template<class State, bool PublishInstructions=false, bool LiteralCallbacks=true
         gp=s.gp;flags=s.flags;
     }
     template<class Child> void call(std::uint32_t pc,std::uint32_t next,std::uint32_t target,Child &&child) {
+        if(!trace && native_frame_direct_dispatch::try_port(*this,pc,next,target))return;
         push(pc,next);enter(target,child);
     }
     // A child through a route (dispatch or the required owner) at its site.
     template<class Route> void call_routed(Route &route,std::uint32_t pc,std::uint32_t next,std::uint32_t target) {
+        if(native_frame_direct_dispatch::try_port(*this,pc,next,target))return;
         push(pc,next);enter(target,[&](State &v){route(v,target,pc);});
     }
     void publish(std::uint32_t final_pc){s.gp=gp;s.flags=flags;if(cursor)*cursor=final_pc;}
+    std::uint64_t rdtsc(std::uint32_t pc) {
+        if constexpr(PublishInstructions){at(pc);} else {if(cursor)*cursor=pc;}
+        if(!s.services.timestamp_counter)throw std::runtime_error("Required original contact RDTSC owner unavailable");
+        const auto x=s.services.timestamp_counter();
+        if(trace)trace->timestamps.push_back(x);
+        return x;
+    }
     // The flags of the instructions that decide them where a child or the
     // caller observes them.
     void test8(std::uint32_t x){flags.logic(x&0xffu,1);}
     void test32(std::uint32_t x){flags.logic(x,4);}
     void compare32(std::uint32_t a,std::uint32_t b){flags.minus(a,b,4);}
 };
+
+template<class State,const auto &Rows>
+using IndexedPort=Port<State,false,true,IndexedEdges<Rows>>;
 
 // The logic's Memory: typed accesses through an owner's boundary. The
 // boundary names the original instruction of each access role
@@ -856,7 +909,10 @@ struct ObjectUpdate : Port<State> {
     // TEST DL,1 (the parent bit, shifted down); MOV EAX,EDI; BDA50 (dispatch).
     void parent_update(logic::object_update::Update &u) {
         keep(u,u.row);this->test8(this->gp[edx]&1u);this->gp[eax]=this->gp[edi];
-        this->call_routed(dispatch,0xbe4f5u,0xbe4fau,0xbda50u);take(u,&u.row);
+        if(native_frame_wake_tree::transfer_port(*this,0xbe4f5u,0xbe4fau,this->gp[eax])){
+            this->reached(d_parent);this->previous=0xbe4f5u;
+        }else this->call_routed(dispatch,0xbe4f5u,0xbe4fau,0xbda50u);
+        take(u,&u.row);
     }
     // TEST byte [EBP+D8],1; MOV EAX,EDI; B37A0 (dispatch).
     void mode_update(logic::object_update::Update &u) {
@@ -1086,9 +1142,16 @@ template<class State,class Reference,class Make> void execute(State &s,std::uint
         hits.fetch_or(closure.hit,std::memory_order_relaxed);return;
     }
     const auto entry=Registers<State>::capture(s);
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    std::array<std::byte,28> entry_x87_env{},final_x87_env{};
+    asm volatile("fnstenv %0\n\tfldenv %0":"=m"(entry_x87_env)::"memory");
+#endif
     Trace<State> trace;
     {auto closure=make(s,cursor,&trace);closure.load();closure.run();hits.fetch_or(closure.hit);}
     const auto final=Registers<State>::capture(s);
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    asm volatile("fnstenv %0\n\tfldenv %1":"=m"(final_x87_env):"m"(entry_x87_env):"memory");
+#endif
     Replay<State> bank{trace};
     std::uint32_t mismatched_pc=0;bool pc_mismatch=false;
     const SourcePhysicsContactRecordObserver observer=[&](const SourcePhysicsContactRecordStore &e) {
@@ -1096,17 +1159,41 @@ template<class State,class Reference,class Make> void execute(State &s,std::uint
         bank.store_pending=false;
     };
     auto services=s.services;services.instruction=nullptr;
+    std::size_t ts_idx=0;
+    if(!trace.timestamps.empty()) {
+        services.timestamp_counter=[&]() -> std::uint64_t {
+            if(ts_idx>=trace.timestamps.size())
+                throw std::runtime_error("Native object tick timestamp count differs");
+            return trace.timestamps[ts_idx++];
+        };
+    }
     State original{bank,observer,services,s.image};entry.apply(original);
     auto *previous=active_replay<State>;active_replay<State> = &bank;
-    try {reference(original);}catch(...) {active_replay<State> = previous;throw;}
+    try {reference(original);}catch(...) {
+        active_replay<State> = previous;
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+        asm volatile("fldenv %0"::"m"(final_x87_env):"memory");
+#endif
+        throw;
+    }
     active_replay<State> = previous;
     if(pc_mismatch) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+        asm volatile("fldenv %0"::"m"(final_x87_env):"memory");
+#endif
         char text[96];std::snprintf(text,sizeof text,"Native object tick store pc differs (translated %x)",mismatched_pc);
         throw std::runtime_error(text);
     }
-    if(bank.at!=trace.events.size() || bank.call!=trace.calls.size())
+    if(bank.at!=trace.events.size() || bank.call!=trace.calls.size() || ts_idx!=trace.timestamps.size()) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+        asm volatile("fldenv %0"::"m"(final_x87_env):"memory");
+#endif
         throw std::runtime_error("Native object tick made accesses or child calls the translated body did not");
+    }
     const bool same=final.same(Registers<State>::capture(original));
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    asm volatile("fldenv %0"::"m"(final_x87_env):"memory");
+#endif
     _mm_setcsr(final.mxcsr); // the live run's sticky state stays the result
     if(!same)throw std::runtime_error("Native object tick registers/flags/FP differ from the translated body");
     calls.fetch_add(1);total.accesses.fetch_add(trace.events.size());

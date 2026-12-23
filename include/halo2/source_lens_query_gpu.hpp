@@ -41,6 +41,7 @@ public:
     void record(VkCommandBuffer,std::span<const SourceLensQueryDraw>,VkExtent2D,VkRect2D);
     void submitted();
     void discard_unsubmitted();
+    bool pending() const noexcept;
     std::vector<SourceLensQueryResult> completed();
     SourceLensQueryGpu(const SourceLensQueryGpu&)=delete;
     SourceLensQueryGpu& operator=(const SourceLensQueryGpu&)=delete;

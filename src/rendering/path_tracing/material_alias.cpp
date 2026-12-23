@@ -1,5 +1,6 @@
 #include "halo2/path_tracing/material_alias.hpp"
 #include "material_atlas.hpp"
+#include "halo2/math.hpp"
 #include "halo2/path_tracing/chamber_reflection.hpp"
 #include "halo2/path_tracing/source_ambient.hpp"
 #include "halo2/path_tracing/surface_material.hpp"
@@ -18,6 +19,19 @@ std::array<std::uint32_t,3> append_image(Scene&,const Texture&,unsigned minimum_
 namespace {
 constexpr auto maximum_texels=material_atlas::maximum_words;
 void add(std::uint64_t& hash,std::uint64_t value) {hash^=value;hash*=1099511628211ull;}
+// ObjectLightingState stores the direction light travels. A path tracer
+// evaluates N.L toward the source. Inactive rows stay zero in the alias.
+void cinematic_light(std::span<std::uint32_t,6> row,GpuMaterial& target,Vec3 direction,Vec3 color) {
+    const float magnitude=length(direction);
+    if(!std::isfinite(magnitude) || magnitude<=1.e-8f ||
+       !std::isfinite(color.x) || !std::isfinite(color.y) || !std::isfinite(color.z) ||
+       (color.x<=0 && color.y<=0 && color.z<=0))return;
+    const auto toward=direction/(-magnitude);
+    const std::array values{toward.x,toward.y,toward.z,
+        std::max(color.x,0.f),std::max(color.y,0.f),std::max(color.z,0.f)};
+    for(unsigned i=0;i<values.size();++i)row[i]=std::bit_cast<std::uint32_t>(values[i]);
+    target.texture[3]|=cinematic_lighting_flag;
+}
 void controls(const WorldMaterialUniform& uniform,const Material& material) {
     PixelProgram program;program.words=uniform.program;
     if(!surface_detail::controls(program,material.forward_program.words))
@@ -226,7 +240,7 @@ std::vector<MaterialAliasBinding> refresh_material_aliases(Scene& scene,std::spa
         switch(source->family) {
         case SurfaceFamily::TerrainBlend:case SurfaceFamily::TerrainBlendThreeStage:
             colors[0]=colors[1]=0;colors[2]&=0xffffffu;colors[3]&=0xffffffu;break;
-        case SurfaceFamily::TextureAlphaTest:
+        case SurfaceFamily::TextureAlphaTest:case SurfaceFamily::DynamicBumpCutout:case SurfaceFamily::DefaultBumpCutout:
         case SurfaceFamily::LeafDetail:case SurfaceFamily::LeafDetailPerVertex:
         case SurfaceFamily::BumpLeafCoverage:case SurfaceFamily::BumpLeafCoveragePerVertex:
             colors[0]&=0xff000000u;colors[1]&=0xff000000u;colors[2]=colors[3]=0;break;
@@ -250,7 +264,7 @@ std::vector<MaterialAliasBinding> refresh_material_aliases(Scene& scene,std::spa
         response(target,input->environment,input->environment_source);
         if(input->environment && !(target.texture[3]&(16u|32u)))
             apply_surface_material_response(root,source->family,target.detail,target.response,
-                target.texture[3]&character_pbr_flag?character_finish(root.name):CharacterFinish::None);
+                target.texture[3]&character_pbr_flag?character_finish(root.name):CharacterFinish::None,target.texture[3]);
         if(source->default_object_ambient)
             target.color_guide[2]=source_default_ambient_rgb(program,source->family);
         if(input->ambient) {
@@ -259,6 +273,14 @@ std::vector<MaterialAliasBinding> refresh_material_aliases(Scene& scene,std::spa
             controls(*input->ambient,*owner);
             const auto rgb=input->ambient->program[source_ambient_color_word(*owner)]&0xffffffu;
             target.color_guide={3u,0u,rgb,0u};
+            // The same qualified dynamic lighting pass owns the authored
+            // directions. Fixed, unlit and lightmapped passes keep their fields.
+            if(const auto* light=input->cinematic_lighting) {
+                cinematic_light(std::span(header).subspan<cinematic_lighting_offset,6>(),target,
+                    light->primary_direction,light->primary_color);
+                cinematic_light(std::span(header).subspan<cinematic_lighting_offset+6,6>(),target,
+                    light->secondary_direction,light->secondary_color);
+            }
             // The full-resolution draw already binds the correct normal map.
             // Only slope-dependent ambient needs another copy for ray hits.
             if(!(target.texture[3]&source_flat_ambient_flag)) {

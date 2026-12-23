@@ -1,6 +1,11 @@
 #pragma once
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
+#include "physics/runtime/native_tu15_frame_camera_inputs.hpp"
+#include "gameplay/objects/native_tu15_frame_gather.hpp"
+#include "gameplay/objects/native_tu15_frame_first_person_models.hpp"
 #include "gameplay/objects/native_tu15_model_record_systems.hpp"
+#include <type_traits>
 
 namespace halo2::native_first_person_model_preparation {
 using namespace native_object_tick_detail::boundary;
@@ -52,8 +57,10 @@ template<class State,class Route,bool Observed> struct Frame : Port<State> {
     decltype(State::gp) &reg;
     typename Port<State>::Flags &flags;
 
-    Frame(State &s,std::uint32_t *cursor,Trace<State> *trace,Route &child):
-        Port<State>(s,cursor,trace,{}),state(s),route(child),reg(s.gp),flags(s.flags){}
+    const native_frame_first_person_models::Input *prepared;
+    Frame(State &s,std::uint32_t *cursor,Trace<State> *trace,Route &child,
+          const native_frame_first_person_models::Input *input=nullptr):
+        Port<State>(s,cursor,trace,{}),state(s),route(child),reg(s.gp),flags(s.flags),prepared(input){}
 
     void pc(std::uint32_t address) {
         if constexpr(Observed)state.instruction_literal(address);
@@ -73,7 +80,20 @@ template<class State,class Route,bool Observed> struct Frame : Port<State> {
     std::uint32_t local(Local field) const {return reg[ebp]-field;}
     std::uint32_t argument(Argument field) const {return reg[ebp]+field;}
     std::uint32_t get(std::uint32_t at,Local field){return word(at,local(field));}
-    std::uint32_t get(std::uint32_t at,Argument field){return word(at,argument(field));}
+    std::uint32_t get(std::uint32_t at, Argument field) {
+        if constexpr (!Observed) {
+            if (prepared) {
+                this->at(at);
+                switch (field) {
+                case view: return prepared->view;
+                case unit: return prepared->unit;
+                case capacity: return prepared->capacity;
+                case records: return prepared->records;
+                }
+            }
+        }
+        return word(at, argument(field));
+    }
     void put(std::uint32_t at,Local field,std::uint32_t value){set(at,local(field),value);}
     void push_raw(std::uint32_t at,std::uint32_t value) {
         reg[esp]-=4u;
@@ -108,12 +128,15 @@ template<class State,class Route,bool Observed> struct Frame : Port<State> {
         update(at,field,[](auto &f,auto){return f.logic(0u,4);});
     }
     void child(std::uint32_t at,std::uint32_t next,std::uint32_t target) {
+        // Even the first nested call can change a record, a caller word,
+        // EBP or its mapping. Subsequent loads use the current live frame.
+        prepared = nullptr;
         push(at,next);
         if(this->trace) {
             Port<State>::gp=reg;
             Port<State>::flags=flags;
             this->enter(target,[&](State &s){route(s,target,at);});
-        } else {
+        } else if(at!=0x16900au || !native_frame_integer_queries::complete(state,at,target)) {
             route(state,target,at);
         }
     }
@@ -228,20 +251,40 @@ template<class State,class Route,bool Observed> struct Frame : Port<State> {
         child(0x168f0du,0x168f12u,0xbac30u);
         put(0x168f12u,unit_nodes,reg[eax]);
     }
+    template<native_frame_camera_inputs::Operation Op>
+    void camera_child() {
+        constexpr bool basis=Op==native_frame_camera_inputs::Operation::basis;
+        if constexpr(!Observed) {
+            // Both consumers work on the current camera. A declined producer
+            // can edit any register, so the next one must check independently.
+            prepared=nullptr;
+            if(!this->trace && native_frame_camera_inputs::prepare(state,this->cursor,
+               {Op,basis?camera_position:reg[ecx],basis?reg[edx]:reg[eax]}))return;
+        }
+        if constexpr(basis)child(0x168f27u,0x168f2cu,0x144bf0u);
+        else child(0x168f3du,0x168f42u,0x144090u);
+    }
     void build_camera() {
         pc(0x168f15u);reg[eax]=camera_up;
         pc(0x168f1au);reg[ecx]=camera_forward;
         pc(0x168f1fu);reg[esi]=camera_position;
         pc(0x168f24u);reg[edx]=local(camera_root);
-        child(0x168f27u,0x168f2cu,0x144bf0u);
+        camera_child<native_frame_camera_inputs::Operation::basis>();
         flags.logic(byte(0x168f2cu,reg[ebx])&4u,1);
         pc(0x168f2fu);
         if(flags.zf)return;
         this->reached(camera_override);
         pc(0x168f31u);reg[ecx]=reg[ebx]+0x2098u;
         pc(0x168f37u);reg[eax]=local(camera_adjustment);
-        child(0x168f3du,0x168f42u,0x144090u);
+        camera_child<native_frame_camera_inputs::Operation::inverse>();
         pc(0x168f42u);reg[eax]=local(camera_root);
+        if constexpr(!Observed && std::is_convertible_v<State*,native_frame_gather::State*>) {
+            // Recheck the grant after 144090. A callback there can replace
+            // the frame, start a trace or install an observer.
+            const auto *provider=native_frame_gather::Provider::current;
+            if(provider && provider->camera && this->cursor && !this->trace &&
+               provider->camera(provider->context,state,this->cursor,reg[eax],local(camera_adjustment)))return;
+        }
         push(0x168f45u,reg[eax]);
         pc(0x168f46u);reg[edx]=local(camera_adjustment);
         pc(0x168f4cu);reg[ecx]=reg[eax];

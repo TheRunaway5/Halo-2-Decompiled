@@ -89,7 +89,11 @@ int run(int argc,char**argv) {
     Renderer renderer(window.get(),mesh,true,{},nullptr,{},nullptr,argv[3]);
     renderer.scene_bsp_atmosphere(cache.load_bsp_atmosphere(0));
     auto targets=renderer.target_resources();auto use=targets.acquire();
-    auto owner=source_world_depth_input_tu15(memory,use,cache,mesh,resident,selection);
+    SourceWorldDepthPlanCache depth_plans;
+    // Submit a second input through the real upload and lease checks below.
+    // The cached witness must never retain the first camera or its receipts.
+    (void)source_world_depth_input_tu15(memory,use,cache,mesh,resident,selection,{},&depth_plans);
+    auto owner=source_world_depth_input_tu15(memory,use,cache,mesh,resident,selection,{},&depth_plans);
     for(const auto& identity:owner.identities())
         need(owner.admits_identity(identity),"Ordered lookup lost an admitted material");
     need(!owner.admits_identity({selected.material,"invalid-child"}) &&
@@ -116,11 +120,23 @@ int run(int argc,char**argv) {
         root.world_overlays_before.clear();
         for(unsigned n=0;n<11;++n)root.world_overlays_before.push_back(clone());
         root.world_overlays_after={clone()};root.world_bloom_passes={clone()};
-        const auto input=source_world_depth_input_tu15(memory,use,cache,fixture,resident,selection);
+        SourceWorldDepthPlanCache plans;
+        const auto build=[&]{return source_world_depth_input_tu15(memory,use,cache,fixture,resident,selection,{},&plans);};
+        (void)build();
+        const auto input=build();
         need(input.identities().size()==17,"Depth owner fixture lost an admitted child");
         auto faded=selection;faded.selected_parts.front().instance_alpha=0;
         reject("zero selected part alpha",[&]{(void)source_world_depth_input_tu15(memory,use,cache,fixture,resident,faded);});
         const auto check=[&]{input.validate_source_owners(use);};
+        // The depth proof depends on the selection, never on a previous
+        // animation frame or a borrowed child pointer.
+        root.world_overlays_before[0]->forward_program.words[10]^=1u;
+        const auto animated=build();
+        animated.validate_source_owners(use);
+        reject("cached plan stale animation input",check);
+        root.world_overlays_before[0]->forward_program.words[10]^=1u;
+        reject("cached plan replaced animation input",[&]{animated.validate_source_owners(use);});
+        check();
         for(bool verify:{false,true}) {
             DepthControl mode(verify,"HALO2_VERIFY_DEPTH_MATERIAL_OWNERS");
             check();
@@ -165,6 +181,67 @@ int run(int argc,char**argv) {
         joined.bindings.assign(2,{selected.material,level});
         const auto expanded=interleaved.expand(joined.bindings);
         auto key=interleaved.parts()[0].original;key.material=selected.material;
+        {
+            DepthControl fresh(false),eager(false,"HALO2_REFERENCE_FULL_DEPTH_EXPANSION"),
+                oracle(false,"HALO2_VERIFY_DEPTH_GEOMETRY_RUNS"),grouping(false,"HALO2_REFERENCE_MAP_BSP_GROUPING"),
+                rebuild(false,"HALO2_REFERENCE_FRESH_BSP_PLANS"),enabled(false,"HALO2_REFERENCE_DEPTH_BSP_PLAN");
+            SourceWorldDepthPlanCache plans;
+            auto request=joined;
+            const auto build=[&](const SourceBspResidentPlan& plan) {
+                return source_world_depth_input_tu15(memory,use,cache,mesh,plan,request,{},&plans);
+            };
+            (void)build(interleaved);
+            const auto cached=build(interleaved);
+            need(plans.stats().merge_misses==1 && plans.stats().proof_misses==1 &&
+                 plans.stats().merge_hits==1 && plans.stats().proof_hits==1,"Cold/warm depth plans were not distinguished");
+            auto actual=interleaved.merge(request.bindings,{},unsigned(mesh.materials.size()),unsigned(mesh.lightmaps.size()+1));
+            cached.validate_resident_view(use,interleaved,request.bindings,actual);
+            need(!actual.dynamic_vertices.empty(),"Collapsed depth fixture lost its dynamic overrides");
+            actual.dynamic_vertices.front().position.y+=1;
+            reject("cached witness and changed independent renderer payload",[&]{
+                cached.validate_resident_view(use,interleaved,request.bindings,actual);
+            });
+            // The two lists have identical final bindings but different
+            // ordered selections. Only the independent merged plan can hit.
+            request.selected_parts.front().coverage_byte^=1;
+            build(interleaved).validate_geometry(use,expanded);
+            need(plans.stats().merge_hits==2 && plans.stats().proof_misses==2,
+                 "Changed selected coverage inherited a stale proof");
+            request.selected_parts.push_back(selected);
+            reject("cached plan duplicate ordinary selection",[&]{(void)build(interleaved);});
+            request.selected_parts.pop_back();
+            request.selected_parts.front().shader_lod^=1;
+            reject("cached plan changed shader owner",[&]{(void)build(interleaved);});
+            request.selected_parts.front().shader_lod^=1;
+            request.bindings[0].stipple.reset();
+            reject("cached plan missing mixed stipple override",[&]{(void)build(interleaved);});
+            request.bindings[0].stipple=level;
+            build(interleaved).validate_geometry(use,expanded);
+            need(plans.stats().proof_hits==2,"Rejected depth construction replaced a valid prior proof");
+            request.bindings[1].stipple.reset(); // Same bytes, different binding.
+            build(interleaved).validate_geometry(use,expanded);
+            need(plans.stats().merge_misses==2 && plans.stats().proof_misses==3,
+                 "Changed optional stipple used a stale merge");
+            {
+                DepthControl reference(true,"HALO2_REFERENCE_DEPTH_BSP_PLAN");
+                build(interleaved).validate_geometry(use,expanded);
+                need(plans.stats().bypasses==1,"Depth reference path failed to bypass reuse");
+            }
+            // A copy has the same immutable catalogue. A new plan at the
+            // very same object address must replace both cached levels.
+            auto replacement=interleaved;
+            build(replacement).validate_geometry(use,expanded);
+            need(plans.stats().proof_hits==3,"Copied depth catalogue lost immutable identity");
+            auto altered=raw;altered[2].position.x+=10;
+            replacement=SourceBspResidentPlan{altered};
+            const auto next=build(replacement);
+            next.validate_geometry(use,replacement.expand(request.bindings));
+            need(plans.stats().merge_misses==3 && plans.stats().proof_misses==4,
+                 "Same-address catalogue replacement inherited a depth plan");
+            reject("cached plan inherited geometry from previous map",[&]{next.validate_geometry(use,expanded);});
+            cached.validate_geometry(use,expanded);
+            cached.validate_draw(use,key,expanded,false);
+        }
         for(bool reference:{false,true}) {
             DepthControl mode(reference);
             auto bindings=joined;

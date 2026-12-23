@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_search.hpp"
 // Boundary adapter for the keyed record iterator, entered at 1E5250
 // (native_tu15_record_iterator_systems.hpp). Its callers and the child
 // 1E5810 keep the original ABI, which the adapter owns:
@@ -135,21 +136,28 @@ template<class State,class Branch_,class Search> struct Iteration : Port<State> 
         static constexpr std::uint32_t first_call[]{0x1e5297u,0x1e52dfu,0x1e52c1u,0x1e52dfu};
         static constexpr std::uint32_t second_push[]{0x1e52a3u,0x1e52e8u,0x1e52cdu,0x1e52e8u};
         if(level==0) {
-            const auto p=first_push[stage];
-            this->push(p,0x14u);this->push(stage<2?p+2u:p+2u,key);
             const auto table=gp[ebx]+logic::owner_table;
-            (stage==0||stage==1?gp[ecx]:gp[edx])=table;
-            this->push(stage==0?0x1e5294u:stage==1?0x1e52b1u:stage==2?0x1e52beu:0x1e52dcu,table);
-            gp[edi]=this->flags.logic(0,4);                                                    // XOR EDI,EDI
+            const auto slot=stage<2?ecx:edx;
             const auto call=first_call[stage];
-            this->call(call,call+5u,0x1e5810u,search_child);
+            auto entry=gp;entry[slot]=table;entry[edi]=0;
+            if(!native_frame_search::lookup(*this,entry,{table,key,20u,call+5u})) {
+                const auto p=first_push[stage];
+                this->push(p,0x14u);this->push(p+2u,key);
+                gp[slot]=table;
+                this->push(stage==0?0x1e5294u:stage==1?0x1e52b1u:stage==2?0x1e52beu:0x1e52dcu,table);
+                gp[edi]=this->flags.logic(0,4);
+                this->call(call,call+5u,0x1e5810u,search_child);
+            }
             this->test32(gp[eax]);
         } else {
-            const auto p=second_push[stage];
-            this->push(p,0x14u);this->push(p+2u,key);
-            gp[eax]=this->flags.plus(gp[eax],logic::block_table,4);                                // ADD EAX,4
-            this->push(0x1e52f2u,gp[eax]);
-            this->call(0x1e52f3u,0x1e52f8u,0x1e5810u,search_child);
+            const auto table=gp[eax]+logic::block_table;
+            if(!native_frame_search::lookup(*this,gp,{table,key,20u,0x1e52f8u})) {
+                const auto p=second_push[stage];
+                this->push(p,0x14u);this->push(p+2u,key);
+                gp[eax]=this->flags.plus(gp[eax],logic::block_table,4);
+                this->push(0x1e52f2u,gp[eax]);
+                this->call(0x1e52f3u,0x1e52f8u,0x1e5810u,search_child);
+            }
             gp[edi]=gp[eax];
         }
         frame=gp[esp]+0xcu;

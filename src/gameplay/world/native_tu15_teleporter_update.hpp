@@ -9,6 +9,7 @@
 // HALO2_REFERENCE_TELEPORTER_UPDATE=1 restores the translated body.
 // HALO2_VERIFY_TELEPORTER_UPDATE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_player_walk.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/world/native_tu15_teleporter_update_systems.hpp"
 
@@ -70,7 +71,8 @@ template<class State,class Dispatch,class Touch,class Teleport> struct Adapter :
         case Walk::clearing:gp[esi]=local(logic::local::record);pc=0x1a68e1u;break;
         }
         auto child=[&](State &v){dispatch(v,0x1a8f10u,pc);};
-        this->call(pc,pc+5u,0x1a8f10u,child);
+        if (!native_frame_player_walk::advance(*this, pc, 0x1a8f10u))
+            this->call(pc,pc+5u,0x1a8f10u,child);
         refresh(kept);
         this->test8(gp[eax]&0xffu);                                                                    // TEST AL,AL
         if(walk==Walk::first_marking)walk=Walk::marking;

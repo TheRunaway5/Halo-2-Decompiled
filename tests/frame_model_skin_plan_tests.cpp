@@ -1,4 +1,5 @@
 #include "rendering/renderer/frame_model_skin_plan.hpp"
+#include "rendering/models/retained_foreground_skin.hpp"
 #include <array>
 #include <bit>
 #include <cerrno>
@@ -158,6 +159,26 @@ void foreground_post_modes_and_lifetime() {
          "Repeated foreground draw lost placement mode or immutable geometry lifetime");
     need(!std::memcmp(bank.data(),original.data(),bank.size()*sizeof(Vertex)),
          "Frame planning executed first-person placement on registered local attributes");
+}
+void mutable_foreground_pair() {
+    auto arms=geometry(3),gun=geometry(3,2);
+    arms->post_identity_placement=gun->post_identity_placement=true;
+    arms->arithmetic_admitted=gun->arithmetic_admitted=true;
+    std::array<ModelSkinSubmission,2> draws{{{0,arms},{3,gun}}};
+    RetainedForegroundPair pair;
+    RetainedForegroundSkin a,b;
+    const auto joined=pair.join_selected(draws,a,b);
+    need(!draws[0].foreground_layout && !draws[1].foreground_layout,
+        "caller-owned geometry obtained immutable layout");
+    FrameModelSkinPlan plan;
+    const auto saved=gun->vertices[2].tangent.y;
+    gun->vertices[2].tangent.y=1;
+    rejects([&]{plan.add_foreground_bank(joined,draws);},"changed foreground after join accepted");
+    gun->vertices[2].tangent.y=saved;
+    need(plan.add_foreground_bank(joined,draws).empty(),"unproven foreground bypassed grouping");
+    arms->vertices[1].position.x=0;
+    rejects([&]{plan.append(joined,0);},"changed foreground after registration accepted");
+    need(plan.records().empty(),"changed foreground published partial records");
 }
 void section_duplicates_completion_and_failures() {
     auto pose=geometry(3);const auto original_vertices=pose->vertices;const auto original_bindings=pose->bindings;
@@ -345,6 +366,50 @@ void mapped_owner_witness() {
     need(observations==4 && world_views==2 && vertices==plan.records().size() && weighted==10,
         "GPU owner witness differs from actual grouped record coverage");
 }
+void repeated_cross_word_coverage() {
+    auto arms=geometry(130,0x10001),body=geometry(3,0x20002);
+    arms->post_identity_placement=true;
+    for(auto &binding:arms->bindings)binding.weights={-0.f,0.f,-0.f,0.f};
+    for(auto index:{62u,63u,64u,127u,128u,129u})
+        arms->bindings[index].weights[index%4]=.5f;
+    FrameModelSkinPlan plan;
+    {
+        const auto frame=plan.frame_scope();
+        const auto bank=std::span{arms->vertices};
+        plan.add_bank(bank,submission(0,arms),0);
+        plan.add_bank(body->vertices,submission(0,body),1);
+        plan.append(bank.subspan(62,66),300);
+        plan.append(bank.subspan(63,2),100);
+        plan.append(bank.first(62),0);
+        plan.append(bank.last(1),600);
+        plan.append(body->vertices,500);
+        need(plan.mapped_vertices()==132 && plan.records().size()==134,
+             "Repeated destinations hid the missing first vertex of a coverage word");
+        rejects([&]{plan.validate_complete();},"Repeated source counted as complete coverage");
+        rejects([&]{plan.append(bank.subspan(128,1),100);},"Aliased coverage update accepted");
+        need(plan.mapped_vertices()==132 && plan.weighted_vertices()==10 &&
+             plan.post_identity_vertices()==131,"Rejected append changed skin coverage or dispatch counts");
+        plan.append(bank.subspan(128,1),700);
+        plan.validate_complete();
+        std::size_t weighted{},post{};
+        for(const auto &record:plan.records()) {
+            post+=record.post_identity_placement!=0;
+            for(const auto weight:record.weights)if(std::bit_cast<std::uint32_t>(weight)&0x7fffffffu) {
+                ++weighted;break;
+            }
+        }
+        need(plan.mapped_vertices()==133 && plan.records().size()==135 &&
+             post==132 && plan.post_identity_vertices()==post && weighted==11 && plan.weighted_vertices()==weighted,
+             "Grouped skin counts differ from the submitted record stream");
+        unsigned seen{};
+        plan.observe_mapped_owners([&](unsigned view,const ModelSkinGeometry &owner,std::size_t copies,std::size_t active) {
+            need(view==seen++ && (view==0 ? &owner==arms.get() && copies==132 && active==8 :
+                  &owner==body.get() && copies==3 && active==3),"Repeated source lost its ordered owner counts");
+        });
+        need(seen==2,"Expected one observation for each grouped owner");
+    }
+    need(!plan.weighted_vertices() && !plan.post_identity_vertices(),"Retired frame leaked dispatch counts");
+}
 void retained_frame_scratch() {
     auto pose=geometry(3000),other=geometry(3000,2,.25f);
     for(auto *owner:{pose.get(),other.get()}) {
@@ -442,11 +507,12 @@ void retained_frame_scratch() {
 }
 int main()try {
     empty_and_bounds();grouped_parts_and_repeated_copies();owner_identity_and_source_aliases();
-    foreground_post_modes_and_lifetime();
+    foreground_post_modes_and_lifetime();mutable_foreground_pair();
     section_duplicates_completion_and_failures();
     fragmented_ranges_and_atomic_aliases();dense_and_sparse_ordinal_bindings();
     shared_packet_geometry_and_bank_validation();bounded_fragmented_storage_growth();
-    empty_submissions_preserve_registered_plan();banded_local_mismatch();mapped_owner_witness();retained_frame_scratch();
+    empty_submissions_preserve_registered_plan();banded_local_mismatch();mapped_owner_witness();
+    repeated_cross_word_coverage();retained_frame_scratch();
     std::cout<<"PASS frame model skin source/owner/grouped destination provenance and rejection gates\n";
     return 0;
 }catch(const std::exception &error) {std::cerr<<error.what()<<'\n';return 1;}

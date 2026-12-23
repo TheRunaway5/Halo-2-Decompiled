@@ -153,6 +153,20 @@ struct Kept {
 };
 
 namespace object_submit {
+// One uninterrupted sequence. Keep the same widths, holes and order for
+// ordinary stack fields and for the observed or faulting store path.
+template<class Memory> void defaults(Memory& memory,std::uint32_t sub,std::uint32_t sort_counter) {
+    using enum Access;
+    memory.store_float(store_cam_depth,at(sub,offsetof(RenderModelSubmission,camera_depth)),0.0f);
+    memory.store8(store_has_sort,at(sub,offsetof(RenderModelSubmission,has_sort_slot)),0u);
+    memory.store32(store_sort_counter,at(sub,offsetof(RenderModelSubmission,sort_counter)),sort_counter);
+    memory.store32(store_override_shader,at(sub,offsetof(RenderModelSubmission,override_shader)),none);
+    memory.store8(store_use_alpha,at(sub,offsetof(RenderModelSubmission,use_alpha_override)),0u);
+    memory.store_float(store_override_alpha,at(sub,offsetof(RenderModelSubmission,override_alpha)),0.0f);
+    memory.store_float(store_override_param,at(sub,offsetof(RenderModelSubmission,override_param)),0.0f);
+    memory.store32(store_reserved_1a4,at(sub,submission_reserved_1a4),0u);
+    memory.store16(store_vis_index_default,at(sub,offsetof(RenderModelSubmission,visibility_index)),0xffffu);
+}
 template<class Memory,class Frame> void run(Memory &memory,Frame &frame) {
     using enum Access;
     Kept k{};
@@ -238,15 +252,7 @@ template<class Memory,class Frame> void run(Memory &memory,Frame &frame) {
     memory.store32(store_sort_slot,at(sub,offsetof(RenderModelSubmission,sort_slot)),init_slot);
 
     const bool skip_vis=frame.prepare_defaults_and_test_vis(k.row_flags);
-    memory.store_float(store_cam_depth,at(sub,offsetof(RenderModelSubmission,camera_depth)),0.0f);
-    memory.store8(store_has_sort,at(sub,offsetof(RenderModelSubmission,has_sort_slot)),0u);
-    memory.store32(store_sort_counter,at(sub,offsetof(RenderModelSubmission,sort_counter)),sort_counter);
-    memory.store32(store_override_shader,at(sub,offsetof(RenderModelSubmission,override_shader)),none);
-    memory.store8(store_use_alpha,at(sub,offsetof(RenderModelSubmission,use_alpha_override)),0u);
-    memory.store_float(store_override_alpha,at(sub,offsetof(RenderModelSubmission,override_alpha)),0.0f);
-    memory.store_float(store_override_param,at(sub,offsetof(RenderModelSubmission,override_param)),0.0f);
-    memory.store32(store_reserved_1a4,at(sub,submission_reserved_1a4),0u);
-    memory.store16(store_vis_index_default,at(sub,offsetof(RenderModelSubmission,visibility_index)),0xffffu);
+    if(!memory.try_defaults(sub,sort_counter))defaults(memory,sub,sort_counter);
 
     bool wrote_vis=false;
     if(!skip_vis) {

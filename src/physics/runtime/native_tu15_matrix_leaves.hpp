@@ -18,15 +18,20 @@
 // (so a faulting access reports the original instruction) and the final
 // instruction's address at exit.
 // HALO2_REFERENCE_MATRIX_LEAVES=1 runs the original bodies.
+// HALO2_REFERENCE_MATRIX_INPUTS=1 keeps 145560's per-operand live reads.
+// HALO2_NATIVE_FRAME_TICK_STATS=1 counts grouped and scalar 145560 prefixes.
 // HALO2_VERIFY_MATRIX_LEAVES=1 computes each admitted call in a pure overlay,
 // re-enters the same routine with the native route bypassed so the original
 // body runs, then requires identical stored bytes, general registers, vector
 // registers and flags.
 #include "halo2/source_physics_store_observers_tu15.hpp"
+#include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 #include "physics/runtime/physics_step_internal.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -198,12 +203,77 @@ inline __m128 ordered_mul_ss(__m128 a,__m128 b) {
 #endif
 }
 
-// 145560: composes real_matrix4x3 B (EDX) with A (ECX) into [ESP+4]; RET 4.
-template<class Io,class Flags> void kernel_145560(Io &io,Machine<Flags> &m) {
-    auto &x=m.x;auto &gp=m.gp;
+// 145564..1455C8 only reads A and B. Borrow both real_matrix4x3 inputs
+// together, after the stack argument read. A foreign read can replace its
+// peer's backing, so refusal of either input keeps both reads on the owner.
+// Even the literal instruction cursor can alias these bytes in a second map.
+struct MatrixInputs {
+    const std::byte *left{}, *right{};
+    std::uint32_t *pc{};
+
+    struct Counts {
+        unsigned long long grouped{},scalar{};
+        ~Counts(){std::fprintf(stderr,"Native matrix inputs: grouped=%llu scalar=%llu\n",grouped,scalar);}
+    };
+    template<class State>
+    static MatrixInputs acquire(RealIo<State> &io,std::uint32_t a,std::uint32_t b) {
+        static const bool measure=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+        static const bool reference=[] {
+            const auto *flag=std::getenv("HALO2_REFERENCE_MATRIX_INPUTS");
+            return flag && *flag;
+        }();
+        Counts *counts=nullptr;
+        if(measure) {
+            static thread_local Counts totals;
+            counts=&totals;
+        }
+        constexpr auto size=0x34u;
+        constexpr auto last_start=0xffffffffu-(size-1u);
+        const auto block=[&](std::uint32_t address)->const std::byte* {
+            const auto &memory=io.s.memory;
+            const std::byte *bytes;
+            if(const auto *page=memory.direct_page(address,size))
+                bytes=page->bytes+(address&4095u);
+            else {
+                const auto view=memory.try_read_view(address,size);
+                if(!view || view->size()!=size)return nullptr;
+                bytes=view->data();
+            }
+            if(io.pc) {
+                const auto p=reinterpret_cast<std::uintptr_t>(io.pc);
+                const auto start=reinterpret_cast<std::uintptr_t>(bytes);
+                if(p<start?start-p<sizeof *io.pc:p-start<size)return nullptr;
+            }
+            return bytes;
+        };
+        if(!reference && std::endian::native==std::endian::little &&
+           a<=last_start && b<=last_start) {
+            if(const auto *left=block(a))if(const auto *right=block(b)) {
+                if(counts)++counts->grouped;
+                return {left,right,io.pc};
+            }
+        }
+        if(counts)++counts->scalar;
+        return {};
+    }
+    std::uint32_t rd(std::uint32_t site,const std::byte *source,unsigned) const {
+        if(pc)*pc=site;
+        std::uint32_t bits;
+        std::memcpy(&bits,source,4);
+        return bits;
+    }
+    __m128 half(std::uint32_t site,const std::byte *source,__m128 value,unsigned offset) const {
+        if(pc)*pc=site;
+        std::memcpy(reinterpret_cast<std::byte*>(&value)+offset,source,8);
+        return value;
+    }
+};
+
+// The observed ABI and the bounded gather use this same 145560 body. A and
+// B are either source addresses or already admitted pointers.
+template<class Io,class Input>
+void compose_position(Io &io,__m128 (&x)[8],Input a,Input b) {
     const auto bcast=[](__m128 v){return _mm_shuffle_ps(v,v,0);};
-    gp[0]=io.rd(0x145560u,0x4u+gp[4],4);
-    const auto a=gp[1],b=gp[2];
     x[7]=_mm_set_ss(as_float(io.rd(0x145564u,a,4)));
     x[7]=bcast(x[7]);
     x[3]=_mm_set_ss(as_float(io.rd(0x14556cu,b,4)));
@@ -227,7 +297,18 @@ template<class Io,class Flags> void kernel_145560(Io &io,Machine<Flags> &m) {
     x[1]=io.half(0x1455c1u,0x2cu+a,x[1],8);
     x[0]=ordered_add_ps(x[0],x[1]);
     x[2]=_mm_set_ss(as_float(io.rd(0x1455c8u,0x24u+b,4)));
-    const auto out=gp[0];
+}
+
+template<class Io,class Input>
+void compose_transform(Io &io,__m128 (&x)[8],Input a,Input b,std::uint32_t out) {
+    const auto bcast=[](__m128 v){return _mm_shuffle_ps(v,v,0);};
+    if constexpr(requires{MatrixInputs::acquire(io,a,b);}) {
+        if(const auto inputs=MatrixInputs::acquire(io,a,b);inputs.left)
+            compose_position(inputs,x,inputs.left,inputs.right);
+        else compose_position(io,x,a,b);
+    } else compose_position(io,x,a,b);
+    // End both borrows before the first store. An overlapping output or
+    // a store callback can change B before each remaining coefficient read.
     io.st(0x1455cdu,0x28u+out,4,low_bits(x[0]));io.st(0x1455d2u,0x2cu+out,8,half_bits(x[0],8));
     // Each remaining row: three broadcast B coefficients times A's rows.
     const auto row=[&](std::uint32_t p1,std::uint32_t o1,std::uint32_t p0,std::uint32_t o0) {
@@ -246,6 +327,13 @@ template<class Io,class Flags> void kernel_145560(Io &io,Machine<Flags> &m) {
     row(0x14563cu,0x8u,0x145641u,0x4u);
     io.st(0x145661u,0x4u+out,4,low_bits(x[0]));io.st(0x145666u,0x8u+out,8,half_bits(x[0],8));
     io.st(0x14566au,out,4,low_bits(x[3]));
+}
+
+// 145560: composes real_matrix4x3 B (EDX) with A (ECX) into [ESP+4]; RET 4.
+template<class Io,class Flags> void kernel_145560(Io &io,Machine<Flags> &m) {
+    auto &gp=m.gp;
+    gp[0]=io.rd(0x145560u,0x4u+gp[4],4);
+    compose_transform(io,m.x,gp[1],gp[2],gp[0]);
     pop(io,m,0x14566eu);gp[4]+=4u;
 }
 
@@ -559,7 +647,8 @@ template<class State,class Flags> void publish_machine(State &s,const Machine<Fl
 }
 // Admission: the TU1.5 image with a literal cursor (no trace, observation-only
 // stores), no callbacks, or the census switch. pc receives the cursor.
-template<class State> bool admitted(const State &s,std::uint32_t *&pc,bool allow_known_read_only_stores=false) {
+template<class State> bool admitted(const State &s,std::uint32_t *&pc,bool allow_known_read_only_stores=false,
+                                    std::uint32_t final_pc=0) {
     if(reference_mode() || bypass() || s.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
     pc=nullptr;
     if(s.services.instruction) {
@@ -569,7 +658,13 @@ template<class State> bool admitted(const State &s,std::uint32_t *&pc,bool allow
             if(!s.literal_service_sites || !s.instruction_cursor || !s.instruction_cursor->position)return false;
             const auto *cursor=s.instruction_cursor;
             if(s.observe && !cursor->observation_only_stores &&
-               !(allow_known_read_only_stores && source_physics_store_observer_is_read_only_tu15(s.observe)))return false;
+               !(allow_known_read_only_stores && source_physics_store_observer_is_read_only_tu15(s.observe))) {
+                // 145560 composes a marker matrix during an observed birth.
+                // Its real stores remain ordered and it has no child calls.
+                if constexpr(requires{s.live_instruction_cursor();}) {
+                    if(final_pc!=0x14566eu || !native_particle_birth_observer_detail::active(s))return false;
+                } else return false;
+            }
             if((cursor->first_trace && *cursor->first_trace) || (cursor->second_trace && *cursor->second_trace))return false;
             pc=cursor->position;
             }
@@ -581,7 +676,7 @@ template<class State> bool admitted(const State &s,std::uint32_t *&pc,bool allow
 template<class State,class Kernel,class Reference>
 bool run(State &s,Kernel kernel,Reference reference,std::uint32_t final_pc,bool allow_known_read_only_stores=false) {
     std::uint32_t *pc=nullptr;
-    if(!admitted(s,pc,allow_known_read_only_stores))return false;
+    if(!admitted(s,pc,allow_known_read_only_stores,final_pc))return false;
     using Flags=std::remove_cvref_t<decltype(s.flags)>;
     Machine<Flags> m{s.gp,{},s.flags};
     if constexpr(requires{s.other_flags;})m.other_flags=s.other_flags;

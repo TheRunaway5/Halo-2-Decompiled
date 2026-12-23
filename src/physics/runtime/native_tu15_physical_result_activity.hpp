@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_unit_override.hpp"
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 
 namespace halo2::native_physical_result_activity {
@@ -292,7 +293,8 @@ template<class State, class Route> class ResultFrame {
         if (zero(0xe4dc8u)) return;
         at(0xe4dcau);
         g[eax] = g[esi];
-        call(0xe4dccu, 0xe4dd1u, 0xe3310u);
+        if (!native_frame_unit_override::transfer_live(s, 0xe4dccu, 0xe4dd1u, g[eax]))
+            call(0xe4dccu, 0xe4dd1u, 0xe3310u);
         test_byte(0xe4dd1u, low(eax));
         if (!zero(0xe4dd3u)) return;
         test_byte(0xe4dd5u, low(ebx));

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
+#include "physics/runtime/native_tu15_frame_surface_filter.hpp"
 
 #include <cstdlib>
 
@@ -39,6 +40,7 @@ void compact(State &state, Filter filter) {
     flags.logic(g[eax], 4u);
     at(0x1f6fa8u);
     if (!flags.zf && flags.sf == flags.of) {
+        const auto count = g[eax];
         at(0x1f6faau);
         g[eax] = r(memory, g[esp] + 8u);
         at(0x1f6faeu);
@@ -46,7 +48,10 @@ void compact(State &state, Filter filter) {
         at(0x1f6fb1u);
         store(0x1f6fb1u, g[esp] + 8u, g[eax]);
 
-        for (;;) {
+        bool completed = false;
+        if constexpr (Selected && std::is_convertible_v<State *, native_frame_surface_filter::State *>)
+            completed = native_frame_surface_filter::batch(state, count);
+        while (!completed) {
             at(0x1f6fb5u);
             g[ecx] = r(memory, g[esi]);
             at(0x1f6fb7u);
@@ -104,7 +109,7 @@ void compact(State &state, Filter filter) {
             at(0x1f6fe9u);
             flags.minus(g[edi], g[eax], 4u);
             at(0x1f6febu);
-            if (flags.sf == flags.of) break;
+            completed = flags.sf == flags.of;
         }
     }
 

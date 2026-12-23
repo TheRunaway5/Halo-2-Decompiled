@@ -33,7 +33,7 @@ void reverse_subtract(State &s) {
     const auto &older=s.fp.st(1);
     std::uint16_t status;
     asm volatile("fldt %2; fldt %1; fsubr %%st(1), %%st; fnstsw %0; fstpt %1; fstp %%st(0)"
-        :"=a"(status),"+m"(value):"m"(older):"st","st(1)");
+        :"=&a"(status),"+m"(value):"m"(older):"st","st(1)");
     s.fp.status=(s.fp.status&~0x200u)|(status&0x200u);
 #else
     s.fp.st(0)=physics_step_detail::sub(s.fp.st(1),s.fp.st(0));

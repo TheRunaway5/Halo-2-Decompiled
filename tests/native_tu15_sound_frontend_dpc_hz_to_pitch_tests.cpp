@@ -58,8 +58,9 @@ Case author(std::mt19937 &rng, unsigned n) {
     else if (shape >= 6u) hz = (std::uint32_t(rng()) | 0x80000000u);
     if (hz == 0xbb80u && shape >= 3u) hz = 0x5622u;
     m.put(stack + 4u, hz);
-    m.put(0x46a0c8u, (n % 11u == 0u) ? special_float(rng) : 0x4f800000u);
-    m.put(0x46a2f0u, (n % 13u == 0u) ? special_float(rng) : 0x37aec33eu);
+    std::mt19937_64 frng(rng());
+    m.put(0x46a0c8u, (n % 11u == 0u) ? special_float(frng) : 0x4f800000u);
+    m.put(0x46a2f0u, (n % 13u == 0u) ? special_float(frng) : 0x37aec33eu);
     if ((n % 29u) == 28u && shape >= 3u) m.drop(0x46a2f0u);
     return c;
 }
@@ -84,7 +85,6 @@ int main(int argc, char **argv) try {
     report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
     return 0;
 } catch (const std::exception &e) {
-    std::fprintf(stderr, "%s
-", e.what());
+    std::fprintf(stderr, "%s\n", e.what());
     return 1;
 }

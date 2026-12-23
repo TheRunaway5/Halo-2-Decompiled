@@ -28,6 +28,7 @@
 // once) and replays the unmodified translated body against it, as in
 // native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_datum_visit.hpp"
 #include "physics/runtime/native_tu15_attachment_update_systems.hpp"
 
 namespace halo2::native_attachment_update_detail {
@@ -162,7 +163,9 @@ template<class State,class Dispatch> struct Update : Port<State> {
         auto &gp=this->gp;
         keep(w,routine);gp[eax]=data;
         this->push(0xd72d4u,gp[eax]);this->push(0xd72d5u,gp[ebx]);
-        child(0xd72d6u,0xd72d8u,routine);
+        if(routine==0x118760u && native_frame_datum_visit::transfer_port(*this,0xd72d6u,0xd72d8u))
+            this->previous=0xd72d6u;
+        else child(0xd72d6u,0xd72d8u,routine);
         take(w,nullptr);
     }
     // CMP EAX,-1 (the last link); POP EBP; RET 4.

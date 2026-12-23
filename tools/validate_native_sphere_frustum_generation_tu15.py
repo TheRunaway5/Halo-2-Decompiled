@@ -22,7 +22,7 @@ def main():
  from generated_routine_ownership import function_bodies
  from specialize_native_operands import specialize
  from model_lighting_leaves_native_replacements import prefix as lighting_prefix
- body=lambda source,entry:next(value for signature,value in function_bodies(source)if int(signature[1],16)==entry)
+ body=lambda source,entry:next(value for signature,value in function_bodies(source)if signature[1]==f'{entry:x}')
  if replace_sphere_frustum(canonical)!=canonical or PREFIX not in body(canonical,0x184690):raise ValueError('Classifier production binding missing')
  command=[sys.executable,'-B',str(ROOT/'tools/generate_effect_particle_draw_tu15.py'),'--output',str(generated),'--directory',str(directory)]
  original_argv=sys.argv
@@ -34,9 +34,10 @@ def main():
  if replace_sphere_frustum(raw)!=raw or PREFIX not in body(raw,0x184690):raise ValueError('Fresh generator omitted native classifier')
  if hashlib.sha256(canonical_body(body(raw,0x184690)).encode()).hexdigest()!=BODY_PIN:raise ValueError('Fresh classifier original continuation drift')
  if body(raw,0x184690)!=body(canonical,0x184690):raise ValueError('Fresh classifier body differs from bound production')
- raw_bodies={int(signature[1],16):value for signature,value in function_bodies(raw)}
- canonical_bodies={int(signature[1],16):value for signature,value in function_bodies(canonical)}
- changed_bodies=sorted(hex(entry)for entry in raw_bodies.keys()|canonical_bodies.keys()if raw_bodies.get(entry)!=canonical_bodies.get(entry))
+ def bodies(text):
+  return {signature.function_name:value for signature,value in function_bodies(text)}
+ raw_bodies=bodies(raw);canonical_bodies=bodies(canonical)
+ changed_bodies=sorted(key for key in raw_bodies.keys()|canonical_bodies.keys()if raw_bodies.get(key)!=canonical_bodies.get(key))
  # The prior particle lighting native owner must survive this shared seam.
  if lighting_prefix(0x2c390)not in body(raw,0x2c390):raise ValueError('Fresh generation lost prior2C390 lighting binding')
  specialized,receipt=specialize(raw);prepared=scratch/'particle-specialized.cpp';prepared.write_text(specialized)

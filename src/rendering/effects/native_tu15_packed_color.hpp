@@ -11,6 +11,7 @@
 // HALO2_VERIFY_PACKED_COLOR=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
 #include "rendering/effects/native_tu15_packed_color_systems.hpp"
 #include <emmintrin.h>
@@ -79,7 +80,12 @@ template<class State> struct Pack : Port<State> {
         case low:x[3]=lane0_only(v);break;
         // MOVSS XMM0; SUB ESP,10.
         case high:x[0]=lane0_only(v);gp[esp]=this->flags.minus(gp[esp],0x10u,4);break;
-        case second:if(current==Channel::red)x[4]=lane0_only(v);break;
+        case second:
+            // The high endpoint is left in the channel's register
+            // until the optional third load completes.
+            if(current==Channel::red)x[4]=lane0_only(v);
+            else x[current==Channel::blue?1:2]=x[0];
+            break;
         case other_scale:x[1]=lane0_only(v);break;
         // MOV EAX; MOV ECX; SHL EAX,B; OR EAX,ECX; MOV ECX; SHL EAX,B; OR EAX,ECX.
         case rounded_read:
@@ -90,7 +96,14 @@ template<class State> struct Pack : Port<State> {
         default:break;
         }
     }
-    void stored(Access,std::uint32_t,std::uint32_t){}
+    void stored(Access a,std::uint32_t,std::uint32_t){
+        if(a==Access::rounded_store)this->s.fp.pop();
+    }
+    bool not_above(std::uint32_t left,std::uint32_t right) {
+        this->flags.scalar_compare(lane0_only(left),lane0_only(right),false);
+        return this->flags.cf || this->flags.zf;
+    }
+    void blue_offset(std::uint32_t value){this->s.xmm[1]=lane0_only(value);}
     // The channel's register: XMM1 (blue), XMM2 (green), XMM0 (red, through XMM4).
     void clamped(Channel c,std::uint32_t value,Clamp kind) {
         auto &x=this->s.xmm;
@@ -105,9 +118,8 @@ template<class State> struct Pack : Port<State> {
     std::uint32_t rounded(std::uint32_t value) {
         auto &fp=this->s.fp;
         fp.push(physics_step_detail::ext(physics_step_detail::f(value)));
-        const auto result=physics_contact_runtime_detail::integer_spill(fp.st(0),fp.status);
-        fp.pop();
-        return result;
+        // FISTP consumes the value only on a completed destination store.
+        return physics_contact_runtime_detail::integer_spill(fp.st(0),fp.status);
     }
     void run() {
         auto &gp=this->gp;
@@ -117,13 +129,9 @@ template<class State> struct Pack : Port<State> {
     }
 };
 template<class State,class Reference> bool bridge(State &s,Reference reference) {
-    if(!backend)return false;
-    if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
-    if(s.fp.count>7u)return false;
-    std::uint32_t *cursor;
-    if(!native_object_tick_detail::admitted(s,0x18bbc0u,0x18bc84u,cursor,reference_mode()))return false;
-    native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
+    if(!backend || s.fp.count>7u)return false;
+    return native_observed_effect::run(s,true,0x18bbc0u,0x18bc84u,reference_mode(),verify_mode(),
+        coverage(),summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Pack<State>(v,c,t);});
-    return true;
 }
 } // namespace halo2::native_packed_color_detail

@@ -6,7 +6,7 @@
 // HALO2_REFERENCE_SMALL_QUERIES=1 restores the translated body.
 // HALO2_VERIFY_SMALL_QUERIES=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
-#include "physics/runtime/native_tu15_object_tick.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
 #include "physics/runtime/native_tu15_small_queries_systems.hpp"
 
 namespace halo2::native_cluster_visible_detail {
@@ -53,19 +53,19 @@ template<class State> struct Query : Port<State> {
             gp[eax]=fl.minus(0u,gp[eax],4);this->reached(gp[eax]?Branch::visible:Branch::hidden);break;
         }
     }
-    void run() {
+    std::uint32_t evaluate() {
         Memory<Query> memory{*this};
         this->gp[eax]=logic::cluster_visible::visible(memory,this->gp[eax]);
-        this->ret(0x11e7a6u,0);this->publish(0x11e7a6u);
+        return 0x11e7a6u;
+    }
+    void run() {
+        const auto exit=evaluate();
+        this->ret(exit,0);this->publish(exit);
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
 };
 template<class State,class Reference> bool bridge(State &s,Reference reference) {
-    if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
-    std::uint32_t *cursor;
-    if(!native_object_tick_detail::admitted(s,0x11E780u,0x11e7a6u,cursor,reference_mode()))return false;
-    native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
+    return native_observed_effect::run(s,true,0x11e780u,0x11e7a6u,reference_mode(),verify_mode(),coverage(),summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Query<State>(v,c,t);});
-    return true;
 }
 } // namespace halo2::native_cluster_visible_detail

@@ -119,106 +119,86 @@ inline bool model_skin_gpu_arithmetic_admitted(std::span<const Vertex> vertices,
     }
     return true;
 }
-// The palette-independent part of model_skin_gpu_arithmetic_admitted, built
-// once per immutable vertex/binding bank: every attribute and weight gate,
-// and the per-vertex exponents the per-frame palette check combines with.
-// model_skin_gpu_arithmetic_admitted(summary,palette) decides exactly as the
-// full predicate over the same vertices, bindings and palette.
+// For an immutable vertex bank each referenced bone only needs the strongest
+// lower bounds imposed on its coefficients and translations. The upper bound
+// still applies to the entire live palette. A zero value is always permitted.
 struct ModelSkinAdmissionStatic {
-    struct VertexSummary {
-        int attribute_exponent=128,weight_exponent=128;
-        std::int8_t last=-1;std::uint8_t nonzero=0;
-        bool position_nonzero=false;
-        std::array<std::uint16_t,4> bones{};
-        std::array<bool,4> contributes{};
+    // Minimum nonzero binary32 exponent fields. Zero means an unreferenced
+    // row, one requires a normal value, and 148 excludes all nonzero values
+    // under the common 2^20 upper bound. Bone IDs are unsigned 16-bit.
+    struct RowLimits {
+        std::uint8_t coefficient{},translation{};
     };
-    // A size mismatch or any vertex failing a palette-independent gate: the
-    // full predicate returns false for every palette.
     bool rejected=false;
-    std::vector<VertexSummary> vertices;
+    std::vector<RowLimits> rows;
 };
 inline ModelSkinAdmissionStatic model_skin_gpu_admission_static(std::span<const Vertex> vertices,
     std::span<const SkinBinding> bindings) {
+    using namespace model_skin_admission_detail;
     ModelSkinAdmissionStatic out;
     if(vertices.size()!=bindings.size()){out.rejected=true;return out;}
     constexpr int absent=128;
-    out.vertices.resize(vertices.size());
+    const auto field=[](int exponent_min) {return std::uint8_t(std::min(exponent_min+127,148));};
     for(std::size_t i=0;i<vertices.size();++i) {
-        const auto &v=vertices[i];auto &summary=out.vertices[i];
+        const auto &v=vertices[i];
+        int attribute_exponent=absent;
         for(const auto *attribute:{&v.position,&v.normal,&v.tangent,&v.binormal})
             for(auto value:{attribute->x,attribute->y,attribute->z}) {
-                const auto bits=model_skin_admission_detail::absolute_bits(value);
-                if(!model_skin_admission_detail::normal_bounded(bits,0x49800000u)){out.rejected=true;return out;}
-                if(bits)summary.attribute_exponent=std::min(summary.attribute_exponent,model_skin_admission_detail::exponent(bits));
+                const auto bits=absolute_bits(value);
+                if(!normal_bounded(bits,0x49800000u)){out.rejected=true;return out;}
+                if(bits)attribute_exponent=std::min(attribute_exponent,exponent(bits));
             }
+        int last=-1,nonzero=0,weight_exponent=absent;
         for(unsigned j=0;j<4;++j) {
-            const auto bits=model_skin_admission_detail::absolute_bits(bindings[i].weights[j]);
-            if(!model_skin_admission_detail::normal_bounded(bits,0x3f800000u)){out.rejected=true;return out;}
-            summary.bones[j]=bindings[i].bones[j];summary.contributes[j]=bits!=0;
+            const auto bits=absolute_bits(bindings[i].weights[j]);
+            if(!normal_bounded(bits,0x3f800000u)){out.rejected=true;return out;}
             if(bits) {
-                summary.last=std::int8_t(j);++summary.nonzero;
-                summary.weight_exponent=std::min(summary.weight_exponent,model_skin_admission_detail::exponent(bits));
+                last=int(j);
+                ++nonzero;
+                weight_exponent=std::min(weight_exponent,exponent(bits));
             }
         }
-        summary.position_nonzero=model_skin_admission_detail::absolute_bits(v.position.x) ||
-            model_skin_admission_detail::absolute_bits(v.position.y) ||
-            model_skin_admission_detail::absolute_bits(v.position.z);
-        (void)absent;
+        if(last<0)continue;
+
+        // The smallest contributing palette exponent p must satisfy
+        // p + w - m >= -126 and p + w - m + a - 23 >= -126.
+        // Since p is a minimum, each contributor must meet both bounds.
+        // A single influence can also require a tighter DPH translation.
+        const int margin=nonzero>1 ? 23 : 0;
+        int minimum=-126-weight_exponent+margin;
+        if(attribute_exponent!=absent)
+            minimum=std::max(minimum,-103-weight_exponent+margin-attribute_exponent);
+        const bool single_position=nonzero==1 &&
+            (absolute_bits(v.position.x) || absolute_bits(v.position.y) || absolute_bits(v.position.z));
+        const auto coefficient=field(minimum);
+        const auto translation=single_position ? field(std::max(minimum,-103-weight_exponent)) : coefficient;
+        for(int j=last;j>=0;--j) {
+            const auto bone=bindings[i].bones[unsigned(j)];
+            if(bone>=out.rows.size())out.rows.resize(std::size_t(bone)+1);
+            auto &row=out.rows[bone];
+            // The descending kernel still loads intervening zero-weight
+            // lanes. Their rows need valid indices and normal inputs.
+            const bool used=absolute_bits(bindings[i].weights[unsigned(j)])!=0;
+            row.coefficient=std::max(row.coefficient,used ? coefficient : std::uint8_t{1});
+            row.translation=std::max(row.translation,used ? translation : std::uint8_t{1});
+        }
     }
     return out;
 }
 inline bool model_skin_gpu_arithmetic_admitted(const ModelSkinAdmissionStatic &summary,
     std::span<const std::array<float,12>> palette)noexcept {
-    if(summary.rejected)return false;
-    constexpr int absent=128;
-    struct RowSummary {int coefficient_exponent,translation_exponent;bool normal_valid;};
-    std::array<RowSummary,256> summaries;
-    const bool summarized=palette.size()<=summaries.size();
-    for(std::size_t row_index=0;row_index<palette.size();++row_index) {
-        if(summarized) {
-            auto &row=summaries[row_index];row={absent,absent,true};
-            for(unsigned k=0;k<12;++k) {
-                const auto bits=model_skin_admission_detail::absolute_bits(palette[row_index][k]);
-                if(bits>0x49800000u)return false;
-                if(!model_skin_admission_detail::normal_bounded(bits,0x49800000u))row.normal_valid=false;
-                if(bits>=0x00800000u) {
-                    const auto exponent=model_skin_admission_detail::exponent(bits);
-                    row.coefficient_exponent=std::min(row.coefficient_exponent,exponent);
-                    if(k%4==3)row.translation_exponent=std::min(row.translation_exponent,exponent);
-                }
-            }
-        } else for(auto value:palette[row_index])
-            if(!model_skin_admission_detail::finite_bounded(value,0x49800000u))return false;
-    }
-    for(const auto &v:summary.vertices) {
-        if(v.last<0)continue;
-        int palette_exponent=absent,translation_exponent=absent;
-        for(int j=v.last;j>=0;--j) {
-            const auto bone=v.bones[unsigned(j)];if(bone>=palette.size())return false;
-            const bool contributes=v.contributes[unsigned(j)];
-            if(summarized) {
-                const auto &row=summaries[bone];
-                if(!row.normal_valid)return false;
-                if(contributes) {
-                    palette_exponent=std::min(palette_exponent,row.coefficient_exponent);
-                    translation_exponent=std::min(translation_exponent,row.translation_exponent);
-                }
-            } else for(unsigned k=0;k<12;++k) {
-                const auto bits=model_skin_admission_detail::absolute_bits(palette[bone][k]);
-                if(!model_skin_admission_detail::normal_bounded(bits,0x49800000u))return false;
-                if(contributes && bits) {
-                    palette_exponent=std::min(palette_exponent,model_skin_admission_detail::exponent(bits));
-                    if(k%4==3)translation_exponent=std::min(translation_exponent,model_skin_admission_detail::exponent(bits));
-                }
-            }
+    if(summary.rejected || palette.size()<summary.rows.size())return false;
+    for(std::size_t i=0;i<summary.rows.size();++i) {
+        const auto row=summary.rows[i];
+        const auto coefficient=std::uint32_t(row.coefficient)<<23;
+        const auto translation=std::uint32_t(row.translation)<<23;
+        for(unsigned k=0;k<12;++k) {
+            const auto bits=model_skin_admission_detail::absolute_bits(palette[i][k]);
+            if(bits>0x49800000u || (bits && bits<(k%4==3 ? translation : coefficient)))return false;
         }
-        if(palette_exponent==absent)continue;
-        const auto blend_exponent=palette_exponent+v.weight_exponent-(v.nonzero>1?23:0);
-        if(blend_exponent<-126 ||
-           (v.attribute_exponent!=absent && blend_exponent+v.attribute_exponent-23<-126))return false;
-        if(v.nonzero==1 && translation_exponent!=absent && v.position_nonzero &&
-           translation_exponent+v.weight_exponent-23<-126)return false;
     }
+    for(const auto &row:palette.subspan(summary.rows.size()))
+        for(auto value:row)if(!model_skin_admission_detail::finite_bounded(value,0x49800000u))return false;
     return true;
 }
 }

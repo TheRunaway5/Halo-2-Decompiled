@@ -1,4 +1,6 @@
 // Included by the weapon dispatcher after its ABI and memory helpers.
+void marker_emission(Memory&,Abi&,const Observer&,const Services&,const native_frame_marker::EmissionArguments*);
+
 namespace authored_marker_matrix {
 
 enum class Resume { retained, completed, parent_return, lookup_return, emission_return };
@@ -74,17 +76,34 @@ class MatrixLocations {
         return result;
     }
 
-    bool open() {
+    bool open(const native_object_sound_transfer::MarkerInput *initial) {
         auto &gp = abi.gp;
         gp[4] = iterator_flags(registers, gp[4], 8u, 4, true);
         save(0xbad63u, gp[5]);
         save(0xbad64u, gp[6]);
-        gp[6] = load(0xbad65u, gp[4] + 0x14u);
+        if (initial) {
+            at(0xbad65u);
+            gp[6] = initial->consume();
+        } else {
+            gp[6] = load(0xbad65u, gp[4] + 0x14u);
+        }
         gp[5] = 0;
         iterator_logic_flags(registers, gp[1] & 255u, 1);
         save(0xbad6du, gp[7]);
         gp[0] = gp[6];
         return abi.eflags & 64u;
+    }
+
+    bool lookup_group() {
+        using namespace native_frame_marker;
+        const auto* owner=Provider::world_frame(memory,abi,services,observer,position);
+        if (!owner || !Provider::current->lookup)
+            return false;
+        GroupResult result;
+        if (!Provider::current->lookup(*owner,GroupRequest::decode(abi),result))
+            return false;
+        result.publish(abi);
+        return true;
     }
 
     bool prepare_group_lookup() {
@@ -136,8 +155,38 @@ class MatrixLocations {
         return true;
     }
 
-    void prepare_emission() {
+    void emit() {
         auto &gp = abi.gp;
+        using native_frame_marker::Provider;
+        const auto* provider=Provider::current;
+        using native_frame_marker::DamageCall;
+        const auto* damage=services.immutable_instruction_cursor.identifies(services) ? nullptr :
+            services.required_owner.target<DamageCall>();
+        auto* stats=damage ? native_frame_marker::damage_metrics() : nullptr;
+        // Damage only remaps BAD60's own outgoing PCs. Its real B9CD8
+        // callback enters 1E1200 with the original World and live observer.
+        // Reacquire both after the lookup, including on child returns.
+        const auto& source=damage ? damage->issuer.services : services;
+        const auto& live=damage ? damage->issuer.observe : observer;
+        const auto* owner=provider && provider->emission && !abi.x87_depth &&
+            (!damage || (damage->copy==&services && !observer && DamageCall::enabled() &&
+                         native_model_marker_lookup_detail::protocol(services,observer))) &&
+            !source.instruction.target<VehicleMarkerMatrixInstruction>() &&
+            !source.instruction.target<VehicleMarkerEmissionInstruction>() &&
+            !source.instruction.target<PhysicsInstructionRemapTu15>() ?
+            Provider::world_frame(memory,abi,source,live,position) : nullptr;
+        if (owner && provider==Provider::current && native_model_marker_lookup_detail::protocol(source,live)) {
+            auto arguments=native_frame_marker::EmissionArguments::decode(abi);
+            if (provider->emission(*owner,arguments)) {
+                if (stats) ++stats->calls;
+                gp[1]=arguments.model;
+                gp[2]=arguments.slots.capacity;
+                gp[4]=arguments.entry;
+                marker_emission(memory,abi,live,source,&arguments);
+                return;
+            }
+            if (stats) ++stats->refused;
+        } else if (stats) ++stats->policy;
         gp[2] = load_signed_word(0xbae04u, gp[4] + 0x20u);
         gp[1] = load(0xbae09u, gp[4] + 0xcu);
         save(0xbae0du, gp[2]);
@@ -147,6 +196,7 @@ class MatrixLocations {
         save(0xbae14u, gp[5]);
         save(0xbae15u, 0);
         save(0xbae17u, gp[6]);
+        call(memory, abi, observer, services, 0xbae18u, 0x1e1200u);
     }
 
     void reflect_world_translation() {
@@ -222,7 +272,7 @@ public:
     MatrixLocations(Memory &memory, Abi &abi, const Observer &observer, const Services &services)
         : memory(memory), abi(abi), observer(observer), services(services) {}
 
-    Resume run() {
+    Resume run(const native_object_sound_transfer::MarkerInput *initial) {
         static const bool reference = [] {
             const auto *value = std::getenv("HALO2_REFERENCE_WEAPON_MARKER_MATRIX");
             return value && *value;
@@ -231,18 +281,19 @@ public:
             return Resume::retained;
 
         auto &gp = abi.gp;
-        if (open()) {
+        if (open(initial) && !native_frame_marker::Provider::parent(memory, abi, services, observer, position)) {
             save(0xbad72u, gp[6]);
             call(memory, abi, observer, services, 0xbad73u, 0xbacd0u);
             if (!admitted())
                 return Resume::parent_return;
         }
         if (prepare_group_lookup()) {
-            call(memory, abi, observer, services, 0xbadffu, 0x1e11b0u);
-            if (!admitted())
-                return Resume::lookup_return;
-            prepare_emission();
-            call(memory, abi, observer, services, 0xbae18u, 0x1e1200u);
+            if (!lookup_group()) {
+                call(memory, abi, observer, services, 0xbadffu, 0x1e11b0u);
+                if (!admitted())
+                    return Resume::lookup_return;
+            }
+            emit();
             if (!admitted())
                 return Resume::emission_return;
             gp[5] = gp[0];

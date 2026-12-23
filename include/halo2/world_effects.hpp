@@ -16,6 +16,11 @@
 
 namespace halo2 {
 class PhysicsLiveWorldTu15;
+// A replica can supply its complete current collision world or just the
+// placed geometry for a native presentation cut with an existing contact.
+std::optional<ParticleCollisionHit> world_particle_collision(
+    const CollisionWorld &, std::uint32_t flags, Vec3 origin, Vec3 displacement,
+    std::optional<ParticleCollisionHit> previous = {});
 struct WorldEffectFrame {
   Vec3 position, normal, incoming;
   Vec3 forward{1, 0, 0}, up{0, 0, 1};
@@ -170,6 +175,9 @@ public:
   void advance(std::uint64_t tick, float seconds);
   std::optional<std::uint64_t> completed_tick() const noexcept;
   void collision_query(ParticleCollisionQuery);
+  // Shares immutable placed triangles with this presentation tick. Passing
+  // null removes the layout and retires marks on the displaced geometry.
+  void forge_collision(const CollisionWorld *);
   // Consume once after advancing the simulation, independently of view count.
   std::vector<WorldEffectSound> take_sounds();
   // Tick-produced source light state. GPU admission/submission is separate.

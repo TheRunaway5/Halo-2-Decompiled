@@ -1,9 +1,9 @@
 #pragma once
-// TU1.5 cluster-portal DFS. The native driver retains the published bank ABI
-// until its callers and the sphere/portal predicate have native owners too.
-// PortalTest is the explicit14CEA0 dependency; Recurse enters the same driver.
+// TU1.5 cluster-portal DFS. PortalTest enters 14CEA0. Recurse enters the
+// same driver with a separate stack frame and the current visit stamps.
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
+#include "physics/runtime/native_tu15_sphere_flood_transfer.hpp"
 
 namespace halo2::native_bsp_cluster_detail {
 inline bool reference() {
@@ -65,6 +65,16 @@ bool run(State &s, PortalTest portal_test, Recurse recurse) {
     const auto read=[&](std::uint32_t pc,std::uint32_t address,unsigned size=4) {
         at(pc);return physics_step_detail::r(s.memory,address,size);
     };
+    // The last two BD114 inputs become the portal index and running count.
+    // Keep their real stores. After either child, abandon the native words
+    // if the child changed the frame or its authority. Never retry a child.
+    using Inputs=native_frame_sphere_flood::Inputs;
+    auto *call=native_frame_sphere_flood::Pending::claim(s,cursor);
+    const auto input=[&](std::uint32_t pc,std::uint32_t address,std::uint32_t Inputs::*field,unsigned size=4) {
+        if(!call)return read(pc,address,size);
+        at(pc);return (call->words.*field)&(size==2?0xffffu:0xffffffffu);
+    };
+    const auto resume=[&] {if(call && !call->resumed(s.gp[4],bool(s.observe)))call=nullptr;};
     const auto store=[&](std::uint32_t pc,std::uint32_t address,unsigned size,std::uint32_t value) {
         at(pc);physics_step_detail::w(s.memory,s.observe,pc,address,size,value);
     };
@@ -80,14 +90,14 @@ bool run(State &s, PortalTest portal_test, Recurse recurse) {
     // Establish the original caller-visible frame and saved nonvolatile words.
     push(0x14d0e0u,gp[1]);
     gp[2]=read(0x14d0e1u,0x4ecc18u);
-    push(0x14d0e7u,gp[3]);low_word(3,read(0x14d0e8u,gp[4]+12u,2));
+    push(0x14d0e7u,gp[3]);low_word(3,input(0x14d0e8u,gp[4]+12u,&Inputs::cluster,2));
     push(0x14d0edu,gp[5]);gp[5]=read(0x14d0eeu,gp[2]+0xa0u);
     push(0x14d0f4u,gp[6]);gp[0]=signed_word(gp[3]);
     fault_flags.record(Pending::plus,gp[0]*0xb0u,gp[5]);gp[6]=gp[5]+gp[0]*0xb0u;
-    gp[5]=read(0x14d102u,gp[4]+0x20u);
+    gp[5]=input(0x14d102u,gp[4]+0x20u,&Inputs::capacity);
     low_word(1,gp[5]);--gp[5];
     fault_flags.record(Pending::logic,gp[1]&0xffffu,0,2);
-    push(0x14d10du,gp[7]);gp[7]=read(0x14d10eu,gp[4]+0x28u);
+    push(0x14d10du,gp[7]);gp[7]=input(0x14d10eu,gp[4]+0x28u,&Inputs::output);
     store(0x14d112u,gp[4]+0x10u,4,gp[2]);
     if(std::bit_cast<std::int16_t>(std::uint16_t(gp[1]))>0) {
         store(0x14d118u,gp[7],2,gp[3]);fault_flags.record(Pending::plus,gp[7],2);gp[7]+=2u;
@@ -102,13 +112,15 @@ bool run(State &s, PortalTest portal_test, Recurse recurse) {
     gp[0]=1;
     store(0x14d141u,gp[4]+0x28u,4,1);
     store(0x14d145u,gp[4]+0x24u,4,0);
+    if(call){call->words.output=1;call->words.capacity=0;}
     if(std::bit_cast<std::int32_t>(gp[1])>0) {
         gp[0]=0;
         fault_flags.record(Pending::logic,0);
         for(bool first=true;;first=false) {
+            if(call && call->stats)++call->stats->visits;
             if(!first) {
                 gp[2]=read(0x14d157u,gp[4]+0x10u);
-                low_word(3,read(0x14d15bu,gp[4]+0x18u,2));
+                low_word(3,input(0x14d15bu,gp[4]+0x18u,&Inputs::cluster,2));
             }
             gp[1]=read(0x14d160u,gp[6]+0x90u);
             low_word(0,read(0x14d166u,gp[1]+gp[0]*2u,2));
@@ -123,36 +135,36 @@ bool run(State &s, PortalTest portal_test, Recurse recurse) {
             s.flags.minus(read(0x14d18fu,0x4f3ce8u+gp[1]*4u),gp[2],4);
             fault_flags.clear();
             if(!s.flags.zf) {
-                // The unconverted predicate gets its exact register/stack ABI.
-                // Its real result, FP state and source side effects are retained.
-                gp[1]=read(0x14d198u,gp[4]+0x20u);
+                gp[1]=input(0x14d198u,gp[4]+0x20u,&Inputs::radius);
                 gp[2]=read(0x14d19cu,gp[4]+0x10u);
-                push(0x14d1a0u,gp[1]);gp[1]=read(0x14d1a1u,gp[4]+0x20u);
-                push(0x14d1a5u,0x14d1aau);portal_test(s);
+                push(0x14d1a0u,gp[1]);gp[1]=input(0x14d1a1u,gp[4]+0x20u,&Inputs::center);
+                push(0x14d1a5u,0x14d1aau);portal_test(s);resume();
                 s.flags.logic(gp[0]&255u,1);
                 if(!s.flags.zf) {
-                    gp[2]=read(0x14d1aeu,gp[4]+0x20u);
-                    gp[0]=read(0x14d1b2u,gp[4]+0x1cu);
+                    gp[2]=input(0x14d1aeu,gp[4]+0x20u,&Inputs::radius);
+                    gp[0]=input(0x14d1b2u,gp[4]+0x1cu,&Inputs::center);
                     push(0x14d1b6u,gp[7]);push(0x14d1b7u,gp[5]);push(0x14d1b8u,gp[2]);
                     push(0x14d1b9u,gp[0]);push(0x14d1bau,gp[3]);push(0x14d1bbu,0x14d1c0u);
-                    recurse(s);
-                    gp[2]=read(0x14d1c0u,gp[4]+0x28u);
+                    recurse(s);resume();
+                    gp[2]=input(0x14d1c0u,gp[4]+0x28u,&Inputs::output);
                     gp[1]=signed_word(gp[0]);gp[7]+=gp[1]*2u;
                     fault_flags.record(Pending::plus,gp[2],gp[0]);gp[2]+=gp[0];
                     store(0x14d1ccu,gp[4]+0x28u,4,gp[2]);
+                    if(call)call->words.output=gp[2];
                     fault_flags.record(Pending::minus,gp[5],gp[0]);gp[5]-=gp[0];
                 }
             }
-            // The portal count and index are deliberately re-read: the
-            // predicate/recursive owner can update the retained source bank.
-            gp[0]=read(0x14d1d2u,gp[4]+0x24u);
+            // The cluster's own portal count always comes from live data.
+            gp[0]=input(0x14d1d2u,gp[4]+0x24u,&Inputs::capacity);
             gp[1]=read(0x14d1d6u,gp[6]+0x8cu);fault_flags.record_increment(gp[0]);++gp[0];
-            store(0x14d1ddu,gp[4]+0x24u,4,gp[0]);gp[0]=signed_word(gp[0]);
+            store(0x14d1ddu,gp[4]+0x24u,4,gp[0]);
+            if(call)call->words.capacity=gp[0];
+            gp[0]=signed_word(gp[0]);
             s.flags.minus(gp[0],gp[1],4);
             fault_flags.clear();
             if(s.flags.sf==s.flags.of)break;
         }
-        low_word(0,read(0x14d1ecu,gp[4]+0x28u,2));
+        low_word(0,input(0x14d1ecu,gp[4]+0x28u,&Inputs::output,2));
     }
     gp[7]=pop(0x14d1f1u);gp[6]=pop(0x14d1f2u);gp[5]=pop(0x14d1f3u);
     gp[3]=pop(0x14d1f4u);gp[1]=pop(0x14d1f5u);

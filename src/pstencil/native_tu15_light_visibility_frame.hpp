@@ -52,8 +52,8 @@ bool admitted(const State& state, std::uint32_t first, std::uint32_t last) {
 template<class State, class Call, class Before>
 class Frame : public native_mopp_ray_caller_detail::Frame<State, Before> {
     using Base = native_mopp_ray_caller_detail::Frame<State, Before>;
-    Call& call_;
 protected:
+    Call& call_;
     using Base::s_; using Base::at; using Base::word; using Base::push; using Base::pop;
     using Base::store;
 

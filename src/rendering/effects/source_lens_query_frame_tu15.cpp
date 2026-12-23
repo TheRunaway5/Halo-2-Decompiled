@@ -29,7 +29,7 @@ struct SourceLensQueryFrameTu15::Impl final:SourcePhysicsContactMemory {
     SourceRuntimeMemory *source{};
     const SourceRuntimeMemory *expected_source{};
     SourceRuntimeMemory graphics;
-    const std::thread::id thread=std::this_thread::get_id();
+    std::thread::id thread=std::this_thread::get_id();
     const std::shared_ptr<const int> identity=std::make_shared<const int>(0);
     std::uint64_t revision{};
     std::map<unsigned,std::uint64_t> pending,staged;
@@ -159,6 +159,21 @@ bool SourceLensQueryFrameTu15::rebind_ready_held(const PreparedRebind &prepared,
     } catch(...) {return false;}
 }
 Renderer *SourceLensQueryFrameTu15::renderer_owner() const noexcept {return &impl_->renderer;}
+RendererDeviceLease::Use SourceLensQueryFrameTu15::acquire_initial_display() const {
+    const auto &s=*impl_;
+    // Prepared rebinds retain identity even before their first commit.
+    if(s.thread!=std::this_thread::get_id() || !s.lease.valid() || s.identity.use_count()!=1 ||
+       s.revision || s.active || s.initialized || s.source || s.expected_source ||
+       s.prepared_views || s.views || s.active_view!=~0u || s.fence || !s.pending.empty() ||
+       !s.staged.empty() || !s.rollback.empty() || !s.last_completed.empty() ||
+       std::ranges::any_of(s.generations,[](auto generation){return generation!=0;}))
+        throw FormatError("Initial lens query executor selection requires an unused bound owner");
+    return s.lease.acquire();
+}
+void SourceLensQueryFrameTu15::publish_initial_display(std::thread::id recipient) noexcept {
+    impl_->thread=recipient;
+    ++impl_->revision;
+}
 void SourceLensQueryFrameTu15::publish_rebind(PreparedRebind &prepared) noexcept {
     auto &p=*prepared.data_;
     if(!impl_->renderer.commit_lens_query_retirement(std::move(*p.retirement)))std::terminate();

@@ -7,6 +7,7 @@
 // the unmodified translated body against it.
 #include "rendering/native_tu15_geom_cache_drain_pending_loads_systems.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_slots.hpp"
 #include <bit>
 
 namespace halo2::native_geom_cache_drain_pending_loads_detail {
@@ -73,7 +74,8 @@ template<class State, class Route, class ActiveCountChild> struct Adapter : Port
     std::uint32_t next_pending_index(std::uint32_t table, std::uint32_t target) {
         this->gp[edx] = this->gp[eax] + 1u;
         this->gp[ecx] = table;
-        this->call_routed(route, 0x130755u, 0x13075au, target);
+        if (target != 0x16ea60u || !native_frame_slots::next(*this, 0x13075au))
+            this->call_routed(route, 0x130755u, 0x13075au, target);
         return this->gp[eax];
     }
     bool is_sentinel_index(std::uint32_t idx, std::uint32_t sentinel) {

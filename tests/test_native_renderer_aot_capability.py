@@ -526,6 +526,19 @@ return uint(m.program[3].y)==0x53525448u && uint(m.program[5].y)<=52u?color:colo
         self.assertFalse((self.f.shaders/'hud.frag.spv').exists())
         self.assertFalse((self.f.shaders/'world.frag.spv').exists())
 
+    def test_admission_reads_each_authenticated_shader_once(self):
+        original = Path.open
+        reads = []
+
+        def count(path, *args, **kwargs):
+            if path.suffix == '.spv':
+                reads.append(path.relative_to(self.f.shaders).as_posix())
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, 'open', count):
+            self.assertTrue(self.f.available())
+        self.assertCountEqual(reads, [row['path'] for row in self.package['modules']])
+
     def test_source_depth_variant_requires_its_actual_executable_binding(self):
         name=self.generated[-1]
         self.assertIn(name,shaders._bound_shader_requirements(self.f.runtime)[0])
@@ -612,6 +625,19 @@ return uint(m.program[3].y)==0x53525448u && uint(m.program[5].y)<=52u?color:colo
         self.rewrite_package()
         with self.assertRaisesRegex(ValueError, 'executable instruction-bank reads'):
             shaders.validate_native_package(self.f.shaders, executable=self.f.runtime, workers=2)
+
+    def test_executable_must_stay_bound_throughout_module_audit(self):
+        original = shaders.native_module_contract
+
+        def change(data, name):
+            if name == self.generated[0]:
+                with self.f.runtime.open('ab') as executable:
+                    executable.write(b'changed')
+            return original(data, name)
+
+        with patch.object(shaders, 'native_module_contract', side_effect=change):
+            with self.assertRaisesRegex(ValueError, 'executable changed'):
+                shaders.validate_native_package(self.f.shaders, executable=self.f.runtime, workers=1)
 
     def test_changed_module_bytes_and_forged_instruction_contract_are_rejected(self):
         row = self.package['modules'][0]

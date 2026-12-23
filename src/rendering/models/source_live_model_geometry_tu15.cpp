@@ -11,6 +11,9 @@
 #include "retained_model_draws.hpp"
 #include <algorithm>
 #include <bit>
+#include <cerrno>
+#include <cfenv>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 
@@ -89,24 +92,172 @@ bool admit_model_base(const SourceLiveModelBaseDrawTu15& draw,std::uint32_t owne
         throw FormatError("source unit base lacks its completed render WORLD hierarchy");
     return true;
 }
+void record_model_draw(bool unchanged,bool deferred,bool reposed,std::size_t vertices) {
+    static const bool report=std::getenv("HALO2_RENDER_NODE_INPUT_STATS")!=nullptr;
+    if(!report)return;
+    struct Stats {
+        unsigned long long selections{},unchanged{},reposed{},vertices{},deferred{};
+        ~Stats(){std::fprintf(stderr,"Retained model draws selections=%llu unchanged=%llu reposed=%llu vertices=%llu deferred=%llu\n",
+            selections,unchanged,reposed,vertices,deferred);}
+    };
+    thread_local Stats stats;
+    ++stats.selections;
+    stats.deferred+=deferred;
+    stats.unchanged+=unchanged;
+    if(reposed){++stats.reposed;stats.vertices+=vertices;}
+}
 }
 std::shared_ptr<const ModelBaseVertices> RetainedModelDraws::select(ModelFramePoseCache& frame,
     std::uint32_t owner,std::uint32_t definition,std::uint32_t render_model,
     std::span<const SourceLiveModelBaseDrawTu15> input,std::span<const RenderModel,6> lods,
     const SourceDynamicModelShaders& programs,std::span<const Transform> nodes,const SourceModelShaderView& view,
-    unsigned material_base) {
+    unsigned material_base,bool* plan_reused) {
+    return admit(frame,owner,definition,render_model,input,lods,programs,nodes,view,material_base,plan_reused,nullptr);
+}
+
+struct RetainedModelDraws::Packet::Skin {
+    const ModelFramePoseCache* frame;
+    std::uint64_t generation;
+    std::shared_ptr<const RenderModel> model;
+    std::vector<Transform> nodes;
+    ModelPoseEffects::Effects arithmetic;
+    std::fenv_t environment;
+
+    // The delayed CPU skin must use the display's original rounding/DAZ/FTZ
+    // settings even if another job changed them. This x64 path uses SSE only.
+    // Leave later errno changes and sticky flags in the caller's environment.
+    struct Context {
+        const ModelPoseEffects::Effects& launch;
+        int error=errno;
+        std::fenv_t saved{};
+        Context(const ModelPoseEffects::Effects& before,const std::fenv_t& environment):launch(before) {
+            if(std::fegetenv(&saved)!=0 || std::fesetenv(&environment)!=0)
+                throw FormatError("Cannot install retained CPU skin arithmetic");
+            errno=before.error;
+        }
+        ~Context() {
+            const auto result=errno;
+#if defined(__x86_64__) && !defined(_MSC_VER)
+            const auto added=_mm_getcsr() & ~launch.mxcsr & 0x3fu;
+#endif
+            if(std::fesetenv(&saved)!=0)std::terminate();
+#if defined(__x86_64__) && !defined(_MSC_VER)
+            if(added)_mm_setcsr(_mm_getcsr()|added);
+#endif
+            errno=error==launch.error?result:error;
+        }
+    };
+};
+
+RetainedModelDraws::Packet RetainedModelDraws::seal(ModelFramePoseCache& frame,
+    std::uint32_t owner,std::uint32_t definition,std::uint32_t render_model,
+    std::span<const SourceLiveModelBaseDrawTu15> input,std::span<const RenderModel,6> lods,
+    const SourceDynamicModelShaders& programs,std::span<const Transform> nodes,const SourceModelShaderView& view,
+    unsigned material_base,const std::shared_ptr<const std::array<RenderModel,6>>& pinned_lods) {
+    Packet result;
+    result.ready_=admit(frame,owner,definition,render_model,input,lods,programs,nodes,view,
+                        material_base,nullptr,&result,pinned_lods);
+    return result;
+}
+
+std::shared_ptr<const ModelBaseVertices> RetainedModelDraws::Packet::finish(ModelFramePoseCache& frame) && {
+    if(ready_)return std::move(ready_);
+    if(skin_) {
+        auto skin=std::move(skin_);
+        auto layout=std::move(layout_);
+        const auto key=std::pair{owner_,lod_};
+        const auto prior=frame.previous_cpu_.find(key);
+        const bool current=skin->frame==&frame && skin->generation==frame.generation_ &&
+            prior!=frame.previous_cpu_.end() && prior->second.selection.draw==layout &&
+            !frame.poses_.contains(key);
+        // A later camera may already own this bank. Retired packets can
+        // still complete using their immutable model, layout and node copy.
+        ModelFramePoseCache detached;
+        auto& target=current?frame:detached;
+        const Skin::Context controls(skin->arithmetic,skin->environment);
+        const auto pose=target.update(owner_,lod_,*skin->model,skin->nodes);
+        if(pose.size()!=skin->model->mesh.vertices.size())
+            throw FormatError("retained CPU skin lost its complete model vertex bank");
+        auto& slot=target.poses_.at(key);
+        if(current && slot.publication()==layout->publication) {
+            record_model_draw(true,false,false,0);
+            return layout;
+        }
+        auto result=RetainedModelDraws::repose(*layout,slot.publication(),pose);
+        record_model_draw(false,true,true,result->vertices.size());
+        if(current)slot.selection.draw=result;
+        return result;
+    }
+    if(!layout_ || !pose_)throw FormatError("Missing or consumed unit draw packet");
+    auto layout=std::move(layout_);
+    auto pose=std::move(pose_);
+    auto result=RetainedModelDraws::repose(*layout,publication_,*pose);
+    // The draw itself does not depend on the cache. Publish a reusable
+    // result only to the exact entry which issued the pending selection.
+    if(const auto at=frame.poses_.find({owner_,lod_});at!=frame.poses_.end()) {
+        auto& slot=at->second;
+        if(slot.selection.draw==layout && slot.publication()==publication_ && slot.owns_cpu(pose))
+            slot.selection.draw=result;
+    }
+    return result;
+}
+
+std::shared_ptr<const ModelBaseVertices> RetainedModelDraws::admit(ModelFramePoseCache& frame,
+    std::uint32_t owner,std::uint32_t definition,std::uint32_t render_model,
+    std::span<const SourceLiveModelBaseDrawTu15> input,std::span<const RenderModel,6> lods,
+    const SourceDynamicModelShaders& programs,std::span<const Transform> nodes,const SourceModelShaderView& view,
+    unsigned material_base,bool* plan_reused,Packet* packet,
+    const std::shared_ptr<const std::array<RenderModel,6>>& pinned_lods) {
+    if(plan_reused)*plan_reused=false;
     if(input.empty() || nodes.empty())return {};
     const auto lod=input.front().lod;
+    static const bool reference=std::getenv("HALO2_REFERENCE_UNIT_SECTION_PLANS")!=nullptr;
+    const auto previous_layout=[&]() -> std::shared_ptr<const RetainedModelDraws> {
+        if(!packet || !pinned_lods || reference || pinned_lods->data()!=lods.data() || lod>=6 ||
+           nodes.size()!=lods[lod].bones.size() || frame.poses_.contains({owner,lod}))return {};
+        const auto prior=frame.previous_cpu_.find({owner,lod});
+        if(prior==frame.previous_cpu_.end())return {};
+        const auto& cache=prior->second.selection;
+        const auto& layout=cache.draw;
+        if(cache.model!=&lods[lod] || !layout || layout->vertices.empty() ||
+           layout->material_base!=material_base || layout->shaders!=&programs ||
+           layout->draws->size()!=input.size())return {};
+        // A partial or malformed command keeps the ordinary validation
+        // sequence, including any earlier pose updates before rejection.
+        for(std::size_t n=0;n<input.size();++n) {
+            const auto& draw=input[n];
+            if(draw.object!=owner || draw.definition!=definition || draw.lod!=lod ||
+               draw.unit.words[1]!=render_model || draw.lighting_class!=2 ||
+               draw.override_slot!=255 || !(draw.unit.words[0]&1u) ||
+               ((draw.unit.words[3]>>9)&511u)!=(*layout->draws)[n].section)return {};
+        }
+        for(const auto& node:nodes)
+            for(auto word:std::bit_cast<std::array<std::uint32_t,13>>(node))
+                if((word&0x7f800000u)==0x7f800000u)return {};
+        if(cache.index!=model_section_index(lods[lod]))return {};
+        return layout;
+    };
+    auto prior=previous_layout();
+    ModelPoseEffects::Effects arithmetic{};
+    std::fenv_t environment{};
+    if(prior) {
+        arithmetic=ModelPoseEffects::capture();
+        if(!arithmetic.normal || !arithmetic.available || (arithmetic.control&0x3fu)!=0x3fu ||
+           (arithmetic.mxcsr&0x1f80u)!=0x1f80u || std::fegetenv(&environment)!=0)prior.reset();
+    }
     std::shared_ptr<const ModelSectionIndex> index;
     std::span<const Vertex> pose;
+    const auto skin=[&] {
+        pose=frame.update(owner,lod,lods[lod],nodes);
+        if(pose.size()!=lods[lod].mesh.vertices.size())
+            throw FormatError("source unit pose provider lost its complete model vertex bank");
+    };
     std::vector<Draw> selected;selected.reserve(input.size());
     std::size_t count=0;
     for(const auto& draw:input) {
         if(!admit_model_base(draw,owner,definition,render_model,lod,lods,nodes))return {};
         if(!index) {
-            pose=frame.update(owner,lod,lods[lod],nodes);
-            if(pose.size()!=lods[lod].mesh.vertices.size())
-                throw FormatError("source unit pose provider lost its complete model vertex bank");
+            if(!prior)skin();
             index=model_section_index(lods[lod]);
         }
         const auto section=draw.unit.words[3]>>9&511u;
@@ -119,29 +270,187 @@ std::shared_ptr<const ModelBaseVertices> RetainedModelDraws::select(ModelFramePo
         selected.push_back({section,source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16)),
             std::move(slots)});
     }
+    if(prior) {
+        if(*prior->draws==selected) {
+            packet->layout_=std::move(prior);
+            packet->owner_=owner;
+            packet->lod_=lod;
+            packet->skin_=std::make_shared<Packet::Skin>(Packet::Skin{
+                &frame,frame.generation_,{pinned_lods,&lods[lod]},
+                {nodes.begin(),nodes.end()},arithmetic,environment});
+            return {};
+        }
+        // The ordered shader decisions changed this view's layout. Reuse
+        // those exact decisions, and complete the skin before admission.
+        const Packet::Skin::Context controls(arithmetic,environment);
+        skin();
+    }
     auto& slot=frame.poses_.at({owner,lod});
-    const auto& previous=slot.selection;
-    if(previous && previous->publication==slot.publication() && previous->shaders==&programs &&
-       previous->material_base==material_base && previous->draws==selected)return previous;
+    auto& cache=slot.selection;
+    auto current=cache.model==&lods[lod] && cache.index==index?cache.draw:nullptr;
+    bool refreshed{};
+    auto result=gather(current,slot.publication(),programs,std::move(selected),*index,pose,count,material_base,
+                       reference?nullptr:&refreshed,packet!=nullptr);
+    if(!result) {
+        if(!packet || !refreshed || !current || current->vertices.empty())
+            throw FormatError("Missing retained model layout for deferred draw");
+        packet->layout_=current;
+        packet->pose_=slot.pin_cpu();
+        packet->publication_=slot.publication();
+        packet->owner_=owner;
+        packet->lod_=lod;
+    }
+    if(plan_reused)*plan_reused=refreshed;
+    record_model_draw(result && cache.draw==result,!result,refreshed,refreshed?current->vertices.size():0);
+    if(!result)return {};
+    if(cache.draw!=result)cache={&lods[lod],index,std::move(current)};
+    return result->vertices.empty()?nullptr:result;
+}
 
+std::shared_ptr<const ModelBaseVertices> RetainedModelDraws::select_section(ModelFramePoseCache& frame,
+    std::uint32_t owner,const SourceLiveModelBaseDrawTu15& draw,const RenderModel& model,
+    const SourceDynamicModelShaders& programs,std::span<const Transform> nodes,
+    const SourceModelShaderView& view,unsigned material_base,bool& reused,bool* plan_reused) {
+    static const bool verify=std::getenv("HALO2_VERIFY_VEHICLE_SECTIONS") ||
+        std::getenv("HALO2_VERIFY_SECTION_INDEX");
+    static const bool full=verify || std::getenv("HALO2_REFERENCE_VEHICLE_SECTION_SKIN");
+    // The frame owns the complete pose inputs. The section gather may
+    // evaluate just the selected ordinals when all FP effects are covered.
+    ModelSkinStream* compact{};
+    const auto builds=frame.builds();
+    const auto pose=frame.update_cpu({owner,draw.lod},model,nodes,false,full?nullptr:&compact);
+    if(pose.size()!=model.mesh.vertices.size())
+        throw FormatError("Section selection requires a complete WORLD pose");
+    const auto index=model_section_index(model);
+    const unsigned section=draw.unit.words[3]>>9&511u;
+    const auto ids=index->section(section);
+    if(ids.empty())throw FormatError("Live vehicle selected an unprepared original section/LOD");
+    std::vector<Draw> selected;
+    selected.push_back({section,source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16)),
+                        programs.select_parts({0,draw.coverage},view)});
+    auto &slot=frame.poses_.at({owner,draw.lod});
+    auto &cache=slot.sections[section];
+    auto current=cache.model==&model && cache.index==index?cache.draw:nullptr;
+    static const bool reference=std::getenv("HALO2_REFERENCE_VEHICLE_SECTION_PLANS")!=nullptr;
+    bool refreshed{};
+    auto result=gather(current,slot.publication(),programs,std::move(selected),*index,pose,ids.size(),
+                       material_base,reference?nullptr:&refreshed,false,compact);
+    reused=cache.draw==result;
+    if(!reused)cache={&model,index,std::move(current)};
+    if(plan_reused)*plan_reused=refreshed;
+    static const bool report=std::getenv("HALO2_VEHICLE_SECTION_PLAN_STATS")!=nullptr;
+    if(report) {
+        struct Stats {
+            unsigned long long changes{},hits{},vertices{};
+            ~Stats(){std::fprintf(stderr,"Vehicle section plans: changes=%llu hits=%llu vertices=%llu\n",changes,hits,vertices);}
+        };
+        thread_local Stats stats;
+        if(!reused)++stats.changes;
+        if(refreshed){++stats.hits;stats.vertices+=result->vertices.size();}
+    }
+    static const bool report_skin=std::getenv("HALO2_VEHICLE_SECTION_SKIN_STATS")!=nullptr;
+    if(report_skin) {
+        struct Stats {
+            unsigned long long requests{},compact{},poses{},corners{},inputs{},draws{},selected{};
+            ~Stats(){std::fprintf(stderr,"Vehicle section skins: requests=%llu compact=%llu poses=%llu corners=%llu inputs=%llu draws=%llu selected=%llu\n",
+                                  requests,compact,poses,corners,inputs,draws,selected);}
+        };
+        thread_local Stats stats;
+        ++stats.requests;
+        if(compact) {
+            ++stats.compact;
+            if(frame.builds()!=builds){++stats.poses;stats.corners+=pose.size();stats.inputs+=compact->unique_inputs();}
+            if(!reused){++stats.draws;stats.selected+=result->vertices.size();}
+        }
+    }
+    if(verify) {
+        std::vector<Vertex> vertices;
+        std::vector<std::uint32_t> ordinals;
+        model_section_select(model,pose,section,vertices,&ordinals);
+        programs.select_indexed(vertices,ordinals,{0,draw.coverage},view);
+        const auto level=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
+        for(auto& vertex:vertices) {
+            vertex.material+=material_base;
+            vertex.source_stipple_level=level;
+        }
+        if(ordinals!=result->ordinals || vertices.size()!=result->vertices.size() ||
+           (!vertices.empty() && std::memcmp(vertices.data(),result->vertices.data(),vertices.size()*sizeof(Vertex))))
+            throw FormatError("Retained vehicle section differs from current ordered source vertices");
+    }
+    return result;
+}
+
+std::shared_ptr<const RetainedModelDraws> RetainedModelDraws::repose(
+    const RetainedModelDraws& previous,std::uint64_t publication,std::span<const Vertex> pose,
+    ModelSkinStream* compact) {
+    // Repeated sections with different stipple can occupy one geometry
+    // run. Preserve the decision for every ordinal in the accepted output.
+    auto result=std::make_shared<RetainedModelDraws>();
+    result->draws=previous.draws;
+    result->material_base=previous.material_base;
+    result->shaders=previous.shaders;
+    result->publication=publication;
+    result->ordinals=previous.ordinals;
+    result->vertices.reserve(result->ordinals.size());
+    const bool carry=compact && compact->pending_;
+    if(compact)compact->materialize(result->ordinals);
+    if(carry) {
+        // An unchanged vehicle section retains all fields except the four
+        // deformed vectors. Its immutable source records and draw keys are
+        // the same, including material slots, stipple and unweighted inputs.
+        for(auto id:result->ordinals) {
+            auto& vertex=result->vertices.emplace_back(previous.vertices[result->vertices.size()]);
+            compact->expand(id,vertex);
+        }
+    } else for(auto id:result->ordinals) {
+        const auto& accepted=previous.vertices[result->vertices.size()];
+        auto& vertex=result->vertices.emplace_back(pose[id]);
+        if(compact)compact->expand(id,vertex);
+        vertex.material=accepted.material;
+        vertex.source_stipple_level=accepted.source_stipple_level;
+    }
+    result->material_runs=previous.material_runs;
+    result->material_runs.bank_=result->vertices;
+    return result;
+}
+
+std::shared_ptr<const ModelBaseVertices> RetainedModelDraws::gather(
+    std::shared_ptr<const RetainedModelDraws>& previous,std::uint64_t publication,
+    const SourceDynamicModelShaders& programs,std::vector<Draw> selected,const ModelSectionIndex& index,
+    std::span<const Vertex> pose,std::size_t count,unsigned material_base,bool* refreshed,bool defer,
+    ModelSkinStream* compact) {
+    const bool same=previous && previous->shaders==&programs && previous->material_base==material_base &&
+        (previous->publication==publication || refreshed) && *previous->draws==selected;
+    if(same && previous->publication==publication)return previous;
+
+    if(same && refreshed) {
+        *refreshed=true;
+        if(defer && !previous->vertices.empty())return {};
+        previous=repose(*previous,publication,pose,compact);
+        return previous;
+    }
     auto result=std::make_shared<RetainedModelDraws>();
     result->material_base=material_base;
     result->vertices.reserve(count);result->ordinals.reserve(count);
     for(const auto& draw:selected) {
         SourceDynamicModelShaders::PartLookup lookup{programs.parts_,draw.slots};
-        for(const auto id:index->section(draw.section)) {
+        const auto ids=index.section(draw.section);
+        if(compact)compact->materialize(ids);
+        for(const auto id:ids) {
+            // PartLookup reads only the immutable section and part identity.
             const auto material=lookup(pose[id]);
             if(material==0xffffffffu)continue;
             auto& vertex=result->vertices.emplace_back(pose[id]);
+            if(compact)compact->expand(id,vertex);
             vertex.material=material+material_base;vertex.source_stipple_level=draw.stipple;
             result->material_runs.append(vertex.material);
             result->ordinals.push_back(id);
         }
     }
-    if(result->vertices.empty())return {};
     result->material_runs.publish(result->vertices);
-    result->draws=std::move(selected);result->publication=slot.publication();result->shaders=&programs;
-    slot.selection=result;
+    result->draws=std::make_shared<const std::vector<Draw>>(std::move(selected));
+    result->publication=publication;result->shaders=&programs;
+    previous=result;
     return result;
 }
 std::optional<std::vector<Vertex>> source_live_model_base_vertices_tu15(
@@ -255,6 +564,7 @@ struct Reader {
         return word(model+0x28u)+index*92u;
     }
 };
+bool copy_base_palette(const Reader&,SourceLiveModelBaseDrawTu15&);
 }
 std::vector<Vertex> source_live_model_collector_vertices_tu15(PhysicsLiveWorldTu15& world,
     const SourceObjectDrawCollector& collector,unsigned ordinal,const RenderModel& model,
@@ -367,6 +677,11 @@ ObjectColors source_live_model_base_colors_tu15(const SourceLiveModelBaseDrawTu1
 std::vector<SourceLiveModelBaseDrawTu15> SourceLiveModelBaseSelectionTu15::copy(
     PhysicsLiveWorldTu15& world,const SourceDrawUnitState& state,
     const std::function<bool(const SourceCullDrawUnit&)>& available)const {
+    return copy(world,state,available,GeometryRetention::complete);
+}
+std::vector<SourceLiveModelBaseDrawTu15> SourceLiveModelBaseSelectionTu15::copy(
+    PhysicsLiveWorldTu15& world,const SourceDrawUnitState& state,
+    const std::function<bool(const SourceCullDrawUnit&)>& available,GeometryRetention retention)const {
     if(state.main_prefix!=state.draw_count || state.draw_count>state.units.size())
         throw FormatError("live base handoff requires the completed main prefix before secondary queries");
     const Reader r{world.memory()};std::vector<SourceLiveModelBaseDrawTu15> result;
@@ -393,9 +708,14 @@ std::vector<SourceLiveModelBaseDrawTu15> SourceLiveModelBaseSelectionTu15::copy(
         out.color_count=r.get<std::uint8_t>(context+0x74u);
         if(out.color_count>4)throw FormatError("live base colors exceed the original four-channel bank");
         for(unsigned i=0;i<out.color_count;++i)out.packed_colors[i]=r.word(context+0x64u+i*4u);
-        out.geometry=source_live_model_command_geometry_tu15(world,unit);
-        out.palette_rows=source_live_model_palette_rows_tu15(world,unit,out.geometry);
-        if(out.geometry.geometry.resident) {
+        bool resident;
+        if(retention==GeometryRetention::selected_palette)resident=copy_base_palette(r,out);
+        else {
+            out.geometry=source_live_model_command_geometry_tu15(world,unit);
+            out.palette_rows=source_live_model_palette_rows_tu15(world,unit,out.geometry);
+            resident=out.geometry.geometry.resident;
+        }
+        if(resident) {
             const auto model=r.model(unit),count=r.word(model+0x74u);
             if(count==1u) {
                 const auto header=r.word(model+0x78u);
@@ -564,8 +884,7 @@ SourceCullDrawBanks source_live_model_cull_geometry_tu15(
         const Reader r{world.memory()};
         SourceCullOwnerPose pose;pose.owner=r.word(context);
         if(pose.owner!=0xffffffffu) {
-            (void)world.object_body(pose.owner);
-            const auto body=r.word(r.word(r.word(0x4ecbd0u)+0x44u)+(pose.owner&65535u)*12u+8u);
+            const auto body=world.render_object_body(pose.owner);
             const auto bytes=r.get<std::int16_t>(body+0x114u),offset=r.get<std::int16_t>(body+0x116u);
             if(bytes<0 || bytes%52 || offset<0)throw FormatError("live model WORLD node bank is malformed");
             const unsigned count=unsigned(bytes)/52u;
@@ -631,6 +950,18 @@ SelectedPalette copy_selected_palette(const SourceCullDrawUnit& unit,const Comma
             selected.count*sizeof(PaletteMatrix));
     }
     return selected;
+}
+
+bool copy_base_palette(const Reader& r,SourceLiveModelBaseDrawTu15& out) {
+    // Validate the entire resource even for an explicit transform. Copy the
+    // selected rows before any observer or secondary query can reuse the arena.
+    const auto palette=read_model_command_banks(r,out.unit,nullptr);
+    if(out.unit.words[7])out.palette_rows=rigid_palette_rows(r,out.unit.words[7]);
+    else {
+        const auto selected=copy_selected_palette(out.unit,palette,out.palette_rows);
+        if(selected.fault)throw FormatError(selected.fault);
+    }
+    return palette.resident;
 }
 
 void assign_presented_palette_rows(const Reader& r,const SourceCullDrawUnit& unit,

@@ -65,7 +65,9 @@ using SourceShadowRootCompletedTu15=std::function<void(PhysicsLiveWorldTu15&,
 // retains its input GP fields and receives final FP. Empty uses the literal parent.
 using SourceShadowCommandsTu15=std::function<void(SourcePhysicsWorldRuntimeAbi&,const std::function<void()>&)>;
 // Full retains every route and queue for observers. Synchronous drawing consumes
-// one root at a time, omits secondary queue snapshots and returns an empty vector.
+// one root at a time and returns an empty vector. This internal scene path
+// omits secondary queues and the coverage, overrides and sections columns.
+// Callers inspecting those columns must request full retention.
 enum class SourceShadowRootRetentionTu15 { full, synchronous_draw };
 std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
     PhysicsLiveWorldTu15&,std::span<const SourceShadowCandidate>,const SourceShadowAdmissionObserverTu15& = {},

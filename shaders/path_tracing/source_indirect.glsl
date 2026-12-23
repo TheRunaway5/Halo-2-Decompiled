@@ -11,13 +11,15 @@ bool traceBakedGuide(TraceMaterial material,vec4 guide) {
     return (material.colorGuide.x==1u || material.colorGuide.x==2u) && guide.a>0.0;
 }
 bool traceSourceIndirectAvailable(TraceMaterial material,vec4 guide,uint bounce) {
-    return bounce>0u && traceBakedGuide(material,guide);
+    // A wall seen from the bridge must sample current exterior visibility
+    // and continue the diffuse path, even if it also has a lightmap.
+    return !traceWindowGI() && bounce>0u && traceBakedGuide(material,guide);
 }
 vec3 traceSourceIndirect(vec4 guide) {return 2.0*guide.rgb;}
 // Preserve authenticated interior lighting at the visible pixel. Authored
 // distant lights retain their traced outdoor visibility/shadow route instead.
 bool tracePrimarySourceAvailable(TraceMaterial material,vec4 guide) {
-    if(!traceBakedGuide(material,guide))return false;
+    if(traceWindowGI() || !traceBakedGuide(material,guide))return false;
     [[dont_unroll]] for(uint n=0u;n<traceScene.counts.z;++n)
         if(traceLights[n].position_radius.w<0.0)return false;
     return true;

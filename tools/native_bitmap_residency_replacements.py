@@ -25,13 +25,18 @@ HOOK = ('\n    if(halo2::native_bitmap_residency_detail::bridge(s,[](auto &v,std
 PEEK_BODY = re.compile(r'^static void run_12f800\(WorldState &s\) \{.*?^\}', re.M | re.S)
 PEEK_PIN = '4a5047fe37314de3d82a37afc9752e9c15da6e35e77ab8f7052457ca016162a8'
 PEEK_CHILDREN = (('12f851', '12f7c0', '12f856'), ('12f867', '12f470', '12f86c'))
-PEEK_HOOK = ('\n    if(halo2::native_bitmap_residency_detail::bridge_peek(s,'
+PEEK_HOOK = ('\n    switch(halo2::native_bitmap_residency_detail::bridge_peek(s,'
              '[](auto &v,std::uint32_t target,std::uint32_t,bool) {\n'
              '        switch(target) {\n' +
              ''.join(f'        case 0x{p}u: run_{p}(v); return;\n' for _, p, _ in PEEK_CHILDREN) +
              '        default: throw std::logic_error("Unknown bitmap peek child");\n'
              '        }\n'
-             '    }))return;\n')
+             '    })) {\n'
+             '    case 0: return;\n' +
+             ''.join(f'    case 0x{p}u: goto L{p};\n' for _, _, p in PEEK_CHILDREN) +
+             '    case 0xffffffffu: break;\n'
+             '    default: throw std::logic_error("Unexpected bitmap peek continuation");\n'
+             '    }\n')
 
 
 def digest(text):
@@ -55,6 +60,16 @@ def bound_body(prepared):
     body = retained(prepared)
     opening = body.index('{') + 1
     return body[:opening] + HOOK + body[opening:]
+
+
+def bound_peek(peek):
+    for site, target, resume in PEEK_CHILDREN:
+        call = f's.push(0x{site}u,0x{resume}u);run_{target}(s);\n'
+        if peek.count(call + f's.instruction_literal(0x{resume}u);') != 1:
+            raise ValueError(f'Changed bitmap peek continuation at {resume}')
+        peek = peek.replace(call, call + f'L{resume}: ', 1)
+    opening = peek.index('{') + 1
+    return peek[:opening] + PEEK_HOOK + peek[opening:]
 
 
 def install(canonical, output):
@@ -85,5 +100,5 @@ def install(canonical, output):
     prepared_peek = PEEK_BODY.search(output)
     if not prepared_peek:
         raise ValueError('Prepared bitmap peek body missing')
-    opening = prepared_peek.start() + prepared_peek[0].index('{') + 1
-    return output[:opening] + PEEK_HOOK + output[opening:], ['12f910', '12f800']
+    bound = bound_peek(prepared_peek[0])
+    return output[:prepared_peek.start()] + bound + output[prepared_peek.end():], ['12f910', '12f800']

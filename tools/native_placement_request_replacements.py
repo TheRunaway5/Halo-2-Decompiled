@@ -30,8 +30,10 @@ def install(canonical, output):
     if digest(raw) != raw_pin:
         raise ValueError(f'Canonical TU1.5 placement request in {entry} changed')
     prepared = function(output, OWNER)
+    # The SandboxSpecial copy already invokes its own local BCDF0.
+    routed = '<true>' if entry == 'source_run_physics_live_support_tu15' else ''
     native = f'''static void {OWNER}(WorldState &s) {{
-    halo2::native_tu15_placement_request::initialize(s, [](WorldState &value) {{ {lookup} }});
+    halo2::native_tu15_placement_request::initialize{routed}(s, [](WorldState &value) {{ {lookup} }});
 }}'''
     if prepared == native and output.count(INCLUDE) == 1:
         return output, ['b9960']

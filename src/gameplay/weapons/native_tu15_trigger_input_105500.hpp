@@ -2,6 +2,7 @@
 
 #include "physics/runtime/native_tu15_live_support_leaves.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
+#include "physics/runtime/native_tu15_frame_wake_chain.hpp"
 
 namespace halo2::native_weapon_trigger_input_tu15 {
 
@@ -177,8 +178,10 @@ struct Frame {
         if (command & wake_mask) {
             at(0x1055dbu);
             registers[eax] = registers[ebp];
-            push(0x1055ddu, 0x1055e2u);
-            wake_object(state);
+            if (!native_frame_wake_chain::transfer_live(state, 0x1055ddu, 0x1055e2u, registers[eax])) {
+                push(0x1055ddu, 0x1055e2u);
+                wake_object(state);
+            }
         }
 
         constexpr std::array saved{edi, esi, ebp, ebx};

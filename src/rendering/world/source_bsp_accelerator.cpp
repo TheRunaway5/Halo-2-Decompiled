@@ -2,8 +2,12 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <optional>
-#include <set>
+#if defined(__SSE__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 
 namespace halo2 {
 namespace {
@@ -35,7 +39,9 @@ float integer_coordinate(std::uint32_t value,float inverse) {
     return float(double(integer)*double(inverse));
 #endif
 }
+#if !defined(__SSE__) && !defined(_M_X64)
 bool negative(float value) {return (std::bit_cast<std::uint32_t>(value)>>31)!=0;}
+#endif
 struct Code {
     std::span<const std::byte> bytes;
     unsigned byte(std::size_t at)const {
@@ -69,7 +75,7 @@ std::array<std::size_t,2> children(const Code&c,std::size_t pc,unsigned op) {
     const unsigned length=op>=0x20?3:4;
     return {pc+length,pc+length+c.byte(pc+length-1)};
 }
-void validate(const Code&c) {
+void validate_stream(const Code&c) {
     // One visited bit per bytecode offset, reused across queries. Offsets past
     // the tree are never revisited: their first byte read throws.
     thread_local std::vector<std::uint64_t> seen;
@@ -95,6 +101,21 @@ void validate(const Code&c) {
         }
     }
 }
+void validate(const Code& c) {
+    // Both query kinds validate every reachable branch, including branches a
+    // particular view will reject. Keep that proof only for the identical
+    // byte stream. The caller can edit or recycle its storage between calls.
+    static const bool reference=[] {
+        const auto* p=std::getenv("HALO2_REFERENCE_BSP_CULL_REUSE");return p&&*p&&*p!='0';
+    }();
+    if(reference || c.bytes.size()<32 || c.bytes.size()>16384)return validate_stream(c);
+    thread_local std::array<std::vector<std::byte>,256> streams;
+    const auto address=reinterpret_cast<std::uintptr_t>(c.bytes.data());
+    auto& saved=streams[((address>>4)^(address>>12)^(address>>20))%streams.size()];
+    if(saved.size()==c.bytes.size()&&!std::memcmp(saved.data(),c.bytes.data(),saved.size()))return;
+    validate_stream(c);
+    saved.assign(c.bytes.begin(),c.bytes.end());
+}
 struct State {
     std::uint32_t key{},property{};
     std::array<std::uint32_t,3> offset{};
@@ -102,16 +123,57 @@ struct State {
 };
 struct Box {ShaderVector lower{},upper{};};
 enum class Classification {outside,inside,partial};
+#if defined(__SSE__) || defined(_M_X64)
+struct PlaneGroup {
+    __m128 nx,ny,nz,d,ax,ay,az;
+};
+#else
 struct Plane {ShaderVector normal{},absolute{};float distance{};};
+#endif
 struct Visitor {
     Code code;
     float inverse{};
+#if defined(__SSE__) || defined(_M_X64)
+    std::array<PlaneGroup,8> groups;
+    unsigned group_count{};
+#else
     std::vector<Plane> planes;
+#endif
     std::optional<ShaderVector> sphere;
     std::vector<std::uint32_t> direct,ranges;
     std::size_t direct_capacity{},range_capacity{};
     unsigned steps{};
     explicit Visitor(Code input):code(input){}
+    void set_planes(std::span<const ShaderVector> source,const ShaderVector& info) {
+        // TU1.5 repeats the first plane of the last group in its spare lanes.
+        // Pack once per query so every visited box uses the original SSE
+        // groups, including all lanes of a group rejected by MOVMSKPS.
+        for(std::size_t first=0;first<source.size();first+=4) {
+#if defined(__SSE__) || defined(_M_X64)
+            __m128 rows[4];
+#endif
+            const auto count=std::min<std::size_t>(4,source.size()-first);
+            for(unsigned lane=0;lane<count;++lane) {
+                const auto& p=source[first+lane];
+                for(float value:p)if(!std::isfinite(value))throw FormatError("nonfinite BSP accelerator plane");
+                const auto d=add(add(add(mul(p[0],info[0]),mul(p[1],info[1])),mul(p[2],info[2])),p[3]);
+#if defined(__SSE__) || defined(_M_X64)
+                rows[lane]=_mm_set_ps(add(d,d),p[2],p[1],p[0]);
+#else
+                Plane plane;plane.normal=p;plane.distance=add(d,d);
+                for(unsigned i=0;i<3;++i)plane.absolute[i]=std::bit_cast<float>(std::bit_cast<std::uint32_t>(p[i])&0x7fffffffu);
+                planes.push_back(plane);
+#endif
+            }
+#if defined(__SSE__) || defined(_M_X64)
+            for(auto lane=count;lane<4;++lane)rows[lane]=rows[0];
+            _MM_TRANSPOSE4_PS(rows[0],rows[1],rows[2],rows[3]);
+            const auto sign=_mm_set1_ps(-0.f);
+            groups[group_count++]={rows[0],rows[1],rows[2],rows[3],_mm_andnot_ps(sign,rows[0]),
+                _mm_andnot_ps(sign,rows[1]),_mm_andnot_ps(sign,rows[2])};
+#endif
+        }
+    }
     void step() {
         if(++steps>1000000)throw FormatError("BSP accelerator traversal budget exceeded");
     }
@@ -149,6 +211,22 @@ struct Visitor {
         std::array<float,3> center,radius;
         for(unsigned i=0;i<3;++i){center[i]=add(box.lower[i],box.upper[i]);radius[i]=sub(box.upper[i],box.lower[i]);}
         bool inside=true;
+#if defined(__SSE__) || defined(_M_X64)
+        const auto dot=[](__m128 x,__m128 y,__m128 z,__m128 d,const auto& xyz) {
+            return _mm_add_ps(_mm_add_ps(_mm_mul_ps(x,_mm_set1_ps(xyz[0])),_mm_mul_ps(y,_mm_set1_ps(xyz[1]))),
+                              _mm_add_ps(_mm_mul_ps(z,_mm_set1_ps(xyz[2])),d));
+        };
+        for(unsigned i=0;i<group_count;++i) {
+            const auto& p=groups[i];
+            const auto extent=dot(p.ax,p.ay,p.az,_mm_setzero_ps(),radius);
+            const auto distance=dot(p.nx,p.ny,p.nz,p.d,center);
+            if(_mm_movemask_ps(_mm_sub_ps(distance,extent))!=15)return Classification::outside;
+            // The inside test can still raise an SSE exception after an
+            // earlier group found a partial box. Never short-circuit it.
+            const volatile int signs=_mm_movemask_ps(_mm_add_ps(distance,extent));
+            inside&=signs==15;
+        }
+#else
         for(std::size_t first=0;first<planes.size();first+=4) {
             // 2DC642..2DC69E /2DC7A0..2DC7FC /2DC9E0..2DCA3C.
             // MOVMSKPS observes the sign bit, including negative zero.
@@ -167,6 +245,7 @@ struct Visitor {
             if(outside)return Classification::outside;
             for(unsigned lane=0;lane<4;++lane)if(!negative(add(distance[lane],extent[lane])))inside=false;
         }
+#endif
         return inside?Classification::inside:Classification::partial;
     }
     void key_or_property(std::size_t&pc,State&s,bool&local,unsigned op) {
@@ -291,13 +370,7 @@ SourceBspAcceleratorResult source_bsp_accelerator_query0(
         if(!std::isfinite(visitor.inverse))throw FormatError("BSP accelerator inverse scale overflows");
         visitor.direct=direct;visitor.ranges=ranges;
         visitor.direct_capacity=direct_capacity;visitor.range_capacity=range_capacity;
-        for(const auto&p:planes) {
-            for(float value:p)if(!std::isfinite(value))throw FormatError("nonfinite BSP accelerator plane");
-            Plane plane;plane.normal=p;
-            for(unsigned i=0;i<3;++i)plane.absolute[i]=std::bit_cast<float>(std::bit_cast<std::uint32_t>(p[i])&0x7fffffffu);
-            plane.distance=add(add(add(mul(p[0],info[0]),mul(p[1],info[1])),mul(p[2],info[2])),p[3]);
-            plane.distance=add(plane.distance,plane.distance);visitor.planes.push_back(plane);
-        }
+        visitor.set_planes(planes,info);
         Box box;box.upper.fill(x87_product(visitor.inverse,16777216.f));
         visitor.walk(0,{},box);
         if(visitor.ranges.size()%2)throw FormatError("BSP accelerator produced incomplete range endpoint pair");

@@ -2,6 +2,7 @@
 #include "halo2/theater.hpp"
 #include "halo2/native_player_profile.hpp"
 #include "halo2/online_match_session.hpp"
+#include "halo2/system_link_session.hpp"
 #include "halo2/gameplay_font_source.hpp"
 #include "halo2/source_runtime_resource_preparation.hpp"
 #include "halo2/hud.hpp"
@@ -23,6 +24,9 @@ void select_multiplayer_mode_authority(MultiplayerOptions &options) {
     options.source_object_world=true;
 }
 namespace {
+bool theater_replica(const MultiplayerOptions &options) {
+  return options.theater && !options.theater->film().snapshots.empty();
+}
 TagSystem world_tags(std::shared_ptr<const Cache> cache, std::size_t bsp) {
   TagSystem tags(std::move(cache));
   tags.load_bsp(bsp);
@@ -30,6 +34,9 @@ TagSystem world_tags(std::shared_ptr<const Cache> cache, std::size_t bsp) {
 }
 std::shared_ptr<const Cache> admitted_world_cache(std::shared_ptr<const Cache> cache,
     const MultiplayerOptions &options) {
+  if (options.forge_variant && (options.campaign_difficulty || options.theater ||
+      options.replay || !options.native_spawn_inputs.empty()))
+    throw FormatError("Forge requires live multiplayer with authored map starts");
   if(cache->is_mcc()) {
     if(!cache->original_data() || cache->original_data()->image!=OriginalData::Image::TitleUpdate15)
       throw FormatError("MCC gameplay requires its genuine TU1.5 source owner");
@@ -42,7 +49,8 @@ LevelContent world_content(const Cache &cache,const MultiplayerOptions &options,
     std::optional<ScriptProgram> &script_input) {
   if(options.campaign_difficulty && (*options.campaign_difficulty<0 || *options.campaign_difficulty>3))
     throw FormatError("Campaign physical roster requires original difficulty0..3");
-  auto content=cache.load_content(options.bsp,!options.campaign_difficulty,source_game_variant(options.variant));
+  auto content=cache.load_content(options.bsp,!options.campaign_difficulty,
+                                  source_game_variant(options.variant),options.forge_variant || options.forge_slot);
   if(script_input) {
     if(options.online_match || options.host_port || !options.join.empty() || options.dedicated)
       throw FormatError("Declared script inputs require an offline acceptance world");
@@ -59,7 +67,7 @@ SlayerRules world_rules(const Cache& cache,const MultiplayerOptions& options,con
   auto rules=source_variant?multiplayer_source_rules(variant,true):slayer_rules(variant,true);
   if(!options.selected_profiles.empty() && options.selected_profiles.size()!=options.local_players)
     throw FormatError("Selected profiles must provide one complete record per local player");
-  if((!options.selected_teams.empty() || rules.team_mode) &&
+  if(!theater_replica(options) && (!options.selected_teams.empty() || rules.team_mode) &&
       (options.selected_teams.size()!=options.local_players ||
        std::any_of(options.selected_teams.begin(),options.selected_teams.end(),
            [](auto team){return team<0 || team>7;})))
@@ -72,7 +80,7 @@ SlayerRules world_rules(const Cache& cache,const MultiplayerOptions& options,con
     throw FormatError("Selected session has no authored starting weapon");
   if(rules.custom!=CustomSlayer::none || rules.defusal) {
     rules.weapon_choices=cache.multiplayer_weapon_choices();
-    if(rules.custom==CustomSlayer::infection && options.local_players<2 && !options.host_port && options.join.empty() && !options.online_match && !options.dedicated)throw FormatError("Infection requires at least two players");
+    if(rules.custom==CustomSlayer::infection && options.local_players<2 && !options.host_port && options.join.empty() && !options.online_match && !options.dedicated && !theater_replica(options))throw FormatError("Infection requires at least two players");
   }
   if(options.session_random_seed)rules.random_seed=*options.session_random_seed;
   if(rules.defusal && std::ranges::none_of(variant.values,[](const auto &value){
@@ -85,7 +93,7 @@ std::shared_ptr<const std::filesystem::path> source_storage(
   if(shadow&&(!cache.original_data()||cache.original_data()->image!=OriginalData::Image::TitleUpdate15||rules.custom!=CustomSlayer::none||rules.defusal))
     throw FormatError("Source shadow requires actual Xbox TU1.5 gameplay and a supported source engine");
   // Clients consume the authority's WORLD nodes and completed death observer.
-  if(!shadow&&(!options.join.empty() || (options.online_match &&
+  if(!shadow&&(theater_replica(options) || !options.join.empty() || (options.online_match &&
       options.online_match->host()!=options.online_match->self())))return {};
   const bool automatic=cache.original_data() &&
       cache.original_data()->image==OriginalData::Image::TitleUpdate15 &&
@@ -210,7 +218,7 @@ std::unique_ptr<MultiplayerObjectRuntime> object_world(
 bool source_replica_world(const Cache &cache,const MultiplayerOptions &options,
     const MultiplayerObjectRuntime *world) {
   return !world && cache.original_data() && cache.original_data()->image==OriginalData::Image::TitleUpdate15 &&
-      (!options.join.empty() || (options.online_match && options.online_match->host()!=options.online_match->self()));
+      (theater_replica(options) || !options.join.empty() || (options.online_match && options.online_match->host()!=options.online_match->self()));
 }
 std::function<std::uint32_t()> result_clock_source(const std::shared_ptr<PhysicsLiveClockSource> &clock) {
   if(!clock)return {};
@@ -225,7 +233,8 @@ struct MultiplayerMapAssets::Huds {
 };
 MultiplayerMapAssets::MultiplayerMapAssets(const MultiplayerOptions& options)
     :map_(options.map),shared_(options.shared_maps),xbe_(options.gameplay_xbe),
-     bsp_(options.bsp),variant_(source_game_variant(options.variant)),custom_fingerprint_(custom_slayer_fingerprint(0,options.variant)),campaign_difficulty_(options.campaign_difficulty) {
+     bsp_(options.bsp),variant_(source_game_variant(options.variant)),custom_fingerprint_(custom_slayer_fingerprint(0,options.variant)),campaign_difficulty_(options.campaign_difficulty),
+     forge_templates_(options.forge_variant || options.forge_slot) {
   if(options.online_match || options.host_port || !options.join.empty() || options.dedicated ||
      options.replay || !options.input_script.empty() || options.prepared_world)
     throw FormatError("Countdown assets require a fresh offline map request");
@@ -262,6 +271,7 @@ float MultiplayerMapAssets::hud_sensor_range(std::uint32_t biped,std::uint32_t w
 }
 bool MultiplayerMapAssets::matches(const MultiplayerOptions& options) const {
   return map_==options.map && shared_==options.shared_maps && xbe_==options.gameplay_xbe && bsp_==options.bsp &&
+      forge_templates_==(options.forge_variant || options.forge_slot) &&
       variant_.bytes==source_game_variant(options.variant).bytes && custom_fingerprint_==custom_slayer_fingerprint(0,options.variant) && campaign_difficulty_==options.campaign_difficulty &&
       !options.online_match && !options.host_port && options.join.empty() && !options.dedicated && !options.replay;
 }
@@ -437,7 +447,9 @@ MultiplayerPreparedWorld::MultiplayerPreparedWorld(const MultiplayerOptions& opt
    starting_weapon_(options.starting_weapon),variant_(source_game_variant(options.variant)),custom_fingerprint_(custom_slayer_fingerprint(0,options.variant)),
    teams_(options.selected_teams),profiles_(options.selected_profiles),seed_(options.session_random_seed),
    source_object_world_(options.source_object_world),campaign_difficulty_(options.campaign_difficulty),source_object_savegame_directory_(options.source_object_savegame_directory),
-   native_spawn_inputs_(options.native_spawn_inputs),shadow_(shadow!=nullptr) {
+   native_spawn_inputs_(options.native_spawn_inputs),forge_variant_(options.forge_variant),shadow_(shadow!=nullptr) {
+  if (forge_variant_)
+    match.apply_forge(*forge_variant_, false);
   match.bind_native_first_person_cache(cache);
   if(assets){gameplay_fonts=assets->fonts;map_assets=std::move(assets);}
   if(!options.native_spawn_inputs.empty() && (options.online_match || options.host_port || !options.join.empty() || options.dedicated))
@@ -456,15 +468,17 @@ MultiplayerPreparedWorld::MultiplayerPreparedWorld(const MultiplayerOptions& opt
   // can be promoted, and an imported cut adopts the producer's mode and
   // rewind history. Joining clients only retain the mode value.
   match.configure_netcode(resolve_netcode_mode(options.netcode_mode),cache,options.bsp,
-      shadow || (options.join.empty() &&
+      shadow || (!theater_replica(options) && options.join.empty() &&
       (!options.online_match || options.online_match->host()==options.online_match->self())));
   if(cache->original_data() && cache->original_data()->melee_constants)
     match.configure_melee_animation(cache,*cache->original_data()->melee_constants);
   if(cache->original_data() && cache->original_data()->grenade_constants)
     match.configure_grenades(cache,*cache->original_data()->grenade_constants);
   // A private presentation world must retain the producer's complete authored
-  // replicated bindings when validating its native checkpoint, including LAN.
-  if(shadow || options.host_port || options.online_match)
+  // replicated bindings when validating its native checkpoint. A System Link
+  // host requesting a dynamically assigned port is also a producer.
+  if(shadow || options.host_port || options.online_match ||
+      (options.system_link_session && options.system_link_session->host()))
     for(unsigned representation:source_session_player_representations(content,match.source_game_type()))
       if(representation<content.player_representations.size() &&
           content.player_representations[representation].biped.datum!=null_datum)
@@ -479,7 +493,7 @@ MultiplayerPreparedWorld::MultiplayerPreparedWorld(const MultiplayerOptions& opt
     }
     bind_source_local_views(shadow->locals);
     if(match.source_engine_owned_ && !options.defer_initial_player_spawn)match.step({});
-  }else if(!options.online_match && options.join.empty())
+  }else if(!options.online_match && options.join.empty() && !theater_replica(options))
     for(unsigned i=0;i<options.local_players;++i)
       local_slots.push_back(match.join(options.selected_profiles.empty()?"Player "+std::to_string(i+1):
           native_player_configuration_name(options.selected_profiles[i]),
@@ -538,7 +552,7 @@ bool MultiplayerPreparedWorld::matches(const MultiplayerOptions& options) const 
       bsp_==options.bsp && players_==options.local_players && starting_weapon_==options.starting_weapon &&
       variant_.bytes==source_game_variant(options.variant).bytes && custom_fingerprint_==custom_slayer_fingerprint(0,options.variant) && teams_==options.selected_teams &&
       profiles_==options.selected_profiles && seed_==options.session_random_seed &&
-      source_object_world_==options.source_object_world &&
+      source_object_world_==options.source_object_world && forge_variant_==options.forge_variant &&
       campaign_difficulty_==options.campaign_difficulty &&
       source_object_savegame_directory_==options.source_object_savegame_directory && same_spawns;
 }

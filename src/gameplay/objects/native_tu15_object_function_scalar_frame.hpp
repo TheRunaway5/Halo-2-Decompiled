@@ -105,11 +105,10 @@ public:
     }
     KeyRoute select_key() {
         at(0xbcbd1u); state.flags.logic(g(di), 4);
-        if (zero_at(0xbcbd3u)) return KeyRoute::constant_one;
-        compare_symbol(0xbcbd9u, 0x30005a6u);
-        if (zero_at(0xbcbdfu)) return KeyRoute::constant_one;
-        compare_symbol(0xbcbe5u, 0x40005a7u);
-        return zero_at(0xbcbebu) ? KeyRoute::constant_zero : KeyRoute::lookup;
+        return key_route(zero_at(0xbcbd3u), [this](auto pc, auto key, auto branch) {
+            compare_symbol(pc, key);
+            return zero_at(branch);
+        });
     }
     bool has_datum() {
         at(0xbcbfcu); state.flags.minus(g(bx), 0xffffffffu, 4);

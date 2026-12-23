@@ -1,6 +1,7 @@
 #pragma once
 #include "halo2/effect_light_draw.hpp"
 #include "halo2/effect_light.hpp"
+#include "halo2/resident_sphere_pass.hpp"
 
 namespace halo2::pstencil {
 // One immutable shader/light residency bank for a scene's model sections.
@@ -12,6 +13,7 @@ public:
         unsigned slot{};
         std::shared_ptr<const Material> authored;
         MenuWorldSourcePass pass;
+        ResidentSpherePass sphere;
     };
     SharedLightMaterials(const Cache&,Mesh&);
     ~SharedLightMaterials();

@@ -5,6 +5,7 @@
 #include "source_live_shadow_queue_columns.hpp"
 #include <bit>
 #include <cstring>
+#include <cstdlib>
 #include <cmath>
 
 namespace halo2 {
@@ -34,9 +35,16 @@ void main_queues(PhysicsLiveWorldTu15& world,const SourceBspAdmission& bsp,
             queue.streams[n]=header.u32(8u+n*4u);
         if(!queue.rows.empty())queue.columns.require_main(memory,queue.streams,queue.rows.size());
     }
-    for(const auto& row:main.objects)(void)world.object_body(row.id);
+    world.validate_render_objects(main);
+    static const bool single=std::getenv("HALO2_REFERENCE_QUEUE_INPUTS")!=nullptr;
     for(const auto& queue:queues) {
         const auto& stream=queue.streams;
+        if(publish && !single) {
+            detail::publish_shadow_queue_rows(queue.rows,stream,
+                [&](auto inputs){world.write_source_call_inputs(inputs);});
+            put(queue.header+4u,std::int16_t(queue.rows.size()));
+            continue;
+        }
         if(!publish && Bytes(memory.view(queue.header+4u,2)).u16(0)!=queue.rows.size())
             throw FormatError("TU1.5 shadow selection lost its completed main queue count");
         for(unsigned n=0;n<queue.rows.size();++n) {

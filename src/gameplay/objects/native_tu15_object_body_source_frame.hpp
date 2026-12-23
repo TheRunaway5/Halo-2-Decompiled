@@ -36,6 +36,8 @@ template<class State,class Continue,class Before,class Sites=ActualSites,bool Ob
         if(s_.observe){Base::store(sites_(pc),address,value,[]{},true);return;}
         std::array<std::byte,4>bytes{};
         for(unsigned n=0;n<4;++n)bytes[n]=std::byte(value>>(8u*n));
+        if(!native_raw_x87_detail::scoped_access_reference() &&
+           s_.memory.try_callback_free_write(address,bytes))return;
         io([&]{s_.memory.write(address,bytes);});
     }
     void push(std::uint32_t pc,std::uint32_t value,std::uint32_t next){

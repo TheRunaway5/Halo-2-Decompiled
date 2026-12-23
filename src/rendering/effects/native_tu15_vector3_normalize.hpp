@@ -6,6 +6,7 @@
 // HALO2_REFERENCE_VECTOR3_NORMALIZE=1 restores the translated body.
 // HALO2_VERIFY_VECTOR3_NORMALIZE=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 #include "physics/runtime/physics_solver_internal.hpp"
@@ -143,7 +144,15 @@ struct Adapter : Port<State> {
 
     void run() {
         Memory<Adapter> memory{*this};
-        logic::normalize(memory, *this, this->gp[ecx]);
+        try {
+            logic::normalize(memory, *this, this->gp[ecx]);
+        } catch (...) {
+            // A borrowed birth observer can still run into a bad vector
+            // page or a full x87 stack. Retain the partial Xbox frame.
+            this->s.gp = this->gp;
+            this->s.flags = this->flags;
+            throw;
+        }
     }
 };
 
@@ -152,7 +161,7 @@ bool bridge(State &state, Reference reference, Spill spill) {
     return run_owner(state, 0x4efa0u, 0x4effdu, reference_mode(), verify_mode(), coverage(), summary(), reference,
         [&](State &v, std::uint32_t *cursor, Trace<State> *trace) {
             return Adapter<State, Spill>{v, cursor, trace, spill};
-        });
+        }, native_particle_birth_observer_detail::active(state));
 }
 
 } // namespace halo2::native_vector3_normalize_detail

@@ -1,4 +1,6 @@
 #include "halo2/particle_material.hpp"
+#include "particle_material_owner.hpp"
+#include "../bitmap_cache_internal.hpp"
 #include "halo2/texture.hpp"
 #include "halo2/mcc_particle_alpha_multiply_add.hpp"
 #include "halo2/mcc_particle_pc_projection.hpp"
@@ -140,6 +142,41 @@ MaterialPass project_mcc_particle_alpha_multiply_add_pass(const MaterialPass& so
   result.texture_states.assign(2,decode_texture_state(sampler));
   return result;
 }
+std::shared_ptr<const ParticleMaterial> particle_material_owner(
+    const Cache& cache,std::uint32_t datum,unsigned layer,unsigned pass,unsigned implementation) {
+  const auto load=[&] {
+    return std::make_shared<const ParticleMaterial>(
+        cache.load_particle_material(datum,layer,pass,implementation));
+  };
+  auto* owners=published_particle_materials(cache);
+  if(!owners)return load();
+  // Full salted tag handle and every authored selector, including the pixel
+  // implementation. The vertex declaration alone cannot identify the pass.
+  const ParticleMaterialOwners::Key key{
+      reinterpret_cast<std::uintptr_t>(&cache),datum,layer,pass,implementation};
+  std::uint64_t generation;
+  {
+    std::lock_guard lock(owners->mutex);
+    generation=owners->generation;
+    if(const auto found=owners->entries.find(key);found!=owners->entries.end())
+      if(auto resident=found->second.lock()){++owners->hits;return resident;}
+  }
+  // Bitmap decoding uses the same residency lock. Parse outside it and
+  // publish only successful values. A concurrent first use keeps one owner.
+  auto prepared=load();
+  std::lock_guard lock(owners->mutex);
+  if(generation!=owners->generation)return prepared;
+  if(const auto found=owners->entries.find(key);found!=owners->entries.end()) {
+    if(auto resident=found->second.lock()){++owners->hits;return resident;}
+    found->second=prepared;
+  } else {
+    if(owners->entries.size()>=8192)return prepared;
+    owners->entries.emplace(key,prepared);
+  }
+  ++owners->created;
+  return prepared;
+}
+
 ParticleMaterial Cache::load_particle_material(std::uint32_t datum,unsigned layer,
     unsigned layer_pass,unsigned implementation) const {
   const Bytes b(cache_bytes());

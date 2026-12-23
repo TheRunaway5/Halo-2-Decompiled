@@ -57,7 +57,6 @@ int main(int argc, char **argv) try {
     report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
     return 0;
 } catch (const std::exception &e) {
-    std::fprintf(stderr, "%s
-", e.what());
+    std::fprintf(stderr, "%s\n", e.what());
     return 1;
 }

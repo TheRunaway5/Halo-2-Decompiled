@@ -1,7 +1,10 @@
 #include "halo2/path_tracing/lightmap_emission.hpp"
 #include "halo2/path_tracing/glow.hpp"
 #include "halo2/tags/directory.hpp"
+#include <algorithm>
 #include <cmath>
+#include <map>
+#include <tuple>
 
 namespace halo2::path_tracing {
 namespace {
@@ -17,6 +20,71 @@ Vec3 lightmap_radiance(const LightmapEmission& emission) {
     const float scale=lightmap_power_radiance*emission.power;
     return {scale*emission.color.x*emission.map_color.x,scale*emission.color.y*emission.map_color.y,
             scale*emission.color.z*emission.map_color.z};
+}
+std::vector<Light> bsp_downlights(const Mesh& mesh) {
+    enum class Role {Other,Strip,Beam};
+    std::vector<Role> roles;
+    roles.reserve(mesh.materials.size());
+    for(const auto& m:mesh.materials) {
+        auto role=Role::Other;
+        if(m.name=="scenarios\\shaders\\covenant\\military\\lights\\c_light_white_x" &&
+           m.template_name=="shaders\\shader_templates\\opaque\\illum_bloom_opaque" &&
+           m.forward_pass && m.forward_vertex==2 && !m.forward_blend)role=Role::Strip;
+        if(m.name=="scenarios\\shaders\\solo\\highcharity\\long_volume" &&
+           m.template_name=="shaders\\shader_templates\\transparent\\one_add_illum_detail" &&
+           m.forward_pass && m.forward_blend==3)role=Role::Beam;
+        roles.push_back(role);
+    }
+    if(std::ranges::find(roles,Role::Strip)==roles.end() ||
+       std::ranges::find(roles,Role::Beam)==roles.end())return {};
+
+    // Each curved strip has duplicate back faces. The crossed cards are
+    // split at cluster boundaries. Neither triangle nor card count measures
+    // lamp power. Accumulate bounds per authored part before matching.
+    struct Bounds {
+        Vec3 lo{INFINITY,INFINITY,INFINITY},hi{-INFINITY,-INFINITY,-INFINITY};
+        void include(Vec3 p) {
+            lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
+            hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+        }
+    };
+    using Part=std::tuple<int,unsigned,unsigned,unsigned>;
+    std::map<Part,Bounds> strips,beams;
+    for(const auto& v:mesh.vertices) {
+        if(v.bsp_cluster<0 || v.material>=roles.size() || roles[v.material]==Role::Other ||
+           !finite(v.position))continue;
+        auto& parts=roles[v.material]==Role::Strip?strips:beams;
+        parts[{v.bsp_cluster,v.source_section,v.source_part,v.material}].include(v.position);
+    }
+    std::vector<Light> lights;
+    for(const auto& [part,strip]:strips) {
+        Vec3 center{(strip.lo.x+strip.hi.x)*.5f,(strip.lo.y+strip.hi.y)*.5f,
+                    (strip.lo.z+strip.hi.z)*.5f};
+        if(strip.hi.x<=strip.lo.x || strip.hi.y<=strip.lo.y)continue;
+        float bottom=strip.lo.z;
+        // Follow only contiguous sections through which the strip axis
+        // passes. A card elsewhere in the same BSP cannot extend the beam.
+        for(;;) {
+            const float previous=bottom;
+            for(const auto& [key,card]:beams) {
+                if(center.x<card.lo.x || center.x>card.hi.x ||
+                   center.y<card.lo.y || center.y>card.hi.y ||
+                   card.hi.z<bottom-.01f || card.hi.z>strip.hi.z+.01f)continue;
+                bottom=std::min(bottom,card.lo.z);
+            }
+            if(bottom==previous)break;
+        }
+        const float span=center.z-bottom;
+        if(span<=strip.hi.z-strip.lo.z)continue;
+        const auto color=average_image_rgba(mesh.materials[std::get<3>(part)].diffuse);
+        if(!color)continue;
+        // Art direction for a zero-radiosity fixture: the end of the
+        // visible shaft is at half range (one quarter radial irradiance).
+        Light lamp{center,2.f*span,{(*color)[0],(*color)[1],(*color)[2]}};
+        lamp.planes[0]={0,0,1,center.z};
+        lights.push_back(lamp);
+    }
+    return lights;
 }
 std::unordered_map<std::uint32_t,LightmapEmission> load_lightmap_emissions(const Cache& cache) {
     std::unordered_map<std::uint32_t,LightmapEmission> result;

@@ -1,18 +1,26 @@
 #pragma once
 #include "halo2/render_program.hpp"
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vulkan/vulkan.h>
 
 namespace halo2 {
+// Successful Vulkan calls and completed nonempty uploads. A reused set kept
+// its two fixed buffer slices; its images and both payloads were refreshed.
+struct SourceWorldDrawDescriptorStats {
+    std::uint64_t pools{},resets{},allocation_calls{},allocated_sets{};
+    std::uint64_t uploads{},uploaded_sets{},reused_sets{};
+};
 struct SourceWorldDrawStorageContext {
     VkDevice device{};
     VkPhysicalDevice physical{};
     VkDescriptorSetLayout texture_layout{};
     VkDeviceSize material_uniform_size{};
     bool reuse_descriptor_sets{};
+    SourceWorldDrawDescriptorStats *descriptor_stats{}; // Optional, owned by the caller for the storage lifetime.
 };
 // Complete dimensional bank for one already-owned selected image page.
 // Inactive dimensions retain the caller's actual resident fallback views.

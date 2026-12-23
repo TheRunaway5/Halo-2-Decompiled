@@ -84,6 +84,17 @@ class BundleTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, 'contract differs'):
             bundle.publish(self.root, self.cache, self.report)
 
+    def test_each_readiness_check_scans_the_source_catalog_once(self):
+        import custom_map_assets
+        bundle.publish(self.root, self.cache, self.report)
+        with patch.object(custom_map_assets, 'source_maps', wraps=custom_map_assets.source_maps) as scan:
+            bundle.verify(self.root, self.cache, self.report)
+            scan.assert_called_once_with(self.root)
+        # Subsequent checks must still see a changed catalog.
+        (self.root / custom_map_assets.MANIFEST).write_text('{}')
+        with self.assertRaisesRegex(FormatError, 'invalid delivery catalog'):
+            bundle.verify(self.root, self.cache, self.report)
+
     def test_rebuild_always_bypasses_cache_reuse_and_selects_after_preparation(self):
         import mcc_onboarding
         with patch('frontend_runtime_selection.selected_frontend_owner', return_value=None), \

@@ -12,6 +12,7 @@
 // HALO2_REFERENCE_ANIMATION_MASK=1 restores the translated body.
 // HALO2_VERIFY_ANIMATION_MASK=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "gameplay/units/native_tu15_animation_mask_systems.hpp"
 
@@ -107,8 +108,11 @@ template<class State,class Entry> struct AnimationMask : Port<State> {
     std::uint32_t entry(Kept &kept,std::uint32_t definition,std::uint32_t argument,std::uint32_t k) {
         auto &gp=this->gp;
         static constexpr std::uint32_t pushes[]{0x113cbeu,0x113d04u};
-        gp[edx]=definition;gp[eax]=argument;this->push(pushes[k],argument);
-        this->call(pushes[k]+1u,pushes[k]+6u,0x1e3150u,entry_child);this->test32(gp[eax]);
+        if (!native_frame_descriptor_nodes::lookup(*this, definition, argument, pushes[k] + 6u)) {
+            gp[edx]=definition;gp[eax]=argument;this->push(pushes[k],argument);
+            this->call(pushes[k]+1u,pushes[k]+6u,0x1e3150u,entry_child);
+        }
+        this->test32(gp[eax]);
         kept={gp[ebp],gp[esi],gp[ebx]&0xffu};
         return gp[eax];
     }

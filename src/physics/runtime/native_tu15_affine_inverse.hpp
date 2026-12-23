@@ -6,10 +6,16 @@
 #include "physics/runtime/native_tu15_raw_x87_scope.hpp"
 #include "physics/runtime/native_tu15_sse_mmx_scope.hpp"
 #include <thread>
+#include <type_traits>
 #include <cstdlib>
 namespace halo2::native_affine_inverse_detail {
 enum class Observation {actual,canonical,world};
-struct Noop {template<class State>void operator()(State&,std::uint32_t)const{}};
+// Every physical PC is still published before the access. The empty hook
+// has no state to observe and cannot change the source FP environment.
+struct Noop final {
+    static constexpr bool silent_hook=true;
+    template<class State>void operator()(State&,std::uint32_t)const{}
+};
 template<class Scope>struct Io {Scope*scope;template<class Callback>void operator()(Callback&&callback){scope->io(std::forward<Callback>(callback));}};
 template<class State,class Before,class Scope>class Frame:public native_mopp_ray_caller_detail::Frame<State,Before,Io<Scope>> {
     using Base=native_mopp_ray_caller_detail::Frame<State,Before,Io<Scope>>;
@@ -23,11 +29,25 @@ template<class State,class Before,class Scope>class Frame:public native_mopp_ray
         return canonical?actual-0x1390u:actual;
     }
     void at(std::uint32_t actual){Base::at(pc(actual));}
+    template<class Commit>void publish(std::uint32_t site,std::uint32_t address,std::uint32_t value,Commit commit){
+        if constexpr(std::is_same_v<Before,Noop>) {
+            Base::at(site);
+            // A provider can install an observer during an ordinary write.
+            // Preserve both observer checks on refusal and retry the grant
+            // independently at each word, including PUSH and REP STOSD.
+            if(!s_.observe && !native_raw_x87_detail::scoped_access_reference() &&
+               s_.memory.try_callback_free_write(address,std::as_bytes(std::span(&value,1)))) {
+                commit();
+                return;
+            }
+            Base::store(site,address,value,commit,true);
+        }else Base::store(site,address,value,commit);
+    }
     void scalar(unsigned reg,std::uint32_t value){s_.xmm[reg]=N::scalar(value);}
     std::uint32_t pop(std::uint32_t actual){at(actual);const auto value=Base::word(s_.gp[4]);s_.gp[4]+=4u;return value;}
 public:
     Frame(State&s,Before&before,Scope&scope,Observation observation):Base{s,before,Io<Scope>{&scope}},observation_(observation){}
-    void begin(const Progress&){scalar(3,0);const auto address=s_.gp[4]-4u;Base::store(pc(0x144097u),address,s_.gp[7],[&]{s_.gp[4]=address;});}
+    void begin(const Progress&){scalar(3,0);const auto address=s_.gp[4]-4u;publish(pc(0x144097u),address,s_.gp[7],[&]{s_.gp[4]=address;});}
     bool zero_scale(const Progress&d){
         at(0x144098u);const auto comparison=compare(d.initial_scale,0);s_.flags.load(comparison.flags);
         s_.gp[7]=s_.gp[0];s_.set(0,comparison.flags,1,8);s_.flags.logic(s_.reg(0,1,8)&0x44u,1);return comparison.same();
@@ -38,7 +58,7 @@ public:
     }
     void clear_begin(const Progress&){s_.gp[1]=13u;s_.gp[0]=s_.flags.logic(0u,4);}
     void clear_word(const Progress&,unsigned){
-        Base::store(pc(0x1441b7u),s_.gp[7],0u,[&]{s_.gp[7]+=(s_.other_flags&0x400u)?0xfffffffcu:4u;--s_.gp[1];});
+        publish(pc(0x1441b7u),s_.gp[7],0u,[&]{s_.gp[7]+=(s_.other_flags&0x400u)?0xfffffffcu:4u;--s_.gp[1];});
     }
     std::uint32_t word(Read field,const Progress&d){
         std::uint32_t actual{},address{};int vector=-1,integer=-1;
@@ -91,7 +111,7 @@ public:
         case Write::up_y:actual=0x144194u;offset=24;break;
         case Write::position_z:scalar(0,d.up_product);scalar(2,d.uy);scalar(4,d.tz);actual=0x1441a9u;offset=48;break;
         }
-        Base::store(pc(actual),s_.gp[7]+offset,value,[]{});
+        publish(pc(actual),s_.gp[7]+offset,value,[]{});
     }
     void finish(const Progress&,bool cleared){s_.gp[7]=pop(cleared?0x1441b9u:0x1441aeu);pop(cleared?0x1441bau:0x1441afu);}
 };

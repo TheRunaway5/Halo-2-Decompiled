@@ -22,7 +22,7 @@ static void run_38a99e(WorldState &s) {
 static void dispatch(WorldState &s, std::uint32_t target, std::uint32_t site, bool) {
     if (target == 0x383d70u) { run_383d70(s); return; }
     if (target == 0x383d92u) { run_383d92(s); return; }
-    if (target == 0x38a99eu) { run_38a99eu(s); return; }
+    if (target == 0x38a99eu) { run_38a99e(s); return; }
     log_call(mix(entry_hash(s, target), site));
     s.pop();
     if (target == 0x38c5cau) {
@@ -83,7 +83,6 @@ int main(int argc, char **argv) try {
     report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
     return 0;
 } catch (const std::exception &e) {
-    std::fprintf(stderr, "%s
-", e.what());
+    std::fprintf(stderr, "%s\n", e.what());
     return 1;
 }

@@ -86,9 +86,11 @@ template<class State> class KeyCopy {
         return native_mopp_ray_scale_tail_detail::admitted_cursor(s_)==cursor_;
     }
 
-    template<bool Offset>
+    template<unsigned Width>
     std::optional<Continuation> copy_variables() {
-        constexpr auto sites=Offset?std::array{0x30b48fu,0x30b497u,0x30b49eu,0x30b4a5u,0x30b4acu}:
+        static_assert(Width==1 || Width==2 || Width==4);
+        constexpr auto sites=Width==1?std::array{0x30b446u,0x30b44eu,0x30b455u,0x30b45cu,0x30b463u}:
+            Width==2?std::array{0x30b48fu,0x30b497u,0x30b49eu,0x30b4a5u,0x30b4acu}:
             std::array{0x30b4eau,0x30b4f2u,0x30b4f9u,0x30b500u,0x30b507u};
         auto &g=s_.gp;
         if(!read(g[3],s_.xmm[0]))return Continuation::read_vector;
@@ -125,7 +127,7 @@ public:
         g[1]=g[4]+0x40u;
         s_.flags.minus(g[3],g[1],4);
         if(!s_.flags.zf) {
-            if(const auto next=copy_variables<false>())return *next;
+            if(const auto next=copy_variables<4>())return *next;
         }
         return finish();
     }
@@ -143,37 +145,43 @@ public:
         return Continuation::resume;
     }
 
+    template<unsigned Width>
     Continuation offset() {
+        static_assert(Width==1 || Width==2);
+        constexpr auto write=Width==1?0x30b46bu:0x30b4b4u;
         auto &g=s_.gp;
         const auto cached=g[4]+0x40u;
         const bool needs_copy=g[3]!=cached;
         if(needs_copy && reference_offset_key_copy())return Continuation::original;
-        std::array<std::uint8_t,2> bytes;
+        std::array<std::uint8_t,Width> bytes;
         std::uint32_t old_key;
         if(!read(g[6]+1u,bytes) || (!needs_copy && !read(g[4]+0x58u,old_key)))
             return Continuation::original;
         g[1]=cached;
-        g[2]=bytes[1];
-        g[0]=(std::uint32_t(bytes[0])<<8u)|bytes[1];
+        g[0]=bytes[0];
+        if constexpr(Width==2) {
+            g[2]=bytes[1];
+            g[0]=(g[0]<<8u)|bytes[1];
+        }
         if(needs_copy) {
             s_.flags.minus(g[3],g[1],4);
-            if(const auto next=copy_variables<true>())return *next;
+            if(const auto next=copy_variables<Width>())return *next;
             if(!read(g[4]+0x58u,old_key))return Continuation::write_key;
         }
         const auto key=s_.flags.plus(old_key,g[0],4u);
-        if(!scalar(0x30b4b4u,0x58u,key)) {
-            physics_step_detail::w(s_.memory,s_.observe,0x30b4b4u,g[4]+0x58u,4u,key);
+        if(!scalar(write,0x58u,key)) {
+            physics_step_detail::w(s_.memory,s_.observe,write,g[4]+0x58u,4u,key);
             if(!native_mopp_ray_scale_tail_detail::provider_continuation(s_,cursor_))
                 return Continuation::advance_key;
         }
-        g[6]=s_.flags.plus(g[6],3u,4u);
-        publish(0x30b4bbu);
+        g[6]=s_.flags.plus(g[6],1u+Width,4u);
+        publish(Width==1?0x30b472u:0x30b4bbu);
         return Continuation::resume;
     }
 };
 #endif
 
-template<bool Tail=false,bool Offset=false,class State>
+template<bool Tail=false,bool Offset=false,unsigned Width=2,class State>
 Continuation key_copy(State &s) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     if constexpr(std::endian::native!=std::endian::little)return Continuation::original;
@@ -186,7 +194,7 @@ Continuation key_copy(State &s) {
     const auto *cursor=native_mopp_ray_scale_tail_detail::admitted_cursor(s);
     if(s.services.instruction ? !cursor : s.instruction_cursor!=nullptr)return Continuation::original;
     KeyCopy<State> frame{s,cursor};
-    if constexpr(Offset)return frame.offset();
+    if constexpr(Offset)return frame.template offset<Width>();
     else if constexpr(Tail)return frame.finish();
     else return frame.run();
 #else

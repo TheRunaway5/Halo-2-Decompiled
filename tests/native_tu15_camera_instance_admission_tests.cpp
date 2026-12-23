@@ -1,6 +1,7 @@
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "physics/runtime/native_tu15_camera_instance_admission.hpp"
 #include "halo2/native_tu15_camera_instance_admission_value.hpp"
+#include "halo2/native_tu15_retained_store_observation.hpp"
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -72,6 +73,101 @@ struct Memory:SourcePhysicsContactMemory {
         return out;
     }
 };
+
+// Count parks separately from reads. An ordinary-page read has no provider
+// callback. A real hook still needs its own FP protection on that same page.
+struct Pages : Memory {
+    SourceDirectPageIndex index;
+    explicit Pages(const J &row) {
+        for (const auto &bank : row.at("banks")) {
+            const std::uint32_t base = bank.at("address");
+            auto &data = banks[base] = bytes(bank.at("before"));
+            check(!(base & 4095u) && !(data.size() & 4095u), "Partial test page");
+            for (std::size_t at = 0; at < data.size(); at += 4096) {
+                const auto p = base + at;
+                auto &block = index.blocks[p >> 22];
+                if (!block) block = std::make_unique<SourceDirectPageIndex::Block>();
+                (*block)[(p >> 12) & 1023u].bytes = data.data() + at;
+            }
+        }
+        direct_pages_ = &index;
+    }
+};
+
+template<class Scope> struct CountingIo {
+    Scope &scope;
+    unsigned &parks;
+    template<class Callback> void io(Callback &&callback) {
+        ++parks;
+        scope.io(std::forward<Callback>(callback));
+    }
+};
+
+struct HookChecks {
+    unsigned ordinary{}, throwing{}, real_hooks{}, empty_parks{}, reads{};
+    void verify(const J &row, const SourcePhysicsWorldRuntimeAbi &input, const J &expected) {
+        namespace admission = native_camera_instance_admission_detail;
+        const bool done = row.at("returned");
+        const bool scoped = native_raw_x87_detail::scoped_access_reference();
+        const unsigned steps = row.at("calls").size();
+        // Prefix rows interrupt just before the original read. Throw at
+        // that same PC from the hook, before the provider can be entered.
+        for (unsigned method = done ? 0 : 2; method < 3; ++method) {
+            Pages memory(row);
+            SourcePhysicsWorldRuntimeServices services;
+            bool first{}, second{};
+            constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
+            services.instruction=[](auto){throw std::runtime_error("Unexpected callback");};
+            services.instruction_cursor={&memory.pc,&first,&second,sites,std::this_thread::get_id(),
+                                         &services.instruction.target_type(),true,true};
+            SourcePhysicsContactRecordObserver observer=[](const auto&){throw std::runtime_error("Unexpected store");};
+            InstrumentedState state(memory,observer,services,SourcePhysicsContactImage::TitleUpdate15);
+            state.load(input);
+            unsigned hooks{}, parks{};
+            const auto before = [&](auto &s, std::uint32_t pc) {
+                check(memory.pc == pc && packet(s,pc) == row.at("calls").at(hooks), "Wrong before-hook state");
+                ++hooks;
+                clobber_fp();
+                if (!done && hooks == steps) throw Boundary{};
+            };
+            const auto run = [&](auto &scope, auto hook) {
+                CountingIo counted{scope,parks};
+                admission::Frame frame{state,hook,counted};
+                admission::Progress d;
+                frame.finish(admission::admit(frame,d));
+            };
+            const auto with_scope = [&](auto &scope) {
+                if (method == 1) run(scope,admission::Noop{});
+                else run(scope,before);
+            };
+            bool stopped{};
+            try {
+                if (!method) {
+                    check(admission::bridge(state),"Ordinary admission declined");
+                } else if (state.active_mmx) {
+                    native_sse_mmx_detail::Scope scope{state};
+                    with_scope(scope);
+                } else {
+                    native_raw_x87_detail::Scope scope{state};
+                    with_scope(scope);
+                }
+            } catch (const Boundary &) { stopped=true; }
+            check(stopped == !done && packet(state,memory.pc) == expected,"Direct admission state or exception");
+            check(!state.literal_calls && memory.writes.empty() &&
+                  memory.read_count == (scoped ? steps - !done : 0), "Direct admission provider calls");
+            if (method) {
+                check(hooks == (method == 2 ? steps : 0), "Real hook was lost");
+                check(parks == memory.read_count + (method == 2 || scoped ? steps : 0), "Incorrect FP parks");
+            }
+            if (!method) ++ordinary;
+            if (method == 1) empty_parks += parks - memory.read_count;
+            real_hooks += hooks;
+            reads += memory.read_count;
+            throwing += stopped;
+        }
+    }
+};
+
 struct GuardState:WorldState {using Base=physics_world_runtime_detail::WorldState;using Base::Base;bool selected_observation_pcs{true};};
 unsigned refusals(bool reference_only){
  unsigned count{};constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u},changed{0x38846eu,0x16b810u,0x33b595u};
@@ -115,6 +211,7 @@ int main(int argc,char**argv)try{
     check(fixture.at("image_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd","Wrong admission original");
     const auto sites=fixture.at("io_sites").get<std::set<std::uint32_t>>();unsigned comparisons{},packets{},default_calls{},reference_calls{},reference_callbacks{},reference_literals{},value_checks{};
     const bool forced=std::getenv("HALO2_CAMERA_INSTANCE_REFERENCE_TEST");
+    HookChecks hooks;
     const auto guard_checks=refusals(forced);
     for(const auto&row:fixture.at("cases"))for(unsigned route=forced?2u:0u;route<8;++route)for(bool hostile:{false,true}){
         if(forced&&(hostile||row.at("name")!="family14_variant0"&&row.at("name")!="mmx-family14_variant0"))continue;
@@ -161,6 +258,7 @@ int main(int argc,char**argv)try{
         check(memory.architectural_reads()==row.at("reads")&&memory.writes==row.at("writes"),name+": admission ordered IO differs");
         for(const auto&bank:row.at("banks"))check(hex(memory.banks.at(bank.at("address")))==bank.at("after").get<std::string>(),name+": admission bank differs");
         ++comparisons;packets+=observed.size();
+        if (!forced && route==1 && !hostile) hooks.verify(row,incoming,expected);
         if(route==0&&!hostile&&phase=="normal"&&!row.contains("active_mmx")){
             std::vector<J> value_reads;std::vector<bool> values;
             for(unsigned value_route=0;value_route<2;++value_route){
@@ -172,5 +270,13 @@ int main(int argc,char**argv)try{
             check(value_reads[0]==value_reads[1]&&values[0]==values[1]&&values[1]==bool(row.at("boundary_gp")[0].get<unsigned>()&255u),"Public admission DATA regression");++value_checks;
         }
     }
-    const auto report=J{{"passed",true},{"comparisons",comparisons},{"complete_pre_io_packets",packets},{"guard_checks",guard_checks},{"default_calls",default_calls},{"reference_calls",reference_calls},{"reference_callbacks",reference_callbacks},{"reference_literals",reference_literals},{"public_value_regressions",value_checks},{"scope","Native instance admission leaf; no query/hit outcome"}};std::cout<<report.dump()<<'\n';if(argc==3){std::ofstream out(argv[2]);out<<report.dump()<<'\n';check(bool(out),"Callback native report write failed");}return 0;
+    const auto report=J{{"passed",true},{"comparisons",comparisons},{"complete_pre_io_packets",packets},
+        {"guard_checks",guard_checks},{"default_calls",default_calls},{"reference_calls",reference_calls},
+        {"reference_callbacks",reference_callbacks},{"reference_literals",reference_literals},
+        {"public_value_regressions",value_checks},{"ordinary_returns",hooks.ordinary},
+        {"throwing_hooks",hooks.throwing},{"real_hooks",hooks.real_hooks},{"empty_hook_parks",hooks.empty_parks},
+        {"ordinary_provider_reads",hooks.reads},{"scope","Native instance admission leaf only"}};
+    std::cout<<report.dump()<<'\n';
+    if(argc==3){std::ofstream out(argv[2]);out<<report.dump()<<'\n';check(bool(out),"Callback native report write failed");}
+    return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

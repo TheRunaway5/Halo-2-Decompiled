@@ -17,6 +17,10 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_unit_camera_position_systems.hpp"
+#include "physics/runtime/native_tu15_frame_unit_override.hpp"
+#include "physics/runtime/native_tu15_frame_object_position.hpp"
+#include "physics/runtime/native_tu15_frame_perpendicular.hpp"
+#include "physics/runtime/native_tu15_frame_root_point.hpp"
 
 namespace halo2::native_unit_camera_position_detail {
 using native_object_tick_detail::Trace;
@@ -61,11 +65,14 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     Adapter(State &s,std::uint32_t *c,Trace<State> *t,Dispatch &d):Port<State>(s,c,t,{}),dispatch(d){}
     std::uint32_t local(std::uint32_t offset)const{return this->gp[esp]+depth+offset;}
     void put(std::uint32_t pc,std::uint32_t v){this->push(pc,v);depth+=4u;}
+    void returned(Kept &kept) {
+        auto &gp=this->gp;
+        kept.handle=gp[ebx];kept.base=gp[ebp];kept.output=gp[esi];kept.unit_address=gp[edi];
+    }
     void routed(std::uint32_t pc,std::uint32_t target,std::uint32_t popped,Kept &kept) {
         auto child=[&](State &v){dispatch(v,target,pc);};
         this->call(pc,pc+5u,target,child);depth-=popped;
-        auto &gp=this->gp;
-        kept.handle=gp[ebx];kept.base=gp[ebp];kept.output=gp[esi];kept.unit_address=gp[edi];
+        returned(kept);
     }
     std::uint32_t instruction(Access a,std::uint32_t){return sites[unsigned(a)];}
     void loaded(Access a,std::uint32_t,std::uint32_t v) {
@@ -105,7 +112,11 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     std::uint32_t tag_offset_eax(std::uint32_t tag){auto &fl=this->flags;return this->gp[eax]=fl.shift(fl.logic(tag&logic::handle_mask,4),4u,4);}
     bool seated(std::uint32_t parent){this->compare32(parent,logic::none);if(parent!=logic::none)this->reached(Branch::seated);return parent!=logic::none;}
     // A seated unit.
-    void seated_position(Kept &kept){this->gp[ecx]=kept.output;routed(0xcd863u,0xbbf20u,0u,kept);}           // MOV ECX,ESI; CALL BBF20
+    void seated_position(Kept &kept) {                                                                       // MOV ECX,ESI; CALL BBF20
+        this->gp[ecx]=kept.output;
+        if(native_frame_root_point::transfer_port(*this,0xcd863u,0xcd868u,this->gp[eax],kept.output))returned(kept);
+        else routed(0xcd863u,0xbbf20u,0u,kept);
+    }
     bool in_seat(std::uint32_t seat_value){this->flags.minus(seat_value,0xffffu,2);return (seat_value&0xffffu)!=0xffffu;}   // CMP DX,-1
     std::uint32_t parent_index(std::uint32_t parent_handle) {                                           // MOV EAX,EDI; AND EAX,FFFF; LEA EAX,[EAX+EAX*2]
         return this->gp[eax]=3u*this->flags.logic(parent_handle&logic::handle_mask,4);
@@ -148,10 +159,17 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     void seat_widened_edx(std::uint32_t){this->gp[edx]=sx16(this->gp[eax]);}                                 // MOVSX EDX,AX
     std::uint32_t seat_offset(std::uint32_t){return this->gp[edx]=this->flags.product(this->gp[edx],logic::seat_size);}   // IMUL EDX,EDX,B0
     // A biped.
-    void biped_position(Kept &kept){this->gp[eax]=kept.handle;routed(0xcd519u,0xbbe00u,0u,kept);this->reached(Branch::biped);}   // MOV EAX,EBX; CALL BBE00
+    void biped_position(Kept &kept) {                                                                        // MOV EAX,EBX; CALL BBE00
+        this->gp[eax]=kept.handle;
+        if(native_frame_object_position::transfer_port(*this,0xcd519u,0xcd51eu,kept.handle,this->gp[esi]))returned(kept);
+        else routed(0xcd519u,0xbbe00u,0u,kept);
+        this->reached(Branch::biped);
+    }
     bool uncrouched(Kept &kept) {                                                                        // MOV EAX,EBX; CALL E3310; TEST AL,AL; XORPS XMM0,XMM0
         auto &gp=this->gp;
-        gp[eax]=kept.handle;routed(0xcd520u,0xe3310u,0u,kept);
+        gp[eax]=kept.handle;
+        if(native_frame_unit_override::transfer(*this,0xcd520u,0xcd525u,kept.handle))returned(kept);
+        else routed(0xcd520u,0xe3310u,0u,kept);
         this->test8(gp[eax]);this->s.xmm[0]=_mm_setzero_ps();
         if(!low_byte(gp[eax]))this->reached(Branch::crouched);
         return low_byte(gp[eax])!=0u;
@@ -162,9 +180,22 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     void eye_copying(Kept &kept){this->gp[ecx]=kept.output;}                                                 // MOV ECX,ESI
     std::uint32_t aim_address(Kept &kept){return this->gp[edi]=this->flags.plus(kept.unit_address,logic::unit::aim,4);}   // ADD EDI,168
     void aim_arguments(){auto &gp=this->gp;gp[edx]=local(logic::local::end);gp[ecx]=local(logic::local::ray);}   // LEA EDX,[ESP+28]; LEA ECX,[ESP+1C]
-    void move_camera(Kept &kept) {                                                                       // CALL 11FA50; MOV EAX,ECX; PUSH EDX; PUSH EAX; LEA ECX,[ESP+18]; PUSH ECX; MOV EAX,EBX; CALL E18D0
+    void camera_basis(Kept &kept) {
+        bool prepared = false;
+        if constexpr(requires{dispatch.perpendicular(*this);})
+            prepared = dispatch.perpendicular(*this);
+        if(!prepared)
+            prepared = native_frame_perpendicular::transfer_port(*this,0xcd5a9u,0xcd5aeu);
+        if(prepared) returned(kept);
+        else routed(0xcd5a9u,0x11fa50u,0u,kept);
+    }
+    void move_camera(Kept &kept) {
         auto &gp=this->gp;
-        routed(0xcd5a9u,0x11fa50u,0u,kept);
+        camera_basis(kept);
+        // Recheck the correction separately after the basis handoff.
+        if constexpr(requires{dispatch.aim(*this,kept.handle);}) {
+            if(dispatch.aim(*this,kept.handle)){returned(kept);return;}
+        }
         gp[eax]=gp[ecx];put(0xcd5b0u,gp[edx]);put(0xcd5b1u,gp[eax]);
         gp[ecx]=local(logic::local::moved);put(0xcd5b6u,gp[ecx]);gp[eax]=kept.handle;
         routed(0xcd5b9u,0xe18d0u,12u,kept);

@@ -8,6 +8,9 @@
 // HALO2_REFERENCE_SANDBOX_OBJECT_ATTACHMENT=1 restores the translated body.
 // HALO2_VERIFY_SANDBOX_OBJECT_ATTACHMENT=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
+#include "gameplay/objects/native_tu15_frame_attachment_inputs.hpp"
+#include "gameplay/objects/native_tu15_frame_gather.hpp"
 #include "gameplay/objects/native_tu15_sandbox_object_attachment_systems.hpp"
 #include <cmath>
 #include <iterator>
@@ -154,7 +157,10 @@ struct Adapter : Port<State> {
     }
 
     void routed(std::uint32_t pc, std::uint32_t target, Kept &kept) {
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
+        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) {
+            if ((site != 0x16b533u && site != 0x16b61eu) || this->trace ||
+                !native_frame_integer_queries::complete(v, site, t)) dispatch(v, t, site);
+        };
         this->call_routed(route, pc, pc + 5u, target);
         refresh(kept);
     }
@@ -226,9 +232,12 @@ struct Adapter : Port<State> {
         return this->gp[eax] = slot_ptr + logic::slot_field::marker_source;
     }
 
-    bool check_b87b0_ok(Kept &kept) {
-        routed(0x16b567u, 0xb87b0u, kept);
-        this->test8(this->gp[eax]);
+    bool check_b87b0_ok(Kept &kept, std::uint32_t manager) {
+        const auto value = native_frame_attachment_inputs::evaluate(
+            *this, native_frame_attachment_inputs::Manager{manager});
+        if (value) this->previous = 0x16b567u;
+        else routed(0x16b567u, 0xb87b0u, kept);
+        this->test8(value.value_or(this->gp[eax]));
         if (this->flags.zf) { this->reached(b87b0_false); return false; }
         return true;
     }
@@ -239,8 +248,14 @@ struct Adapter : Port<State> {
         return false;
     }
 
-    std::uint32_t eval_weight_1e1620(Kept &kept) {
-        this->gp[eax] = kept.unit_or_sub + 0x80u;
+    std::uint32_t eval_weight_1e1620(Kept &kept, std::uint32_t duration) {
+        const auto address = kept.unit_or_sub + 0x80u;
+        this->gp[eax] = address;
+        if (const auto weight = native_frame_attachment_inputs::evaluate(
+                *this, native_frame_attachment_inputs::Transition{address, duration})) {
+            this->previous = 0x16b587u;
+            return *weight;
+        }
         routed(0x16b587u, 0x1e1620u, kept);
         return fp_math::u(_mm_cvtss_f32(this->s.xmm[0]));
     }
@@ -417,34 +432,64 @@ struct Adapter : Port<State> {
         return true;
     }
 
-    void build_matrix_a_144cb0(std::uint32_t ma, Kept &kept) {
+    void build_marker_matrices(std::uint32_t ma, std::uint32_t mb, Kept &kept) {
         auto &gp = this->gp;
+        if constexpr (std::is_convertible_v<State *, native_frame_gather::State *>) {
+            const auto *provider = native_frame_gather::Provider::current;
+            native_frame_gather::MarkerPosition last;
+            if (provider && provider->reset && this->cursor && !this->trace && gp[edi] == ma && gp[ebx] == mb &&
+                provider->reset(provider->context, this->s, this->cursor, {gp[esp], gp[ebp], ma, mb}, last)) {
+                // The second 144CB0 leaves the pointer to its translation
+                // and the final two copied words. ADD ESP,12 in 144910
+                // sets the last arithmetic flags. Both RETs preserve them.
+                gp[eax] = ebp_slot(-0x60) + 0x28u;
+                gp[ecx] = last.z;
+                gp[edx] = last.y;
+                gp[esi] = mb + 4u;
+                this->flags.plus(gp[esp] - 20u, 12u, 4);
+                this->s.gp = gp;
+                this->s.flags = this->flags;
+                this->previous = 0x16b6ccu;
+                refresh(kept);
+                return;
+            }
+        }
+
         gp[ecx] = ma + 0x10u;
         gp[esi] = ma + 0x04u;
         gp[edx] = ebp_slot(-0x94);
         call_dir(0x16b6beu, 0x144cb0u, kept);
-    }
-
-    void build_matrix_b_144cb0(std::uint32_t mb, Kept &kept) {
-        auto &gp = this->gp;
         gp[ecx] = mb + 0x10u;
         gp[esi] = mb + 0x04u;
         gp[edx] = ebp_slot(-0x60);
         call_dir(0x16b6ccu, 0x144cb0u, kept);
     }
 
-    void push_matrix_b() {
+    void compose_145560(Memory<Adapter> &memory, std::uint32_t parent_nodes, std::uint32_t marker, Kept &kept) {
         auto &gp = this->gp;
-        gp[eax] = ebp_slot(-0x60);
-        this->push(0x16b6d7u, gp[eax]);
-    }
-
-    void compose_145560(std::uint32_t parent_nodes, std::uint32_t, Kept &kept) {
-        auto &gp = this->gp;
+        bool composed = false;
+        if constexpr (std::is_convertible_v<State *, native_frame_gather::State *>) {
+            // Recheck after the two 144CB0 children. They can change the
+            // frame, mark a store observable or retire the required owner.
+            const auto *provider = native_frame_gather::Provider::current;
+            if (provider && provider->attachment && this->cursor && !this->trace && gp[ebx] == marker)
+                composed = provider->attachment(provider->context, this->s, this->cursor,
+                    {gp[esp], gp[ebp], parent_nodes, marker, gp[eax]});
+        }
+        if (!composed) {
+            gp[eax] = ebp_slot(-0x60);
+            this->push(0x16b6d7u, gp[eax]);
+            (void)memory.load8(Access::marker_b_node_index, marker + 2u);
+        }
         gp[eax] = this->flags.product(gp[eax], 0x34u);
         gp[ecx] = parent_nodes + gp[eax] + 0x0cu;
         gp[edx] = ebp_slot(-0x60);
-        routed(0x16b6e6u, 0x145560u, kept);
+        if (!composed) return routed(0x16b6e6u, 0x145560u, kept);
+        gp[eax] = gp[edx];
+        this->s.gp = gp;
+        this->s.flags = this->flags;
+        this->previous = 0x16b6e6u;
+        refresh(kept);
     }
 
     void push_field48(std::uint32_t val) { this->push(0x16b6eeu, val); }

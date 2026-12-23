@@ -410,7 +410,7 @@ struct Adapter : Port<State> {
         return xmm_bits(0u);
     }
 
-    void exit_b1720_and_finish(Kept &kept) {
+    void restore_after_b1720() {
         this->call(0xe1b29u, 0xe1b2eu, 0xb1720u, [&](State &v) { call_b1720(v); });
         auto &gp = this->gp;
         gp[edi] = this->pop(0xe1b2eu);
@@ -418,6 +418,10 @@ struct Adapter : Port<State> {
         gp[ebp] = this->pop(0xe1b30u);
         gp[ebx] = this->pop(0xe1b31u);
         gp[esp] = this->flags.plus(gp[esp], 0x28u, 4);
+    }
+
+    void exit_b1720_and_finish(Kept &) {
+        restore_after_b1720();
         this->ret(0xe1b35u, 12u);
         this->publish(0xe1b35u);
     }

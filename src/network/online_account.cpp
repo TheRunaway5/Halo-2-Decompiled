@@ -58,6 +58,7 @@ OnlineMatchmakingResponse transport(const OnlineMatchmakingRequest &r,
   Transfer t{
       {},
       stop,
+      r.url.ends_with("/v1/theater") ? 704u*1024 :
       online_protocol_bridge::account_http_response_limit(r.method, r.url)};
   curl_easy_setopt(client.get(), CURLOPT_URL, r.url.c_str());
   curl_easy_setopt(client.get(), CURLOPT_HTTPHEADER, headers.get());
@@ -463,6 +464,16 @@ OnlineAccount::voice_authorization(bool party) const {
                             std::string(v.player),
                             v.loopback,
                             v.party};
+}
+OnlineMatchmakingResponse OnlineAccount::theater_request(const std::string &body,std::stop_token stop) const {
+  std::string grant;
+  {
+    std::lock_guard lock(impl_->mutex);
+    Impl::Io io(*impl_);
+    grant=std::string(io.invoke([&]{return bridge::account_client_theater_grant(*impl_->client,io);}));
+  }
+  if(grant.empty() || stop.stop_requested())throw std::runtime_error("Sign in to ONLINE to use Theater sharing.");
+  return impl_->http({"POST",impl_->options.endpoint+"/v1/theater",body,std::move(grant)},stop);
 }
 bool OnlineAccount::command(OnlineClanCommand c) {
   std::lock_guard lock(impl_->mutex);

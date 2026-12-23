@@ -12,6 +12,7 @@
 // HALO2_REFERENCE_ANIMATION_RECORD=1 restores the translated body.
 // HALO2_VERIFY_ANIMATION_RECORD=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "gameplay/units/native_tu15_animation_record_systems.hpp"
 
@@ -86,8 +87,11 @@ template<class State,class Entry,class Value> struct AnimationRecord : Port<Stat
     // PUSH ESI; PUSH EBX; MOV EDX,EBP; CALL 1E3150.
     std::uint32_t entry(Kept &kept) {
         auto &gp=this->gp;
-        this->push(0x1e5e07u,gp[esi]);depth=12u;pass(kept,0x1e5e08u);gp[edx]=kept.definition;     // PUSH ESI
-        this->call(0x1e5e0bu,0x1e5e10u,0x1e3150u,entry_child);
+        this->push(0x1e5e07u,gp[esi]);depth=12u;
+        if (!native_frame_descriptor_nodes::lookup(*this, kept.definition, kept.reference, 0x1e5e10u)) {
+            pass(kept,0x1e5e08u);gp[edx]=kept.definition;
+            this->call(0x1e5e0bu,0x1e5e10u,0x1e3150u,entry_child);
+        }
         kept={gp[ebp],gp[ebx],gp[eax],gp[edi]};
         return gp[eax];
     }

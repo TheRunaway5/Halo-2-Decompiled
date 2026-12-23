@@ -1460,6 +1460,7 @@ mod ffi {
         fn frontend_lobby_left(l:&mut FrontendLobby);
         fn frontend_lobby_view(l:&FrontendLobby)->FrontendLobbyView;
         fn account_client_shutdown(client:&AccountClient,io:&NativeAccountClientIo);
+        fn account_client_theater_grant(client:&AccountClient,io:&NativeAccountClientIo)->Result<String>;
         fn account_client_voice(client:&AccountClient,party:bool,io:&NativeAccountClientIo)->Result<AccountClientVoice>;
         fn account_client_discord_operation(client:&AccountClient,serial:u64,io:&NativeAccountClientIo)->Result<AccountClientOperation>;
         fn account_client_discord_link(client:&AccountClient,io:&NativeAccountClientIo)->Result<AccountClientLink>;

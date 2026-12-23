@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
+#include "physics/runtime/native_tu15_type_update.hpp"
 
 namespace halo2::native_death_cycle_opening {
 
@@ -68,7 +69,10 @@ struct Frame {
         constexpr std::uint32_t object_datums = 0x4ecbd0u, tag_datums = 0x4f0414u;
         site(0x1030f0u);
         g[esp] = flags.minus(g[esp], 0x38u, 4);
-        g[ecx] = read(0x1030f3u, field(esp, 0x3cu));
+        if (quiet() && native_type_update::Pending::take(s,cursor->position,
+                native_type_update::death,g[esp]+0x3cu,g[ecx]))
+            access(0x1030f3u);
+        else g[ecx] = read(0x1030f3u, field(esp, 0x3cu));
         push(0x1030f7u, field(ebx));
         push(0x1030f8u, field(ebp));
         push(0x1030f9u, field(esi));

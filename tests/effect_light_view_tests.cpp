@@ -1,4 +1,6 @@
 #include "halo2/effect_light_view.hpp"
+#include "halo2/source_native_light_snapshot_tu15.hpp"
+#include "halo2/source_runtime_memory.hpp"
 #include <bit>
 #include <fstream>
 #include <iostream>
@@ -6,7 +8,85 @@
 #include <memory>
 
 using namespace halo2;
+namespace {
+void native_light_lists() {
+    using U=std::uint32_t;
+    constexpr U none=0xffffffffu,one=0x3f800000u,base=0x4ec000u,bsp=0x4ed300u,heads=0x4ed400u;
+    constexpr U lights=0x4f0000u,entries=0x510000u,refs=0x516000u,bitmap=0x4ee000u;
+    constexpr U a=0x81230001u,b=0x9678015du,link=0xee660000u,ref=0xf1230000u;
+    SourceRuntimeMemory memory;
+    memory.mount(base,std::vector<std::byte>(0x36000),SourceRuntimeMemory::Access::ReadWrite,"lighting test");
+    const auto put=[&](U at,U value){memory.write(at,std::as_bytes(std::span(&value,1)));};
+    const auto check=[](bool ok){if(!ok)throw FormatError("Native light list reuse mismatch");};
+    put(0x4ecc18,bsp);put(bsp+0x9c,2);put(0x4ecbe0,heads);
+    const auto pool=[&](U address,U n,U capacity,U stride,U records,U high,U count) {
+        const auto p=0x4ed000u+n*0x100;put(address,p);
+        put(p+0x20,capacity);put(p+0x24,stride);put(p+0x38,high);put(p+0x3c,count);
+        put(p+0x44,records);put(p+0x48,bitmap+n*0x100);
+    };
+    pool(0x4ecbdc,0,350,272,lights,350,2);pool(0x4ecbe4,1,2048,12,entries,3,3);
+    pool(0x4ecbe8,2,2048,12,refs,1,1);
+    put(bitmap,2);put(bitmap+40,0xe0000000u); // Last occupied slot plus both padding bits.
+    put(bitmap+0x100,7);put(bitmap+0x200,1);
+    for(auto id:{a,b}) {
+        const auto p=lights+(id&65535u)*272u;
+        put(p,(id>>16)|0x20000u);put(p+4,7);put(p+12,0x12345678u);put(p+16,id==a?ref:none);
+        put(p+0x24,one);put(p+0x100,one);put(p+0xd4,one);
+    }
+    put(refs,ref>>16);put(refs+4,1);put(refs+8,none);
+    put(heads,link);put(heads+4,none);
+    for(U j=0;j<3;++j) {
+        put(entries+j*12,link>>16);put(entries+j*12+4,j==1?a:b);
+        put(entries+j*12+8,j==2?none:link+j+1);
+    }
+    SourceClusterFrustumSet bank;
+    bank.clusters.emplace_back().source_cluster=0;
+    SourceEffectLightCollectionContext context{};
+    context.local_player=none;context.visibility.frustums=&bank;context.visibility.query_mode=1;
+    EffectLightDefinition tag{};unsigned calls=0;
+    const SourceEffectLightDefinitions define=[&](U id)->const EffectLightDefinition& {
+        check(id==7);++calls;return tag;
+    };
+    SourceNativeLightQueryTu15 cache;
+    SourceEffectLightQueryState state;state.epoch=none;
+    state.light_queue[0].id=42;state.main_queue[2].id=81;
+    const auto query=[&]{return cache.query(memory,2,define,state,context);};
+    const auto first=query();
+    check(first.epoch==0 && first.visible==std::vector<U>{b,a} && first.records[0].runtime.identity==a &&
+          first.records[1].runtime.identity==b && state.main_queue[2].id==81 && calls==2);
+    check(cache.receiver_epoch(memory,2,define,state)==1 && calls==4 && state.light_queue[0].id==42);
+    put(lights+272+0x84,one);put(lights+272+0x100,0);
+    const auto changed=query();
+    check(changed.visible==std::vector<U>{b} && changed.records[0].runtime.position.x==1 &&
+          cache.hits()==2 && cache.builds()==1 && state.main_queue[1].id==a);
+    check(Bytes(memory.view(lights+272+12,4)).u32(0)==0x12345678u);
+    put(lights+272+0x100,one);put(heads,link+1);
+    check(query().visible==std::vector<U>{a,b} && cache.builds()==2);
+    const auto invalid=[&](U address,U value) {
+        const auto original=Bytes(memory.view(address,4)).u32(0),epoch=state.epoch;
+        put(address,value);
+        bool rejected=false;
+        try{(void)query();}catch(const FormatError&){rejected=true;}
+        check(rejected && epoch==state.epoch);
+        put(address,original);
+        check(query().visible==std::vector<U>{a,b} && cache.builds()==2);
+    };
+    invalid(entries+32,link+1);invalid(heads,link^0x10000u);invalid(entries+16,a^0x10000u);
+    invalid(lights+272,0x28124u);invalid(lights+272+16,ref+1);
+    invalid(refs+8,ref);invalid(refs+4,2);invalid(bitmap,0);invalid(bitmap+0x100,6);
+    invalid(0x4ed000u+0x24u,271);invalid(bsp+0x9c,3);
+    put(lights+272,0x28124u);put(entries+16,a+0x10000u);
+    check(query().visible==std::vector<U>{a+0x10000u,b} && cache.builds()==3);
+    const auto epoch=state.epoch;
+    bool failed=false;
+    try {
+        cache.receiver_epoch(memory,2,[](U)->const EffectLightDefinition& {throw FormatError("definition");},state);
+    }catch(const FormatError&){failed=true;}
+    check(failed && state.epoch==epoch+1);
+}
+}
 int main(int argc,char** argv) {try {
+    native_light_lists();
     if(argc!=2)throw FormatError("Supply original effect light view fixture");
     std::ifstream file(argv[1],std::ios::binary);
     const auto read=[&](void* p,std::size_t n) {file.read(static_cast<char*>(p),n);if(!file)throw FormatError("Truncated original light view fixture");};

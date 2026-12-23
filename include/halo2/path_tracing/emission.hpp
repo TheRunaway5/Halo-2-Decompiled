@@ -1,12 +1,13 @@
 #pragma once
 #include "halo2/cache.hpp"
+#include "halo2/path_tracing/unlit_uv.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
 
 namespace halo2::path_tracing {
-enum class EmissionFamily { None=0, Default=1, Multichannel=2, Detail=3 };
+enum class EmissionFamily { None=0, Default=1, Multichannel=2, Detail=3, TextureDetail=4 };
 
 namespace emission_detail {
 // Literal stencil_emissive world program from the authenticated Xbox TU1.5
@@ -35,7 +36,7 @@ inline bool exact_vertex(std::span<const std::byte> bytes) {
     return true;
 }
 
-// Fixed control identities for the three source RGB expressions below.
+// Fixed control identities for the source RGB expressions below.
 // Only D3DPIXELSHADERDEF's packed constant words may vary with authored
 // color/animation. Every other word, including unused stages, must match.
 inline constexpr auto default_control=[] {
@@ -59,6 +60,16 @@ inline constexpr auto detail_control=[] {
     w[53]=0x11104u;w[54]=0x421u;
     return w;
 }();
+// Layer 7 on Honor Guard armor and pikes uses stencil_texture. The
+// illumination mask is T1 and the independently tiled detail is T2.
+inline constexpr auto texture_detail_control=[] {
+    std::array<std::uint32_t,60> w{};
+    w[8]=0xcu;w[9]=0xd80u;w[34]=0x09010901u;w[35]=0x0a110000u;
+    w[36]=0x0c200d0au;w[37]=0x0c0c0000u;
+    w[45]=0x10cdu;w[46]=0xa0u;w[47]=0xc00u;w[48]=0x20d0u;
+    w[53]=0x11104u;w[54]=0x421u;
+    return w;
+}();
 inline bool exact_control(const PixelProgram& program,
                           const std::array<std::uint32_t,60>& expected) {
     for(unsigned n=0;n<60;++n)
@@ -75,6 +86,20 @@ inline float positive(float value){return std::max(0.f,value);}
 inline float dot_rgb(const ShaderVector& a,const ShaderVector& b) {
     return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 }
+inline ShaderVector texture_detail_rgb(const ShaderVector& mask,const ShaderVector& detail,
+                                       const ShaderVector& tint,float strength) {
+    ShaderVector result{};
+    float weight{};
+    for(unsigned c=0;c<3;++c) {
+        const float lit=positive(mask[c])*tint[c];
+        result[c]=saturate(lit);
+        weight+=lit;
+    }
+    for(unsigned c=0;c<3;++c)
+        result[c]=saturate(result[c]+saturate(weight)*saturate(positive(detail[c])*strength));
+    result[3]=saturate(dot_rgb(result,result));
+    return result;
+}
 }
 
 inline EmissionFamily emission_family(const Material& material) {
@@ -82,16 +107,29 @@ inline EmissionFamily emission_family(const Material& material) {
        (material.forward_blend!=0 && material.forward_blend!=3) ||
        material.forward_pass_index>=material.passes.size())return EmissionFamily::None;
     const auto& pass=material.passes[material.forward_pass_index];
-    if(pass.vertex_shader!="rasterizer\\vertex_shaders_xbox\\stencil_emissive" ||
+    EmissionFamily family=EmissionFamily::None;
+    if(pass.name=="shaders\\shader_passes\\self_illumination\\default_self_illumination_detail") {
+        if(material.forward_blend!=3 || pass.vertex_shader!="rasterizer\\vertex_shaders_xbox\\stencil_texture" ||
+           !unlit_uv_detail::exact_vertex(material.vertex_program,unlit_uv_detail::texture_words) ||
+           !unlit_uv_detail::exact_vertex(pass.vertex_code,unlit_uv_detail::texture_words) ||
+           pass.textures.size()!=3)return EmissionFamily::None;
+        constexpr unsigned parameters[]{1,0,2};
+        for(unsigned stage=0;stage<3;++stage) {
+            const auto& binding=pass.textures[stage];
+            if(binding.external || binding.flags || binding.stage!=stage || binding.parameter!=parameters[stage])
+                return EmissionFamily::None;
+        }
+        family=EmissionFamily::TextureDetail;
+    } else if(pass.vertex_shader!="rasterizer\\vertex_shaders_xbox\\stencil_emissive" ||
        !emission_detail::exact_vertex(pass.vertex_code) ||
        !emission_detail::exact_vertex(material.vertex_program))return EmissionFamily::None;
-    EmissionFamily family=EmissionFamily::None;
-    if(pass.name=="shaders\\shader_passes\\self_illumination\\default_self_illumination")family=EmissionFamily::Default;
+    else if(pass.name=="shaders\\shader_passes\\self_illumination\\default_self_illumination")family=EmissionFamily::Default;
     else if(pass.name=="shaders\\shader_passes\\self_illumination\\multichannel_self_illumination" ||
             pass.name=="shaders\\shader_passes\\self_illumination\\multichannel_self_illumination_zwrite")family=EmissionFamily::Multichannel;
     else if(pass.name=="shaders\\shader_passes\\self_illumination\\self_illumination_single_pass_detail_zwrite")family=EmissionFamily::Detail;
     const auto* control=family==EmissionFamily::Default?&emission_detail::default_control:
         family==EmissionFamily::Multichannel?&emission_detail::multichannel_control:
+        family==EmissionFamily::TextureDetail?&emission_detail::texture_detail_control:
         family==EmissionFamily::Detail?&emission_detail::detail_control:nullptr;
     if(!control || !emission_detail::exact_control(material.forward_program,*control))return EmissionFamily::None;
     const Texture* textures[]{&material.diffuse,&material.detail,&material.bump,&material.auxiliary};
@@ -112,14 +150,24 @@ inline bool supports_emission(const Material& material) {
     return emission_family(material)!=EmissionFamily::None;
 }
 
-// Original stencil_emissive oT0..3: c18 transforms base UV once, then
-// c19..22 apply an independent scale/offset to each actual texture stage.
+// Both vertex programs first apply c18. Only stencil_emissive then
+// consumes one full scale/offset vector per stage (c19..22).
+inline std::array<ShaderVector,4> emission_stage_transforms(const Material& material,EmissionFamily family) {
+    const auto& transforms=material.forward_transforms;
+    if(family==EmissionFamily::TextureDetail) {
+        auto uv=completed_unlit_uv(UnlitUvFamily::Texture,transforms);
+        if(!uv)throw FormatError("Nonfinite stencil_texture emission transform");
+        return uv->stages;
+    }
+    return {transforms[1],transforms[2],transforms[3],transforms[4]};
+}
 inline std::array<Vec2,4> emission_uv(const Material& material,Vec2 uv) {
     const auto& base=material.forward_transforms[0];
+    const auto stages=emission_stage_transforms(material,emission_family(material));
     const Vec2 transformed{uv.x*base[0]+base[2],uv.y*base[1]+base[3]};
     std::array<Vec2,4> result{};
     for(unsigned stage=0;stage<4;++stage) {
-        const auto& c=material.forward_transforms[stage+1];
+        const auto& c=stages[stage];
         result[stage]={transformed.x*c[0]+c[2],transformed.y*c[1]+c[3]};
     }
     return result;
@@ -136,6 +184,8 @@ inline ShaderVector emission_rgb(const Material& material,
     if(family==EmissionFamily::None)throw FormatError("Unsupported native path tracing emissive program");
     const auto& w=material.forward_program.words;
     ShaderVector result{};
+    if(family==EmissionFamily::TextureDetail)
+        return texture_detail_rgb(samples[1],samples[2],color(w[10]),color(w[11])[3]);
     if(family==EmissionFamily::Default) {
         const auto tint=color(w[10]);
         for(unsigned c=0;c<3;++c)result[c]=saturate(positive(samples[0][c])*tint[c]);

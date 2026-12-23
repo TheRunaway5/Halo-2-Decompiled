@@ -198,6 +198,12 @@ struct FrontendPainter::Impl {
   std::vector<RetailFont> fonts;
   std::vector<unsigned> font_materials;
   bool drawing_original_goal{};
+  unsigned photo_material{}, photo_width{}, photo_height{};
+  void photo(float x, float y, float width, float height, float alpha = 1.f) {
+    const float fit = std::min(width / photo_width, height / photo_height);
+    const auto w = photo_width * fit, h = photo_height * fit;
+    quad(x + (width - w) * .5f, y + (height - h) * .5f, w, h, photo_material, {alpha, 1, 1, 1});
+  }
   std::map<unsigned,unsigned> notice_materials;
   std::map<unsigned,unsigned> friends_footer_materials;
   std::shared_ptr<ControllerPromptArtwork> prompt_artwork;
@@ -926,6 +932,35 @@ struct FrontendPainter::Impl {
     }
     return width;
   }
+  // Theater descriptions outgrow the stock profile-name field. Keep the
+  // caret and selection inside that field by scrolling on glyph boundaries.
+  std::pair<std::string, std::string> keyboard_window(const MenuState &state, const UiText &field) const {
+    auto value = state.keyboard_display();
+    auto prefix = state.keyboard_prefix();
+    if (!std::ranges::any_of(state.stack(), [](const auto &f) { return f.theater(); }))
+      return {value, prefix};
+    const auto setup = frontend_text_setup(field.flags, field.font, false, content.typewriter.scale);
+    const auto width = field.bounds.right - field.bounds.left - 1.f;
+    const auto letters = codepoints(value);
+    const auto cursor = codepoints(prefix).size();
+    std::size_t start = 0, end = letters.size();
+    auto fits = [&](std::size_t last) {
+      return measure(std::span(letters).subspan(start, last - start), setup.font, setup.scale) < width;
+    };
+    while (start < cursor && !fits(cursor)) ++start;
+    while (end > cursor && !fits(end)) --end;
+    const auto offset = [&](std::size_t count) {
+      std::size_t i = 0;
+      while (i < value.size() && count) {
+        ++i;
+        while (i < value.size() && (static_cast<unsigned char>(value[i]) & 0xc0) == 0x80) ++i;
+        --count;
+      }
+      return i;
+    };
+    const auto first = offset(start);
+    return {value.substr(first, offset(end) - first), prefix.substr(first)};
+  }
   enum class PromptText { None, Retained, Interactive };
   static PromptText screen_prompts(bool interactive) {
     return interactive ? PromptText::Interactive : PromptText::Retained;
@@ -1582,7 +1617,9 @@ struct FrontendPainter::Impl {
     std::optional<FrontendLobbySetupDetail> setup;
     const auto focused_map = state.focused_lobby_map(frame);
     const auto *film = state.focused_film(frame);
-    const bool film_preview = film && focused_map && images.contains(focused_map->bitmap);
+    const bool photo_preview = film && film->screenshot && !film->shared && photo_width && photo_height;
+    const bool film_preview = film && !film->screenshot && focused_map && images.contains(focused_map->bitmap) &&
+        !frame.theater(TheaterPage::shared_item) && !frame.theater(TheaterPage::lobby);
     const auto workshop = state.workshop_details(frame);
     if (setup_view)
       setup = frontend_lobby_setup_detail({
@@ -1658,7 +1695,15 @@ struct FrontendPainter::Impl {
       const auto index = std::size_t(b - pane.bitmaps.data());
       // Keep the map dialog and its selected preview. Never present the
       // template's default map or its PC map-category controls as a film.
+      if (index == 1 && photo_preview && !pane.texts.empty()) {
+        const auto &box = pane.texts.front().bounds;
+        const auto key = animation(b->animation, b->delay);
+        photo(320 + box.left + key.position.x, 240 - b->position.y - key.position.y,
+              box.right - box.left, b->position.y - box.top, key.alpha);
+        continue;
+      }
       if (frame.theater() && index && (index != 1 || !film_preview)) continue;
+      if (frame.forge() && index && (index != 1 || !focused_map)) continue;
       // PC13's off-canvas player placeholder has no native directory owner.
       if (network_browser && index == 20) continue;
       // PC63E9A0 hides child4 for the active local-controller mask.
@@ -1854,14 +1899,17 @@ struct FrontendPainter::Impl {
                               appearance});
     }
     for (unsigned i = 0; i < pane.texts.size(); ++i) {
+      if (frame.forge()) {
+        if (!i) text(pane.texts.front(), frame.forge(ForgePage::maps) && focused_map
+            ? focused_map->description : frame.description, parent);
+        continue;
+      }
       if (frame.theater()) {
         if (i) continue;
         auto caption = pane.texts.front();
-        if (!film_preview && pane.bitmaps.size() > 1)
+        if (!film_preview && !photo_preview && pane.bitmaps.size() > 1)
           caption.bounds.top = pane.bitmaps[1].position.y;
-        const auto detail = film ? film->detail + "\nFilm " + std::to_string(frame.selected + 1) +
-            " of " + std::to_string(frame.entries.size()) : frame.description;
-        text(caption, detail, parent);
+        text(caption, state.theater_detail(frame), parent);
         continue;
       }
       if(workshop)continue; // The retained gametype pane has unrelated help.
@@ -2006,7 +2054,7 @@ struct FrontendPainter::Impl {
         if(i<8 && i%2==0)for(const auto& player:state.local_players())
           if(player.controller==i/2)value=player.name;
       } else if (frame.screen == 167)
-        value = i == 0 ? state.keyboard_display() : frame.description;
+        value = i == 0 ? keyboard_window(state, t).first : frame.description;
       else if (frame.screen == 223)
         value = frame.description;
       else if (!state.online_clan_screen(frame) && !frame.description.empty() && i == 0 &&
@@ -2018,13 +2066,15 @@ struct FrontendPainter::Impl {
       const auto first = output.vertices.size();
       // Queue text1 is the native B Cancel caption. Service descriptions and
       // player-supplied text remain inert even if they contain prompt glyphs.
+      const bool theater_dialog = (frame.screen == 7 || frame.screen == 8) &&
+          std::ranges::any_of(state.stack(), [](const auto &f) { return f.theater(); });
       const bool pane_prompts = frame.screen == 210 ? content.source_fonts.empty() && i == 1
-          : frame.screen != 219 && frame.screen != 237;
+          : frame.screen != 219 && frame.screen != 237 && !theater_dialog;
       // Long key names and the emblem's extra Toggle Icon command both
       // need the full panel interior. Keep the authored right alignment.
       if (appearance_popup && i == 1)
         t.bounds.left = std::min(t.bounds.left, pane.texts.front().bounds.left);
-      text(t, (state.online_couch_screen(frame) || state.online_clan_screen(frame) || state.online_party_screen(frame) || state.online_friends_screen(frame) || frame.screen == 20 || frame.screen == 186 || frame.screen == 167 || frame.screen == 210 || frame.screen == 219 || frame.screen == 237) ? value : state.expand(value), parent, 1, false, false, &frame, &pane.texts[i],
+      text(t, (theater_dialog || state.online_couch_screen(frame) || state.online_clan_screen(frame) || state.online_party_screen(frame) || state.online_friends_screen(frame) || frame.screen == 20 || frame.screen == 186 || frame.screen == 167 || frame.screen == 210 || frame.screen == 219 || frame.screen == 237) ? value : state.expand(value), parent, 1, false, false, &frame, &pane.texts[i],
            pane_prompts && !(frame.screen == 167 && i == 0) ? screen_prompts(interactive) : PromptText::None);
       if (frame.screen == 167)
         keyboard_widget(first, t.layer, 6,
@@ -2237,7 +2287,7 @@ struct FrontendPainter::Impl {
       const bool profile_skin = is_profile_skin(skin);
       const auto profile_bounds = profile_skin ? skin_bounds(skin) : UiRect{};
       const bool settings_boxes = settings_overview || (interactive && !profile_skin &&
-          (frame.multiplayer_options() || frame.theater() || screen.name.find("\\settings_screen\\") != std::string::npos ||
+          (frame.multiplayer_options() || frame.theater() || frame.forge() || screen.name.find("\\settings_screen\\") != std::string::npos ||
            skin.name.starts_with("ui\\list_skins\\setting_lists\\") ||
            std::ranges::any_of(state.stack(), [](const MenuFrame &f) {
              return f.screen == 19 || is_vista_settings(f.screen, 19) || is_vista_settings(f.screen, 259);
@@ -2262,9 +2312,9 @@ struct FrontendPainter::Impl {
       }
       Vec2 list_position = list.position;
       const float scale = layout_scale();
-      // Six rows share the space between FOREVER and the bottom track.
+      // Seven rows share the space between FOREVER and the bottom track.
       // Keep the 19-unit selection image intact and adjust only the pitch.
-      if (frame.screen == 6) row = std::min(row, 24.f / scale);
+      if (frame.screen == 6) row = std::min(row, 20.f / scale);
       const float settings_width_extra = compact_settings ? 64.f / scale : 0.f;
       if (settings_overview) {
         const auto bounds = skin_bounds(skin);
@@ -2524,8 +2574,20 @@ struct FrontendPainter::Impl {
           if(content.original_matchmaking_layout && (frame.screen==219 || frame.screen==237) && frame.context==0) {
             auto bounded=standard_text_buffer(value);if(bounded.size()>15)bounded.resize(15);value=pcr_utf8(bounded);
           }
+          if ((frame.theater() || frame.forge()) && !j) {
+            const auto setup = frontend_text_setup(t.flags, t.font, false, content.typewriter.scale);
+            const auto width = t.bounds.right - t.bounds.left;
+            if (measure(codepoints(value), setup.font, setup.scale) >= width) {
+              while (!value.empty() && measure(codepoints(value + "..."), setup.font, setup.scale) >= width) {
+                auto last = value.size() - 1;
+                while (last && (static_cast<unsigned char>(value[last]) & 0xc0) == 0x80) --last;
+                value.resize(last);
+              }
+              value += "...";
+            }
+          }
           text(t,
-               (state.online_clan_screen(frame) || state.online_party_screen(frame) || state.online_friends_screen(frame) || frame.screen == 20 || frame.screen == 186 || frame.screen == 167 || frame.screen == 210 || frame.screen == 219 || frame.screen == 237) ? value : state.expand(value),
+               (frame.theater() || state.online_clan_screen(frame) || state.online_party_screen(frame) || state.online_friends_screen(frame) || frame.screen == 20 || frame.screen == 186 || frame.screen == 167 || frame.screen == 210 || frame.screen == 219 || frame.screen == 237) ? value : state.expand(value),
                p, settings_overview ? std::max(opacity, .72f) : opacity,
                false, false, nullptr, nullptr, PromptText::None, roster_fonts);
         }
@@ -2619,7 +2681,8 @@ struct FrontendPainter::Impl {
     const float left = 320 + t.bounds.left + key.position.x;
     const float top = 240 - t.bounds.top - key.position.y;
     const float baseline = top + f.ascent * scale;
-    const auto chars = codepoints(state.keyboard_display());
+    const auto [visible, before_cursor] = keyboard_window(state, t);
+    const auto chars = codepoints(visible);
     if (state.keyboard_selected() && !chars.empty() &&
         images.contains(content.keyboard_selection) &&
         images.at(content.keyboard_selection).size() > 1) {
@@ -2646,7 +2709,7 @@ struct FrontendPainter::Impl {
     }
     // 253A73 -> 22D0E3 requests the prefix line bounds, not its ink box.
     // Original 236235/137610 selects the first bitmap descriptor with frame0.
-    const auto prefix = codepoints(state.keyboard_prefix());
+    const auto prefix = codepoints(before_cursor);
     const float cursor = left + measure(prefix, setup.font, scale);
     const auto alpha = frontend_keyboard_caret_alpha(ui_clock_ms, parent.alpha);
     quad(cursor, top, 1, (f.ascent + f.descent) * scale,
@@ -2846,10 +2909,17 @@ struct FrontendPainter::Impl {
       const auto settings_footer = [&] {
         std::string controls;
         const bool keyboard = prompt_device == PromptDevice::KeyboardMouse;
+        if (frame.forge()) return std::string("\xee\x84\x80 SELECT  \xee\x84\x81 BACK");
+        if (frame.forge(ForgePage::sign_in)) return std::string("\xee\x84\x80 START GAME  \xee\x84\x81 BACK");
+        if (frame.theater() && TheaterPage(frame.context) <= TheaterPage::clips) {
+          const auto *film = state.focused_film(frame);
+          if (film && film->recent)
+            return std::string("\xee\x84\x80 SELECT  \xee\x84\x83 SAVE  \xee\x84\x82 REFRESH  \xee\x84\x81 BACK");
+        }
         if (frame.theater())
-          return std::string(state.focused_film(frame)
-              ? "\xee\x84\x80 PLAY  \xee\x84\x82 REFRESH  \xee\x84\x81 BACK"
-              : "\xee\x84\x80 REFRESH  \xee\x84\x81 BACK");
+          return std::string(TheaterPage(frame.context) <= TheaterPage::shared
+              ? "\xee\x84\x80 SELECT  \xee\x84\x82 REFRESH  \xee\x84\x81 BACK"
+              : "\xee\x84\x80 SELECT  \xee\x84\x81 BACK");
         if (video_settings)
           controls = video_settings_tab_prompt();
         else if (sound_settings && frame.selected == 0)
@@ -3088,6 +3158,15 @@ struct FrontendPainter::Impl {
         [&](const auto &f) { return state.online_clan_screen(f) ||
             (logical && logical->full_surface_friends && state.online_friends_screen(f)); });
     output.full_surface_bounds = social_backdrop;
+    if (frame.theater(TheaterPage::viewer) && photo_width && photo_height) {
+      output.full_surface_bounds = true;
+      const auto x = -canvas.left / canvas.scale, y = -canvas.top / canvas.scale;
+      const auto w = canvas.surface_width / canvas.scale, h = canvas.surface_height / canvas.scale;
+      quad(x, y, w, h, white, {1, 0, 0, 0});
+      photo(x, y, w, h);
+      hits.push_back({x, y, x + w, y + h, 0, FrontendPointerAction::Back});
+      return output;
+    }
     if(content.gameplay_overlay && content.vista) {
       const auto &overlay=content.vista->overlay;
       output.backdrops.push_back({0,1,{overlay.red,overlay.green,overlay.blue,overlay.alpha},true});
@@ -3199,6 +3278,15 @@ FrontendPainter::FrontendPainter(const FrontendContent &c,
                                  const std::filesystem::path &sampled_fonts)
     : impl_(std::make_unique<Impl>(c, fonts, mesh, frame_edges, ui_assets, sampled_fonts)) {}
 FrontendPainter::~FrontendPainter() = default;
+void FrontendPainter::theater_preview(unsigned material, unsigned width, unsigned height) {
+  const auto set = [&](auto &&self, Impl &painter) -> void {
+    painter.photo_material = material;
+    painter.photo_width = width;
+    painter.photo_height = height;
+    if (painter.logical) self(self, *painter.logical);
+  };
+  set(set, *impl_);
+}
 void FrontendPainter::prompt_device(PromptDevice device) {
   const auto set=[&](auto &&self,Impl &item)->void {
     item.prompt_device=device;

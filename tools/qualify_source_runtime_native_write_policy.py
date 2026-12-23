@@ -20,6 +20,7 @@ def main():
     names=['src/runtime/source_runtime_memory.cpp','src/runtime/source_runtime_write_protection.inc',
         'src/runtime/source_execution_inputs.cpp','src/runtime/source_runtime_snapshot_bytes.cpp',
         'src/assets/cache_file_snapshot.cpp','tests/source_runtime_policy_hold_tests.cpp',
+        'tests/source_runtime_write_dispatch_tests.cpp',
         'tests/source_runtime_write_dispatch_reentrancy_tests.cpp','include/halo2/source_runtime_write_protection.hpp',
         'include/halo2/physics_contact_record.hpp','include/halo2/source_runtime_memory.hpp',
         'tests/source_runtime_memory_tests.cpp','src/gameplay/objects/object_body_heap.cpp']
@@ -35,8 +36,9 @@ target_include_directories(storage PUBLIC include)
 target_compile_features(storage PUBLIC cxx_std_20)
 add_executable(policy tests/source_runtime_policy_hold_tests.cpp src/runtime/source_runtime_memory.cpp src/runtime/source_execution_inputs.cpp)
 add_executable(reentrancy tests/source_runtime_write_dispatch_reentrancy_tests.cpp)
+add_executable(dispatch tests/source_runtime_write_dispatch_tests.cpp src/runtime/source_runtime_memory.cpp)
 add_executable(memory tests/source_runtime_memory_tests.cpp src/runtime/source_runtime_memory.cpp src/gameplay/objects/object_body_heap.cpp)
-foreach(target IN ITEMS storage policy reentrancy memory)
+foreach(target IN ITEMS storage policy reentrancy memory dispatch)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_include_directories(${target} PRIVATE include src)
     if(HALO2_SANITIZERS)
@@ -46,8 +48,12 @@ foreach(target IN ITEMS storage policy reentrancy memory)
 endforeach()
 target_link_libraries(policy PRIVATE storage Threads::Threads)
 target_link_libraries(reentrancy PRIVATE storage Threads::Threads)
+target_link_libraries(dispatch PRIVATE storage Threads::Threads)
 target_link_libraries(memory PRIVATE storage Threads::Threads)
 add_test(NAME source_runtime_policy_publication COMMAND policy)
+add_test(NAME source_runtime_write_dispatch COMMAND dispatch)
+add_test(NAME source_runtime_write_dispatch_reference COMMAND dispatch)
+set_tests_properties(source_runtime_write_dispatch_reference PROPERTIES ENVIRONMENT "HALO2_REFERENCE_WRITE_DISPATCH=1")
 add_test(NAME source_runtime_native_write_recursive_refusal COMMAND reentrancy)
 add_test(NAME source_runtime_retained_memory COMMAND memory)
 add_test(NAME source_runtime_retained_memory_reference COMMAND memory)
@@ -60,9 +66,9 @@ set_tests_properties(source_runtime_native_write_recursive_refusal PROPERTIES TI
     def run(kind,compiler,sanitize,mutant=False):
         argv=[sys.executable,str(ROOT/'tools/run_tests.py'),'--source',str(source),'--scratch-root',str(scratch/'builds'),
             '--output',str(a.output/kind),'--jobs','2','--test-jobs','1',
-            '--target','reentrancy','--filter','^source_runtime_native_write_recursive_refusal$'if mutant else'^source_runtime_(policy_publication|native_write_recursive_refusal|retained_memory|retained_memory_reference)$',
+            '--target','reentrancy','--filter','^source_runtime_native_write_recursive_refusal$'if mutant else'^source_runtime_(policy_publication|native_write_recursive_refusal|retained_memory(_reference)?|write_dispatch(_reference)?)$',
             '--cmake-arg=-DCMAKE_CXX_COMPILER='+compiler,'--retain-report','Testing/Temporary/LastTest.log']
-        if not mutant:argv+=['--target','policy','--target','memory']
+        if not mutant:argv+=['--target','policy','--target','memory','--target','dispatch']
         if sanitize:argv+=['--sanitizers']
         proc=subprocess.run(argv);results.append(dict(kind=kind,command=argv,exit_code=proc.returncode))
         return proc.returncode
@@ -72,7 +78,7 @@ set_tests_properties(source_runtime_native_write_recursive_refusal PROPERTIES TI
     if passed:
         inc=source/'src/runtime/source_runtime_write_protection.inc';text=inc.read_text()
         start=text.index('    // A writer can send this call through the shared-lock path')
-        end=text.index('    dispatch_write(registry,memory,address,bytes,observe,slot.owner);',start)
+        end=text.index('    dispatch_write<false>(registry,memory,address,bytes,observe,slot.owner);',start)
         inc.write_text(text[:start]+text[end:])
         code=run('missing-slow-dispatch-depth','g++',False,True)
         log=(a.output/'missing-slow-dispatch-depth/tests.log').read_text()

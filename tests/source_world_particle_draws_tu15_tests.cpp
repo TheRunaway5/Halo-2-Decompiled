@@ -1,4 +1,5 @@
 #include "halo2/multiplayer_world.hpp"
+#include "halo2/native_parallel.hpp"
 #include "halo2/source_world_particle_draws_tu15.hpp"
 #include "halo2/source_match_authority.hpp"
 #include "halo2/source_tag_metadata.hpp"
@@ -6,6 +7,7 @@
 #include "halo2/source_portal_mask.hpp"
 #include "halo2/bsp_atmosphere.hpp"
 #include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <optional>
 #include <set>
@@ -21,9 +23,7 @@ int main(int argc,char **argv)try {
     MultiplayerPreparedWorld world(options);
     if(mcc && !world.cache->is_mcc())throw FormatError("Native MCC particle test requires the prepared MCC cache");
     {
-        // Keep this check before the existing fixture's direct local-player
-        // setup. Its later native local index intentionally has no Match FP
-        // binding; the fresh, empty coupled world has a valid authority seal.
+        // Passive resource admission must preserve the prepared match.
         SourceMatchAuthority native(world.match,*world.source_objects);
         const auto boundary=native.execution_boundary();
         // Keep expanded weapon resource eligibility in its own passive bank;
@@ -110,8 +110,13 @@ int main(int argc,char **argv)try {
             <<"; repeated admission and exact native boundary unchanged\n";
         for(const auto &diagnostic:diagnostics)std::cout<<"RESOURCE BOUNDARY "<<diagnostic<<'\n';
     }
-    const auto player=world.match.join("Source swarm frame test");
-    const auto current=world.match.state();world.source_objects->set_local_player(current.players[player].source_player,0);
+    // The prepared world already joined the requested player. Engine-owned
+    // matches also bind that player to view zero before its first spawn.
+    if(world.local_slots.size()!=1)throw FormatError("Expected one prepared local player");
+    if(!world.match.source_engine_owned()) {
+        const auto locals=world.local_slots;
+        world.bind_source_local_views(locals);
+    }
     SourceWorldParticleDrawsTu15 graphics(*world.cache,world.content.objects);
     if(!graphics.active())throw FormatError("Actual Backwash swarm resources are absent");
     SourceWorldParticleDrawsTu15 empty_graphics(*world.cache,std::span<const ScenarioObject>{});
@@ -133,6 +138,11 @@ int main(int argc,char **argv)try {
     const auto word=[&](unsigned p){return Bytes(memory.view(p,4)).u32(0);};
     const auto copy=[&](unsigned p,unsigned n){const auto bytes=memory.view(p,n);return std::vector<std::byte>(bytes.begin(),bytes.end());};
     std::array<Controls,multiplayer_capacity> commands{};unsigned peak{},last{},resident_definitions{};
+    struct Pending {
+        std::vector<ParticleDraw> expected;
+        SourceWorldParticleDrawsTu15::DrawInputs inputs;
+    };
+    std::vector<Pending> pending;
     bool residency_checked{};
     for(unsigned tick=0;tick<240;++tick) {
         const auto observer_history=copy(0x4f655cu+0xc,0x44);
@@ -159,16 +169,21 @@ int main(int argc,char **argv)try {
             if(copy(rng,8)!=saved_rng || copy(data,bytes)!=saved_particles)
                 throw FormatError("Repeated source view consumed RNG or advanced particles");
             if(word(0x4c2aa0u)>2)throw FormatError("Transparent source commands accumulated across views");
+            if(!repeat.empty() && (pending.size()<8 || tick==239)) {
+                // Read the already populated queue just like the native main
+                // pass. Another camera or command will reuse those records.
+                auto inputs=graphics.admit_world(source,visibility,view,0,pi.projection_angle,
+                    angle.lighting_distance_scale,true,true);
+                if(!inputs.size())throw FormatError("Live world swarm lost its admitted commands");
+                pending.push_back({repeat,std::move(inputs)});
+            }
             last=unsigned(first.size());peak=std::max(peak,last);
         });
         if(last&&!residency_checked){
             // The preceding real source draw requires an occupied native
             // system and particle chain. Reuse the production full-salt pool
             // census; do not manufacture an effect, system or pool layout.
-            // This fixture's direct local-player setup intentionally has no
-            // coupled Match FP binding, so preserve it and compare actual
-            // native mutation stamps, simulation tick and complete memory.
-            // Private Match call counters are not exposed for this fixture.
+            // Compare native mutation stamps, simulation tick and complete memory.
             const auto native_boundary=world.source_objects->execution_mutations();
             const auto match_tick=world.match.simulation().ticks();
             const auto saved_memory=memory.checkpoint();
@@ -200,6 +215,39 @@ int main(int argc,char **argv)try {
         throw FormatError("Incomplete original swarm frame/admission continuity");
     if(!residency_checked||!resident_definitions)
         throw FormatError("Live native particle residency control never observed an occupied source draw");
+    if(pending.size()<2)throw FormatError("Expected multiple occupied world particle queues");
+    const auto before=world.source_objects->execution_mutations();
+    const auto saved=memory.checkpoint();
+    std::vector<std::vector<ParticleDraw>> completed(pending.size());
+    std::vector<std::vector<ParticleDraw>> replayed(2*pending.size());
+    native_parallel_for(replayed.size(),[&](std::size_t i) {
+        replayed[i]=SourceWorldParticleDrawsTu15::replay_world(pending[i%pending.size()].inputs);
+    });
+    native_parallel_for(pending.size(),[&](std::size_t i) {
+        const auto n=pending.size()-1-i;
+        completed[n]=SourceWorldParticleDrawsTu15::finish_world(std::move(pending[n].inputs));
+    });
+    if(before!=world.source_objects->execution_mutations() || memory.checkpoint()!=saved)
+        throw FormatError("Finishing world particles changed native memory or executed the World");
+    for(std::size_t pass=0;pass<3;++pass)for(std::size_t n=0;n<pending.size();++n) {
+        const auto& expected=pending[n].expected;
+        const auto& actual=pass?replayed[(pass-1)*pending.size()+n]:completed[n];
+        if(actual.size()!=expected.size())throw FormatError("Deferred world draw count changed");
+        for(std::size_t i=0;i<expected.size();++i) {
+            const auto &a=expected[i],&b=actual[i];
+            const auto &left=a.scene_sort_owner,&right=b.scene_sort_owner;
+            if(a.effect_owner!=b.effect_owner || a.effect_definition!=b.effect_definition ||
+                a.material!=b.material || a.model!=b.model || a.model_first!=b.model_first ||
+                a.model_count!=b.model_count || std::memcmp(&a.vertex,&b.vertex,sizeof(a.vertex)) ||
+                std::memcmp(&a.depth,&b.depth,sizeof(a.depth)) || !left || !right ||
+                left->system!=right->system || left->location!=right->location ||
+                std::memcmp(&left->center,&right->center,sizeof(Vec3)) ||
+                !a.scene_sort_depth || !b.scene_sort_depth ||
+                std::memcmp(&*a.scene_sort_depth,&*b.scene_sort_depth,sizeof(float)))
+                throw FormatError("Deferred world particle geometry, binding or sort order changed");
+        }
+    }
+    std::cout<<"PASS deferred WORLD particle geometry and native order: "<<completed.size()<<" queued views\n";
     std::cout<<"PASS occupied native particle residency: "<<resident_definitions
         <<" actual effect definitions, admitted bank success, empty bank rejection, unchanged complete native memory/RNG/pools, execution boundary and resource counts\n";
     std::cout<<"PASS240 actual match-world particle frames,14 final draws, repeated-view particle/RNG invariance and bounded queue reuse\n";

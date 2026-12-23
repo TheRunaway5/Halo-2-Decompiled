@@ -13,7 +13,7 @@
 // HALO2_REFERENCE_EFFECT_ELEMENT=1 restores the translated body.
 // HALO2_VERIFY_EFFECT_ELEMENT=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
-#include "gameplay/native_tu15_small_queries_common.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
 #include "gameplay/units/native_tu15_effect_element_systems.hpp"
 
 namespace halo2::native_effect_element_detail {
@@ -21,7 +21,7 @@ using native_object_tick_detail::Trace;
 using namespace native_object_tick_detail::boundary;
 using native_small_queries_detail::flag;
 using native_small_queries_detail::VerifySummary;
-using native_small_queries_detail::run_owner;
+using native_observed_effect::EffectPort;
 namespace logic=halo2::native_effect_element;
 using Access=logic::effect_element::Access;
 using Kept=logic::effect_element::Kept;
@@ -40,13 +40,13 @@ inline constexpr std::uint32_t sites[]{0x17bd40u,0x17bd4bu,0x17bd5du,0x17bd62u,0
     0x17be3cu,0x17be43u,0u,0u,0x17be7cu,0x17be80u,0x17be83u};
 static_assert(sizeof(sites)/sizeof(sites[0])==unsigned(Access::active_load)+1u);
 template<class State,class Accept,class Locate,class FrameCheck,class Handle,class Prepare,class Start,class Dispatch>
-struct Adapter : Port<State> {
+struct Adapter : EffectPort<State> {
     Accept &accept_child;Locate &locate_child;FrameCheck &frame_child;Handle &handle_child;Prepare &prepare_child;Start &start_child;
     Dispatch &dispatch;
     std::uint32_t depth{};      // bytes pushed below the saved registers (negative before ESI and EDI)
     bool scale_positive{};
     Adapter(State &s,std::uint32_t *c,Trace<State> *t,Accept &a,Locate &l,FrameCheck &f,Handle &h,Prepare &p,Start &st,Dispatch &d)
-        :Port<State>(s,c,t,{}),accept_child(a),locate_child(l),frame_child(f),handle_child(h),prepare_child(p),start_child(st),dispatch(d){}
+        :EffectPort<State>(s,c,t,{}),accept_child(a),locate_child(l),frame_child(f),handle_child(h),prepare_child(p),start_child(st),dispatch(d){}
     std::uint32_t local(std::uint32_t offset)const{return this->gp[esp]+depth+offset;}
     void put(std::uint32_t pc,std::uint32_t v){this->push(pc,v);depth+=4u;}
     void refresh(Kept &kept){kept={this->gp[ebx],this->gp[ebp],this->gp[esi],this->gp[edi]};}
@@ -199,8 +199,8 @@ struct Adapter : Port<State> {
 };
 template<class State,class Reference,class Accept,class Locate,class FrameCheck,class Handle,class Prepare,class Start,class Dispatch>
 bool bridge(State &s,Reference reference,Accept accept,Locate locate,FrameCheck frame_check,Handle handle,Prepare prepare,Start start,
-            Dispatch dispatch) {
-    return run_owner(s,0x17bd40u,0x17beabu,reference_mode(),verify_mode(),coverage(),summary(),reference,
+            Dispatch dispatch, bool resumable = false) {
+    return native_observed_effect::run(s, resumable, 0x17bd40u,0x17beabu,reference_mode(),verify_mode(),coverage(),summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){
             return Adapter<State,Accept,Locate,FrameCheck,Handle,Prepare,Start,Dispatch>(v,c,t,accept,locate,frame_check,handle,prepare,start,dispatch);});
 }

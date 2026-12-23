@@ -2,6 +2,7 @@
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include "physics/runtime/native_tu15_simplex_hull_retained_frame.hpp"
 #include "physics/runtime/native_tu15_simplex_owner_frame.hpp"
+#include "physics/runtime/native_tu15_frame_simplex.hpp"
 
 namespace halo2::native_simplex_owner_retained_detail {
 // Private source transport over the same typed reduction and search policy.
@@ -22,6 +23,10 @@ template<class State,class Call,class Before> class Frame:
     }
 public:
     Frame(State& s,Call& call,Before& before):Base{s,call,before},s_(s),call_(call),before_(before){}
+    void initialize(){
+        if(native_frame_simplex::run(s_,before_,native_frame_simplex::Stage::features)==
+           native_frame_simplex::Result::fallback) Base::initialize();
+    }
     auto begin_iteration(){return native_simplex_iteration_detail::run_private_retained_stage(s_,before_);}
     void demote_vertex(bool first){continuation(first?Continuation::first_vertex:Continuation::second_vertex);}
     void segment_normal(){continuation(Continuation::segment_normal);}
@@ -63,9 +68,29 @@ public:
         });
     }
     auto support(NativeTu15SimplexSupportEntry entry){
+        using Entry=NativeTu15SimplexSupportEntry;
+        using Next=NativeTu15SimplexSupportNext;
+        using native_frame_simplex::Stage;
+        using native_frame_simplex::Result;
+        const auto stage=entry==Entry::first?Stage::first:entry==Entry::second?Stage::second:
+                         entry==Entry::last_first?Stage::last_first:Stage::transform_second;
+        const auto result=native_frame_simplex::run(s_,before_,stage);
+        if(result==Result::completed) {
+            if(entry==Entry::transform_second)return Next::iteration;
+            return entry==Entry::second?Next::second_candidate:Next::first_candidate;
+        }
+        if(result==Result::blocked)
+            return entry==Entry::first?Next::second_support:entry==Entry::second?Next::last_first:Next::finalize;
         return native_simplex_support_detail::run_private_retained_stage(s_,entry,call_,before_);
     }
     bool candidate(NativeTu15SimplexCandidateSide side){
+        using Side=NativeTu15SimplexCandidateSide;
+        using native_frame_simplex::Stage;
+        using native_frame_simplex::Result;
+        const auto stage=side==Side::second?Stage::candidate_second:
+                         side==Side::first_late?Stage::candidate_last:Stage::candidate_first;
+        const auto result=native_frame_simplex::run(s_,before_,stage);
+        if(result!=Result::fallback)return result==Result::completed;
         return native_simplex_candidate_detail::run_private_retained_stage(s_,side,before_);
     }
 };

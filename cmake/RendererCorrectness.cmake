@@ -43,6 +43,7 @@ if(BUILD_TESTING)
         target_link_libraries(source_physical_write_guard_tests PRIVATE halo2_snapshot_storage Threads::Threads)
         target_link_options(source_physical_write_guard_tests PRIVATE -Wl,--wrap=pthread_mutex_lock)
         add_test(NAME source_physical_write_guard COMMAND source_physical_write_guard_tests)
+        add_test(NAME source_physical_write_guard_all_ranges COMMAND source_physical_write_guard_tests all)
     endif()
     # Exact image fixtures need a Vulkan presentation surface, but no physical
     # desktop. A private server also keeps them independent of monitor hotplug.

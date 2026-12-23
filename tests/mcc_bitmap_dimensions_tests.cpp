@@ -4,10 +4,12 @@
 #include "halo2/native_tu15_world_memory.hpp"
 #include "halo2/physics_live_support_tu15.hpp"
 #include "halo2/source_bitmap_pending_header.hpp"
+#include "halo2/source_runtime_write_protection.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 using namespace halo2;
@@ -27,10 +29,13 @@ int main(int argc,char** argv)try{
     check(cache.is_mcc(),"Dimensions regression requires the actual imported MCC cache");
     auto memory=native_tu15_world_memory({0x60212000u,{},"MCC dimensions regression clock"});
     const auto canonical=MccRuntimeCacheDelivery::plan(cache,0x90000000u,0x60000000u);
-    const auto image=canonical.tag_image();
-    for(const auto& region:image.regions)
-        memory.mount(region.address,region.bytes,SourceRuntimeMemory::Access::ReadOnly,"actual MCC dimension metadata");
-    put(memory,0x4f0414u,image.table);
+    // Keep the independent metadata producer for the late-byte drift tests.
+    // Its runtime mappings still have their normal read-only permissions.
+    const auto image=std::make_shared<SourceRuntimeCacheTagImage>(canonical.tag_image());
+    for(auto& region:image->regions)
+        memory.mount(region.address,std::make_shared<SourceRuntimeMemoryBacking>(image,std::span(region.bytes)),
+            SourceRuntimeMemory::Access::ReadOnly,"actual MCC dimension metadata");
+    put(memory,0x4f0414u,image->table);
     memory.mount(0x70000000u,std::array<std::byte,4096>{},SourceRuntimeMemory::Access::ReadWrite,"dimensions caller stack");
     private_cpu_bitmap::WorldProjection projection(cache,memory,canonical);
     unsigned completed{};
@@ -75,6 +80,50 @@ int main(int argc,char** argv)try{
         "Inline frame32 did not retain its real encoded-image metadata");
     const auto header=Bytes(memory.view(selected+0x50u,4)).u32(0);
     check(header&&selected!=descriptor+32u*116u,"Inline frame32 borrowed the raw MCC stride result");
+    {
+        // Change a different frame's last byte without replacing any address.
+        // A selected-row comparison or an identity check alone would miss it.
+        const auto last=descriptor+source.u32(0x44)*168u-1u;
+        auto region=std::ranges::find_if(image->regions,[&](const auto& r) {
+            return last>=r.address && last-r.address<r.bytes.size();
+        });
+        check(region!=image->regions.end(),"Actual MCC bitmap tail has no canonical region");
+        auto& tail=region->bytes[last-region->address];
+        const auto refresh=[&]{return projection.row_for_canonical_frame(emblem->handle(),root,32);};
+        const auto rejected=[&]{
+            try{(void)refresh();}catch(const FormatError&){return true;}
+            return false;
+        };
+        const auto stamp=selected+0x70u;
+        const auto cached=[&]{return Bytes(memory.view(stamp,4)).u32(0);};
+        const auto clock=Bytes(memory.view(0x4f2d58u,4)).u32(0);
+        put(memory,0x4f2d58u,123u);
+        unsigned guards{},writes{};
+        bool drift_at_stamp=false;
+        source_runtime_register_write_guard(memory,&guards,[&](auto at,auto bytes){
+            if(at==stamp&&bytes==4)++guards;
+        });
+        source_runtime_register_write_observer(memory,&writes,[&](auto at,auto bytes){
+            if(at==stamp&&bytes==4){
+                ++writes;
+                if(drift_at_stamp)tail^=std::byte{1};
+            }
+        });
+        tail^=std::byte{1};
+        check(rejected()&&!guards&&!writes,"Canonical drift reached a retained stamp");
+        tail^=std::byte{1};
+        check(refresh()==selected&&guards==4&&writes==1&&cached()==125,
+            "Retained projection lost stamp guards, publication or the current clock");
+        check(refresh()==selected&&guards==8&&writes==2&&cached()==125,
+            "Repeated same-clock lookup skipped the observable stamp");
+        drift_at_stamp=true;
+        check(rejected()&&guards==12&&writes==3,"Canonical drift inside the stamp observer went undetected");
+        tail^=std::byte{1};
+        source_runtime_unregister_write_observer(memory,&writes);
+        source_runtime_unregister_write_guard(memory,&guards);
+        put(memory,0x4f2d58u,clock);
+        check(refresh()==selected&&cached()==clock+2u,"Retained frame failed after canonical restoration");
+    }
     SourcePhysicsWorldRuntimeAbi abi{};abi.gp[0]=selected;abi.gp[4]=0x70000800u;abi.gp[6]=0x12345678u;abi.eflags=0x202;
     put(memory,abi.gp[4],0x1714b1u);
     source_run_physics_live_support_tu15(memory,0x3bca0u,abi,{0x27f,0x1f80},{},{});

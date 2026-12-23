@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_collision_ray.hpp"
 
 #include <bit>
 
@@ -102,7 +103,8 @@ class Frame : native_object_tick_detail::boundary::Port<State, true, LiteralCall
         gp[eax] = gp[esp] + 0x14u; // Output buffer before pushing ray arguments.
         this->push(0x1af445u, gp[eax]);
         this->push(0x1af446u, gp[edx]);
-        this->push(0x1af447u, gp[ecx]);
+        const auto ignore_first = gp[ecx]; // ECX becomes the delta address at 1AF458.
+        this->push(0x1af447u, ignore_first);
         store_component(0x1af448u, 0x14u);
 
         subtract_component(0x1af44eu, 0x1af453u, 4u);
@@ -115,7 +117,13 @@ class Frame : native_object_tick_detail::boundary::Port<State, true, LiteralCall
         this->push(0x1af46du, gp[edi]);
         this->push(0x1af46eu, ray_flags);
         store_component(0x1af473u, 0x28u);
-        this->call_routed(ray, 0x1af479u, 0x1af47eu, ray_entry);
+        this->call(0x1af479u, 0x1af47eu, ray_entry, [&](State &state) {
+            const auto &g = state.gp;
+            const native_frame_collision_ray::Arguments args{
+                g[esp], ray_flags, g[edi], g[ecx], ignore_first, g[edx], g[eax]};
+            if (!native_frame_collision_ray::Scope::invoke(state, 0x1af479u, args, this->trace != nullptr))
+                ray(state, ray_entry, 0x1af479u);
+        });
     }
 
     void return_visibility() {

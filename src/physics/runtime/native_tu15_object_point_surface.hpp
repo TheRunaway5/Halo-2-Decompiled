@@ -18,6 +18,7 @@
 // native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "physics/runtime/native_tu15_object_point_surface_systems.hpp"
+#include "physics/runtime/native_tu15_frame_resource_resident.hpp"
 
 namespace halo2::native_object_point_surface_detail {
 using native_object_tick_detail::Trace;
@@ -138,7 +139,11 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     bool geometry_accepted(Kept &kept,std::uint32_t geometry) {                                          // LEA ECX,[EAX+38]; MOV EAX,3; CALL 130980; TEST AL,AL
         auto &gp=this->gp;
         gp[ecx]=geometry;gp[eax]=logic::geometry_kind;
-        routed(0x14d4ceu,0x130980u,0u,kept);
+        if(native_frame_resource_resident::transfer_port(*this,0x14d4ceu,0x14d4d3u,geometry)) {
+            kept.cursor=gp[ebx];kept.result=gp[ebp];kept.item=gp[esi];kept.record=gp[edi];
+        } else {
+            routed(0x14d4ceu,0x130980u,0u,kept);
+        }
         const bool accepted=answered();
         if(!accepted)this->reached(Branch::rejected);
         return accepted;

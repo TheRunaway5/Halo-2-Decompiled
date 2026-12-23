@@ -31,5 +31,15 @@ private:
         std::uint64_t views{},native_entries{},residual_entries{},fallbacks{},
             unit_mismatches{},mask_mismatches{},fp_mismatches{},native_model_entries{},residual_model_entries{};
     } stats_;
+    struct Walk;
+    struct Work {
+        std::uint64_t views{},entries{},units{},repeat_units{},repeat_entries{},peak_entries{};
+        std::uint64_t models{},model_repeats{},bsp{},bsp_repeats{};
+        std::uint64_t arena_read_words{},arena_scan_words{},changed_entries{},changed_words{};
+        std::uint64_t model_mask_words{},model_changed_words{},flag_changes{};
+        std::uint64_t matrices{},same_inputs{},same_matrices{},adjacent_inputs{},adjacent_matrices{};
+        std::uint64_t same_fp_inputs{},same_fp_matrices{};
+        std::uint64_t reused_inputs{},reused_matrices{},compared_blocks{},changed_blocks{};
+    } work_;
 };
 }

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "gameplay/objects/native_tu15_factory_reservation.hpp"
+#include "physics/runtime/native_tu15_node_rebuild_transfer.hpp"
+#include "physics/runtime/native_tu15_frame_wake_chain.hpp"
 
 namespace halo2::native_tu15_factory_completion {
 using native_tu15_weapon_reload::Frame;
@@ -193,6 +195,13 @@ struct Completion : Frame<State> {
         call(0xba265u,0xba26au,0xc0910u);
     }
 
+    void rebuild_nodes() {
+        const auto object = this->gp[ebx];
+        if (native_node_rebuild_transfer::complete(this->state,object)) return;
+        push(0xba294u,object);
+        call(0xba295u,0xba29au,0xbf050u);
+    }
+
     void connect_to_world() {
         auto& [system, rows, value, object, stack, request, offset, body] = this->gp;
         auto& flags = this->flags;
@@ -208,8 +217,7 @@ struct Completion : Frame<State> {
             at(0xba28du); system = object;
             call(0xba28fu,0xba294u,0xbc400u);
         }
-        push(0xba294u,object);
-        call(0xba295u,0xba29au,0xbf050u);
+        rebuild_nodes();
         system = read(0xba29au,0x4eabc4u);
         at(0xba29fu); flags.logic(system,4);
         at(0xba2a1u);
@@ -241,7 +249,8 @@ struct Completion : Frame<State> {
         at(0xba2ddu); effect = object;
         call(0xba2dfu,0xba2e4u,0xc0200u);
         at(0xba2e4u); effect = object;
-        call(0xba2e6u,0xba2ebu,0xb9390u);
+        if (!native_frame_wake_chain::transfer_live(this->state, 0xba2e6u, 0xba2ebu, effect))
+            call(0xba2e6u,0xba2ebu,0xb9390u);
         effect = read(0xba2ebu,request + 0x18u);
         at(0xba2eeu); effect = flags.right(effect,5,4,false);
         at(0xba2f1u); flags.logic(effect & 1u,1);

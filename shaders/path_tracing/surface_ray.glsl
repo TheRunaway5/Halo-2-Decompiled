@@ -19,6 +19,10 @@ bool traceSurfaceEdgeContains(vec3 a,vec3 b,vec3 position,vec3 normal,vec3 posit
     return distance>=-traceSurfacePointTolerance(a,position,inward,positionUlps);
 }
 bool traceSkipStartingSurface(uint index,vec3 position,vec3 geometric,vec3 direction,uint sourceTriangle) {
+    // A secondary ray leaving a triangle cannot intersect the same plane
+    // again. Match the hardware candidate test even when depth roundoff on
+    // a large face puts the intersection just ahead of the ray origin.
+    if(index==sourceTriangle)return true;
     TraceTriangle triangle=traceTriangles[index];
     // Form the plane from the candidate's original vertices. Screen-space
     // derivatives of large WORLD coordinates cannot reliably identify that
@@ -28,7 +32,6 @@ bool traceSkipStartingSurface(uint index,vec3 position,vec3 geometric,vec3 direc
     if(dot(normal,normal)==0.0)return false;
     vec3 oriented=dot(normal,geometric)<0.0?-normal:normal;
     if(dot(oriented,direction)>0.0)return false;
-    if(index==sourceTriangle)return true;
     vec3 positionUlps=traceSurfaceCoordinateUlps(position),delta=position-triangle.p0.xyz;
     precise float distance=(delta.x*normal.x+delta.y*normal.y)+delta.z*normal.z;
     if(abs(distance)>traceSurfacePointTolerance(triangle.p0.xyz,position,normal,positionUlps))return false;

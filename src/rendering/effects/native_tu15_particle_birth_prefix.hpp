@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_effect_datum.hpp"
 #include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 
 #include "physics/runtime/native_tu15_live_support_systems.hpp"
@@ -105,12 +106,21 @@ struct Entry {
         return !flags.zf;
     }
 
+    std::uint32_t allocate_handle() {
+        const native_frame_effect_datum::Request request{0x250cb0u, gp[edx]};
+        std::uint32_t handle{};
+        auto allocator = [&](State &value) {
+            handle = native_frame_effect_datum::allocate(value, request, dispatch, port.trace != nullptr);
+        };
+        call(request.site, 0x250cb5u, allocate, allocator);
+        return handle;
+    }
+
     bool allocate_particle() {
         gp[edx] = port.read(0x250caau, location::globals::particles, 4);
-        auto allocator = [&](State &value) { dispatch(value, allocate, 0x250cb0u); };
-        call(0x250cb0u, 0x250cb5u, allocate, allocator);
-        flags.minus(gp[eax], 0xffffffffu, 4);
-        port.store(0x250cb8u, gp[esp] + 0x20u, 4, gp[eax]);
+        const auto handle = allocate_handle();
+        flags.minus(handle, 0xffffffffu, 4);
+        port.store(0x250cb8u, gp[esp] + 0x20u, 4, handle);
         return !flags.zf;
     }
 

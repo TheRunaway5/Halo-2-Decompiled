@@ -14,6 +14,31 @@ bool admitted(const Services &services, const Observer &observer) {
         native_model_marker_lookup_detail::protocol(services, observer);
 }
 
+struct FieldCounts {
+    unsigned long long calls{}, accepted{}, reads{}, fallback_reads{}, copies{}, stores{};
+    ~FieldCounts() {
+        std::fprintf(stderr, "Native effect location fields: calls=%llu accepted=%llu reads=%llu "
+                     "fallback_reads=%llu copies=%llu stores=%llu\n",
+                     calls, accepted, reads, fallback_reads, copies, stores);
+    }
+};
+
+FieldCounts *field_counts() {
+    static const bool enabled = std::getenv("HALO2_NATIVE_FRAME_TICK_STATS") != nullptr;
+    if (!enabled) return nullptr;
+    thread_local FieldCounts total;
+    return &total;
+}
+
+bool reference_fields() {
+    static const bool reference = [] {
+        const auto *local = std::getenv("HALO2_REFERENCE_FRAME_EFFECT_LOCATION_FIELDS");
+        const auto *inputs = std::getenv("HALO2_REFERENCE_MATRIX_INPUTS");
+        return (local && *local) || (inputs && *inputs);
+    }();
+    return reference;
+}
+
 class Frame {
     Memory &memory;
     Abi &abi;
@@ -21,6 +46,7 @@ class Frame {
     const Services &services;
     IteratorRegisters registers{abi.gp, abi.eflags};
     const Services::InstructionCursor *cursor;
+    std::uint32_t transferred_stack{};
 
     void at(std::uint32_t pc) const {
         if (cursor)
@@ -86,13 +112,57 @@ class Frame {
         return std::uint32_t(std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(value))));
     }
 
-    void copy_words(std::uint32_t transfer, std::uint32_t successor) {
+    template<bool Fields>
+    std::uint32_t field(FieldCounts *counts, std::uint32_t pc, std::uint32_t address, unsigned width = 4) {
+        if constexpr (Fields) {
+            // Resolve again for each operand. A previous MOVSD can replace
+            // an input, switch backing or install an observer.
+            if (!observer) {
+                if (const auto *page = memory.direct_page(address, width)) {
+                    at(pc);
+                    std::uint32_t value{};
+                    std::memcpy(&value, page->bytes + (address & 4095u), width);
+                    if (counts) ++counts->reads;
+                    return value;
+                }
+            }
+            if (counts) ++counts->fallback_reads;
+        }
+        return load(pc, address, width);
+    }
+
+    bool copy_scratch() {
+        using Provider = native_frame_marker::Provider;
+        const auto *provider = Provider::current;
+        if (!provider || !provider->location_copy || !cursor || observer || (abi.eflags & 1024u)) return false;
+        const auto *owner = Provider::world_frame(memory, abi, services, observer, cursor->position);
+        const auto &gp = abi.gp;
+        return owner && provider == Provider::current &&
+            provider->location_copy(*owner, {gp[4], gp[6], gp[7]});
+    }
+
+    template<bool Fields = false>
+    void copy_words(std::uint32_t transfer, std::uint32_t successor, FieldCounts *counts = nullptr) {
         auto &gp = abi.gp;
         gp[1] = 13;
+        if constexpr (Fields) {
+            if (copy_scratch()) {
+                gp[6] += 52;
+                gp[7] += 52;
+                gp[1] = 0;
+                if (counts) {
+                    counts->reads += 13;
+                    ++counts->copies;
+                    counts->stores += 13;
+                }
+                recheck(successor);
+                return;
+            }
+        }
         do {
             // Each original MOVSD reads before writing. Its cursor advances
             // only on success, even when operands or the saved stack alias.
-            const auto word = load(transfer, gp[6]);
+            const auto word = field<Fields>(counts, transfer, gp[6]);
             put(transfer, gp[7], word);
             const auto step = (abi.eflags & 1024u) ? std::uint32_t(-4) : 4u;
             gp[6] += step;
@@ -103,6 +173,8 @@ class Frame {
     }
 
     void close(std::uint32_t edi, std::uint32_t esi, std::uint32_t ret, unsigned arguments) {
+        if (transferred_stack &&
+            native_frame_effect_transfer::enter(memory, abi, observer, services, ret, transferred_stack)) return;
         abi.gp[7] = restore(edi);
         recheck(esi);
         abi.gp[6] = restore(esi);
@@ -136,25 +208,26 @@ class Frame {
         return true;
     }
 
-    void copy_object_matrix() {
+    template<bool Fields>
+    void copy_object_matrix(FieldCounts *counts) {
         auto &gp = abi.gp;
-        gp[0] = load(0x17dd87u, gp[6] + 0x48u);
+        gp[0] = field<Fields>(counts, 0x17dd87u, gp[6] + 0x48u);
         recheck(0x17dd8au);
         gp[0] &= 65535u;
         logic(gp[0]);
         gp[1] = gp[0] * 3u;
-        gp[0] = load(0x17dd92u, 0x4ecbd0u);
+        gp[0] = field<Fields>(counts, 0x17dd92u, 0x4ecbd0u);
         recheck(0x17dd97u);
-        gp[0] = load(0x17dd97u, gp[0] + 0x44u);
+        gp[0] = field<Fields>(counts, 0x17dd97u, gp[0] + 0x44u);
         recheck(0x17dd9au);
-        gp[1] = load(0x17dd9au, gp[0] + gp[1] * 4u + 8u);
+        gp[1] = field<Fields>(counts, 0x17dd9au, gp[0] + gp[1] * 4u + 8u);
         recheck(0x17dd9eu);
-        gp[0] = signed_word(load(0x17dd9eu, gp[1] + 0x116u, 2));
+        gp[0] = signed_word(field<Fields>(counts, 0x17dd9eu, gp[1] + 0x116u, 2));
         recheck(0x17dda5u);
         gp[6] = signed_word(gp[2]) * 52u;
         gp[0] = iterator_flags(registers, gp[0], gp[1], 4, false);
         gp[6] = iterator_flags(registers, gp[6], gp[0], 4, false);
-        copy_words(0x17ddb4u, 0x17ddb6u);
+        copy_words<Fields>(0x17ddb4u, 0x17ddb6u, counts);
         close(0x17ddb6u, 0x17ddb7u, 0x17ddb8u, 0);
     }
 
@@ -179,11 +252,18 @@ public:
         : memory(memory), abi(abi), observer(observer), services(services),
           cursor(services.instruction ? &services.instruction_cursor : nullptr) {}
 
-    void direct() {
+    void direct(std::uint32_t caller_stack) {
+        // Only the immutable World cursor identifies a caller. It is an
+        // output (and may be uninitialized) in all other service tables.
+        transferred_stack = caller_stack;
+        const auto caller = caller_stack ? 0x17de06u :
+            cursor && services.immutable_instruction_cursor.identifies(services) ? *cursor->position : 0u;
         auto &gp = abi.gp;
         compare(gp[0], 65535u, 2);
-        save(0x17dd54u, gp[6]);
-        recheck(0x17dd55u);
+        if (!caller_stack) {
+            save(0x17dd54u, gp[6]);
+            recheck(0x17dd55u);
+        }
         save(0x17dd55u, gp[7]);
         recheck(0x17dd56u);
         gp[7] = gp[1];
@@ -198,7 +278,15 @@ public:
             logic(gp[0]);
             gp[2] = gp[0];
         }
-        copy_object_matrix();
+        if (caller == 0x17de06u) {
+            auto *counts = field_counts();
+            if (counts) ++counts->calls;
+            if (cursor && !observer && !reference_fields() && std::endian::native == std::endian::little) {
+                if (counts) ++counts->accepted;
+                return copy_object_matrix<true>(counts);
+            }
+        }
+        copy_object_matrix<false>(nullptr);
     }
 
     void selected() {
@@ -214,20 +302,29 @@ public:
         if (select_player_location()) {
             gp[1] = gp[6] & 0x7fffu;
             logic(gp[1]);
-            save(0x17ddeau, gp[1]);
-            recheck(0x17ddebu);
-            gp[1] = load(0x17ddebu, gp[2] + 0x48u);
-            recheck(0x17ddeeu);
-            save(0x17ddeeu, gp[1]);
-            recheck(0x17ddefu);
-            invoke(0x17ddefu, 0x169376u);
+            using namespace native_frame_weapon;
+            if (request(Segment::location,memory,abi,observer,services) == Next::declined) {
+                save(0x17ddeau, gp[1]);
+                recheck(0x17ddebu);
+                gp[1] = load(0x17ddebu, gp[2] + 0x48u);
+                recheck(0x17ddeeu);
+                save(0x17ddeeu, gp[1]);
+                recheck(0x17ddefu);
+                invoke(0x17ddefu, 0x169376u);
+            }
             gp[6] = gp[0];
             copy_words(0x17ddfbu, 0x17ddfdu);
             close(0x17ddfdu, 0x17ddfeu, 0x17ddffu, 4);
         } else {
             gp[1] = gp[7];
             gp[0] = gp[6];
-            invoke(0x17de06u, 0x17dd50u);
+            const auto top = gp[4];
+            if (native_frame_effect_transfer::enter(memory, abi, observer, services, 0x17de06u)) {
+                copy_effect_location(memory, abi, observer, services, top);
+                recheck(0x17de0bu);
+            } else {
+                invoke(0x17de06u, 0x17dd50u);
+            }
             close(0x17de0bu, 0x17de0cu, 0x17de0du, 4);
         }
     }

@@ -1,5 +1,9 @@
 #include "halo2/source_scenery_scene.hpp"
+#include "halo2/detail/local_presentation_adapters.hpp"
+#include "gameplay/objects/source_scene_vertex_stream.hpp"
 #include "gameplay/objects/selected_object_section.hpp"
+#include "gameplay/objects/view_section_bindings.hpp"
+#include "gameplay/objects/source_scene_skin_stats.hpp"
 #include "halo2/native_parallel.hpp"
 #include "halo2/render_interpolation.hpp"
 #include "halo2/scenery.hpp"
@@ -16,6 +20,7 @@
 #include "halo2/math.hpp"
 #include "halo2/source_live_model_geometry_tu15.hpp"
 #include "rendering/models/model_world_pose_cache.hpp"
+#include "rendering/models/model_skin_cpu_materialization.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -33,13 +38,24 @@ struct SourceSceneryScene::Impl {
     struct SourceSection {unsigned lod{};std::shared_ptr<const SelectedObjectSection> draw;ObjectColors colors;};
     struct SourceView {std::vector<SourceSection> sections;bool submitted{};};
     struct Lod {
-        struct ShaderPart {unsigned section{},part{},material{};float scale=1;std::uint32_t shader{};};
+        using ShaderPart=SceneryViewBindings::ShaderPart;
         // Skinning preserves the complete source order. Keep disjoint runs
         // separate, even when the same part occurs again later in the bank.
-        struct PartRun {unsigned section,part;std::size_t first,count;};
+        using PartRun=SceneryViewBindings::PartRun;
         RenderModel model;
         std::vector<unsigned> sections,active_sections,materials;
         std::vector<Vertex> vertices;
+        // A solved legacy LOD owns either its remapped WORLD vertices or
+        // its admitted CPU palette. Source view draws use independent nodes.
+        std::vector<std::array<float,12>> pending_palette;
+        mutable std::uint64_t vertex_revision{};
+        void publish_vertices(std::vector<Vertex> posed) {
+            if(posed.size()!=materials.size())throw FormatError("SCEN pose changed original vertex order");
+            for(std::size_t i=0;i<posed.size();++i)posed[i].material=materials[i];
+            vertices=std::move(posed);
+            pending_palette.clear();
+            vertex_revision=0;
+        }
         std::vector<ShaderPart> shader_parts;
         std::vector<PartRun> runs;
         std::size_t section_size(unsigned section)const {
@@ -86,6 +102,7 @@ struct SourceSceneryScene::Impl {
     struct LodState {
         std::vector<unsigned> active_sections;
         std::vector<Vertex> vertices;
+        std::vector<std::array<float,12>> pending_palette;
     };
     struct State {
         std::uint32_t handle{};
@@ -106,7 +123,8 @@ struct SourceSceneryScene::Impl {
             active(s.active),visible(s.visible),selection(s.selection),previous_lod(s.previous_lod),
             root(s.root),node0(s.node0),world_nodes(s.world_nodes),solved_nodes(s.solved_nodes),
             scale(s.scale),light(s.light),query_state(s.query_state),query_state_valid(s.query_state_valid),source_views(s.source_views) {
-            for(unsigned i=0;i<lods.size();++i)lods[i]={s.lods[i].active_sections,s.lods[i].vertices};
+            for(unsigned i=0;i<lods.size();++i)
+                lods[i]={s.lods[i].active_sections,s.lods[i].vertices,s.lods[i].pending_palette};
         }
         void exchange(Scenery &s) noexcept {
             static_assert(std::is_nothrow_swappable_v<SourceInitialModelSelection>);
@@ -119,10 +137,12 @@ struct SourceSceneryScene::Impl {
             swap(light,s.light);swap(query_state,s.query_state);swap(query_state_valid,s.query_state_valid);
             for(unsigned i=0;i<lods.size();++i){
                 lods[i].active_sections.swap(s.lods[i].active_sections);lods[i].vertices.swap(s.lods[i].vertices);
+                lods[i].pending_palette.swap(s.lods[i].pending_palette);
+                s.lods[i].vertex_revision=0;
             }
         }
     };
-    const std::thread::id executor=std::this_thread::get_id();
+    detail::LocalPresentationAdapters::Owner executor;
     const std::shared_ptr<const void> owner=std::make_shared<const unsigned char>(0);
     std::uint64_t revision{},bindings{};
     bool busy{};
@@ -162,6 +182,9 @@ struct SourceSceneryScene::Impl {
     ObjectLightingDefinition conversion;
     std::vector<SceneryLightprobe> probes;
     std::vector<Scenery> scenery;
+    // Mutation excludes concurrent and nested draws. A fork gets its own
+    // scratch and a retained view owns only the resulting section plan.
+    std::vector<unsigned> view_slots;
     std::map<std::uint32_t,SourceShaderLodDefinition> shader_definitions;
     std::map<unsigned,std::string> unresolved_materials;
     std::vector<std::size_t> unresolved_owners;
@@ -291,7 +314,8 @@ struct SourceSceneryScene::Impl {
                         mesh.materials.push_back(std::move(material));
                     }
                     if(g.runs.empty() || g.runs.back().section!=v.source_section || g.runs.back().part!=v.source_part)
-                        g.runs.push_back({v.source_section,v.source_part,g.materials.size(),0});
+                        g.runs.push_back({v.source_section,v.source_part,g.materials.size(),0,slot->second});
+                    if(g.runs.back().uniform_material!=slot->second)g.runs.back().uniform_material=~0u;
                     ++g.runs.back().count;
                     g.materials.push_back(slot->second);
                 }
@@ -327,6 +351,7 @@ struct SourceSceneryScene::Impl {
                     g.shader_parts.push_back({section.section,part.ordinal,root,
                         part.lod_scale>0?part.lod_scale:1.f,part.shader});
                 }
+                SceneryViewBindings::index(g.shader_parts,g.runs);
                 g.model.mesh.materials.clear();
             }
             s.material_count=unsigned(mesh.materials.size())-s.first_material;
@@ -347,19 +372,19 @@ struct SourceSceneryScene::Impl {
     }
     // The six LOD poses are independent: compute them together, then the
     // caller publishes them in LOD order exactly as the serial loop did.
-    struct PosedLods {
-        mutable std::array<std::vector<Vertex>,6> vertices;
+    template<class Result> struct PosedLods {
+        std::array<Result,6> banks;
         std::array<std::exception_ptr,6> errors;
     };
-    template<class Pose> static PosedLods pose_lods(const Scenery &s,const Pose &pose) {
-        PosedLods out;
+    template<class Pose> static auto pose_lods(const Scenery &s,const Pose &pose) {
+        PosedLods<std::invoke_result_t<const Pose&,const RenderModel&>> out;
         native_parallel_for(s.lods.size(),[&](std::size_t n) {
-            try{out.vertices[n]=pose(s.lods[n].model);}catch(...){out.errors[n]=std::current_exception();}
+            try{out.banks[n]=pose(s.lods[n].model);}catch(...){out.errors[n]=std::current_exception();}
         });
         return out;
     }
     static void pose(Scenery &s,float phase,bool controller_frame=false,
-                     std::optional<AnimationFrameWindow> frames={}) {
+                     std::optional<AnimationFrameWindow> frames={},bool defer_unused_skins=false) {
         const auto &model=s.lods[5].model;
         if(model.bones.empty())throw FormatError("SCEN model has no source query node0");
         if(s.solved_nodes) {
@@ -370,13 +395,26 @@ struct SourceSceneryScene::Impl {
                 return;
             s.world_nodes=*s.solved_nodes;
             s.node0=s.solved_nodes->front();
-            const auto posed=pose_lods(s,[&](const RenderModel &m){return skin_model_world_nodes(m,*s.solved_nodes);});
+            const bool defer=defer_unused_skins && !(fresh && *fresh) &&
+                !std::getenv("HALO2_REFERENCE_EAGER_SCENERY_SKINS") && model_skin_gpu_requested();
+            auto posed=pose_lods(s,[&](const RenderModel &m){
+                return model_skin_world_pose_borrowed(m,*s.solved_nodes,defer);
+            });
             for(std::size_t n=0;n<s.lods.size();++n) {
                 auto &g=s.lods[n];
                 if(posed.errors[n])std::rethrow_exception(posed.errors[n]);
-                g.vertices=std::move(posed.vertices[n]);
-                if(g.vertices.size()!=g.materials.size())throw FormatError("SCEN WORLD pose changed source vertex order");
-                for(unsigned i=0;i<g.vertices.size();++i)g.vertices[i].material=g.materials[i];
+                auto &bank=posed.banks[n];
+                auto* stats=defer?skin_selection_stats(SourceSceneSkin::scenery):nullptr;
+                if(stats)stats->consider(bank.gpu && !bank.palette.empty());
+                if(bank.gpu && !bank.palette.empty()) {
+                    if(g.model.mesh.vertices.size()!=g.materials.size())
+                        throw FormatError("SCEN WORLD pose changed source vertex order");
+                    g.vertex_revision=0;
+                    g.pending_palette=std::move(bank.palette);
+                    g.vertices.clear();
+                    if(stats)stats->defer(g.model.mesh.vertices.size());
+                } else if(bank.gpu)g.publish_vertices(materialize_resident_skin(g.model,bank.palette));
+                else g.publish_vertices(std::move(bank.vertices));
             }
             return;
         }
@@ -386,7 +424,7 @@ struct SourceSceneryScene::Impl {
             controller_frame?pose_model_nodes_world_frame(model,s.root,clip,phase):
             pose_model_nodes_world(model,s.root,clip,phase);
         s.node0=s.world_nodes.front();
-        const auto posed=pose_lods(s,[&](const RenderModel &m) {
+        auto posed=pose_lods(s,[&](const RenderModel &m) {
             return frames?pose_model_world_between_frames(m,s.root,*clip,*frames):
                 controller_frame?pose_model_world_frame(m,s.root,clip,phase):
                 pose_model_world(m,s.root,clip,phase);
@@ -394,18 +432,34 @@ struct SourceSceneryScene::Impl {
         for(std::size_t n=0;n<s.lods.size();++n) {
             auto &g=s.lods[n];
             if(posed.errors[n])std::rethrow_exception(posed.errors[n]);
-            g.vertices=std::move(posed.vertices[n]);
-            if(g.vertices.size()!=g.materials.size())throw FormatError("SCEN pose changed original vertex order");
-            for(unsigned i=0;i<g.vertices.size();++i) {
-                auto &v=g.vertices[i];
-                // Authored baked incident is already world-space; do not rotate it.
-                v.material=g.materials[i];
-            }
+            // Authored baked incident is already world-space. Remap only material.
+            g.publish_vertices(std::move(posed.banks[n]));
         }
     }
     static bool same_selection(const SourceInitialModelSelection &a,const SourceInitialModelSelection &b) {
         return a.resolved() && b.resolved() && a.variant_index==b.variant_index &&
             a.permutations==b.permutations && a.states==b.states;
+    }
+    static void refresh_regions(Scenery &s,const LifetimeSelection &selected,
+        std::uint32_t handle,std::uint64_t birth,bool born) {
+        if(s.region_union) {
+            if(!selected)throw FormatError("SCEN source union requires actual current region bytes");
+            auto actual=selected(s.source_object,handle,birth);
+            if(!actual.resolved() || actual.variant_index!=source_initial_model_variant(s.initial,s.authored.variant?s.authored.variant:s.initial.default_variant))
+                throw FormatError("SCEN source variant requires its actual named color context");
+            // The callback still validates every lifetime. Only a new
+            // selection needs all six ordered section lists expanded.
+            if(born || !same_selection(s.selection,actual)) {
+                std::array<std::vector<unsigned>,6> sections;
+                for(unsigned lod=0;lod<6;++lod) {
+                    sections[lod]=source_initial_model_sections(s.initial,actual,lod);
+                    for(auto section:sections[lod])if(std::find(s.lods[lod].sections.begin(),s.lods[lod].sections.end(),section)==s.lods[lod].sections.end())
+                        throw FormatError("SCEN actual region selected an unprepared collector");
+                }
+                s.selection=std::move(actual);
+                for(unsigned lod=0;lod<6;++lod)s.lods[lod].active_sections=std::move(sections[lod]);
+            }
+        }
     }
     void synchronize(const SceneObjects &scene,const LifetimeSelection &selected) {
         std::map<std::size_t,const SceneObjects::Object*> live;
@@ -443,20 +497,7 @@ struct SourceSceneryScene::Impl {
                 }
                 continue;
             }
-            if(s.region_union) {
-                if(!selected)throw FormatError("SCEN source union requires actual current region bytes");
-                auto actual=selected(s.source_object,object.handle,object.created_tick);
-                if(!actual.resolved() || actual.variant_index!=source_initial_model_variant(s.initial,s.authored.variant?s.authored.variant:s.initial.default_variant))
-                    throw FormatError("SCEN source variant requires its actual named color context");
-                std::array<std::vector<unsigned>,6> sections;
-                for(unsigned lod=0;lod<6;++lod) {
-                    sections[lod]=source_initial_model_sections(s.initial,actual,lod);
-                    for(auto section:sections[lod])if(std::find(s.lods[lod].sections.begin(),s.lods[lod].sections.end(),section)==s.lods[lod].sections.end())
-                        throw FormatError("SCEN actual region selected an unprepared collector");
-                }
-                s.selection=std::move(actual);
-                for(unsigned lod=0;lod<6;++lod)s.lods[lod].active_sections=std::move(sections[lod]);
-            }
+            refresh_regions(s,selected,object.handle,object.created_tick,born);
             if(born) {
                 if(!s.region_union && s.selection_requires_history && !selected)
                     throw FormatError("SCEN birth requires its actual historical region selection");
@@ -474,12 +515,12 @@ struct SourceSceneryScene::Impl {
             }
         }
     }
-    void update_pose(std::uint64_t simulation_tick,std::int32_t frame) {
+    void update_pose(std::uint64_t simulation_tick,std::int32_t frame,bool defer_unused_skins) {
         if(simulation_tick<tick)throw FormatError("SCEN simulation clock moved backwards");
         tick=simulation_tick;render_frame=frame;
         for(auto &s:scenery)if(s.active && s.visible) {
             if(tick<s.created_tick)throw FormatError("SCEN animation precedes actual birth");
-            if(s.solved_nodes){pose(s,0);s.query_state_valid=false;continue;}
+            if(s.solved_nodes){pose(s,0,false,{},defer_unused_skins);s.query_state_valid=false;continue;}
             float seconds=0;
             if(s.idle && s.idle->frame_count>1) {
                 if(animation_frames) {
@@ -528,21 +569,26 @@ struct SourceSceneryScene::Impl {
         if(input.control_flags&4u)metric*=1.7f;
         const auto choice=source_geometry_lod_choice(s.lod_definition,metric,s.previous_lod[view.view_index]);
         const auto lod=unsigned(source_geometry_lod_cap(choice,view.detail_policy.value_or(source_geometry_lod_policy(view.local_players)),input.object_flags,false));
-        const auto &geometry=s.lods[lod];std::size_t size=0;
+        auto &geometry=s.lods[lod];
+        if(!geometry.pending_palette.empty()) {
+            geometry.publish_vertices(materialize_resident_skin(geometry.model,geometry.pending_palette));
+            if(auto* stats=skin_selection_stats(SourceSceneSkin::scenery))stats->consume(geometry.vertices.size());
+        }
+        std::size_t size=0;
         if(s.region_union)for(auto section:geometry.active_sections)size+=geometry.section_size(section);
         else size=geometry.vertices.size();
         if(size)s.previous_lod[view.view_index]=std::int8_t(lod);
         return {s.source_object,lod,choice.transition,size,input.draw_metric,s.handle};
     }
-    std::vector<Vertex> shader_vertices(const Scenery &s,const Lod &g,const SourceObjectViewLod &view)const {
-        std::vector<Vertex> vertices;append_shader_vertices(vertices,s,g,view);return vertices;
-    }
     // Appends the admitted vertices of a LOD to out, in source order, with
     // each admitted part's selected shader slot: the same vertices as
     // copying the LOD (or its region union) and filtering the copy, without
-    // the intermediate vector. On an exception out is left unchanged.
-    std::size_t append_shader_vertices(std::vector<Vertex> &out,const Scenery &s,const Lod &g,const SourceObjectViewLod &view)const {
-        const auto mark=out.size();
+    // the intermediate vector. The standalone append rolls back on failure.
+    // A stream under construction is discarded as a unit by its owner.
+    std::size_t append_shader_vertices(std::vector<Vertex> &out,const Scenery &s,const Lod &g,
+                                       const SourceObjectViewLod &view,std::vector<unsigned> *slots,
+                                       SourceSceneVertexStream *stream=nullptr)const {
+        const auto mark=stream?stream->size():out.size();
         try {
         const auto require_bound=[&](unsigned slot) {
             if(const auto at=unresolved_materials.find(slot);at!=unresolved_materials.end())
@@ -557,38 +603,68 @@ struct SourceSceneryScene::Impl {
             } else for(const auto &run:g.runs)visit(run);
         };
         if(!view.shader) {
-            for_each_source_run([&](const Lod::PartRun &run){
+            if(slots && !s.region_union)out.insert(out.end(),g.vertices.begin(),g.vertices.end());
+            else for_each_source_run([&](const Lod::PartRun &run){
                 const auto source=std::span(g.vertices).subspan(run.first,run.count);
                 out.insert(out.end(),source.begin(),source.end());
             });
-            for(auto at=out.begin()+std::ptrdiff_t(mark);at!=out.end();++at)require_bound(at->material);
+            if(!unresolved_materials.empty())
+                for(auto at=out.begin()+std::ptrdiff_t(mark);at!=out.end();++at)require_bound(at->material);
             return out.size()-mark;
         }
         const auto collector=source_model_shader_collector(s.query_state.sphere_center,
             s.query_state.sphere_radius,*view.shader);
-        std::map<std::pair<unsigned,unsigned>,unsigned> selected;
-        for(const auto &part:g.shader_parts) {
+        const auto select_slot=[&](const Lod::ShaderPart &part) {
             const auto choice=source_model_shader_part(collector,part.scale,
                 shader_definitions.at(part.shader),*view.shader).choice;
-            const auto target=choice.accepted && choice.index>=0?
+            return choice.accepted && choice.index>=0?
                 s.shader_slots.at(part.material).at(unsigned(choice.index)):0xffffffffu;
-            auto [binding,inserted]=selected.emplace(std::pair{part.section,part.part},target);
-            if(!inserted && binding->second!=target)throw FormatError("SCEN duplicate collector changed shader binding");
-        }
-        for_each_source_run([&](const Lod::PartRun &run) {
-            const auto binding=selected.find({run.section,run.part});
-            if(binding==selected.end())throw FormatError("SCEN emitted vertex lost its source shader part");
-            if(binding->second==0xffffffffu)return;
+        };
+        const auto emit=[&](const Lod::PartRun &run,unsigned slot) {
+            if(slot==0xffffffffu)return;
             // Resource union preparation may retain an unbound shader for a
             // different BSP or unselected LOD.41040 requires its actual inputs
             // only after this part is admitted. Never submit unresolved values.
-            require_bound(binding->second);
-            for(const auto &vertex:std::span(g.vertices).subspan(run.first,run.count)) {
-                out.push_back(vertex);out.back().material=binding->second;
+            require_bound(slot);
+            const auto source=std::span(g.vertices).subspan(run.first,run.count);
+            // Both pose paths restore g.materials in the original order.
+            // Mixed runs and alternate shader LODs still need a slot rewrite.
+            if(stream) {
+                if(!g.vertex_revision)g.vertex_revision=source_vertex_revision();
+                if(run.uniform_material==slot)stream->append(out,source,g.vertex_revision,run.first);
+                else stream->append(out,source,g.vertex_revision,run.first,slot);
+            } else if(slots && run.uniform_material==slot)out.insert(out.end(),source.begin(),source.end());
+            else for(const auto &vertex:source) {
+                out.push_back(vertex);out.back().material=slot;
             }
-        });
-        return out.size()-mark;
-        } catch(...){out.resize(mark);throw;}
+        };
+        if(slots) {
+            slots->clear();
+            for(const auto &part:g.shader_parts) {
+                const auto target=select_slot(part);
+                if(part.first_binding!=slots->size() && (*slots)[part.first_binding]!=target)
+                    throw FormatError("SCEN duplicate collector changed shader binding");
+                slots->push_back(target);
+            }
+            for_each_source_run([&](const Lod::PartRun &run) {
+                if(run.binding==std::dynamic_extent)throw FormatError("SCEN emitted vertex lost its source shader part");
+                emit(run,(*slots)[run.binding]);
+            });
+        } else {
+            std::map<std::pair<unsigned,unsigned>,unsigned> selected;
+            for(const auto &part:g.shader_parts) {
+                const auto target=select_slot(part);
+                auto [binding,inserted]=selected.emplace(std::pair{part.section,part.part},target);
+                if(!inserted && binding->second!=target)throw FormatError("SCEN duplicate collector changed shader binding");
+            }
+            for_each_source_run([&](const Lod::PartRun &run) {
+                const auto binding=selected.find({run.section,run.part});
+                if(binding==selected.end())throw FormatError("SCEN emitted vertex lost its source shader part");
+                emit(run,binding->second);
+            });
+        }
+        return (stream?stream->size():out.size())-mark;
+        } catch(...){if(!stream)out.resize(mark);throw;}
     }
 };
 struct SourceSceneryScene::Checkpoint::Data {
@@ -650,6 +726,9 @@ std::unique_ptr<SourceSceneryScene> SourceSceneryScene::fork()const {
     impl_->completed();return std::unique_ptr<SourceSceneryScene>(new SourceSceneryScene(std::make_unique<Impl>(*impl_,Impl::Fork{})));
 }
 SourceSceneryScene::~SourceSceneryScene()=default;
+void SourceSceneryScene::attach_presentation(detail::LocalPresentationAdapters& adapters) {
+    adapters.attach(impl_->executor,impl_->busy);
+}
 void SourceSceneryScene::reset_lifetimes() noexcept {
     if(!impl_)return;Impl::Mutation mutation(*impl_,std::nothrow);if(!mutation)return;
     auto &s=*impl_;s.tick=0;s.render_frame=0;
@@ -662,12 +741,22 @@ void SourceSceneryScene::reset_lifetimes() noexcept {
 SourceSceneryScene::SourceSceneryScene(SourceSceneryScene&&)noexcept=default;
 SourceSceneryScene&SourceSceneryScene::operator=(SourceSceneryScene&&)noexcept=default;
 void SourceSceneryScene::synchronize(const SceneObjects &scene,LifetimeSelection selected){Impl::Mutation mutation(*impl_);impl_->synchronize(scene,selected);}
+void SourceSceneryScene::refresh_regions(const LifetimeSelection &selected) {
+    Impl::Mutation mutation(*impl_);
+    for(auto &s:impl_->scenery)if(s.active) {
+        if(s.resource_error) {
+            if(!selected || !s.solved_nodes)
+                throw FormatError("Deferred SCEN lifetime requires its actual source regions and WORLD bank");
+            s.selection=selected(s.source_object,s.handle,s.created_tick);
+        } else Impl::refresh_regions(s,selected,s.handle,s.created_tick,false);
+    }
+}
 void SourceSceneryScene::interpolate(const SceneObjects &scene,const SceneInterpolation &history,float fraction){
     Impl::Mutation mutation(*impl_);
     for(auto &s:impl_->scenery)if(s.active){
         const auto &object=scene.get(s.handle);
         s.root=history.sample(object,fraction);s.scale=s.root.scale;
-        if(object.solved_nodes)s.solved_nodes=history.sample_nodes(object,fraction);
+        if(object.solved_nodes)history.sample_nodes_into(object,fraction,s.solved_nodes);
     }
 }
 void SourceSceneryScene::lighting_query_state(LightingQueryState state){Impl::Mutation mutation(*impl_);impl_->rebind();impl_->query_state=std::move(state);}
@@ -680,7 +769,10 @@ void SourceSceneryScene::birth_query_capture(BirthQueryCapture capture){
         throw FormatError("SCEN birth capture must register before lifetime synchronization");
     impl_->rebind();impl_->birth_capture=std::move(capture);
 }
-void SourceSceneryScene::update_pose(std::uint64_t tick,std::int32_t frame,Mesh&){Impl::Mutation mutation(*impl_);impl_->update_pose(tick,frame);}
+void SourceSceneryScene::update_pose(std::uint64_t tick,std::int32_t frame,Mesh&,bool defer_unused_skins){
+    Impl::Mutation mutation(*impl_);
+    impl_->update_pose(tick,frame,defer_unused_skins);
+}
 std::vector<SourceSceneEffectOwner> SourceSceneryScene::effect_owners() const {
     impl_->own();
     std::vector<SourceSceneEffectOwner> out;
@@ -689,8 +781,9 @@ std::vector<SourceSceneEffectOwner> SourceSceneryScene::effect_owners() const {
     return out;
 }
 void SourceSceneryScene::append_view(std::vector<Vertex>&vertices,std::vector<ObjectLightingBinding>&bindings,
-    const SourceObjectViewLod &view,std::vector<SourceObjectViewSelection>*selections) {
+    const SourceObjectViewLod &view,std::vector<SourceObjectViewSelection>*selections,SourceSceneVertexStream *stream) {
     Impl::Mutation mutation(*impl_);
+    std::vector<unsigned> slots;
     for(auto &s:impl_->scenery)if(s.active && s.visible) {
         if(const auto& source=s.source_views.at(view.view_index);source) {
             if(!source->submitted)throw FormatError("Retained native SCEN draw was not submitted");
@@ -703,11 +796,16 @@ void SourceSceneryScene::append_view(std::vector<Vertex>&vertices,std::vector<Ob
         // HALO2_REFERENCE_SCENERY_VERTEX_COPY=1 builds each draw in its own
         // vector and copies it into the view, as before.
         static const bool reference_copy=[]{const auto *e=std::getenv("HALO2_REFERENCE_SCENERY_VERTEX_COPY");return e && *e;}();
+        // The previous direct append rebuilt the per-view part map and
+        // rewrote every emitted shader slot, including unchanged ones.
+        static const bool reference_runs=[]{const auto *e=std::getenv("HALO2_REFERENCE_SCENERY_VERTEX_RUNS");return e && *e;}();
         std::size_t appended{};
-        if(reference_copy) {
-            const auto draw=impl_->shader_vertices(s,g,view);appended=draw.size();
-            vertices.insert(vertices.end(),draw.begin(),draw.end());
-        } else appended=impl_->append_shader_vertices(vertices,s,g,view);
+        if(reference_copy || (stream && (!view.shader || reference_runs))) {
+            std::vector<Vertex> draw;
+            appended=impl_->append_shader_vertices(draw,s,g,view,nullptr);
+            if(stream)stream->append(vertices,draw,0);
+            else vertices.insert(vertices.end(),draw.begin(),draw.end());
+        } else appended=impl_->append_shader_vertices(vertices,s,g,view,reference_runs?nullptr:&slots,stream);
         selected.vertices=appended;
         if(appended && s.dynamic)bindings.push_back({s.first_material,s.material_count,s.probe?s.probe->lighting:s.light.lighting});
         if(selections)selections->push_back(selected);
@@ -748,23 +846,20 @@ bool SourceSceneryScene::retain_source_view(unsigned view,std::span<const Source
         std::vector<Vertex> fresh;std::span<const Vertex> posed;
         if(reference_skins){fresh=skin_model_world_nodes(geometry.model,nodes);posed=fresh;}
         else posed=scenery.view_pose_cache[draw.lod].update_preserving_effects(geometry.model,nodes).vertices;
-        std::map<std::pair<unsigned,unsigned>,unsigned> parts;
-        for(const auto& part:geometry.shader_parts)if(part.section==section) {
+        const SceneryViewBindings parts(impl_->view_slots,geometry.shader_parts,section,[&](const auto& part) {
             const auto choice=source_model_shader_part({0,draw.coverage},part.scale,impl_->shader_definitions.at(part.shader),shader).choice;
-            parts.emplace(std::pair{part.section,part.part},choice.accepted&&choice.index>=0?
-                scenery.shader_slots.at(part.material).at(unsigned(choice.index)):~0u);
-        }
+            return choice.accepted&&choice.index>=0?scenery.shader_slots.at(part.material).at(unsigned(choice.index)):~0u;
+        });
         Impl::SourceSection selected;selected.lod=draw.lod;selected.colors=source_live_model_base_colors_tu15(draw,scenery.initial_colors);
         if(posed.size()!=geometry.model.mesh.vertices.size())
             throw FormatError("Native SCEN WORLD pose changed source vertex order");
         ObjectSectionPlan plan;
         for(const auto &run:geometry.runs)if(run.section==section) {
-            const auto binding=parts.find({run.section,run.part});
-            if(binding==parts.end())throw FormatError("Native SCEN vertex lost its actual shader part");
-            if(binding->second==~0u)continue;
-            if(impl_->unresolved_materials.contains(binding->second))throw FormatError("Native SCEN selected unresolved shader inputs");
+            const auto material=parts.material(run);
+            if(material==~0u)continue;
+            if(impl_->unresolved_materials.contains(material))throw FormatError("Native SCEN selected unresolved shader inputs");
             if(run.count && !plan.stipple)plan.stipple=source_shader_instance_stipple_level(std::uint8_t(draw.unit.words[6]>>16));
-            plan.runs.push_back({run.first,run.count,binding->second});
+            plan.runs.push_back({run.first,run.count,material});
         }
         selected.draw=scenery.selections.select(reference_skins?nullptr:&scenery.view_pose_cache[draw.lod],
             draw.lod,section,posed,std::move(plan));

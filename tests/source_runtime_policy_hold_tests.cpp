@@ -1,6 +1,8 @@
 #include "halo2/source_runtime_memory.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
 #include "halo2/source_execution_inputs.hpp"
+#include "halo2/detail/source_runtime_dirty_pages.hpp"
+#include "halo2/detail/source_runtime_word_watch.hpp"
 #include <array>
 #include <bit>
 #include <future>
@@ -227,7 +229,9 @@ void native_write_window(){
         need(!window && !window.store(base+41,bytes),"Refused native range retained partial permissions");
     };
     reject(std::array{ranges[1],Range{base+8191,2}});
-    reject(std::array{ranges[0],ranges[1],ranges[1]});
+    constexpr Range third{base+80,4};
+    reject(std::array{ranges[0],ranges[1],Range{base+8191,2}});
+    reject(std::array{ranges[0],ranges[1],third,Range{base+100,4}});
     {SourceRuntimeWriteSerial fine(bank);reject(ranges);}
     {SourceRuntimePolicyHold hold(bank);reject(ranges);}
     unsigned hits=0;
@@ -244,6 +248,16 @@ void native_write_window(){
         throw 1;
     } catch(int) {}
     need(serial.load()==4,"Exception dropped a completed scratch store");
+    {
+        constexpr std::array triple{ranges[0],ranges[1],third};
+        Window window(bank,triple,serial);
+        need(window && window.store(third.address,bytes) && window.store(base+41,bytes) &&
+             window.store(base+4094,bytes) && !window.store(third.address+1,bytes),
+             "Three-block window lost an extent or crossed a boundary");
+        need(window.writes()==3 && serial.load()==4,"Three-block stores published early");
+    }
+    need(serial.load()==7 && std::ranges::equal(bank.view(third.address,4),bytes),
+         "Three-block window failed to publish stores");
 }
 void native_word_block(){
     using Visibility=SourceRuntimeWriteSerial::Visibility;
@@ -351,13 +365,164 @@ void native_word_block(){
          bank.checkpoint()==rejected_bytes && serial.load()==rejected_serial,
          "Alias, split owner, uncommitted extent, wrapping or empty input had a bulk write effect");
 }
+
+void dispatch_recursion(){
+    // Run the same test with both dispatchers. A callback can catch the
+    // refusal and finish its write, or let the original exception escape.
+    constexpr std::uint32_t at=0x600f0000u;
+    constexpr std::string_view expected="Native write policy cannot change during its own write dispatch";
+    for(bool observer:{false,true})for(bool caught:{false,true})for(unsigned op=0;op<4;++op) {
+        SourceRuntimeMemory bank;
+        bank.mount(at,std::vector<std::byte>(16),SourceRuntimeMemory::Access::ReadWrite,"observed stack");
+        SourceRuntimeWriteSerial count(bank);
+        unsigned guards=0,observers=0,extra=0,refusals=0;
+        bool active=true;
+        const auto added=[&](auto,auto){++extra;};
+        const auto change=[&]{
+            if(!active)return;
+            active=false;
+            try {
+                switch(op) {
+                case 0:source_runtime_register_write_guard(bank,&extra,added);break;
+                case 1:source_runtime_register_write_observer(bank,&extra,added);break;
+                case 2:source_runtime_unregister_write_guard(bank,&guards);break;
+                case 3:source_runtime_unregister_write_observer(bank,&observers);break;
+                }
+            } catch(const std::logic_error &e) {
+                need(e.what()==expected,"Recursive write policy rejection changed");
+                ++refusals;
+                if(!caught)throw;
+            }
+        };
+        source_runtime_register_write_guard(bank,&guards,[&](auto,auto){++guards;if(!observer)change();});
+        source_runtime_register_write_observer(bank,&observers,[&](auto,auto){++observers;if(observer)change();});
+        const std::array payload{std::byte{0x45},std::byte{0x80}};
+        bool escaped=false;
+        try{bank.write(at,payload);}
+        catch(const std::logic_error &e){need(e.what()==expected,"Outer write lost policy exception");escaped=true;}
+        need(escaped==!caught && refusals==1 && guards==1 && observers==unsigned(caught || observer) &&
+             count.load()==observers && !extra,"Wrong dispatch prefix after policy refusal");
+        need(bank.view(at,2)[0]==(caught?payload[0]:std::byte{}) &&
+             bank.view(at,2)[1]==(caught?payload[1]:std::byte{}),"Policy refusal changed committed bytes");
+        bank.write(at,payload);
+        need(guards==2 && observers==1u+unsigned(caught || observer) && count.load()==observers &&
+             !extra && bank.view(at,2)[1]==payload[1],"Refused policy change damaged following write");
+        source_runtime_unregister_write_observer(bank,&observers);
+        source_runtime_unregister_write_guard(bank,&guards);
+        source_runtime_register_write_guard(bank,&extra,added);
+        bank.write(at,payload);
+        source_runtime_unregister_write_guard(bank,&extra);
+        need(extra==1,"Policy could not change after callback exit");
+    }
 }
-int main(){
+
+template<unsigned N>void native_call_words(){
+    using Word=std::uint32_t;
+    using Lease=SourceRuntimeNativeWriteLease;
+    using Serial=SourceRuntimeWriteSerial;
+    using Access=SourceRuntimeMemory::Access;
+    constexpr Word top=0x600f0000u,first=top-4u*N,tail=N==2?0u:12u;
+    constexpr std::array<Lease::CallWord,4> words{{
+        {0xc0753u,top+8u},{0xc0754u,0x30005b2u},{0xc0755u,0x81000001u},{0xc0756u,0xc075bu}}};
+    SourceRuntimeMemory bank,other;
+    auto storage=std::make_shared<std::array<Word,2048>>();
+    bank.mount(top-4096u,std::make_shared<SourceRuntimeMemoryBacking>(storage,std::as_writable_bytes(std::span(*storage))),
+               Access::ReadWrite,"descending calls");
+    Serial serial(bank,Serial::Visibility::CallBoundary),foreign(other,Serial::Visibility::CallBoundary);
+    halo2::detail::SourceRuntimeDirtyPages dirty(bank);
+    const auto pages=[&] {
+        std::vector<Word> result;dirty.drain([&](Word page){result.push_back(page);});return result;
+    };
+    Word pc=0xc0748u;
+    bool leased=false;
+    const auto warm=[&] {bank.write(top+128u,std::as_bytes(std::span(&pc,1)));if(!leased)pages();};
+    const auto attempt=[&](bool accept,Word sp=0x600f0000u,Word *alias=nullptr,
+                           const Serial *token=nullptr,const Lease *parent=nullptr) {
+        const auto before=bank.checkpoint();
+        const auto serial_before=serial.load();
+        Word &cursor=alias?*alias:pc;
+        const auto saved=cursor;
+        const Serial &proof=token?*token:serial;
+        const bool pushed=N==2?
+            Lease::try_push_call_pair(bank,sp,cursor,words[2],words[3],proof,parent):
+            Lease::try_push_call_four(bank,sp,cursor,words,proof,parent);
+        need(pushed==(accept && std::endian::native==std::endian::little),"Wrong call word admission");
+        if(!pushed) {
+            need(cursor==saved && serial.load()==serial_before && before==bank.checkpoint() && (leased || pages().empty()),
+                 "Call refusal changed cursor, bytes, serial or dirty pages");
+            return;
+        }
+        for(unsigned i=0;i<N;++i)need((*storage)[(sp-(top-4096u))/4u-1u-i]==words[4u-N+i].value,
+                                     "Call words out of order");
+        need(cursor==words[3].instruction && serial.load()==serial_before+N,"Call publication lost the PC or serial");
+        std::vector<Word> expected{(sp-4u*N)&~4095u};
+        if(expected.front()!=((sp-4u)&~4095u))expected.push_back((sp-4u)&~4095u);
+        if(!leased)need(pages()==expected,"Call marked an untouched page or missed a modified one");
+        pc=0xc0748u;
+    };
+    attempt(false);warm();attempt(true);
+    for(unsigned i=1;i<N;++i)attempt(true,top+4u*i);
+    attempt(false,top-1u);attempt(false,4u*N-4u);attempt(false,0xfffffffcu);
+    attempt(false,top,nullptr,&foreign);
+    for(Word at=first;at<top+tail;at+=4u)attempt(false,top,&(*storage)[(at-(top-4096u))/4u]);
+    {SourceRuntimePolicyHold held(bank);attempt(false);}
+    {SourceRuntimePolicyChange changing(bank);attempt(false);}
+    constexpr std::array ranges{SourceRuntimeNativeWriteRange{top-4096u,8192u}};
+    {
+        const auto lease=Lease::for_call_boundary(bank,ranges,serial);
+        need(bool(lease),"Eligible call lease refused");
+        leased=true;
+        attempt(false);attempt(true,top,nullptr,nullptr,&lease);
+        auto job=std::async(std::launch::async,[&]{warm();attempt(false,top,nullptr,nullptr,&lease);});
+        job.get();
+    }
+    leased=false;
+    if constexpr(std::endian::native==std::endian::little)
+        need(pages()==std::vector<Word>{top-4096u,top},"Leased call or foreign warm-up lost a page");
+    else pages();
+    {Serial every_store(bank);warm();attempt(false);}
+    unsigned observed=0;
+    const auto observer=[&](auto,auto){++observed;};
+    halo2::detail::SourceRuntimeWordWatch watch(observer);
+    source_runtime_register_write_observer(bank,&watch,std::ref(watch));
+    // The page watch deliberately defers every cross-page range to the
+    // ordinary path, including one crossing only in the retained suffix.
+    constexpr Word watched_top=top+4u*N;
+    attempt(false,watched_top);warm();attempt(true,watched_top);attempt(N==2);
+    for(Word at=top;at<watched_top+tail;at+=4u){watch.reset(std::array{at});attempt(false,watched_top);}
+    watch.reset();attempt(true,watched_top);
+    need(!observed,"Call preflight or commit notified the word watch");
+    source_runtime_unregister_write_observer(bank,&watch);
+    source_runtime_register_write_guard(bank,&observed,observer,top+tail-4u);
+    warm();observed=0;attempt(false);
+    source_runtime_unregister_write_guard(bank,&observed);
+    need(!observed,"Call preflight invoked a guard");
+    source_runtime_register_write_observer(bank,&observed,observer);
+    warm();observed=0;attempt(false);
+    source_runtime_unregister_write_observer(bank,&observed);
+    need(!observed,"Call preflight delivered an observer");
+    warm();attempt(true);
+    bank.mount(0x10000u,std::vector<std::byte>(4096),Access::ReadOnly,"read-only stack");
+    bank.mount(0x20000u,std::vector<std::byte>(4096),Access::ReadWrite,"split 1");
+    bank.mount(0x21000u,std::vector<std::byte>(4096),Access::ReadWrite,"split 2");
+    bank.reserve(0x30000u,8192,4096,"reserved stack");
+    bank.commit(0x30000u,std::vector<std::byte>(4096));
+    warm();attempt(false,0x10800u);attempt(false,0x21004u);attempt(false,0x31004u);
+    if constexpr(N==4){attempt(false,0x21000u);attempt(false,0x31000u);}
+}
+}
+int main(int argc,char **argv){
+    if(argc==2 && std::string_view(argv[1])=="dispatch_recursion") {
+        try{dispatch_recursion();std::cout<<"PASS dispatch_recursion\n";return 0;}
+        catch(const std::exception &e){std::cerr<<"FAIL dispatch_recursion: "<<e.what()<<'\n';return 1;}
+    }
+    if(argc!=1)return 2;
     unsigned failed{};
     for(const auto &[name,run]:std::initializer_list<std::pair<const char *,void(*)()>>{
         {"input_binding",input_binding},{"backing_policy",backing_policy},{"registry",registry},{"active_admission",active_admission},
         {"native_write_lease",native_write_lease},{"native_write_window",native_write_window},
-        {"native_word_block",native_word_block}}){
+        {"native_word_block",native_word_block},{"native_call_pair",native_call_words<2>},
+        {"native_call_four",native_call_words<4>}}){
         try{run();std::cout<<"PASS "<<name<<'\n';}
         catch(const std::exception &e){++failed;std::cerr<<"FAIL "<<name<<": "<<e.what()<<'\n';}
     }

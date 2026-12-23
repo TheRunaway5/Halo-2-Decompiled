@@ -23,7 +23,7 @@ bool many_markers{};
 constexpr std::uint32_t objects=0x10000000u,object_data=0x10100000u,tags=0x10200000u,models=0x10300000u,
     attachments=0x10400000u,lens_tags=0x10500000u,vector=0x10600000u,scratch=0x10700000u,stack=0x20010000u;
 unsigned cleanup_words(std::uint32_t target) {
-    switch(target){case 0xbad60u:return 3;case 0x3e9b0u:return 8;case 0x2db80u:return 1;case 0x42840u:return 4;
+    switch(target){case 0xbad60u:return 3;case 0x3e9b0u:return 0;case 0x2db80u:return 9;case 0x42840u:return 4;
         case 0x42990u:return 6;default:return 0;}
 }
 void stub(WorldState &s,std::uint32_t target) {

@@ -20,6 +20,8 @@
 #include "native_object_factory_tu15_internal.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <ctime>
 
 namespace halo2::native_object_factory_tu15 {
@@ -1121,9 +1123,18 @@ std::uint32_t object_function_tu15_name(std::uint32_t name) {
   return literal?0xffff0000u:name;
 }
 
-std::uint8_t object_type_function_value(M& m,std::uint32_t object,std::uint32_t name,OriginalOutput& value,
+namespace {
+struct FunctionLiterals {
+  unsigned long long forwarded{},remapped{},mcc{},changed{};
+  ~FunctionLiterals() {
+    if(forwarded || remapped)std::fprintf(stderr,
+        "Object function literals: calls=%llu forwarded=%llu remapped=%llu mcc=%llu changed=%llu\n",
+        forwarded+remapped,forwarded,remapped,mcc,changed);
+  }
+};
+
+std::uint8_t object_type_function_literal(M& m,std::uint32_t object,std::uint32_t name,OriginalOutput& value,
     OriginalOutput& active,std::uint16_t x87_control,std::uint32_t mxcsr) {
-  name=object_function_tu15_name(name);
   const auto type=s32(sx8(r8(m,object_body(m,object)+0xaau)));
   if(type<0 || type>12)refuse("10DE40","an object type outside the 0x474B90 table");
   put32(m,value,zero_literal);
@@ -1149,6 +1160,13 @@ std::uint8_t object_type_function_value(M& m,std::uint32_t object,std::uint32_t 
   put32(m,value,zero_literal);
   put8(m,active,0);
   return 0;
+}
+
+} // namespace
+
+std::uint8_t object_type_function_value(M& m,std::uint32_t object,std::uint32_t name,OriginalOutput& value,
+    OriginalOutput& active,std::uint16_t x87_control,std::uint32_t mxcsr) {
+  return object_type_function_literal(m,object,object_function_tu15_name(name),value,active,x87_control,mxcsr);
 }
 
 std::uint32_t function_reference_value(M& m,std::uint32_t reference,std::uint32_t x,std::uint32_t y,
@@ -1228,7 +1246,19 @@ std::uint8_t object_function_value(M& m,std::uint32_t object,std::uint32_t name,
   if(literal==0x40005a7u){put32(m,value,zero_literal);return 0;}
   if(object==none)return result;
   OriginalOutput active{};
-  if(object_type_function_value(m,object,name,value,active,x87_control,mxcsr))return std::uint8_t(active.value);
+  // BCB70 has already resolved this literal. No callback intervenes.
+  // Authored rows and inheritance below still need the incoming name.
+  static const bool reference=std::getenv("HALO2_REFERENCE_OBJECT_FUNCTION_DISPATCH")!=nullptr;
+  static const bool report=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+  if(report) {
+    static thread_local FunctionLiterals stats;
+    ++(reference?stats.remapped:stats.forwarded);
+    stats.mcc+=mcc_function_names;
+    stats.changed+=name!=literal;
+  }
+  const auto accepted=reference?object_type_function_value(m,object,name,value,active,x87_control,mxcsr):
+                                object_type_function_literal(m,object,literal,value,active,x87_control,mxcsr);
+  if(accepted)return std::uint8_t(active.value);
   const auto body=object_body(m,object);
   const auto definition=tag_data(m,r32(m,body));
   bool found=false;

@@ -11,8 +11,8 @@ using native_world_leaves_detail::ordered_add_ss;
 
 enum Register : unsigned { eax, ecx, edx, ebx, esp, ebp, esi, edi };
 
-struct Frame {
-    MathState &state;
+template<class State> struct VelocityFrame {
+    State &state;
     std::array<std::uint32_t, 8> &gp = state.gp;
     __m128 (&x)[8] = state.xmm;
     const std::uint32_t &stack = gp[esp];
@@ -152,6 +152,8 @@ struct Frame {
     }
 };
 
+using Frame = VelocityFrame<MathState>;
+
 inline void query_island(MathState &state) {
     if (!native_phantom_island_detail::query_body(state))
         native_phantom_island_detail::query_body_frame(state, 0, [&](auto site) { state.instruction_literal(site); });
@@ -249,16 +251,21 @@ inline void set_body_linear(MathState &state) {
     f.ret(0x1d90fau, 4);
 }
 
-inline void add_body_linear(MathState &state) {
-    Frame f{state};
+// The SceneDevice world and the phantom-force owner share the caller but
+// have different dispatch tables for the actual body and island mutation.
+template<class State, class Assign> void add_body_linear_with(State &state, Assign assign) {
+    VelocityFrame<State> f{state};
     f.read_current_velocity();
     f.add_delta();
     f.push(0x1d934cu, 0x1d9351u);
-    set_body_linear(state);
+    assign(state);
     f.pop(0x1d9351u, edi);
     f.pop(0x1d9352u, ebx);
     f.at(0x1d9353u);
     f.gp[esp] = state.flags.plus(f.stack, 0xcu, 4);
     f.ret(0x1d9356u);
+}
+inline void add_body_linear(MathState &state) {
+    add_body_linear_with(state, set_body_linear);
 }
 } // namespace halo2::native_body_velocity_frame_detail

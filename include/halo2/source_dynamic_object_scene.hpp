@@ -8,7 +8,9 @@
 #include <memory>
 
 namespace halo2 {
+namespace detail { class LocalPresentationAdapters; }
 class CollisionWorld;
+struct LevelContent;
 struct SourceDynamicObjectDraw {
     std::uint32_t object{},definition{};
     std::vector<Vertex> vertices;
@@ -56,8 +58,10 @@ public:
     // References to per-view vector objects remain stable, while their former
     // elements belong to that token. No cold reconstruction or callback runs.
     bool commit_restore(PreparedRestore &)noexcept;
-    SourceDynamicObjectScene(const Cache &,std::size_t bsp,Mesh &,const CollisionWorld &);
+    SourceDynamicObjectScene(const Cache &,std::size_t bsp,Mesh &,const CollisionWorld &,
+                             const LevelContent *forge = nullptr);
     ~SourceDynamicObjectScene();
+    bool available(std::uint32_t definition) const;
     // Completed-frame world adoption, including a rewind with unchanged full
     // handles. Retire pose/light/LOD/draw history; keep authored resident banks.
     // The enclosing adopter owns quiescence; synchronize actual incoming WORLD
@@ -70,6 +74,8 @@ public:
     const std::vector<SourceDynamicObjectDraw> &draw_view(std::int32_t,const SourceObjectViewLod &,
         const std::function<std::vector<Transform>(std::uint32_t)> &sample={});
 private:
+    friend class detail::LocalPresentationAdapters;
+    void attach_presentation(detail::LocalPresentationAdapters&);
     struct Impl;std::unique_ptr<Impl> impl_;
 };
 }

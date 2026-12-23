@@ -1,4 +1,5 @@
 #include "halo2/source_grenade_scene.hpp"
+#include "halo2/detail/local_presentation_adapters.hpp"
 #include "halo2/source_tag_metadata.hpp"
 #include "halo2/content.hpp"
 #include "halo2/model_selection.hpp"
@@ -51,7 +52,7 @@ struct SourceGrenadeScene::Impl {
     std::map<std::uint32_t,Owner> owners;
     std::vector<std::uint32_t> order;
     std::array<std::vector<SourceGrenadeDraw>,4> draws;
-    const std::thread::id executor=std::this_thread::get_id();
+    detail::LocalPresentationAdapters::Owner executor;
     const std::shared_ptr<const int> identity=std::make_shared<const int>(0);
     std::uint64_t revision{};bool busy{};
     void own()const {if(std::this_thread::get_id()!=executor)throw FormatError("Grenade scene crossed its executor");}
@@ -200,6 +201,9 @@ struct SourceGrenadeScene::PreparedData {
 SourceGrenadeScene::SourceGrenadeScene(const Cache&c,std::size_t bsp,Mesh&mesh,const CollisionWorld&world,
     std::size_t capacity,std::uint32_t one):impl_(std::make_unique<Impl>(c,bsp,mesh,world,capacity,one)){}
 SourceGrenadeScene::~SourceGrenadeScene()=default;
+void SourceGrenadeScene::attach_presentation(detail::LocalPresentationAdapters& adapters) {
+    adapters.attach(impl_->executor,impl_->busy);
+}
 bool SourceGrenadeScene::Checkpoint::valid()const noexcept{return data_&&!data_->owner.expired()&&data_->executor==std::this_thread::get_id();}
 SourceGrenadeScene::Checkpoint SourceGrenadeScene::checkpoint()const {
     if(!impl_)throw FormatError("Moved grenade scene has no presentation owner");

@@ -1,5 +1,6 @@
 #pragma once
 #include "halo2/physics_contact_record.hpp"
+#include <functional>
 #include <memory>
 #include <vector>
 namespace halo2 {
@@ -23,9 +24,17 @@ SourceContrailSnapshot capture_source_contrail_snapshot(const SourceRuntimeMemor
 class SourceContrailSnapshotMemory final:public SourcePhysicsContactMemory {
 public:
     SourceContrailSnapshotMemory(const SourceContrailSnapshot &,const SourceRuntimeMemory &original_data);
+    // A fully covered frame never needs a second World. Resolve immutable
+    // geometry inputs only on an actual miss, using the same checked reads.
+    using OriginalBank=std::function<const SourceRuntimeMemory&()>;
+    SourceContrailSnapshotMemory(const SourceContrailSnapshot &,OriginalBank);
+    // Only fully captured ranges can be borrowed. A speculative read must
+    // never initialize the original image or expose an omitted mutable byte.
+    std::optional<std::span<const std::byte>> try_read_view(std::uint32_t,std::size_t)const noexcept override;
     void read(std::uint32_t,std::span<std::byte>)const override;
     void write(std::uint32_t,std::span<const std::byte>)override;
 private:
-    const SourceContrailSnapshot &snapshot_;const SourceRuntimeMemory &original_data_;
+    const SourceContrailSnapshot &snapshot_;
+    OriginalBank original_data_;
 };
 }

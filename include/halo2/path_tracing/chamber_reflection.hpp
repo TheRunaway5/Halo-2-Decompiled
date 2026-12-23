@@ -19,7 +19,8 @@ inline ChamberReflectionParameters chamber_reflection_parameters(const std::arra
 
 namespace chamber_reflection_detail {
 inline constexpr std::string_view owner="scenarios\\shaders\\covenant\\military\\metals\\";
-inline constexpr std::array<std::string_view,14> leaves{
+inline constexpr std::array<std::string_view,20> leaves{
+    "cov_blue_ext","cov_purple","grand_door","panel_f_blue_ribbed","panel_g_blue","rounded_carapace",
     "cov_blue","cov_dark_blue","cov_dark_purple","panel_f_blue","panel_f_grey","panel_f_purple","panel_g_purple",
     "scallop","strip_a_blue","strip_a_blue_lit","strip_a_grey","strip_a_purple","strip_a_purple_lit","strip_b"};
 // Assembled retail lightmap_env, implementation 0, for the chamber's
@@ -67,10 +68,12 @@ inline bool controls_match(const Material& pass,bool alternate_highlight) {
 inline const Material* chamber_reflection_pass(const Material& root) {
     using namespace chamber_reflection_detail;
     const std::string_view name=root.name;
-    if(!name.starts_with(owner) || !root.world_pass || !root.forward_pass ||
-       root.forward_blend || root.forward_raster.alpha_test)return nullptr;
-    const auto leaf=name.substr(owner.size());
-    if(std::ranges::find(leaves,leaf)==leaves.end())return nullptr;
+    if(!root.world_pass || !root.forward_pass || root.forward_blend || root.forward_raster.alpha_test)return nullptr;
+    const auto leaf=name.substr(name.find_last_of('\\')+1);
+    if(name.starts_with(owner)) {
+        if(std::ranges::find(leaves,name.substr(owner.size()))==leaves.end())return nullptr;
+    } else if(name!="scenarios\\shaders\\covenant\\military\\decor\\decor_strip" &&
+              name!="scenarios\\shaders\\solo\\spacestation\\panel_mech_gunbarrel")return nullptr;
     const auto* pass=root.environment_pass?root.environment_pass.get():&root;
     if(!pass->world_pass || !pass->forward_pass || pass->forward_vertex!=6 || pass->forward_blend ||
        pass->forward_raster.alpha_test || pass->name!=root.name || pass->source_shader_datum!=root.source_shader_datum ||

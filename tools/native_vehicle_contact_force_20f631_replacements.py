@@ -8,6 +8,8 @@ from native_vehicle_wheel_offset_20e414_replacements import OWNER, digest
 
 INCLUDE = '#include "physics/vehicles/native_tu15_vehicle_contact_force_20f631.hpp"\n'
 DETAIL = 'halo2::native_vehicle_contact_force_20f631_detail'
+MOTION_UNIT = '2aedab2ca8c33ffc6b63e8d2ac11eb2f163f5f36a3b3b2b7d12bc296da0fde8a'
+MOTION_ENTRIES = ('f35c0', 'f4650')
 REGION = re.compile(r'^L20ad31:[\s\S]*?(?=^L20ade0:)', re.M)
 CALLBACK = re.compile(r'if\(s\.services\.instruction\)\{s\.services\.instruction\((0x[0-9a-f]+u)\);\}')
 SPANS = (
@@ -99,6 +101,12 @@ def stage_hook(canonical, index):
             raise ValueError(f'Vehicle 20F631 resume label {pc} changed')
     cases = ''.join(f'    case 0x{pc}u: goto L_contact_force_resume_{pc};\n' for pc in sites[1:])
     cases += ''.join(f'    case 0x{pc}u: goto {exit_label(pc)};\n' for pc in exits)
+    if index in (0, 1):
+        child_return = CALLS[index][2]
+        cases += f'    case 0x{child_return}u: goto L_contact_force_join_{child_return};\n'
+    if index in (1, 2):
+        label = (label.rstrip()+'\n' if original_entry else '') + f'L_contact_force_join_{entry}:'
+        original_entry = True
     return ((label.rstrip()+'\n' if original_entry else '')+
             f'    switch ({DETAIL}::bridge(s,0x{entry}u)) {{\n'
             '    case 0: break;\n'+cases+
@@ -107,7 +115,17 @@ def stage_hook(canonical, index):
 
 def install(canonical, output):
     found, owner = region(output)
+    if digest(canonical) != MOTION_UNIT:
+        raise ValueError('Vehicle contact motion dispatch changed')
+    bindings = {}
+    for entry in MOTION_ENTRIES:
+        raw = f'case 0x{entry}u:run_{entry}(s);break;'
+        bound = (f'case 0x{entry}u: {{ halo2::native_frame_vehicle_contact::Motion active(s,entry); '
+                 f'run_{entry}(s); break; }}')
+        bindings[raw] = bound
     if output.count(INCLUDE) == 1 and found[0].count(DETAIL+'::bridge') == len(SPANS):
+        if any(output.count(bound) != 1 for bound in bindings.values()):
+            raise ValueError('Vehicle contact motion binding changed')
         return output, ['20f631']
     if INCLUDE in output:
         raise ValueError('Unexpected active contact-force include')
@@ -134,4 +152,9 @@ def install(canonical, output):
             raise ValueError(f'Original force CALL instruction {site} changed')
         active = active.replace(marker, f'{exit_label(site)}: {marker}', 1)
     start, end = owner.start()+found.start(), owner.start()+found.end()
-    return INCLUDE+output[:start]+active+output[end:], ['20f631']
+    result = INCLUDE + output[:start] + active + output[end:]
+    for raw, bound in bindings.items():
+        if result.count(raw) != 1:
+            raise ValueError('Missing vehicle contact motion owner')
+        result = result.replace(raw, bound, 1)
+    return result, ['20f631']

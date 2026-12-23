@@ -55,6 +55,16 @@ RenderModel fixture(unsigned special=0) {
         if(special==1)v.position.x=std::bit_cast<float>(0x7f800001u);
         if(special==2)v.position.x=std::bit_cast<float>(1u);
         if(special==3)v.position.x=std::bit_cast<float>(0x4a800000u);
+        if(special==4) {
+            // Multiple NaNs can reach the same DP3/DPH result. Preserve the
+            // payload selected by the original in-place SSE implementation.
+            v.position={std::bit_cast<float>(0x7fc84f77u),std::bit_cast<float>(0xffe61cb4u),.2f};
+            v.tangent={.5f,v.position.x,v.position.y};
+        }
+        if(special==5) {
+            v.color.x=std::bit_cast<float>(0x7f800001u);
+            v.incident.x=std::bit_cast<float>(0xff800002u);
+        }
         if(n%7==0)v.normal={-0.f,0.f,-0.f};
         m.mesh.vertices.push_back(v);SkinBinding b;b.bones={2,0,1,2};b.weights.fill(0);
         for(unsigned j=0;j<n%5;++j)b.weights[j]=.125f*float(j+1);
@@ -127,7 +137,8 @@ void admission_contract() {
 }
 void factory_effects(Environment &scalar,Environment &verify) {
     RestoreFp saved;unsigned cases{},admitted{},fallbacks{};const auto nodes=world_nodes();
-    for(unsigned special=0;special<4;++special) {
+    Environment reference_copy("HALO2_REFERENCE_SKIN_VERTEX_COPY");
+    for(unsigned special=0;special<6;++special) {
         const auto model=fixture(special);
         for(int round:{FE_TONEAREST,FE_DOWNWARD,FE_UPWARD,FE_TOWARDZERO})
         for(unsigned denorm:{0u,0x40u,0x8000u,0x8040u})
@@ -135,12 +146,24 @@ void factory_effects(Environment &scalar,Environment &verify) {
             saved.original.restore();need(std::fesetround(round)==0,"Set handoff rounding control");
             std::feclearexcept(FE_ALL_EXCEPT);
             _mm_setcsr((_mm_getcsr()&~0x807fu)|denorm|flags|0x1f80u);errno=EDOM;
-            const auto initial=Fp::get();const auto expected=skin_model_world_nodes(model,nodes);const auto terminal=Fp::get();
+            const auto initial=Fp::get();
+            reference_copy.set(true);initial.restore();
+            const auto expected=skin_model_world_nodes(model,nodes);const auto terminal=Fp::get();
+            reference_copy.set(false);initial.restore();
+            const auto fused=skin_model_world_nodes(model,nodes);const auto fused_effects=Fp::get();
+            need(terminal.same(fused_effects),"Fused CPU skin changed terminal SSE/x87/errno effects");
+            same_vertices(expected,fused,"Fused CPU skin changed complete vertex bytes");
             for(bool allow_gpu:{false,true}) {
                 initial.restore();const auto actual=model_skin_world_pose(model,nodes,allow_gpu);const auto effects=Fp::get();
                 need(terminal.same(effects),"WORLD handoff changed terminal SSE/x87/errno effects");
+                initial.restore();const auto borrowed=model_skin_world_pose_borrowed(model,nodes,allow_gpu);
+                const auto borrowed_effects=Fp::get();
+                need(terminal.same(borrowed_effects) && borrowed.gpu==actual.gpu,
+                     "Borrowed WORLD handoff changed admission or terminal SSE/x87/errno effects");
+                if(borrowed.gpu)need(borrowed.vertices.empty(),"Borrowed GPU handoff copied local vertices");
+                else same_vertices(expected,borrowed.vertices,"Borrowed CPU fallback changed complete vertex bytes");
                 if(actual.gpu) {
-                    need(allow_gpu && special==0 && round==FE_TONEAREST,"WORLD handoff admitted an unsupported numeric/host case");
+                    need(allow_gpu && (special==0 || special==5) && round==FE_TONEAREST,"WORLD handoff admitted an unsupported numeric/host case");
                     same_vertices(model.mesh.vertices,actual.vertices,"GPU handoff executed CPU deformation or changed local metadata");
                     // This reconstruction is only an API boundary test. The real GPU
                     // dispatch/readback test separately qualifies the shader kernel.
@@ -164,16 +187,20 @@ void factory_effects(Environment &scalar,Environment &verify) {
 }
 void error_contract() {
     RestoreFp saved;const auto nodes=world_nodes();unsigned cases{};
-    for(unsigned fault=0;fault<5;++fault) {
+    for(unsigned fault=0;fault<7;++fault) {
         auto model=fixture();auto actual_nodes=std::vector<Transform>(nodes.begin(),nodes.end());
         if(fault==0)actual_nodes.pop_back();
         if(fault==1)model.skin.pop_back();
         if(fault==2){model.skin[1].bones[0]=65535;model.skin[1].weights={1,0,0,0};}
         if(fault==3){model.skin[3].bones[1]=65535;model.skin[3].weights={.25f,0,.75f,0};}
         if(fault==4)model.compound_nodes[0].nodes[0]=254;
+        if(fault==5){model.bones.resize(257);actual_nodes.resize(257);}
+        if(fault==6){model.bones.resize(256);actual_nodes.resize(256);}
         _mm_setcsr((_mm_getcsr()&~0x6000u)|0x1fa0u);errno=ERANGE;const auto initial=Fp::get();
         std::string expected;try{(void)skin_model_world_nodes(model,actual_nodes);}catch(const FormatError &e){expected=e.what();}
         const auto terminal=Fp::get();need(!expected.empty(),"Original malformed skin did not throw");
+        if(fault==5)need(expected=="source model WORLD/inverse palette size differs","Oversized WORLD bank changed its error");
+        if(fault==6)need(expected=="compound model palette exceeds source capacity","Compound overflow changed its error");
         for(bool allow_gpu:{false,true}) {
             initial.restore();std::string message;
             try{(void)model_skin_world_pose(model,actual_nodes,allow_gpu);}catch(const FormatError &e){message=e.what();}
@@ -301,6 +328,107 @@ void describe_numeric_admission(const RenderModel &model,std::span<const Transfo
     attributes.print("attributes");weights.print("weights");rows.print("palette");
     std::cout<<"  invalid_active_bones="<<invalid_bones<<'\n';
 }
+void unit_skin_packets(std::uint32_t owner,std::uint32_t definition,std::uint32_t model,
+        const std::vector<SourceLiveModelBaseDrawTu15>& draws,const std::array<RenderModel,6>& lods,
+        const SourceDynamicModelShaders& shaders,const std::vector<Transform>& nodes,
+        const SourceModelShaderView& view) {
+    RestoreFp restore;
+    auto banks=std::make_shared<const std::array<RenderModel,6>>(lods);
+    const auto prime=[&](ModelFramePoseCache& frame) {
+        const auto initial=RetainedModelDraws::select(frame,owner,definition,model,draws,*banks,
+            shaders,nodes,view);
+        need(initial && !initial->vertices.empty(),"Cannot prime a nonempty unit layout");
+        frame.begin_cpu_frame();
+    };
+    auto shifted=nodes;
+    for(auto& node:shifted)node.position.y+=1.f;
+    const bool enabled=!std::getenv("HALO2_REFERENCE_UNIT_SECTION_PLANS");
+    unsigned deferred{};
+    for(unsigned kind=0;kind<16;++kind) {
+        auto commands=draws;
+        auto transforms=shifted;
+        auto pin=banks;
+        unsigned base{};
+        switch(kind) {
+        case 4:commands.clear();break;
+        case 5:transforms.clear();break;
+        case 6:commands.back().object^=1u<<16;break;
+        case 7:commands.back().definition^=1u<<16;break;
+        case 8:commands.back().override_slot=0;break;
+        case 9:commands.back().unit.words[3]=511u<<9;break;
+        case 10:commands.back().lod=6;break;
+        case 11:commands.back().lighting_class=0;break;
+        case 12:commands.back().unit.words[6]^=255u<<16;break;
+        case 13:pin=std::make_shared<const std::array<RenderModel,6>>(lods);break;
+        case 14:base=123;break;
+        case 15:commands.pop_back();break;
+        }
+        ModelFramePoseCache left,right;
+        prime(left);prime(right);
+        constexpr std::array modes{FE_TONEAREST,FE_UPWARD,FE_DOWNWARD,FE_TOWARDZERO};
+        std::fesetround(modes[kind%4]);
+        std::feclearexcept(FE_ALL_EXCEPT);std::feraiseexcept(FE_DIVBYZERO);errno=EDOM;
+        const auto start=Fp::get();
+        std::shared_ptr<const ModelBaseVertices> expected,actual;
+        std::string error,received;
+        try {
+            expected=RetainedModelDraws::select(left,owner,definition,model,commands,*banks,
+                shaders,transforms,view,base);
+        }catch(const FormatError& e){error=e.what();}
+        const auto effects=Fp::get();
+        start.restore();
+        try {
+            auto packet=RetainedModelDraws::seal(right,owner,definition,model,commands,*banks,
+                shaders,transforms,view,base,pin);
+            need(packet.pending_skin()==(enabled && kind<4),"Unsafe or missing delayed unit skin");
+            if(packet.pending_skin()) {
+                ++deferred;
+                need(!right.reuses() && !right.builds(),"Unit skin executed ahead of its handoff");
+            }
+            commands.clear();transforms.clear();
+            if(packet)actual=std::move(packet).finish(right);
+            need(!packet && !packet.pending_skin(),"Consumed unit skin retained its inputs");
+        }catch(const FormatError& e){received=e.what();}
+        need(effects.same(Fp::get()),"Delayed skin changed arithmetic or errno effects");
+        need(received==error && bool(actual)==bool(expected) &&
+            left.builds()==right.builds() && left.reuses()==right.reuses(),
+            "Delayed skin changed layout admission, cache counts or first fault");
+        if(actual) {
+            need(actual->ordinals==expected->ordinals,"Delayed skin changed depth ordinals");
+            same_vertices(expected->vertices,actual->vertices,"Delayed skin changed selected unit bytes");
+        }
+    }
+    if(enabled) {
+        restore.original.restore();
+        ModelFramePoseCache frame;
+        prime(frame);
+        auto older=RetainedModelDraws::seal(frame,owner,definition,model,draws,*banks,
+            shaders,shifted,view,0,banks);
+        need(older.pending_skin(),"Out-of-order packet did not pin the model");
+        const auto current=RetainedModelDraws::select(frame,owner,definition,model,draws,*banks,
+            shaders,nodes,view);
+        const auto before=frame.builds()+frame.reuses();
+        std::fesetround(FE_DOWNWARD);errno=ERANGE;
+        const auto held=std::move(older).finish(frame);
+        need(std::fegetround()==FE_DOWNWARD && errno==ERANGE && frame.builds()+frame.reuses()==before,
+            "Older skin changed the current slot or caller environment");
+        restore.original.restore();
+        need(RetainedModelDraws::select(frame,owner,definition,model,draws,*banks,
+            shaders,nodes,view)==current,"Older packet replaced current unit geometry");
+        frame.begin_cpu_frame();
+        auto orphan=RetainedModelDraws::seal(frame,owner,definition,model,draws,*banks,
+            shaders,shifted,view,0,banks);
+        std::weak_ptr<const std::array<RenderModel,6>> lifetime=banks;
+        frame.clear();banks.reset();
+        need(orphan.pending_skin() && !lifetime.expired(),"Retired packet lost its exact model owner");
+        const auto detached=std::move(orphan).finish(frame);
+        need(lifetime.expired() && !frame.builds() && !frame.reuses(),
+            "Detached unit skin revived a retired frame or model");
+        same_vertices(detached->vertices,held->vertices,"Late display controls or cache retirement changed skin bytes");
+    }
+    std::cout<<"PASS 16 unit layout, rejection, fault and arithmetic controls, "<<deferred
+        <<" deferred CPU skins\n";
+}
 void prepared_assets(const std::filesystem::path &path) {
     RestoreFp saved;Cache cache(path);need(cache.is_mcc(),"Handoff integration requires an explicit prepared MCC map");
     unsigned models{},gpu_owners{},selected_vertices{},indexed_cases{};
@@ -412,6 +540,291 @@ void prepared_assets(const std::filesystem::path &path) {
             "Loose object material summary omitted the final material base");
         need(world_draw->material_runs.for_vertices(first->vertices).empty(),
             "Loose object material summary admitted another selection");
+        // A unit can repeat a section with two different fades. Repose
+        // the complete ordered selection while its previous draw is live.
+        {
+            auto repeated=draws;
+            const auto visible=std::ranges::find_if(draws,[&](const auto& command) {
+                return ((command.unit.words[3]>>9)&511u)==expected->front().source_section;
+            });
+            need(visible!=draws.end(),"Accepted unit section lacks a source command");
+            repeated.push_back(*visible);
+            unit_skin_packets(owner,definition,tag->datum,repeated,lods,shaders,nodes,view);
+            repeated.back().unit.words[6]^=0xff0000u;
+            repeated.push_back(*visible);
+            auto shifted=nodes;
+            for(auto& node:shifted)node.position.y+=1.f;
+            bool refreshed{};
+            ModelFramePoseCache units;
+            const auto select_unit=[&](const auto& commands,const auto& pose,const auto& models,
+                                       const auto& programs,unsigned base=0u) {
+                return RetainedModelDraws::select(units,owner,definition,tag->datum,
+                    commands,models,programs,pose,view,base,&refreshed);
+            };
+            const auto cold=select_unit(repeated,nodes,lods,shaders);
+            need(cold && !refreshed && cold->ordinals.size()>expected_ids.size(),"Unit plan missing repeated section");
+            const auto held=cold->vertices;
+            units.begin_cpu_frame();
+            const auto moved=select_unit(repeated,shifted,lods,shaders);
+            need(moved && moved!=cold && refreshed==!std::getenv("HALO2_REFERENCE_UNIT_SECTION_PLANS"),
+                 "New pose lost its immutable unit plan");
+            std::vector<std::uint32_t> check_ids;
+            const auto fresh=source_live_model_base_vertices_tu15(owner,definition,tag->datum,
+                repeated,lods,shaders,shifted,view,{},nullptr,{},&check_ids);
+            need(fresh && check_ids==moved->ordinals && check_ids==cold->ordinals,
+                 "Unit pose changed original vertex ordinals");
+            same_vertices(*fresh,moved->vertices,"Reposed unit changed selected vertices or per-draw stipple");
+            std::vector<detail::FrameGeometryRun> runs,check_runs;
+            detail::append_geometry_runs(check_runs,*fresh);
+            need(!moved->material_runs.append_geometry(cold->vertices,runs,false) &&
+                 moved->material_runs.append_geometry(moved->vertices,runs,false) &&
+                 std::ranges::equal(check_runs,runs,[](auto a,auto b){return a.first==b.first && a.count==b.count;}),
+                 "Reposed unit has stale geometry boundaries");
+            // Keep two packets through a second change of the same pose
+            // and retirement of the entire cache. Retire them out of order.
+            ModelFramePoseCache pending;
+            const auto admit=[&](const auto& transforms) {
+                pending.begin_cpu_frame();
+                return RetainedModelDraws::seal(pending,owner,definition,tag->datum,
+                    repeated,lods,shaders,transforms,view);
+            };
+            auto initial=admit(nodes);
+            need(initial && !initial.deferred(),"Missing cold model admission");
+            const auto retained=std::move(initial).finish(pending);
+            same_vertices(retained->vertices,cold->vertices,"Cold packet changed model data");
+            auto later=admit(shifted);
+            need(later && later.deferred()==!std::getenv("HALO2_REFERENCE_UNIT_SECTION_PLANS"),
+                 "Pose-only change did not defer model assembly");
+            auto last=admit(nodes);
+            need(bool(last),"Second unit pose not admitted");
+            auto now=std::move(last).finish(pending);
+            same_vertices(now->vertices,cold->vertices,"New packet read an older pose");
+            const auto newer=std::move(later).finish(pending);
+            same_vertices(newer->vertices,*fresh,"Later pose mutated a pending model packet");
+            need(newer->ordinals==check_ids && !later && !initial && !last,
+                 "Consumed unit packet kept its view or lost its ordinals");
+            bool twice=false;
+            try{(void)std::move(later).finish(pending);}catch(const FormatError&){twice=true;}
+            need(twice,"Model packet admitted twice");
+            const auto repeated_now=RetainedModelDraws::select(pending,owner,definition,tag->datum,
+                repeated,lods,shaders,nodes,view);
+            need(now==repeated_now,"Old model packet replaced a later selection");
+            auto detached=admit(shifted);
+            pending.clear();
+            const auto retired=std::move(detached).finish(pending);
+            same_vertices(retired->vertices,*fresh,"Retired cache lost a pinned unit pose");
+            need(!pending.builds() && !pending.reuses(),"Finishing a detached model revived the cache");
+            std::swap(repeated[repeated.size()-2],repeated.back());
+            need(select_unit(repeated,nodes,lods,shaders) && !refreshed,"Reordered stipple reused unit plan");
+            need(select_unit(repeated,shifted,lods,shaders,7) && !refreshed,"Rebased unit reused plan");
+            const auto other_shaders=shaders;
+            need(select_unit(repeated,nodes,lods,other_shaders,7) && !refreshed,"Unit reused a new shader bank");
+            const auto other_model=lods;
+            need(select_unit(repeated,shifted,other_model,other_shaders,7) && !refreshed,
+                 "Unit reused another model's ordinals");
+            units.begin_cpu_frame();units.begin_cpu_frame();
+            need(select_unit(repeated,nodes,other_model,other_shaders,7) && !refreshed,"Absent unit retained its plan");
+            same_vertices(held,cold->vertices,"Reposing a unit modified a pending draw");
+        }
+        // Vehicle sections retain separate draws and depth index arrays.
+        // Request repeated sections in reverse order, then change one
+        // view without releasing the previous view's borrowed geometry.
+        {
+            ModelFramePoseCache vehicle;
+            std::vector<Vertex> merged;
+            std::vector<std::uint32_t> ids;
+            bool reused{},refreshed{};
+            auto part=[&](const auto& command,const auto& pose,unsigned material) {
+                return RetainedModelDraws::select_section(vehicle,owner,command,lods[5],shaders,pose,
+                                                           view,material,reused,&refreshed);
+            };
+            const auto sample=std::ranges::find_if(draws,[&](const auto& command) {
+                return ((command.unit.words[3]>>9)&511u)==rebased.front().source_section;
+            });
+            need(sample!=draws.end(),"Accepted vehicle section lacks a source command");
+            const auto initial=part(*sample,nodes,777);
+            need(!reused && !refreshed && !initial->vertices.empty(),"Initial vehicle section lost its cold selection");
+            for(const auto& command:draws) {
+                auto section=part(command,nodes,777);
+                merged.insert(merged.end(),section->vertices.begin(),section->vertices.end());
+                ids.insert(ids.end(),section->ordinals.begin(),section->ordinals.end());
+            }
+            same_vertices(rebased,merged,"Independent vehicle sections changed selected vertex order");
+            need(ids==expected_ids,"Independent vehicle sections changed depth ordinals");
+            const auto held=initial->vertices;
+            need(part(*sample,nodes,777)==initial && reused && !refreshed,
+                "Drawing another section evicted an unchanged vehicle section");
+            vehicle.begin_cpu_frame();
+            const auto repeat=part(*sample,nodes,777);
+            if(vehicle.reuses())need(reused && repeat==initial,"Retained vehicle pose rebuilt an identical section");
+            auto shifted=nodes;
+            for(auto& node:shifted)node.position.x+=1.f;
+            need(part(*sample,shifted,981)!=repeat && !reused && !refreshed,"Vehicle ignored a material offset change");
+            auto changed=*sample;
+            changed.unit.words[6]^=0xff0000u;
+            const auto stippled=part(changed,nodes,981);
+            need(!reused && !refreshed,"Vehicle ignored changed stipple");
+            const auto before=stippled->vertices;
+            vehicle.begin_cpu_frame();
+            const auto moved=part(changed,shifted,981);
+            need(moved!=stippled && !reused && refreshed==!std::getenv("HALO2_REFERENCE_VEHICLE_SECTION_PLANS"),
+                "Vehicle pose change selected the wrong publication path");
+            ModelFramePoseCache cold;
+            const auto fresh=RetainedModelDraws::select_section(cold,owner,changed,lods[5],shaders,shifted,
+                                                               view,981,reused,&refreshed);
+            need(!reused && !refreshed && fresh->ordinals==moved->ordinals,"Vehicle pose changed depth ordinals");
+            same_vertices(fresh->vertices,moved->vertices,"Reposed vehicle differs from a fresh selection");
+            same_vertices(before,stippled->vertices,"Reposing a vehicle mutated an earlier publication");
+            for(const auto& bank:{stippled,moved}) {
+                const auto& other=bank==stippled?moved:stippled;
+                std::vector<unsigned> materials;
+                for(const auto& v:bank->vertices)
+                    if(materials.empty() || materials.back()!=v.material)materials.push_back(v.material);
+                need(std::ranges::equal(bank->material_runs.for_vertices(bank->vertices),materials) &&
+                     bank->material_runs.for_vertices(other->vertices).empty(),"Vehicle material runs lost their owner");
+                std::vector<detail::FrameGeometryRun> expected_runs,actual_runs;
+                detail::append_geometry_runs(expected_runs,bank->vertices);
+                need(!bank->material_runs.append_geometry(other->vertices,actual_runs,false) &&
+                     bank->material_runs.append_geometry(bank->vertices,actual_runs,false) &&
+                     std::ranges::equal(expected_runs,actual_runs,[](auto a,auto b){
+                         return a.first==b.first && a.count==b.count;
+                     }),"Vehicle geometry runs differ from the current vertex bank");
+            }
+            need(part(changed,shifted,981)==moved && reused && !refreshed,"Reposed vehicle lost its current publication");
+            // A failed refresh cannot discard a still-compact publication.
+            bool failed=false;
+            try{(void)part(changed,std::span<const Transform>{},981);}
+            catch(const FormatError& e){failed=std::string(e.what())=="posed model world bank count changed";}
+            need(failed && part(changed,shifted,981)==moved && reused,
+                "A rejected pose lost the previous vehicle draw");
+            {
+                RestoreFp controls;
+                unsigned sequence{};
+                for(int rounding:{FE_TONEAREST,FE_DOWNWARD,FE_UPWARD,FE_TOWARDZERO})
+                for(unsigned mode:{0u,0x8040u}) {
+                    auto pose=nodes;
+                    pose.front().position.z+=.125f*float(++sequence);
+                    need(!std::fesetround(rounding),"Unable to select vehicle rounding");
+                    _mm_setcsr((_mm_getcsr()&~0x8040u&~0x3fu)|mode|0x1f80u);
+                    errno=EDOM;
+                    // Check the entire ordered sequence, including repeated
+                    // sections and a change of material base on the same pose.
+                    ModelFramePoseCache reference;
+                    for(auto it=draws.rbegin();it!=draws.rend();++it) {
+                        bool ignored{};
+                        const auto incoming=Fp::get();
+                        const auto expected_section=RetainedModelDraws::select_section(
+                            reference,owner,*it,lods[5],shaders,pose,view,sequence,ignored);
+                        const auto expected_fp=Fp::get();
+                        incoming.restore();
+                        const auto section=part(*it,pose,sequence);
+                        need(expected_fp.same(Fp::get()),"Selecting a vehicle section changed FP state or errno");
+                        need(section->ordinals==expected_section->ordinals,"Compact vehicle changed depth ordinals");
+                        same_vertices(expected_section->vertices,section->vertices,"Compact vehicle changed section bytes");
+                    }
+                    if(sequence%2==0) {
+                        // No extra arithmetic effects or publication are needed
+                        // to serve a full reader after a sparse selection.
+                        const auto reference_bank=reference.update(owner,5,lods[5],pose);
+                        const auto prior_reuses=vehicle.reuses();
+                        const auto incoming=Fp::get();
+                        const auto full=vehicle.update(owner,5,lods[5],pose);
+                        need(incoming.same(Fp::get()) && vehicle.reuses()==prior_reuses+1,
+                             "Completing a compact vehicle repeated the skin");
+                        same_vertices(reference_bank,full,"Full reader missed unselected vehicle corners");
+                    }
+                    vehicle.begin_cpu_frame();
+                }
+                // Force a non-finite lane after a compact publication. The
+                // full fallback owns the NaN bytes and sticky exceptions.
+                const auto good=part(*sample,shifted,777);
+                auto exceptional=nodes;
+                for(auto& node:exceptional)node.position.z=std::bit_cast<float>(0x7f800033u);
+                ModelFramePoseCache reference;
+                _mm_setcsr((_mm_getcsr()&~0x3fu)|0x1f80u);
+                const auto incoming=Fp::get();
+                const auto expected_section=RetainedModelDraws::select_section(reference,owner,*sample,
+                    lods[5],shaders,exceptional,view,777,reused);
+                const auto effects=Fp::get();
+                incoming.restore();
+                const auto fallback=part(*sample,exceptional,777);
+                need(effects.same(Fp::get()) && !reused,"Exceptional section lost fallback arithmetic");
+                same_vertices(expected_section->vertices,fallback->vertices,"Exceptional section lost NaN payloads");
+                same_vertices(reference.update(owner,5,lods[5],exceptional),
+                              vehicle.update(owner,5,lods[5],exceptional),"Exceptional section left stale corners");
+                const auto recovered=part(*sample,shifted,777);
+                same_vertices(good->vertices,recovered->vertices,"Finite recovery reused an exceptional section");
+            }
+            // A changed vehicle can request one section before a later
+            // full reader. Hidden inputs still control admission and flags.
+            for(bool exceptional:{false,true}) {
+                RestoreFp controls;
+                auto sparse=lods[5];
+                const auto visible=sample->unit.words[3]>>9&511u;
+                const auto hidden=(visible+1u)&511u;
+                Vertex extra{};
+                extra.source_section=hidden;
+                extra.position={exceptional?std::bit_cast<float>(0x7f800003u):.83f,.52f,-.941f};
+                for(unsigned i=0;i<3;++i) {
+                    sparse.mesh.vertices.push_back(extra);
+                    sparse.skin.push_back({});
+                    sparse.vertex_origins.push_back({std::uint16_t(hidden),std::uint16_t(i)});
+                }
+                ModelFramePoseCache first,last;
+                const auto issue=[&](ModelFramePoseCache& target,const auto& current) {
+                    bool hit{};
+                    return RetainedModelDraws::select_section(
+                        target,owner,*sample,sparse,shaders,current,view,777,hit);
+                };
+                const auto retained=issue(last,nodes);
+                const auto copy=retained->vertices;
+                last.begin_cpu_frame();
+                _mm_setcsr(0x1fa0u);errno=EILSEQ;
+                const auto original=Fp::get();
+                const auto expected=issue(first,shifted);
+                const auto after=Fp::get();
+                original.restore();
+                const auto selected=issue(last,shifted);
+                need(after.same(Fp::get()) && (!exceptional || (after.mxcsr&1u)),
+                     "Hidden vehicle row lost floating-point effects");
+                need(expected->ordinals==selected->ordinals,"Sparse vehicle changed ordinal order");
+                same_vertices(expected->vertices,selected->vertices,"Sparse vehicle changed visible attributes");
+                const auto complete=first.update(owner,5,sparse,shifted);
+                _mm_setcsr(0x1f84u);errno=ERANGE;
+                const auto later=Fp::get();const auto builds=last.builds();
+                const auto actual=last.update(owner,5,sparse,shifted);
+                need(later.same(Fp::get()) && builds==last.builds(),"Late reader changed flags or rebuilt the pose");
+                same_vertices(complete,actual,"Late reader missed hidden vehicle corners");
+                same_vertices(copy,retained->vertices,"Later completion changed a held section");
+            }
+            // A pending unit packet can consume a full pose from the same
+            // frame. Keep its pin immutable when a later section changes
+            // nodes, and let it finish after the owner was removed.
+            const auto base=RetainedModelDraws::select(vehicle,owner,definition,tag->datum,draws,
+                lods,shaders,nodes,view);
+            need(bool(base),"Missing vehicle pin layout");
+            const auto selected=part(*sample,shifted,777);
+            auto pending=RetainedModelDraws::seal(vehicle,owner,definition,tag->datum,draws,
+                lods,shaders,shifted,view);
+            need(pending && pending.deferred()==!std::getenv("HALO2_REFERENCE_UNIT_SECTION_PLANS"),
+                "Vehicle section prevented a pending full-pose pin");
+            const auto pinned=source_live_model_base_vertices_tu15(owner,definition,tag->datum,
+                draws,lods,shaders,shifted,view);
+            need(pinned.has_value(),"Missing pinned vehicle comparison");
+            need(part(*sample,nodes,777)!=selected,"Changed vehicle pose reused an old pin");
+            vehicle.clear();
+            const auto finished=std::move(pending).finish(vehicle);
+            same_vertices(*pinned,finished->vertices,"A later vehicle draw mutated pinned CPU vertices");
+            need(!vehicle.builds() && !vehicle.reuses(),"Detached pin republished a cleared vehicle");
+            need(part(*sample,nodes,777)!=selected && !reused && !refreshed,"Cleared vehicle inherited a stale section plan");
+            const auto copy=lods[5];
+            RetainedModelDraws::select_section(vehicle,owner,changed,copy,shaders,nodes,view,981,reused,&refreshed);
+            need(!reused && !refreshed,"Vehicle reused a plan from another immutable model");
+            const auto other_shaders=shaders;
+            RetainedModelDraws::select_section(vehicle,owner,changed,copy,other_shaders,shifted,view,981,reused,&refreshed);
+            need(!reused && !refreshed,"Vehicle reused a plan from another shader bank");
+            same_vertices(held,initial->vertices,"Later vehicle selections mutated a pending draw");
+        }
         _mm_setcsr((_mm_getcsr()&~0x6000u)|0x1fa0u);
         describe_numeric_admission(model,nodes);
         std::shared_ptr<const ModelSkinGeometry> deferred;

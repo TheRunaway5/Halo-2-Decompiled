@@ -232,6 +232,14 @@ struct Memory : SourcePhysicsContactMemory {
     }
     void put(std::uint32_t at,std::uint32_t value){for(unsigned n=0;n<4;++n)page(at+n,true)[(at+n)&4095u]=std::byte(value>>(8*n));}
     void pages_at(std::uint32_t at,unsigned count){for(unsigned n=0;n<count;++n)page(at+n*4096u,true);}
+    void publish_pages(SourceDirectPageIndex &index) {
+        for(const auto &[number,storage]:pages) {
+            auto &block=index.blocks[number>>10];
+            if(!block)block=std::make_unique<SourceDirectPageIndex::Block>();
+            (*block)[number&1023u]={storage->data(),true};
+        }
+        direct_pages_=&index;
+    }
     Memory clone()const {
         Memory copy;for(const auto &[k,v]:pages)copy.pages.emplace(k,std::make_shared<std::array<std::byte,4096>>(*v));return copy;
     }
@@ -358,6 +366,139 @@ bool same_abi(const SourcePhysicsWorldRuntimeAbi &a,const SourcePhysicsWorldRunt
     for(unsigned i=0;i<a.x87_depth && i<8;++i)same=same && !std::memcmp(&a.x87[i],&b.x87[i],10);
     return same;
 }
+
+// The generated-body comparison below is deliberately observed, so it
+// always takes the scalar route. Compare the directly admitted blocks with
+// that scalar schedule, including every preimage and both MOVAPS stores.
+struct CheckedWindow {
+    Memory &memory;
+    const std::vector<SourcePhysicsContactRecordStore> &stores;
+    std::size_t writes{};
+    bool store(std::uint32_t address,std::span<const std::byte> bytes) {
+        const auto &expected=stores.at(writes++);
+        std::vector<std::byte> before(bytes.size());
+        memory.read(address,before);
+        if(expected.address!=address || expected.before!=before ||
+           !std::ranges::equal(expected.written,bytes))return false;
+        memory.write(address,bytes);return true;
+    }
+};
+
+void exchange_cases() {
+    using namespace native_collection_exchange;
+    std::mt19937 rng(0x30484eu);
+    const auto saved_mxcsr=_mm_getcsr();
+    const auto saved_flags=leaves::host_x87_exceptions();
+    constexpr auto base=stack-0x1000u,key=base+0x108u,offset=base+0x18u;
+    for(unsigned i=0;i<256;++i) {
+        const auto first=i&2u?stack+0xf80u:base+0x120u;
+        const auto best=first+(i&1u?(1u+std::uint32_t(rng()%31u))*0x80u:0u);
+        Memory original;
+        original.pages_at(base,3);
+        for(auto at:{first,best})
+            for(unsigned j=0;j<0x80u;j+=4)original.put(at+j,special(rng));
+        original.put(offset,rng());original.put(key,rng());original.put(key+4u,rng());
+        auto direct=original.clone();
+        SourceDirectPageIndex index{};
+        direct.publish_pages(index);
+        auto &page=(*index.blocks[best>>22])[(best>>12)&1023u];
+        page.writable=false;
+        if(available(direct,first,best,key,offset))throw std::runtime_error("exchange accepted read-only record");
+        page.writable=true;
+        if(!available(direct,first,best,key,offset) || available(original,first,best,key,offset) ||
+           available(direct,first+1,first+1,key,offset) || available(direct,first,first+4096u,key,offset) ||
+           available(direct,stack-16,stack-16,key,offset) || available(direct,first,best,stack-4u,offset) ||
+           available(direct,first,best,key,stack-2u))
+            throw std::runtime_error("invalid 304350 exchange admission");
+        SourcePhysicsWorldRuntimeAbi input{};
+        for(auto &reg:input.gp)reg=rng();
+        input.eflags=0x202u|(rng()&0x8d5u);
+        std::vector<SourcePhysicsContactRecordStore> stores;
+        CheckedWindow window{direct,stores};
+        const auto run=[&](Memory &memory,bool grouped) {
+            SourcePhysicsWorldRuntimeServices services;
+            SourcePhysicsContactRecordObserver observe;
+            if(!grouped)observe=[&](const auto &store){stores.push_back(store);};
+            ObservedWorldState state{memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};
+            state.load(input);state.fp.push(1.0L);
+            _mm_setcsr(0x1f80u|((i&3u)<<13));
+            leaves::set_host_x87_exceptions(0);
+            std::uint32_t cursor{};
+            leaves::Port<ObservedWorldState> port(state,{&cursor,{}},nullptr);
+            int children{};
+            leaves::CollectionAgentAbi<ObservedWorldState,int> frame(port,children,base,stack);
+            leaves::Memory<decltype(port),decltype(frame)> access{port,frame};
+            const auto result=grouped?frame.exchange(window,first,best):
+                leaves::logic::collection_agent::swap_records(access,frame.local,first,best);
+            if(cursor!=0x30484eu)throw std::runtime_error("exchange cursor mismatch");
+            port.publish(cursor);
+            return std::pair{result,leaves::Registers<ObservedWorldState>::capture(state)};
+        };
+        const auto expected=run(original,false);
+        const auto actual=run(direct,true);
+        if(stores.size()!=41 || window.writes!=stores.size() || !direct.same(original) ||
+           expected.first!=actual.first || !expected.second.same(actual.second))
+            throw std::runtime_error("304350 exchange changed bytes or ABI");
+    }
+    leaves::set_host_x87_exceptions(saved_flags);
+    _mm_setcsr(saved_mxcsr);
+}
+
+void append_cases() {
+    using namespace native_collection_exchange;
+    std::mt19937 rng(0x303ee0u);
+    constexpr auto base=stack+0x200u,header=base+0x110u;
+    for(unsigned i=0;i<256;++i) {
+        Memory original;
+        original.pages_at(stack,3);
+        const auto data=i&1u?base+0x120u:stack+0x1000u;
+        const auto count=i&1u?i%4u:i%32u;
+        for(auto at:{base-0xb0u,data+count*0x80u})
+            for(unsigned j=0;j<0xb0u;j+=4)original.put(at+j,special(rng));
+        original.put(header,data);original.put(header+4u,count);
+        original.put(header+8u,i&1u?0x80000004u:32u);
+        auto direct=original.clone();
+        SourceDirectPageIndex index{};
+        direct.publish_pages(index);
+        const auto plan=plan_append(direct,base);
+        if(!plan || plan->record!=data+count*0x80u || plan_append(original,base) || plan_append(direct,base+4u))
+            throw std::runtime_error("invalid 304350 append admission");
+        direct.put(header+4u,0);
+        direct.put(header,base-0x90u);
+        if(plan_append(direct,base))throw std::runtime_error("append admitted stack alias");
+        direct.put(header,data);direct.put(header+4u,i&1u?4u:32u);
+        if(plan_append(direct,base))throw std::runtime_error("append admitted growth");
+        direct.put(header+4u,count);
+        SourcePhysicsWorldRuntimeAbi input{};
+        for(auto &reg:input.gp)reg=rng();
+        input.gp[leaves::esp]=base;
+        input.eflags=0x202u|(rng()&0x8d5u);
+        std::vector<SourcePhysicsContactRecordStore> stores;
+        CheckedWindow window{direct,stores};
+        const auto run=[&](Memory &memory,bool grouped) {
+            SourcePhysicsWorldRuntimeServices services;
+            SourcePhysicsContactRecordObserver observe;
+            if(!grouped)observe=[&](const auto &store){stores.push_back(store);};
+            ObservedWorldState state{memory,observe,services,SourcePhysicsContactImage::TitleUpdate15};
+            state.load(input);
+            std::uint32_t cursor{};
+            leaves::Port<ObservedWorldState> port(state,{&cursor,{}},nullptr);
+            struct Children {
+                void (*reserve)(ObservedWorldState &)=[](auto &){throw std::runtime_error("unexpected growth");};
+            } children;
+            leaves::CollectionAgentAbi<ObservedWorldState,Children> frame(port,children,base,stack);
+            if(grouped)frame.append_inline(window,*plan);
+            else frame.append_record();
+            if(cursor!=0x303f46u)throw std::runtime_error("append cursor mismatch");
+            return std::pair{port.hit,leaves::Registers<ObservedWorldState>::capture(state)};
+        };
+        const auto expected=run(original,false);
+        const auto actual=run(direct,true);
+        if(stores.size()!=27 || window.writes!=stores.size() || !direct.same(original) ||
+           expected.first!=actual.first || !expected.second.same(actual.second))
+            throw std::runtime_error("304350 append changed bytes or ABI");
+    }
+}
 } // namespace
 
 int main(int argc,char **argv)try {
@@ -366,6 +507,7 @@ int main(int argc,char **argv)try {
     const auto base=leaves_remap::parse(mode);census_mode=base=="census";verify=base=="verify";
     if(census_mode)setenv("HALO2_CENSUS_NATIVE_BRIDGES","1",1);
     if(verify)setenv("HALO2_VERIFY_PHYSICS_WORLD_LEAVES","1",1);
+    if(mode.empty()){exchange_cases();append_cases();}
     std::mt19937 rng(0x304350u+(census_mode?1u:0u)+(verify?2u:0u)+(leaves_remap::enabled?4u:0u));
     std::uint64_t stores{},compared{},faults{},children{},records{};
     for(unsigned n=0;n<cases;++n) {

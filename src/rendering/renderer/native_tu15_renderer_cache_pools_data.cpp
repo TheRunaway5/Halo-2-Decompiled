@@ -73,21 +73,27 @@ void mount_native_tu15_renderer_cache_pools_data(SourceRuntimeMemory& memory) {
     name(memory, 0x45f268, std::array<char, 24>{"xbox predicted geometry"});
     name(memory, 0x45f280, std::array<char, 16>{"xbox geometry"});
 }
-NativeTu15RendererCachePoolViews native_tu15_renderer_cache_pool_views(const SourceRuntimeMemory& memory) {
-    const std::array<std::pair<std::uint32_t, std::uint32_t>, 6> extents{{
-        {word(memory, 0x4f2d5c), 0x188c}, {word(memory, 0x4f2d60), 0xb68},
-        {word(memory, 0x4f2d6c), 0x30fc}, {word(memory, 0x4f2d24), 0x508c},
-        {word(memory, 0x4f2d28), 0x6a8}, {word(memory, 0x4f2d34), 0x30fc}}};
+NativeTu15RendererCachePoolViews native_tu15_renderer_cache_pool_views(const SourceRuntimeMemory& memory,
+    NativeTu15RendererCachePools* allocations) {
+    const auto allocation=[&](std::uint32_t cell,std::uint32_t bytes,bool embedded=false) {
+        return NativeTu15RendererCachePool{cell,word(memory,cell),bytes,embedded};
+    };
+    const NativeTu15RendererCachePools extents{{
+        allocation(0x4f2d5c,0x188c),allocation(0x4f2d60,0xb68),allocation(0x4f2d6c,0x30fc,true),
+        allocation(0x4f2d24,0x508c),allocation(0x4f2d28,0x6a8),allocation(0x4f2d34,0x30fc,true)}};
     for (unsigned i = 0; i < extents.size(); ++i)
         for (unsigned j = 0; j < i; ++j)
-            if (extents[i].first < std::uint64_t(extents[j].first) + extents[j].second &&
-                extents[j].first < std::uint64_t(extents[i].first) + extents[i].second)
+            if (extents[i].base < std::uint64_t(extents[j].base) + extents[j].bytes &&
+                extents[j].base < std::uint64_t(extents[i].base) + extents[i].bytes)
                 throw std::invalid_argument("Independent renderer cache pool allocations overlap");
-    return {pool(memory, 0x4f2d5c, 0x188c, 0x200, 0xc, false),
-        pool(memory, 0x4f2d60, 0xb68, 0x15e, 8, false),
-        pool(memory, 0x4f2d6c, 0x30fc, 0x200, 0x18, true),
-        pool(memory, 0x4f2d24, 0x508c, 0x200, 0x28, false),
-        pool(memory, 0x4f2d28, 0x6a8, 0xc8, 8, false),
-        pool(memory, 0x4f2d34, 0x30fc, 0x200, 0x18, true)};
+    const auto bind=[&](unsigned i,std::uint32_t count,std::uint32_t stride) {
+        const auto& e=extents[i];
+        return pool(memory,e.cell,e.bytes,count,stride,e.embedded);
+    };
+    NativeTu15RendererCachePoolViews views{
+        bind(0,0x200,0xc),bind(1,0x15e,8),bind(2,0x200,0x18),
+        bind(3,0x200,0x28),bind(4,0xc8,8),bind(5,0x200,0x18)};
+    if(allocations)*allocations=extents;
+    return views;
 }
 }

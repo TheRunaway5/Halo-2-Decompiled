@@ -3,6 +3,7 @@
 #include "halo2/native_object_factory_birth_tu15.hpp"
 #include "halo2/native_object_factory_core_tu15.hpp"
 #include "halo2/native_object_factory_tu15.hpp"
+#include "halo2/source_lens_retirement_tu15.hpp"
 #include "halo2/native_campaign_script_builtins_tu15.hpp"
 #include "campaign/scripting/native_campaign_script_fp_tu15.hpp"
 #include "native_object_factory_tu15_internal.hpp"
@@ -24,6 +25,10 @@ public:
     if(base_<0xfff00000u)refuse("B9B70","native frame nesting depth");
   }
   std::uint32_t base()const{return base_;}
+  const SourcePhysicsContactMemory& owner()const {
+    const auto* outer=dynamic_cast<const Locals*>(&world_);
+    return outer?outer->owner():world_;
+  }
   void read(std::uint32_t address,std::span<std::byte> output)const override {
     if(address>=base_ && address-base_+output.size()<=bytes_.size())
       std::copy_n(bytes_.begin()+(address-base_),output.size(),output.begin());
@@ -243,7 +248,7 @@ std::uint32_t object_new(M& world,std::uint32_t request,const ObjectFactoryServi
     else callback(services.place,address,"place")(m,object);
   }
   if(r32(m,definition+0x50u)!=none)refuse("179610","creation effect");
-  object_retire_lens_queries(m,object);
+  halo2::detail::retire_object_lens_queries_tu15(m,object,m.owner());
   flags=r32(m,saved+4u);
   w32(m,saved+4u,kept?flags|0x20000u:flags&0xfffdffffu);
   object_queue_definition_flagged(m,object);

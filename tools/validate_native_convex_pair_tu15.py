@@ -216,7 +216,18 @@ def main():
     remap_sites = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(remap_sites)
     remap_sites.write(scratch, 'world_sites')
-    sources = [UNIT, HEADER, SYSTEMS, TEST, HELPER, Path(__file__).resolve()] + remap_sites.SOURCES
+    sources = [UNIT, HEADER, SYSTEMS, TEST, HELPER, Path(__file__).resolve(),
+               HEADER.with_name('native_tu15_collection_closest.hpp'),
+               HEADER.with_name('native_tu15_frame_weld.hpp'),
+               HEADER.with_name('native_tu15_frame_collection.hpp'),
+               HEADER.with_name('native_tu15_frame_collection_entry.hpp'),
+               HEADER.with_name('native_tu15_frame_collection_kernel.hpp'),
+               HEADER.with_name('native_tu15_collection_filter_world.hpp'),
+               HEADER.with_name('native_tu15_world_leaves.hpp'),
+               HEADER.with_name('native_tu15_frame_simplex.hpp'),
+               HEADER.with_name('native_tu15_pair_simplex_continuation.hpp'),
+               HEADER.with_name('native_tu15_collection_exchange.hpp'),
+               HEADER.with_name('native_tu15_collection_polygon.hpp')] + remap_sites.SOURCES
     before = {str(path.relative_to(ROOT)): digest(path) for path in sources}
     text = UNIT.read_text()
     module = load(HELPER, 'native_convex_pair_replacements')
@@ -228,6 +239,11 @@ def main():
         raise ValueError(f'Convex pair binding installed {installed}')
     if not all(token in output for token in (module.SIMPLEX_PREFIX, module.HULL_PREFIX, module.SIMPLEX_INCLUDE)):
         raise ValueError('Simplex controller binding did not install')
+    if output.count(module.SIMPLEX_CHILD) != 1 or output.count(module.PAIR_CONTINUATION) != 1:
+        raise ValueError('Missing or duplicated direct pair solver continuation')
+    changed_world = text + ' '
+    if module.PAIR_CONTINUATION in module.install(changed_world, changed_world)[0]:
+        raise ValueError('Unrecognized World admitted a direct pair solver continuation')
     for name in names:
         if module.prefix(name) not in output or module.reference_name(name) not in output:
             raise ValueError(f'{name} binding did not install')
@@ -238,8 +254,12 @@ def main():
     for name in names:
         found = module.body(text, name)
         changed = text.replace(found[0], found[0].replace('0xfffffff0u', '0xfffffff8u', 1), 1)
-        if changed == text or module.OWNERS[name][0] in module.install(changed, changed)[1]:
+        altered, bindings = module.install(changed, changed)
+        if changed == text or module.OWNERS[name][0] in bindings:
             raise ValueError(f'{name} binding accepted a changed body')
+        if name == '2f4bd0' and (module.prefix('2e14e0') in altered or
+                                module.prefix('2e14e0', linked=False) not in altered):
+            raise ValueError('2E4FE0 linked a changed closest point body or lost its fallback')
         operand = sorted(module.OWNERS[name][2])[0]
         target = module.OWNERS[name][2][operand]
         remapped = text.replace(f'case 0x{operand:x}u:return 0x{target:x}u;', f'case 0x{operand:x}u:return 0x{target + 4:x}u;', 1)

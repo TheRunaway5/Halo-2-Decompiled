@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_world_leaves.hpp"
+#include "physics/runtime/native_tu15_frame_curve_remainder.hpp"
 #include "physics/vehicles/native_tu15_vehicle_wheel_stage.hpp"
 
 namespace halo2::native_vehicle_wheel_curve_20e84a_detail {
@@ -33,7 +34,7 @@ using native_tu15_leaves::ordered_difference_ss;
 using native_tu15_leaves::ordered_mul_ss;
 using native_world_leaves_detail::ordered_add_ss;
 
-inline void prepare_curve_argument(MotionState &state, Provider &io) {
+inline std::uint32_t prepare_curve_argument(MotionState &state, Provider &io) {
     auto &gp = state.gp;
     auto &fp = state.fp;
     const auto &stack = gp[4];
@@ -68,8 +69,12 @@ inline void prepare_curve_argument(MotionState &state, Provider &io) {
     });
     gp[2] = io.word(0x209f88u, stack + 0x14u);
     io.at(0x209f8cu);
+    // 20E88C still owns the PUSH. On admission the direct sampler
+    // publishes it together with the following CALL and child stores.
+    if (native_frame_curve_remainder::wheel(state, gp[2])) return 0x209f92u;
     gp[4] -= 4;
     io.store_word(0x209f8cu, gp[4], gp[2]);
+    return call_site;
 }
 
 inline void adjust_curve_response(MotionState &state, Provider &io) {
@@ -126,7 +131,7 @@ inline bool use_reference() {
 
 inline std::uint32_t before_curve(MotionState &state) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
-    if (!use_reference()) return run_stage(state, pre_sites, call_site, prepare_curve_argument);
+    if (!use_reference()) return run_stage_with_exit(state, pre_sites, prepare_curve_argument);
 #else
     (void)state;
 #endif

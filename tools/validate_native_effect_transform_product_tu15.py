@@ -87,6 +87,20 @@ def sources(scratch,require_binding):
         try:binding.install_owner(header,changed)
         except ValueError:rejected+=1
         else:raise ValueError('Accepted Effect product entry route mutation')
+    for source,name,change,prior,mutant in (
+            (header,'marker_transform_product',binding.CENSUS_HOOK,binding.CENSUS_PREVIOUS,
+             binding.CENSUS_HOOK.replace('s,pc','s,pc+1')),
+            (dispatch,'native_weapon_effect_dispatch_tu15_run',binding.ORIGIN_BRIDGE,binding.ORIGIN_PREVIOUS,
+             binding.ORIGIN_BRIDGE.replace('false','true'))):
+        current=body(source,name)
+        for replacement in (prior,mutant):
+            changed=source.replace(current,current.replace(change,replacement,1),1)
+            if changed==source:raise ValueError('Missing product transition mutation witness')
+            try:
+                if name=='marker_transform_product':binding.install_owner(changed,dispatch)
+                else:binding.install_owner(header,changed)
+            except ValueError:rejected+=1
+            else:raise ValueError('Accepted changed product transition '+name)
     (scratch/'effect_marker_math.inc').write_text(native)
     if binding.INCLUDE not in dispatch:dispatch=binding.INCLUDE+dispatch
     dispatch=dispatch.replace('#include "native_weapon_marker_math_tu15_internal.hpp"','#include "effect_marker_math.inc"')
@@ -156,10 +170,21 @@ def main():
             result=subprocess.run([str(binary),str(fixture)],capture_output=True,text=True,timeout=60,env=dict(os.environ,HALO2_EFFECT_PRODUCT_REFUSAL_TEST='1',**{control:'1'}))
             if result.returncode:raise ValueError('Product forced reference failed: '+control+' '+result.stderr[-2000:])
             forced.append(dict(control=control,**json.loads(result.stdout)))
+        if counts['basis_comparisons']!=6*len(rows)+len(prefixes):
+            raise ValueError('Effect basis differential scope is incomplete')
+        basis_controls=[]
+        for control in ('HALO2_REFERENCE_FRAME_EFFECT_BASIS_FIELDS','HALO2_REFERENCE_MATRIX_INPUTS'):
+            result=subprocess.run([str(binary),str(fixture)],capture_output=True,text=True,timeout=120,
+                                  env=dict(os.environ,**{control:'1'}))
+            if result.returncode:raise ValueError('Product basis reference failed: '+control+' '+result.stderr[-2000:])
+            checked=json.loads(result.stdout)
+            if checked['basis_direct_reads'] or checked['basis_comparisons']!=counts['basis_comparisons']:
+                raise ValueError('Product basis reference coverage drift')
+            basis_controls.append(dict(control=control,**checked))
         files=(HEADER,DISPATCH,'src/gameplay/weapons/native_tu15_effect_transform_product.hpp','src/physics/runtime/native_tu15_matrix_leaves.hpp',
-            'tools/native_effect_transform_product_replacements.py','tools/validate_native_effect_transform_product_tu15.py','tests/native_tu15_effect_transform_product_tests.cpp')
+            'tools/native_effect_slot_scan_replacements.py','tools/native_effect_transform_product_replacements.py','tools/validate_native_effect_transform_product_tu15.py','tests/native_tu15_effect_transform_product_tests.cpp')
         report.update(**counts,physical_original=proof,physical_prefix=prefix_proof,normal_cases=len(rows),prefix_cases=len(prefixes),original_sites=69,
-            forced_reference=forced,authentication_rejections=rejected,admission_refusals=9,compiler_command=command,
+            forced_reference=forced,basis_reference=basis_controls,authentication_rejections=rejected,admission_refusals=9,compiler_command=command,
             retained_reference_normal_comparisons=len(rows),native_normal_routes=4,native_prefix_routes=2,
             original_body=dict(bytes=0x111,sha256=hashlib.sha256(image.read(0x145560,0x111)).hexdigest()),
             source_sha256={path:sha(ROOT/path)for path in files},address_undefined_sanitizers=args.sanitizers,

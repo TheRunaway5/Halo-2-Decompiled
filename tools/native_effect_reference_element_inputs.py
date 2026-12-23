@@ -2,7 +2,7 @@
 import re,subprocess,sys
 import native_effect_reference_element_replacements as binding
 from audit_native_effect_reference_generation_tu15 import UNITS
-from specialize_native_operands import specialize
+from specialize_native_operands import prepare_operands,specialize
 
 def prepare(root,scratch,require_binding=False):
     pieces=[];receipts=[];includes=set();rejected=0;routes=[];route_owners=[];route_external=[]
@@ -21,7 +21,18 @@ def prepare(root,scratch,require_binding=False):
                 for _,entry,body in authenticated:
                     projection=re.sub(r'selected\((0x[0-9a-f]+u),s\.image\)',r'\1',old_bodies[entry])
                     if projection!=body:raise ValueError('Fresh effect-reference body has an unqualified nonidentity-literal delta')
-            prepared,receipt=specialize(bound)
+            # Run the production compiler input pipeline on the installed
+            # unit. A fresh generator can differ in unrelated bodies (for
+            # example D18C0). Authenticate the complete fresh dispatch and
+            # require the same compiler input for every exercised owner.
+            if origin=='current':
+                prepared,_=specialize(bound)
+                installed={entry:binding.function(prepared,f'run_{entry:x}') for _,entry,_ in authenticated}
+            else:
+                prepared,_=prepare_operands(bound,install_native_owners=False)
+                regenerated={entry:binding.function(prepared,f'run_{entry:x}') for _,entry,_ in authenticated}
+                if regenerated!=installed:
+                    raise ValueError('Fresh effect-reference compiler input changed '+name)
             state=re.search(r'^struct LiveState :.*?^\};',source,re.M|re.S)[0]
             resolver=binding.function(source,'selected');dispatcher=binding.function(source,'dispatch')
             local=set(re.findall(r'\brun_([0-9a-f]+)\(s\);',dispatcher));own={f'{entry:x}'for _,entry,_ in authenticated}
@@ -60,6 +71,8 @@ const SourcePhysicsWorldRuntimeServices&s,SourcePhysicsWorldRuntimeAbi&a,std::ui
                 except ValueError:rejected+=1
                 else:raise ValueError('Changed complete effect-reference context admitted')
             receipts.append(dict(name=name,origin=origin,source_sha256=binding.digest(source),prepared_sha256=binding.digest(prepared),
+                preparation='production' if origin=='current' else 'operands with exact production owner comparison',
+                prepared_owner_sha256={f'{entry:x}':binding.digest(body) for entry,body in installed.items()},
                 body_sha256={f'{entry:x}':binding.digest(body)for _,entry,body in authenticated},dispatcher_sha256=binding.digest(dispatcher),
                 local_owner_subset=sorted(own),untouched_dispatcher=True,other_fixture_owners_explicitly_unqualified=True))
     pieces.append('using EffectReferenceRoute=void(*)(SourcePhysicsContactMemory&,const SourcePhysicsContactRecordObserver&,const SourcePhysicsWorldRuntimeServices&,SourcePhysicsWorldRuntimeAbi&,std::uint32_t);\n')

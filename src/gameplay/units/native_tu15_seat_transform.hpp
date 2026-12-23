@@ -14,6 +14,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_seat_transform_systems.hpp"
+#include "physics/runtime/native_tu15_frame_object_position.hpp"
 
 namespace halo2::native_seat_transform_detail {
 using native_object_tick_detail::Trace;
@@ -122,7 +123,9 @@ template<class State,class Marker,class Complete> struct Adapter : Port<State> {
         auto &gp=this->gp;
         gp[eax]=handle;
         gp[esi]=seated_path?this->flags.plus(base,offset,4):base+offset;
-        this->call(seated_path?0xd3687u:0xd36d7u,seated_path?0xd368cu:0xd36dcu,0xbbe00u,complete_child);
+        const std::uint32_t site=seated_path?0xd3687u:0xd36d7u;
+        if(!native_frame_object_position::transfer_port(*this,site,site+5u,handle,gp[esi]))
+            this->call(site,site+5u,0xbbe00u,complete_child);
         refresh(kept);
     }
     void vector(unsigned which,unsigned word,std::uint32_t value,const Kept &kept) {

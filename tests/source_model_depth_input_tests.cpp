@@ -99,6 +99,8 @@ int run(int argc,char** argv){
   const detail::ModelDepthApplyIndex index(plan);
   auto other=selection;other.object^=0x10000u;
   auto foreign=selection;foreign.render_model^=0x10000u;
+  need(index.receives(selection.object) && !index.receives(other.object) && index.receives(foreign.object),
+       "Apply pose admission lost an object generation");
   const std::array selections{other,selection,foreign,selection};
   const auto selected=index.select(selections);
   need(selected.size()==2 && selected[0].object==selection.object && selected[1].render_model==selection.render_model &&

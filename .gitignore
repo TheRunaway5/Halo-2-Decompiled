@@ -60,6 +60,8 @@
 !/tests/fixtures/mcc-native-character-shared-v3.json.zlib
 !/tests/fixtures/mcc-native-character-shared-v4.json
 !/tests/fixtures/mcc-native-character-shared-v4.json.zlib
+!/tests/fixtures/mcc-native-character-shared-v7.json
+!/tests/fixtures/mcc-native-character-shared-v7.json.zlib
 !/tests/fixtures/mcc-native-vehicle-preceding-metadata-v2.json
 !/tests/fixtures/mcc_default_controls.json
 !/tests/fixtures/native_campaign_ai_queries_tu15_original.json

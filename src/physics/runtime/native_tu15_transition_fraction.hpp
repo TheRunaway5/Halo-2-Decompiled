@@ -43,12 +43,12 @@ struct VerifySummary : native_object_tick_detail::Tally {
 inline VerifySummary &summary(){static VerifySummary value;return value;}
 inline __m128 lane0(std::uint32_t bits){return logic::sse::scalar(bits);}
 inline std::uint32_t bits0(__m128 x){return logic::sse::bits(x);}
-template<class State,class Route,class Smoothstep> struct Fraction : Port<State> {
+// The attachment caller supplies fields directly. Both callers publish
+// the same registers and flags at each arithmetic step.
+template<class State> struct Steps : Port<State> {
     using Access=logic::fraction::Access;
-    Route &route;Smoothstep &smoothstep_child;
     std::uint32_t one_after_pc{};bool timed_in{},low_exit{},high_exit{};
-    Fraction(State &s,std::uint32_t *c,Trace<State> *t,Route &r,Smoothstep &m)
-        :Port<State>(s,c,t,{}),route(r),smoothstep_child(m){}
+    Steps(State &s,std::uint32_t *c,Trace<State> *t) :Port<State>(s,c,t,{}){}
     std::uint32_t instruction(Access a,std::uint32_t) {
         using enum Access;
         switch(a) {
@@ -88,20 +88,6 @@ template<class State,class Route,class Smoothstep> struct Fraction : Port<State>
         this->s.xmm[0]=lane0(value);
         if(this->gp[eax]>=logic::curve_cases)this->reached(Branch::linear);
     }
-    // MOVAPS XMM2,XMM0; CALL 110FC0.
-    std::uint32_t smoothstep(std::uint32_t) {
-        this->s.xmm[2]=this->s.xmm[0];
-        this->call(0x1e1664u,0x1e1669u,0x110fc0u,smoothstep_child);
-        one_after_pc=0x1e1669u;this->reached(Branch::smoothstep);
-        return bits0(this->s.xmm[0]);
-    }
-    // MOVAPS XMM3,XMM0; CALL 1E1920.
-    std::uint32_t smootherstep(std::uint32_t) {
-        this->s.xmm[3]=this->s.xmm[0];
-        this->call_routed(route,0x1e1676u,0x1e167bu,0x1e1920u);
-        one_after_pc=0x1e167bu;this->reached(Branch::smootherstep);
-        return bits0(this->s.xmm[0]);
-    }
     // SUBSS XMM0,XMM2; MOVAPS XMM1,XMM0; MULSS XMM1,XMM0; MOVAPS XMM0,XMM2; SUBSS XMM0,XMM1
     // (XMM1 is zeroed below).
     void squared(std::uint32_t value){this->s.xmm[0]=lane0(value);this->reached(Branch::ease_out_square);}
@@ -118,6 +104,29 @@ template<class State,class Route,class Smoothstep> struct Fraction : Port<State>
     }
     void clamped_low(){this->s.xmm[0]=this->s.xmm[1];low_exit=true;this->reached(Branch::low);}    // MOVAPS XMM0,XMM1
     void clamped_high(std::uint32_t){this->s.xmm[0]=this->s.xmm[2];high_exit=true;this->reached(Branch::high);}   // MOVAPS XMM0,XMM2
+};
+template<class State,class Route,class Smoothstep> struct Fraction : Steps<State> {
+    using Steps<State>::one_after_pc;
+    using Steps<State>::timed_in;
+    using Steps<State>::low_exit;
+    using Steps<State>::high_exit;
+    Route &route;Smoothstep &smoothstep_child;
+    Fraction(State &s,std::uint32_t *c,Trace<State> *t,Route &r,Smoothstep &m)
+        :Steps<State>(s,c,t),route(r),smoothstep_child(m){}
+    // MOVAPS XMM2,XMM0; CALL 110FC0.
+    std::uint32_t smoothstep(std::uint32_t) {
+        this->s.xmm[2]=this->s.xmm[0];
+        this->call(0x1e1664u,0x1e1669u,0x110fc0u,smoothstep_child);
+        one_after_pc=0x1e1669u;this->reached(Branch::smoothstep);
+        return bits0(this->s.xmm[0]);
+    }
+    // MOVAPS XMM3,XMM0; CALL 1E1920.
+    std::uint32_t smootherstep(std::uint32_t) {
+        this->s.xmm[3]=this->s.xmm[0];
+        this->call_routed(route,0x1e1676u,0x1e167bu,0x1e1920u);
+        one_after_pc=0x1e167bu;this->reached(Branch::smootherstep);
+        return bits0(this->s.xmm[0]);
+    }
     void run() {
         Memory<Fraction> memory{*this};
         (void)logic::fraction::of(memory,*this,this->gp[eax]);

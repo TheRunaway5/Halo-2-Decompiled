@@ -1,21 +1,17 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_partition_temporary_abi.hpp"
-#include "physics/runtime/native_tu15_world_leaves.hpp"
+#include "physics/runtime/native_tu15_bitmap_bias.hpp"
 #include <bit>
 
 namespace halo2::native_physical_pressure_detail {
-using physics_step_detail::f;
 using physics_step_detail::r;
 using physics_step_detail::w;
-using native_world_leaves_detail::ordered_add_ss;
 
 enum Register : unsigned { eax, ecx, edx, ebx, esp, ebp, esi, edi };
-inline constexpr std::uint32_t cache_manager = 0x4f2d34u;
-inline constexpr std::uint32_t bitmap_bias = 0x4f2d4cu;
-inline constexpr std::uint32_t retry_report = 0x4f2d4au;
 
 template<class State, class Route> class Pressure {
+    friend struct BitmapBias<State, Pressure>;
     State &s;
     Route &route;
     decltype(State::gp) &gp;
@@ -38,9 +34,6 @@ template<class State, class Route> class Pressure {
         gp[reg] = s.pop();
     }
     std::uint32_t stack(unsigned offset) const { return gp[esp] + offset; }
-    __m128 scalar(std::uint32_t pc, std::uint32_t address) {
-        return _mm_set_ss(f(read(pc, address)));
-    }
     static std::int32_t signed_word(std::uint32_t bits) {
         return std::bit_cast<std::int32_t>(bits);
     }
@@ -118,67 +111,6 @@ template<class State, class Route> class Pressure {
         return gp[eax];
     }
 
-    bool increase_for_retry() {
-        flags.scalar_compare(s.xmm[0], scalar(0x12ee3du, 0x46a2bcu), false);
-        if (!flags.cf) return true;
-        flags.minus(read(0x12ee4au, retry_report, 1), gp[ebx] & 0xffu, 1);
-        return !flags.zf;
-    }
-
-    bool adjust_bias() {
-        auto &x = s.xmm;
-        if (increase_for_retry()) {
-            x[0] = scalar(0x12eecau, bitmap_bias);
-            x[0] = ordered_add_ss(x[0], scalar(0x12eed2u, 0x46a12cu));
-            return true;
-        }
-        flags.scalar_compare(x[0], scalar(0x12ee52u, 0x46a140u), false);
-        if (!flags.cf) {
-            x[0] = scalar(0x12ee5bu, bitmap_bias);
-            x[0] = ordered_add_ss(x[0], scalar(0x12ee63u, 0x46a444u));
-            return true;
-        }
-        x[2] = scalar(0x12ee6du, 0x46a0ccu);
-        flags.scalar_compare(x[2], x[0], false);
-        if (!flags.cf) {
-            x[0] = scalar(0x12ee7au, bitmap_bias);
-            x[0] = _mm_sub_ss(x[0], scalar(0x12ee82u, 0x46a12cu));
-            return true;
-        }
-        x[2] = scalar(0x12ee8cu, 0x456914u);
-        flags.scalar_compare(x[2], x[0], false);
-        if (!flags.cf) {
-            x[0] = scalar(0x12ee99u, bitmap_bias);
-            x[0] = _mm_sub_ss(x[0], scalar(0x12eea1u, 0x46a444u));
-            return true;
-        }
-        x[2] = scalar(0x12eeabu, 0x46a22cu);
-        flags.scalar_compare(x[2], x[0], false);
-        x[0] = scalar(0x12eeb6u, bitmap_bias);
-        if (flags.cf) return false;
-        x[0] = _mm_sub_ss(x[0], scalar(0x12eec0u, 0x46a18cu));
-        return true;
-    }
-
-    void publish_bias() {
-        auto &x = s.xmm;
-        flags.minus(read(0x12ee29u, 0x474da1u, 1), gp[ebx] & 0xffu, 1);
-        if (!flags.zf) {
-            flags.minus(gp[esi], gp[ebx], 4);
-            if (!flags.zf && flags.sf == flags.of) {
-                if (adjust_bias())
-                    write(0x12eedau, bitmap_bias, std::bit_cast<std::uint32_t>(_mm_cvtss_f32(x[0])));
-                flags.scalar_compare(x[1], x[0], false);
-                if (flags.cf || flags.zf) {
-                    x[1] = scalar(0x12eee7u, 0x46a11cu);
-                    flags.scalar_compare(x[0], x[1], false);
-                    if (flags.cf || flags.zf) return;
-                }
-            }
-        }
-        write(0x12eef4u, bitmap_bias, std::bit_cast<std::uint32_t>(_mm_cvtss_f32(x[1])));
-    }
-
 public:
     Pressure(State &state, Route &children) : s(state), route(children), gp(state.gp), flags(state.flags) {}
 
@@ -204,7 +136,7 @@ public:
             x[1] = _mm_setzero_ps();
         }
         write(0x12ee22u, gp[eax] + 0x2cu, 2u);
-        publish_bias();
+        BitmapBias<State, Pressure>{s, *this, gp[esi], gp[ebx]}.publish_bias();
         pop(0x12eefcu, esi);
         write(0x12eefdu, retry_report, gp[ebx] & 0xffu, 1);
         pop(0x12ef03u, ebx);

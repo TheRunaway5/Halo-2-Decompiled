@@ -3,7 +3,9 @@
 #include "halo2/source_shadow_raw_plan.hpp"
 #include "halo2/source_effect_light_opaque.hpp"
 #include "halo2/source_shadow_bitmap_frames.hpp"
+#include "../src/rendering/shadows/source_shadow_draw_packets.hpp"
 #include "../src/rendering/shadows/source_shadow_material_completion.hpp"
+#include "../src/rendering/shadows/source_shadow_ordered_plan.hpp"
 #include "../src/rendering/shadows/source_shadow_root_reads.hpp"
 #include <algorithm>
 #include <bit>
@@ -12,7 +14,9 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <thread>
 #include <type_traits>
+#include <utility>
 
 using namespace halo2;
 namespace {
@@ -60,6 +64,86 @@ void root_local_reads() {
     rejects([&]{(void)reads.unit(850);});
     rejects([&]{(void)ShadowRootReads(851);});
     rejects([&]{(void)ShadowRootReads(0).unit(0);});
+}
+void ordered_shadow_plans() {
+    struct Section {SourceBspRangeGeometry ranges;} section;
+    struct Slot {} slot;
+    using Plans=detail::ShadowOrderedPlans<Section,Slot>;
+    auto& geometry=section.ranges;
+    geometry.index_count=6;
+    geometry.part_count=1;
+    geometry.parts.resize(1);
+    geometry.parts[0][8]=std::byte{6};
+    geometry.parts[0][10]=std::byte{31};
+    geometry.parts[0][12]=std::byte{2};
+    geometry.subpart_count=33;
+    geometry.subparts.resize(33);
+    geometry.subparts[31][2]=std::byte{3};
+    geometry.subparts[32][0]=std::byte{3};
+    geometry.subparts[32][2]=std::byte{3};
+    constexpr auto owner=0xf0010042u,main=0x557074u,secondary=0x559b54u;
+    SourceCullDrawUnit unit{{0x41u,0x11110005u,0u,2u<<9,0x31u,main,0u,0u}};
+    const Plans::Command command{0x4cbe0u,0x4d0a0u,0xf0020007u,9u<<8,0x800u,0x101u};
+    SourceBspRangeArena arena{};
+    // Cursor remains zero when an allocation aliases the original base.
+    arena.words[0]=0x80000000u;
+    arena.words[1]=1u;
+    Plans plans;
+    auto root=plans.take(owner);
+    auto& first=root->phases[0].emplace_back();
+    const auto key=Plans::Draw::key(unit,command);
+    require(!first.matches(key),"New shadow plan had a bound section");
+    first.select(key,section,slot);
+    bool hit=false;
+    const auto& built=first.resolve(unit,arena,main,hit);
+    require(!hit && built.ranges.size()==1 && built.ranges[0].count==6,"Shadow range plan lost list coalescing");
+    root->models.emplace_back(Plans::ModelKey{unit.words[1],2u,command});
+    plans.publish(std::move(root));
+
+    require(plans.take(owner^0x10000u)->phases[0].empty(),"Recycled object salt retained a shadow plan");
+    auto next=plans.take(owner);
+    require(next->phases[1].empty() && plans.take(owner)->phases[0].empty(),
+        "Overlapping views or opposite phases shared a mutable plan");
+    auto& draw=next->phases[0].at(0);
+    require(draw.matches(key) && draw.section==&section && draw.slot==&slot,"Shadow plan lost immutable selections");
+    for(unsigned n=0;n<command.size();++n) {
+        auto changed=command;
+        changed[n]^=1u;
+        require(next->models[0]!=Plans::ModelKey{unit.words[1],2u,changed},
+            "Changed model command passed its authored identity check");
+        if(n==2 || n==3 || n==5)
+            require(!draw.matches(Plans::Draw::key(unit,changed)),"Changed shadow part, shader or pass reused");
+    }
+    for(const auto n:{0u,1u,3u,5u}) {
+        auto changed=unit;
+        if(n==5u)changed.words[n]=0;
+        else changed.words[n]^=1u;
+        require(!draw.matches(Plans::Draw::key(changed,command)),"Changed shadow unit selection reused");
+    }
+    unit.words[4]+=4u;
+    unit.words[5]=secondary+4u*510u;
+    arena.words[510]=arena.words[0];
+    arena.words[511]=arena.words[1];
+    require(draw.matches(Plans::Draw::key(unit,command)) &&
+        draw.resolve(unit,arena,secondary,hit).ranges.size()==1 && hit,
+        "Equal masks at a new live context failed to reuse the selected range");
+    arena.words[511]=0;
+    const auto& changed=draw.resolve(unit,arena,secondary,hit);
+    require(!hit && changed.ranges.size()==1 && changed.ranges[0].count==3,
+        "Inactive arena tail mutation reused an old shadow range");
+    arena.words[510]=0;
+    require(draw.resolve(unit,arena,secondary,hit).ranges.empty() && !hit,"Empty filtered shadow range did not invalidate");
+    require(draw.resolve(unit,arena,secondary,hit).ranges.empty() && hit,"Empty filtered shadow range did not persist");
+    unit.words[5]+=4u;
+    rejects([&]{(void)draw.resolve(unit,arena,secondary,hit);});
+    unit.words[5]=main;
+    unit.words[0]|=0x200u;
+    draw.select(Plans::Draw::key(unit,command),section,slot);
+    require(draw.resolve(unit,arena,main,hit).ranges.size()==2 && !hit,
+        "Shadow triangle strip inherited coalesced triangle list ranges");
+    plans.publish(std::move(next));
+    for(unsigned n=0;n<32u;++n)plans.publish(plans.take(n));
+    require(plans.take(owner)->phases[0].empty(),"Retained shadow plans exceeded the root bank");
 }
 void phase_constants() {
     MenuWorldSourceConstants base{};
@@ -179,10 +263,98 @@ void bitmap_frame_dependencies() {
         throw FormatError("unbound shadow bitmap property sampled an unrelated input");
     })==unbound.texture_frames,"unbound shadow bitmap property changed a resident frame");
 }
+void same_packets(std::span<const SourceShadowRawDraw> expected,
+    std::span<const SourceShadowRawDraw> delayed) {
+    require(delayed.size()==expected.size(),"sealed shadow phase changed its emitted draw count");
+    for(std::size_t index=0;index<expected.size();++index) {
+        const auto &a=expected[index],&b=delayed[index];
+        const auto &x=a.command,&y=b.command;
+        require(x.phase==y.phase && x.root_owner==y.root_owner && x.bank==y.bank &&
+            x.category==y.category && x.layer==y.layer && x.sorted_ordinal==y.sorted_ordinal &&
+            x.unit_ordinal==y.unit_ordinal && x.descriptor==y.descriptor && x.command==y.command &&
+            x.unit==y.unit && x.geometry_owner==y.geometry_owner,
+            "sealed shadow lost the actual ordered descriptor or salted owner");
+        require(a.material_slot==b.material_slot && a.authored==b.authored &&
+            a.pass.choice()==b.pass.choice() && a.pass.implementation_record()==b.pass.implementation_record() &&
+            a.pass.metadata_reads()==b.pass.metadata_reads() && a.program.words==b.program.words &&
+            a.program.fragment_offsets==b.program.fragment_offsets &&
+            !std::memcmp(&a.constants,&b.constants,sizeof(a.constants)),
+            "sealed shadow changed the selected pass, material or program");
+        const auto &p=a.source.draw(),&q=b.source.draw();
+        require(p.geometry==q.geometry && p.part==q.part && p.topology==q.topology && p.range==q.range &&
+            p.object_rows==q.object_rows && a.source.owner()==b.source.owner() &&
+            a.source.declaration()==b.source.declaration() &&
+            std::ranges::equal(a.source.program_bytes(),b.source.program_bytes()) &&
+            !std::memcmp(a.source.constants().data(),b.source.constants().data(),sizeof(MenuWorldSourceConstants)),
+            "sealed shadow changed the range, camera, palette or retained constants");
+        require(a.controls.cull==b.controls.cull && a.controls.depth_clamp==b.controls.depth_clamp &&
+            a.controls.surface_clip==b.controls.surface_clip && a.raster.regions==b.raster.regions &&
+            a.raster.window_exclusive==b.raster.window_exclusive &&
+            a.raster.depth_factor_offset==b.raster.depth_factor_offset &&
+            a.raster.surface_scale==b.raster.surface_scale && a.raster.stencil.enabled==b.raster.stencil.enabled &&
+            a.raster.stencil.values==b.raster.stencil.values && a.raster.source_stencil_mode==b.raster.source_stencil_mode &&
+            a.clip_range==b.clip_range && a.fog_parameters==b.fog_parameters && a.surface_size==b.surface_size,
+            "sealed shadow borrowed later phase controls");
+    }
+}
+void packet_ranges(std::span<const SourceShadowRawDraw> draws,const SourceShadowUniforms& uniforms) {
+    using Range=MenuWorldSourceIndexRange;
+    const auto found=std::ranges::find_if(draws,[](const auto& draw) {
+        return draw.source.draw().topology==MenuWorldSourceTopology::triangle_strip &&
+            draw.source.draw().index_range().count>=6;
+    });
+    require(found!=draws.end(),"shadow packet controls need a real strip with two nonempty ranges");
+    const auto& raw=*found;
+    const auto first=raw.source.draw().index_range().first;
+    // Explicit CPU controls on the admitted geometry. Include the original
+    // zero-count skip and validated short strips before and after real work.
+    const auto append=[&](detail::ShadowDrawPackets& packets,
+        std::optional<std::span<const Range>> ranges,SourceShadowRawCommandTu15 command) {
+        SourceShadowScenePhaseInput input{raw.source.constants(),raw.controls,raw.raster,
+            raw.clip_range,raw.fog_parameters,raw.surface_size};
+        return packets.append(raw.material_slot,*raw.authored,raw.pass,raw.source,std::move(command),
+            input,input.clip_range,raw.bitmap_frame_owner,raw.entry_owner,ranges);
+    };
+    detail::ShadowDrawPackets packets;
+    const std::array empty{Range{~0u,0},Range{first,2}};
+    require(!append(packets,empty,raw.command) && packets.empty(),
+        "empty shadow descriptor acquired a receiver draw");
+    std::array selected{Range{first+3,3},Range{~0u,0},Range{first,3},Range{first,1}};
+    require(append(packets,selected,raw.command) && !packets.empty(),
+        "sealed shadow filtered the nonempty ranges");
+    selected.fill({~0u,1});
+    // An independently bound range must not inherit earlier fan-out.
+    require(append(packets,{},raw.command),"independent shadow binding disappeared");
+    std::vector<SourceShadowRawDraw> emitted;
+    std::move(packets).finish(emitted,uniforms);
+    require(emitted.size()==3 && emitted[0].source.draw().index_range()==Range{first+3,3} &&
+        emitted[1].source.draw().index_range()==Range{first,3} &&
+        emitted[2].source.draw().index_range()==raw.source.draw().index_range(),
+        "sealed shadow borrowed the arena or reordered filtered ranges");
+    rejects([&] {detail::ShadowDrawPackets bad;append(bad,selected,raw.command);});
+    rejects([&] {
+        detail::ShadowDrawPackets bad;
+        auto command=raw.command;command.descriptor[4]^=4;
+        append(bad,{},command);
+        std::vector<SourceShadowRawDraw> result;
+        std::move(bad).finish(result,uniforms);
+    });
+}
 }
 int main(int argc,char **argv) {try {
     static_assert(std::is_nothrow_copy_constructible_v<SourceShadowRawPassOwnerTu15>);
+    static_assert(std::is_nothrow_move_constructible_v<SourceShadowSealedRoot> &&
+        std::is_nothrow_move_assignable_v<SourceShadowSealedRoot> &&
+        !std::is_copy_constructible_v<SourceShadowSealedRoot> &&
+        !std::is_copy_assignable_v<SourceShadowSealedRoot>);
+    static_assert(std::is_nothrow_move_constructible_v<SourceShadowScene::PacketJob> &&
+        !std::is_copy_constructible_v<SourceShadowScene::PacketJob> &&
+        !std::is_constructible_v<SourceShadowScene::PacketJob,SourceShadowSealedRoot&&>);
+    using Draft=SourceShadowScene::PacketJob::Draft;
+    static_assert(std::is_nothrow_move_constructible_v<Draft> &&
+        !std::is_copy_constructible_v<Draft> && !std::is_default_constructible_v<Draft>);
     root_local_reads();
+    ordered_shadow_plans();
     phase_constants();
     bitmap_frame_dependencies();
     resident_opacity();
@@ -206,6 +378,9 @@ int main(int argc,char **argv) {try {
     arena.used=std::uint16_t(header[4]);
     require(bool(file.read(reinterpret_cast<char*>(arena.words.data()),header[4]*4)),"raw shadow mask arena truncated");
     std::deque<SourceShadowMaterial> completed;
+    std::vector<std::shared_ptr<const MenuWorldSourcePass>> passes;
+    std::array<detail::ShadowDrawPackets,2> delayed;
+    std::array<std::array<detail::ShadowDrawPackets,2>,3> workers;
     std::vector<SourceShadowRawDraw> draws;
     MenuWorldSourceBindingCache bindings(cache);
     unsigned generate=0,apply=0,matrices=0,ranges=0,reused=0;
@@ -295,6 +470,18 @@ int main(int argc,char **argv) {try {
             menu_world_source_cluster_draw(geometry,c[3]&255u,selected.topology);
         const auto prepared=bindings.bind(proof.geometry_owner,std::move(whole),
             pass.vertex_shader(),proof.descriptor[2]&65535u,constants);
+        passes.push_back(retained);
+        SourceShadowScenePhaseInput input{previous,{0,true,surface_clip},raster,
+            {0,16777215,0.01f,1024},{1,1},surface};
+        delayed.at(info[0]).append(record,material,*passes.back(),prepared,proof,input,
+            input.clip_range,{},{},selected.ranges);
+        for(unsigned job=0;job<workers.size();++job) {
+            auto checked=proof;
+            if(job==1+info[0])checked.descriptor[4]^=4;
+            workers[job].at(info[0]).append(record,material,*passes.back(),prepared,std::move(checked),
+                input,input.clip_range,{},{},selected.ranges);
+        }
+        input={};
         for(const auto range:selected.ranges) {
             if(!range.count)continue;
             auto source_draw=model || instance?menu_world_source_draw(geometry,c[3]&255u,selected.topology,palette,range):
@@ -375,6 +562,41 @@ int main(int argc,char **argv) {try {
     require(stats.roots==1 && stats.caster_draws==casters.size() &&
         stats.receiver_draws==receivers.size() && stats.indices>0,
         "raw shadow plan lost actual descriptor/range counts");
+    {
+        // The live descriptor, palette and phase locals are all gone. Only
+        // immutable scene resources and the completed materials remain.
+        arena={};
+        std::vector<SourceShadowRawDraw> a,b;
+        // Each attempt keeps private output. Both failed phases must be
+        // replayable and the final one-shot must still see the same input.
+        std::array<std::optional<detail::ShadowPacketResult>,3> drafts,retries,results;
+        std::array<std::jthread,3> threads;
+        for(unsigned job=0;job<workers.size();++job)
+            threads[job]=std::jthread([&,job]{
+                drafts[job].emplace(std::as_const(workers[job]),uniforms);
+                retries[job].emplace(std::as_const(workers[job]),uniforms);
+                results[job].emplace(workers[job],uniforms);
+            });
+        std::move(delayed[0]).finish(a,uniforms);
+        std::move(delayed[1]).finish(b,uniforms);
+        for(auto& worker:threads)worker.join();
+        passes.clear();
+        same_packets(casters,a);same_packets(receivers,b);
+        std::vector<SourceShadowRawDraw> generated,applied;
+        for(auto* attempt:{&drafts,&retries,&results}) {
+            std::move(*(*attempt)[0]).publish(generated,applied);
+            same_packets(casters,generated);same_packets(receivers,applied);
+            for(unsigned failed:{1u,2u}) {
+                rejects([&]{std::move(*(*attempt)[failed]).publish(generated,applied);});
+                same_packets(casters,generated);same_packets(receivers,applied);
+            }
+        }
+        auto completed_root=shadow_root;completed_root.casters=a;completed_root.receivers=b;
+        auto p=plan;p.roots={&completed_root,1};
+        require(validate_source_shadow_raw_plan(p,resident).indices==stats.indices,
+            "sealed shadow did not pass the independent raw plan validator");
+        packet_ranges(draws,uniforms);
+    }
     {
         auto shifted=resident;
         auto a=casters,b=receivers;

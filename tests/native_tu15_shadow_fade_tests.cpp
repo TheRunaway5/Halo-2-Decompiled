@@ -25,6 +25,43 @@
 using namespace frame_misc_harness;
 namespace fade=halo2::native_shadow_fade_detail;
 namespace {
+void check_distance_operands() {
+    using halo2::native_shadow_fade::scalar::scaled_distance;
+    // 3D8AB and 3D928 multiply an already quiet NaN by a signaling m32
+    // operand. The quiet payload in ST0 wins even when the other payload
+    // would be larger after a separate FLD.
+    const std::uint32_t zero[3]{},camera[3]{0x7f800001u,0,0};
+    if(scaled_distance(zero,camera,0xff800003u).value!=0x7fc00001u)
+        throw std::runtime_error("Shadow scale lost x87 FMUL m32 operand precedence");
+    const std::uint32_t position[3]{0xffc00000u,0,0};
+    if(scaled_distance(position,camera,0x3f800000u).value!=0xffc00000u)
+        throw std::runtime_error("Shadow camera lost x87 FSUB m32 operand precedence");
+}
+
+// The low seven PC bits only select candidates. An overlapping wildcard
+// and exact predecessor must both contribute, even at branch bit 63.
+constexpr fade::Edge collisions[]{
+    {0u,0x105u,63},{9u,0x185u,0},{9u,0x105u,1},{0u,0x185u,2},
+    {8u,0x105u,3},{9u,0x105u,4},{9u,0x105u,4},{0u,0x05u,5}
+};
+using TestIndex=fade::IndexedEdges<collisions>;
+static_assert(TestIndex::match(9u,0x105u)==((std::uint64_t{1}<<63)|18u));
+static_assert(TestIndex::match(0u,0x105u)==(std::uint64_t{1}<<63));
+static_assert(TestIndex::match(9u,0x185u)==5u);
+static_assert(TestIndex::match(8u,0x185u)==4u);
+static_assert(TestIndex::match(9u,0x205u)==0u);
+static_assert(TestIndex::match(9u,0x104u)==0u);
+static_assert([] {
+    for(const auto &origin:fade::fade_edges)for(const auto &target:fade::fade_edges) {
+        std::uint64_t expected{};
+        for(const auto &row:fade::fade_edges)
+            if(row.to==target.to && (!row.from || row.from==origin.from))
+                expected|=std::uint64_t{1}<<row.branch;
+        if(fade::IndexedEdges<fade::fade_edges>::match(origin.from,target.to)!=expected)return false;
+    }
+    return true;
+}());
+
 constexpr std::uint32_t tags=0x10000000u,definitions=0x10100000u,headers=0x10200000u,rows=0x10210000u,
     objects=0x10300000u,time_block=0x10400000u,scratch=0x10600000u;
 constexpr std::uint32_t object_count=48u,object_stride=0x300u,definition_count=8u,none=0xffffffffu;
@@ -182,6 +219,7 @@ int main(int argc,char **argv)try {
     for(unsigned n=0;n<cases;++n)
         if(!compare(n,author(rng,n),native,reference,t))return 1;
     if(!census_mode)check_refusals(author(rng,1),native);
+    check_distance_operands();
     report(cases,t,fade::coverage().load(),unsigned(fade::branch_count),mode);
     return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}

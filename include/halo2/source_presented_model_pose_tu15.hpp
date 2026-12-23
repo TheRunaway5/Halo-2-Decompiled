@@ -1,8 +1,11 @@
 #pragma once
 #include "halo2/transform.hpp"
+#include "halo2/presented_model_node_bank.hpp"
 #include "halo2/source_shadow.hpp"
+#include <array>
 #include <memory>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <vector>
@@ -32,16 +35,37 @@ void validate_source_presented_model_poses_tu15(std::span<const SourcePresentedM
 // renderer share the full-datum order without copying a second set of nodes.
 class SourcePresentedModelFrameTu15 final {
 public:
-    explicit SourcePresentedModelFrameTu15(std::vector<SourcePresentedModelPoseTu15>&&);
+    explicit SourcePresentedModelFrameTu15(std::vector<SourcePresentedModelPoseTu15>&&,
+        bool render_node_inputs=false,std::shared_ptr<const PresentedModelNodeBank> late_nodes={});
     std::span<const SourcePresentedModelPoseTu15> rows() const noexcept{return rows_;}
     std::span<const std::uint16_t> order() const noexcept{return order_;}
     const SourcePresentedModelPoseTu15* find(std::uint32_t object) const noexcept;
+    bool render_node_inputs() const noexcept{return render_node_inputs_;}
+    std::span<const Transform> nodes(const SourcePresentedModelPoseTu15&) const;
+    PresentedModelNodeRead acquire(const SourcePresentedModelPoseTu15&) const;
+    unsigned count(const SourcePresentedModelPoseTu15&) const;
+    const Transform& first(const SourcePresentedModelPoseTu15&) const;
+    bool deferred() const noexcept{return bool(late_nodes_);}
     SourcePresentedModelFrameTu15(const SourcePresentedModelFrameTu15&)=delete;
     SourcePresentedModelFrameTu15& operator=(const SourcePresentedModelFrameTu15&)=delete;
 private:
+    friend class LocalRenderPublication;
     std::vector<SourcePresentedModelPoseTu15> rows_;
     std::vector<std::uint16_t> order_;
+    // One-based row numbers belong to this frame, independent of node storage
+    // that the renderer may recycle after releasing its last reader.
+    std::optional<std::array<std::uint16_t,source_presented_model_owner_capacity_tu15>> by_slot_;
+    bool render_node_inputs_{};
+    std::shared_ptr<const PresentedModelNodeBank> late_nodes_;
 };
+// Borrow only during the current synchronous binding. The caller must prove
+// the physical input has no other readers or aliases before using this span.
+std::span<const Transform> source_presented_render_nodes_tu15(const SourcePhysicsContactMemory&,
+    std::uint32_t object,std::uint32_t model,unsigned count);
+// Only an immutable deferred bank can back a current-frame completion.
+// All other successful lookups still require a copy before returning.
+PresentedModelNodeRead source_acquire_presented_render_nodes_tu15(const SourcePhysicsContactMemory&,
+    std::uint32_t object,std::uint32_t model,unsigned count);
 // Private low-level input lease. Native kernel libraries own the registry
 // and temporary node-bank use without depending on the gameplay World layer.
 // Only the World adoption scope below can publish a binding.
@@ -55,9 +79,9 @@ private:
         std::uint32_t frame,std::set<std::uint32_t> already_built);
     struct Impl;std::unique_ptr<Impl> impl_;
 };
-// Holds real source root/spatial publications through a synchronous render
-// callback and restores their exact original stores afterward. Native model
-// and shadow histories produced by that callback remain owned by the world.
+// The frame owns interpolated roots, spatial membership and node output
+// during a synchronous presentation. The retained bank keeps persistent
+// callback results. Taped and observed callers use an ordered undo journal.
 class SourcePresentedModelPoseScopeTu15 {
 public:
     SourcePresentedModelPoseScopeTu15(PhysicsLiveWorldTu15 &,

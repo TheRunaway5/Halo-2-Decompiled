@@ -6,6 +6,7 @@
 // HALO2_VERIFY_PARTICLE_SWARM_APPLY_COLLISION_AVOIDANCE=1 records the native run and replays
 // the unmodified translated body against it.
 #include "rendering/effects/native_tu15_particle_swarm_apply_collision_avoidance_systems.hpp"
+#include "physics/runtime/native_tu15_frame_collision_ray.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include <bit>
 #include <stdexcept>
@@ -121,7 +122,16 @@ template<class State, class Route> struct Adapter : Port<State> {
         this->push(0x2c37e4u, col_flags);
     }
     bool call_raycast(std::uint32_t target) {
-        this->call_routed(route, 0x2c37fbu, 0x2c3800u, target);
+        this->call(0x2c37fbu, 0x2c3800u, target, [&](State &s) {
+            // The three vector stores following 2C37E4 preserve these
+            // registers. Compare the values after the final push.
+            const auto &g = s.gp;
+            const native_frame_collision_ray::Arguments args{
+                g[esp], logic::kCollisionFlags, g[ecx], g[eax], logic::kInvalidDatum, logic::kInvalidDatum, g[edx]};
+            if (target != logic::kCollisionRaycastTarget ||
+                !native_frame_collision_ray::Scope::invoke(s, 0x2c37fbu, args, this->trace != nullptr))
+                route(s, target, 0x2c37fbu);
+        });
         const std::uint8_t al = std::uint8_t(this->gp[eax] & 0xffu);
         this->flags.logic(al & al, 1);
         return !this->flags.zf;

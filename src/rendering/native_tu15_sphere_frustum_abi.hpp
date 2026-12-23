@@ -4,6 +4,9 @@
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
 #include "physics/runtime/native_tu15_raw_x87_scope.hpp"
 #include "physics/runtime/native_tu15_sse_mmx_scope.hpp"
+#include <cstdio>
+#include <cstring>
+#include <exception>
 #include <cstdlib>
 #include <optional>
 #include <thread>
@@ -12,6 +15,20 @@ namespace halo2::native_sphere_frustum_abi_detail {
 using namespace native_sphere_frustum_detail;
 struct Noop {static constexpr bool silent_hook=true;template<class State>void operator()(State&,std::uint32_t)const{}};
 inline bool reference(){static const bool enabled=[]{const auto*p=std::getenv("HALO2_REFERENCE_SPHERE_FRUSTUM");return p&&*p;}();return enabled;}
+inline bool reference_inputs(){
+    static const bool enabled=std::getenv("HALO2_REFERENCE_SPHERE_FRUSTUM_INPUTS")!=nullptr;
+    return enabled;
+}
+inline void record_inputs(bool grouped){
+    static const bool enabled=std::getenv("HALO2_SPHERE_FRUSTUM_INPUT_STATS")!=nullptr;
+    if(!enabled)return;
+    struct Counts {
+        unsigned long long grouped{},scalar{};
+        ~Counts(){std::fprintf(stderr,"Sphere frustum inputs: grouped=%llu scalar=%llu\n",grouped,scalar);}
+    };
+    static thread_local Counts counts;
+    ++(grouped?counts.grouped:counts.scalar);
+}
 template<class State>bool policy_admitted(const State&s){
 #if !(defined(__i386__) || defined(__x86_64__)) || defined(_MSC_VER)
     return false;
@@ -116,19 +133,107 @@ public:
         at(value==Visibility::outside?0x184874u:0x18489fu);std::array<std::byte,4>ignored{};
         if(!native_raw_x87_detail::direct_read(s_.memory,s_.gp[4],ignored))scope_.io([&]{s_.memory.read(s_.gp[4],ignored);});s_.gp[4]+=4u;return value;
     }
+    // 184690 has no store or child. Between entry and RET the only inputs
+    // are the sphere center and a contiguous set of bounds and planes. With
+    // both extents proved and no per-instruction hook, a comparison is the
+    // first possible exit. Publish the same XMM values at each such exit.
+    struct Ordinary {
+        using Scalar=__m128;
+        Frame &owner;
+        const std::byte *center,*bounds;
+        Scalar radius()const{return owner.radius();}
+        Scalar zero()const{return owner.zero();}
+        Scalar add(Scalar a,Scalar b)const{return owner.add(a,b);}
+        Scalar subtract(Scalar a,Scalar b)const{return owner.subtract(a,b);}
+        Scalar multiply(Scalar a,Scalar b)const{return owner.multiply(a,b);}
+        static Scalar load(const std::byte *p){
+            std::uint32_t word;
+            std::memcpy(&word,p,sizeof(word));
+            return scalar(word);
+        }
+        Scalar read(Read kind,const Work<Scalar>&d)const{
+            const auto *plane=bounds+24u+16u*d.plane;
+            switch(kind){
+            case Read::lower_center: case Read::upper_center:return load(center+4u*d.axis);
+            case Read::lower_bound:return load(bounds+8u*d.axis);
+            case Read::upper_bound:return load(bounds+8u*d.axis+4u);
+            case Read::normal_z:return load(plane+8u);
+            case Read::normal_y:return load(plane+4u);
+            case Read::normal_x:return load(plane);
+            case Read::plane_distance:return load(plane+12u);
+            case Read::center_z:return load(center+8u);
+            case Read::center_y:return load(center+4u);
+            case Read::center_x:return load(center);
+            }
+            std::terminate();
+        }
+        bool above(Scalar left,Scalar right,Comparison kind,const Work<Scalar>&d)const{
+            auto &x=owner.s_.xmm;
+            if(kind==Comparison::plane_rejection){
+                x[scratch_register(d.plane)]=d.scratch;
+                x[accumulator_register(d.plane)]=d.accumulator;
+            }else if(kind==Comparison::axis_upper){
+                x[0]=d.scratch;
+                x[2]=d.bound;
+            }else if(kind==Comparison::axis_lower)x[0]=d.scratch;
+            return owner.above(left,right,kind,d);
+        }
+        Visibility finish(Visibility value,const Work<Scalar>&)const{return value;}
+    };
+    const std::byte *block(std::uint32_t address,std::size_t size)const{
+        const auto &memory=s_.memory;
+        if(const auto *page=memory.direct_page(address,size))return page->bytes+(address&4095u);
+        const auto view=memory.try_read_view(address,size);
+        return view && view->size()==size?view->data():nullptr;
+    }
+    std::optional<Visibility> ordinary(){
+        if(!native_raw_x87_detail::skip_hook<Before>() || reference_inputs())return {};
+        if(s_.gp[0]>0xffffffffu-0xd7u || s_.gp[1]>0xffffffffu-11u)return {};
+        const auto *bounds=block(s_.gp[0]+0x60u,120u);
+        if(!bounds)return {};
+        const auto *center=block(s_.gp[1],12u);
+        if(!center)return {};
+        // Cursor stores and register writes must not modify an operand.
+        const auto overlaps=[](const void *p,std::size_t size,const void *q,std::size_t bytes){
+            const auto a=reinterpret_cast<std::uintptr_t>(p);
+            const auto b=reinterpret_cast<std::uintptr_t>(q);
+            return a<b?b-a<size:a-b<bytes;
+        };
+        const auto aliases=[&](const void *p,std::size_t size){
+            return overlaps(p,size,bounds,120u) || overlaps(p,size,center,12u);
+        };
+        if(aliases(&s_,sizeof s_))return {};
+        if(const auto *cursor=s_.instruction_cursor;cursor && cursor->position){
+            const auto *pc=cursor->position;
+            if(aliases(pc,sizeof *pc) || overlaps(pc,sizeof *pc,&s_,sizeof s_))return {};
+        }
+        Ordinary view{*this,center,bounds};
+        return classify(view);
+    }
+    void run(){
+        if(const auto result=ordinary()){
+            // RET is still a real read. Drop both borrows before that read
+            // can fault or enter a provider, with all register effects live.
+            record_inputs(true);
+            finish(*result,{});
+        }else{
+            record_inputs(false);
+            classify(*this);
+        }
+    }
 };
 // 184690 uses only SSE and integer arithmetic. The same live masked
 // owner supplies the original scoped reads when ordinary backing refuses.
 template<class State,class Before=Noop>bool bridge_borrowed(State&s,
     native_raw_x87_detail::Scope<State>& scope,Before before={}) {
     if(!scope.admits_empty_frustum_child(s) || !policy_admitted(s))return false;
-    Frame frame{s,std::move(before),scope};classify(frame);return true;
+    Frame frame{s,std::move(before),scope};frame.run();return true;
 }
 template<class State,class Before=Noop>bool bridge(State&s,Before before={}){
     if(!admitted(s))return false;
     if constexpr(requires{s.active_mmx;})if(s.active_mmx){
-        native_sse_mmx_detail::Scope scope{s};Frame frame{s,std::move(before),scope};classify(frame);return true;
+        native_sse_mmx_detail::Scope scope{s};Frame frame{s,std::move(before),scope};frame.run();return true;
     }
-    native_raw_x87_detail::Scope scope{s};Frame frame{s,std::move(before),scope};classify(frame);return true;
+    native_raw_x87_detail::Scope scope{s};Frame frame{s,std::move(before),scope};frame.run();return true;
 }
 }

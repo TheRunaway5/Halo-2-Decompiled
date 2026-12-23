@@ -1,4 +1,5 @@
 #include "halo2/native_lag_compensation.hpp"
+#include "halo2/collision.hpp"
 #include "halo2/content.hpp"
 #include "halo2/raw_datum_pool.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
@@ -213,6 +214,7 @@ bool NativeLagCompensation::exposed(Vec3 origin,std::span<const Vec3> present,st
     // Structure and instanced structure only (literal map query 04800005).
     const auto visible=[&](Vec3 point) {
         const Vec3 delta{point.x-origin.x,point.y-origin.y,point.z-origin.z};
+        if(forge_ && forge_->raycast(origin,delta,length(delta)))return false;
         return !original_map_vector_contact(*structure_,origin,delta,nullptr,0x04800005u).has_value();
     };
     // A failed structure query keeps the original present-time result.

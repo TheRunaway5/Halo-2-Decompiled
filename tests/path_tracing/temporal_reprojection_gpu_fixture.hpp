@@ -197,7 +197,9 @@ int foreground_reprojection_gpu(const std::filesystem::path& shaders,VkExtent2D 
     require(stable.banks[0].mean_count>8 && stable.banks[0].maximum_count==16 &&
             stable.banks[1].mean_count>15.5 && stable.banks[1].maximum_count==16,
         "Camera-attached foreground or WORLD history was discarded during rigid camera motion");
-    require(changed.banks[0].mean_count>8 && changed.banks[0].maximum_count==16 &&
+    // The pose change is the seventeenth WORLD sample (31-frame limit).
+    // Foreground alone must restart at one.
+    require(changed.banks[0].mean_count>8 && changed.banks[0].maximum_count==stable.banks[0].maximum_count+1 &&
             changed.banks[1].sampled_valid_count>16 && changed.banks[1].mean_count<1.1 &&
             changed.banks[1].maximum_count==1,
         "Foreground pose reused its former depth history or invalidated the independent WORLD bank");

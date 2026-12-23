@@ -3,6 +3,7 @@
 #include "halo2/multiplayer_audio.hpp"
 #include "halo2/desktop_session.hpp"
 #include "halo2/source_teleporter.hpp"
+#include "halo2/physics_live_world_tu15.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -29,17 +30,30 @@ int main(int argc,char **argv)try {
   const auto &entrance=content.netgame_flags.at(pairs.pairs[0].entrance);
   const auto &exit=content.netgame_flags.at(pairs.pairs[0].exit);
   const bool blocked=std::getenv("HALO2_TELEPORTER_BLOCKED_RENDERED")!=nullptr;
+  const bool session_audio=std::getenv("HALO2_TELEPORTER_SESSION_AUDIO")!=nullptr;
   SDL_SetMainReady();MultiplayerOptions options;options.map=argv[1];options.starting_weapon=5;
-  options.width=640;options.height=480;options.local_players=blocked?2:1;options.validation=true;
+  options.width=640;options.height=480;options.local_players=blocked?2:1;options.validation=!session_audio;
   options.capture_tick=40;options.reference_tick_cadence=true;
   const auto *scratch=std::getenv("HALO2_TEST_SCRATCH");check(scratch,"Run through tools/run_test.py");
   options.screenshot=std::filesystem::path(scratch)/"teleporter-runtime.png";
   Spawn start=cache.spawns().front();start.position=entrance.position;start.facing=entrance.facing;
   if(!blocked){start.position.x-=1.25f*std::cos(entrance.facing);start.position.y-=1.25f*std::sin(entrance.facing);}
-  options.native_spawn_inputs={start};
+  if(!session_audio)options.native_spawn_inputs={start};
   options.prepared_world=std::make_shared<MultiplayerPreparedWorld>(options);
   auto &world=*options.prepared_world;const auto slot=world.local_slots.at(0);
   check(world.source_objects && world.source_objects->owns_physics(),"Rendered match lost original source physics");
+  unsigned selected{};
+  if(session_audio) {
+    // A custom spawn list bypasses the stock engine journal. Move the
+    // genuine player onto the entrance after the stock spawn instead.
+    check(!blocked && world.match.source_engine_owned(),"Session teleporter requires a stock local match");
+    world.source_objects->tu15_world().set_object_position(world.match.player(slot).source_current_object,entrance.position);
+    options.session_audio_update=[](float,const auto&){};
+    options.objective_audio_observer=[&](const auto& event,auto sounds) {
+      if(event.words[0]==0 && event.words[1]==22 && event.words[2]==world.match.player(slot).source_datum &&
+          sounds.size()==1 && sounds.front()==world.match.player(slot).source_teleport_sound)++selected;
+    };
+  }
   unsigned original_requests{},native_packets{},submitted{},moving_ticks{},teleport_tick{},cut_views{};
   std::uint32_t serial{};bool holding{};MultiplayerState::Player latest;
   unsigned waiting_frames{};std::vector<std::uint16_t> waiting_text;
@@ -61,7 +75,7 @@ int main(int argc,char **argv)try {
         ++waiting_frames;waiting_text.assign(messages.front().text.begin(),messages.front().text.end());
         check(latest.source_messages==SourceHudMessages{},"Blocked caption reached another local viewport");
       }
-    } else if(!holding && !serial){key(window,true);holding=true;}
+    } else if(!session_audio && !holding && !serial){key(window,true);holding=true;}
     if(latest.source_teleport_serial!=serial) {
       check(latest.source_teleport_serial==1 && !serial,"Rendered player bounced through its exit");
       serial=latest.source_teleport_serial;teleport_tick=tick;
@@ -83,11 +97,13 @@ int main(int argc,char **argv)try {
       {"exit_camera_views",cut_views},{"original_activation_requests",original_requests},
       {"native_activation_packets",native_packets},{"screenshot_bytes",std::filesystem::is_regular_file(options.screenshot)?std::filesystem::file_size(options.screenshot):0},
       {"blocked",blocked},{"waiting_frames",waiting_frames},{"waiting_utf16",waiting_text},
-      {"boundary",blocked?
+      {"session_activation_selections",selected},
+      {"boundary",session_audio?
+          "Stock birth moved to entrance, menu audio callback and rendered traversal. Checks one SDL submission across both playback paths.":blocked?
           "Declared births at the authored entrance; actual occupied-exit query, two local views, original text producer, native renderer/camera and audio. No supplied blocked result or message text; no physical Xbox comparison.":
           "Declared birth behind entrance; ordinary SDL movement, native source world, actual renderer/camera and audio observations. No physical Xbox framebuffer or audio parity claim."}};
   std::ofstream(argv[2])<<report.dump(2)<<'\n';std::cout<<report.dump()<<'\n';
-  check(status==0 && serial==1 && (blocked?waiting_frames>5:moving_ticks>1) && submitted>0 && cut_views>0 && original_requests>0,
+  check(status==0 && serial==1 && (session_audio?selected==1:blocked?waiting_frames>5:moving_ticks>1) && submitted>0 && cut_views>0 && original_requests>0,
       "Rendered ordinary teleporter traversal did not complete");
   check(native_packets==1,"Original activation sound did not reach the native SDL queue exactly once");
   check(std::filesystem::is_regular_file(options.screenshot) && std::filesystem::file_size(options.screenshot)>1024,

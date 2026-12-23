@@ -140,19 +140,20 @@ int main(int argc, char **argv) try {
   MenuState guest_exit(content);
   guest_exit.open(6);
   check(guest_exit.signed_in_profile().empty() &&
-      guest_exit.frame().entries.size() == 6 &&
+      guest_exit.frame().entries.size() == 7 &&
       guest_exit.frame().entries.at(2).destination == 19 &&
       guest_exit.frame().entries.at(3).label == "MODS" &&
       guest_exit.frame().entries.at(4).label == "THEATER MODE" &&
+      guest_exit.frame().entries.at(5).label == "FORGE" &&
       guest_exit.frame().entries.back().label == "EXIT GAME",
-      "Theater Mode must sit between Mods and Exit Game");
+      "Theater Mode and Forge must sit between Mods and Exit Game");
   guest_exit.move(-1);
-  check(guest_exit.frame().selected == 5 && !guest_exit.quit,
+  check(guest_exit.frame().selected == 6 && !guest_exit.quit,
       "keyboard/controller focus does not wrap to Exit Game");
   guest_exit.move(1);
   check(guest_exit.frame().selected == 0 && !guest_exit.quit,
       "Exit Game focus does not wrap back to Campaign");
-  guest_exit.move(5);
+  guest_exit.move(6);
   guest_exit.accept();
   check(guest_exit.quit && !guest_exit.launch && guest_exit.frame().screen == 6,
       "Exit Game did not request shutdown from the unsigned main menu");
@@ -168,6 +169,12 @@ int main(int argc, char **argv) try {
   check(profile_exit.frame().screen == 6 && profile_exit.frame().selected == 4,
       "Theater Back lost home focus");
   click(profile_exit, painter, Action::Entry, 5);
+  check(profile_exit.frame().forge(ForgePage::maps) && !profile_exit.launch && !profile_exit.quit,
+      "Forge click did not open the multiplayer map picker");
+  click(profile_exit, painter, Action::Back);
+  check(profile_exit.frame().screen == 6 && profile_exit.frame().selected == 5,
+      "Forge Back lost home focus");
+  click(profile_exit, painter, Action::Entry, 6);
   check(profile_exit.quit && !profile_exit.launch && profile_exit.frame().screen == 6,
       "Exit Game click did not request shutdown from the signed-in main menu");
   MenuState state(content);

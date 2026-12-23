@@ -15,7 +15,7 @@ using Boundary=std::function<void(std::uint32_t,const Caller&)>;
 // kernels. Frame words and every per-channel argument remain live memory,
 // including the original call/argument stores and aliased saved-register pops.
 inline void publish(SourcePhysicsContactMemory& memory,Caller& out,
-    const SourcePhysicsContactRecordObserver& observe,const Boundary& boundary={}) {
+    const auto& observe,const Boundary& boundary={}) {
     const auto get=[&](std::uint32_t at,unsigned width=4){return read(memory,at,width);};
     const auto put=[&](std::uint32_t at,std::uint32_t value,unsigned width,std::uint32_t pc){store(memory,at,value,width,pc,observe);};
     const auto push=[&](std::uint32_t value,std::uint32_t pc){out.stack-=4u;put(out.stack,value,4,pc);};
@@ -70,11 +70,14 @@ template<class State>void install(State& state,const Caller& out) {
     case FlagOperation::add:state.flags.plus(out.flags.left,out.flags.right,out.flags.width);break;
     }
 }
-template<class State>void bridge(State& state,const std::function<void(std::uint32_t)>& trace={}) {
+template<class State>void publish_frame(State& state,const auto& writes,const std::function<void(std::uint32_t)>& trace={}) {
     Caller out{state.gp[0],state.gp[1],state.gp[2],state.gp[3],state.gp[4],state.gp[5],state.gp[6],state.gp[7],
         state.xmm[0],std::uint16_t(state.fp.status&0x200u),{FlagOperation::logic,0,0,4}};
     Boundary boundary;
     if(trace)boundary=[&](std::uint32_t entry,const Caller& call){install(state,call);trace(entry);};
-    publish(state.memory,out,state.observe,boundary);install(state,out);
+    publish(state.memory,out,writes,boundary);install(state,out);
+}
+template<class State>void bridge(State& state,const std::function<void(std::uint32_t)>& trace={}) {
+    publish_frame(state,state.observe,trace);
 }
 }

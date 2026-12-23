@@ -15,6 +15,7 @@
 #include <optional>
 
 namespace halo2 {
+namespace detail {class SourceRuntimeRenderFields;}
 class SourceRuntimeMemory;
 // One retained host allocation. The producer supplies its real lifetime and
 // complete span; one memory region may publish it at a time. Platform owners
@@ -27,6 +28,7 @@ public:
   std::span<std::byte> bytes() const noexcept { return bytes_; }
 private:
   friend class SourceRuntimeMemory;
+  friend class detail::SourceRuntimeRenderFields;
   std::shared_ptr<void> lifetime_;
   std::span<std::byte> bytes_;
   WriteGuard write_guard_;
@@ -166,6 +168,8 @@ public:
 
 private:
   friend class SourceRuntimeHostVirtualMemory;
+  friend class detail::SourceRuntimeRenderFields;
+  detail::SourceRuntimeRenderFields* render_fields_{};
   void reserve_pages(std::uint32_t address, std::size_t bytes, std::size_t page_bytes,
                      std::string owner, std::span<const std::byte> initial);
   void decommit(std::uint32_t address, std::size_t bytes,
@@ -191,6 +195,10 @@ private:
   std::map<std::uint32_t, Region> regions_;
   std::map<std::uint64_t,std::uint32_t> native_regions_;
   using Position = std::map<std::uint32_t, Region>::const_iterator;
+  // Direct pages already reference the current frame. Checked transfers
+  // and cross-page borrows must name the same field owner.
+  std::byte *field_bytes(Position,std::uint32_t,std::size_t) const;
+  std::byte *try_field_bytes(Position,std::uint32_t,std::size_t) const noexcept;
   // Full source pages have exactly one region owner. Index only those pages;
   // partial pages and gaps retain the checked interval lookup. Published
   // entries are read-only between topology changes, so concurrent readers do
@@ -202,21 +210,40 @@ private:
   // allocations, region edges) cannot be named by the page table. This index
   // lists them per page, sorted by base. Cache the inclusive last address
   // with the iterator so partial-page lookup stays within the index entries.
-  struct SourceSmallEntry {std::uint32_t base{},last{};Position found{};};
+  struct SourceSmallEntry {
+    std::uint32_t base{},last{};
+    Position found{};
+    // Only ordinary (fully committed) owners publish these addresses.
+    // The backing may be replaced independently of the map node.
+    const std::byte *readable{};
+    std::byte *writable{};
+    bool covers(std::uint32_t p,std::size_t bytes) const noexcept {
+      // small_entry has already established base <= p <= last.
+      return bytes<=std::uint64_t(last)-p+1;
+    }
+  };
   struct SourceSmallPage {
-    static constexpr unsigned tile_shift=6;
-    static constexpr unsigned tile_count=4096u>>tile_shift;
-    static constexpr unsigned minimum_entries=8;
-    using TileBounds=std::array<std::uint8_t,tile_count+1>;
+    // Dense image globals: resolve a byte to its one-based owner without
+    // searching neighbouring entries. Zero denotes an unmapped byte. Four
+    // or fewer owners use the inline comparisons. One byte per owner is
+    // enough to reach 4096 owners on a source page, so use 16-bit ordinals.
+    static constexpr unsigned minimum_entries=5;
+    using Owners=std::array<std::uint16_t,4096>;
     std::vector<SourceSmallEntry> entries;
-    std::unique_ptr<TileBounds> bounds;
+    std::unique_ptr<Owners> owners;
     bool indexed() const noexcept;
-    void update_bounds(std::uint64_t page_base) noexcept;
+    void update_owners(std::uint64_t page_base,bool append=false) noexcept;
   };
   using SourceSmallBlock = std::array<SourceSmallPage,1024>;
   using SourceSmallIndex = std::array<std::unique_ptr<SourceSmallBlock>,1024>;
   std::unique_ptr<SourceSmallIndex> small_pages_;
-  Position small_lookup(std::uint32_t) const noexcept;
+  const SourceSmallEntry *small_entry(std::uint32_t) const noexcept;
+  Position small_lookup(std::uint32_t p) const noexcept {
+    const auto *entry=small_entry(p);
+    return entry?entry->found:Position{};
+  }
+  void read_checked(std::uint32_t,std::span<std::byte>) const;
+  void write_checked(std::uint32_t,std::span<const std::byte>,std::byte *destination);
   std::optional<std::span<const std::byte>> try_ordinary_view(
       std::uint32_t,std::size_t,bool writable) const noexcept;
   // Published as the base direct-page index for the same full pages. Every

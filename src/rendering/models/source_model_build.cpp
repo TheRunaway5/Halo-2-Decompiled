@@ -1,18 +1,18 @@
 #include "halo2/source_model_build.hpp"
+#include "model_page_reads.hpp"
+#include "model_cache_link.hpp"
 #include "halo2/source_render_cache.hpp"
 #include <bit>
 #include <cstring>
 
 namespace halo2 {
 namespace {
-template<class T>T read(const SourceModelResourceWorld& w,std::uint32_t at) {
-    if(!w.banks.read)throw FormatError("source model build reader absent");
-    const auto raw=w.banks.read(at,sizeof(T));
-    if(raw.size()!=sizeof(T))throw FormatError("source model build input truncated");
-    T v;std::memcpy(&v,raw.data(),sizeof(T));return v;
+template<class T>T read(const SourceModelResourceWorld& w,std::uint32_t at,bool* direct=nullptr) {
+    return model_page_reads::read<T>(w,at,"source model build reader absent","source model build input truncated",direct);
 }
 template<class T>void put(const SourceModelResourceWorld& w,std::uint32_t at,const T& value) {
     if(!w.write)throw FormatError("source model build writer absent");
+    if(model_page_reads::ScalarStores::store(w,at,value))return;
     auto raw=w.write(at,sizeof(T));
     if(raw.size()!=sizeof(T))throw FormatError("source model build output truncated");
     std::memcpy(raw.data(),&value,sizeof(T));
@@ -28,22 +28,42 @@ std::uint32_t acquire(const SourceModelResourceWorld& w,std::uint32_t owner) {
     if(w.cache_acquired)w.cache_acquired(owner,result);
     return result;
 }
-std::uint32_t record(const SourceModelResourceWorld& w,std::uint32_t token) {
+std::uint32_t record(const SourceModelResourceWorld& w,std::uint32_t token,bool* direct=nullptr) {
     if((token&65535u)>=256)throw FormatError("source model build token exceeds cache");
-    return read<std::uint32_t>(w,w.render_cache_pool+0x44)+(token&65535u)*256;
+    return read<std::uint32_t>(w,w.render_cache_pool+0x44,direct)+(token&65535u)*256;
+}
+struct Context {std::int8_t prior;std::uint32_t address;};
+Context model_context(const SourceModelResourceWorld& w,std::uint32_t owner,bool readonly) {
+    const bool valid=w.view>=0 && w.view<4;
+    // 4B5D0 probes the same full-salt owner three times with no stores
+    // between a resident hit and the context publication. The live observer
+    // validates the presented frame only. Retain its original chronology,
+    // including the prior-LOD load between the first and second probes.
+    if(readonly && valid) {
+        const auto token=read<std::uint32_t>(w,body(w,owner)+0xcc);
+        if((token&65535u)<256) {
+            const auto at=record(w,token);
+            if(read<std::uint32_t>(w,at+4)==owner) {
+                const auto prior=model_cache::prior(w,owner,token,at+0xbc+std::uint32_t(w.view));
+                return {prior,at+0x44};
+            }
+        }
+    }
+    // Cold allocation, rebind and general observers can mutate the banks.
+    const auto prior=source_model_prior_lod(owner,w);
+    if(valid)(void)acquire(w,owner);
+    const auto token=acquire(w,owner);
+    return {prior,token==0xffffffffu?0:record(w,token)+0x44};
 }
 std::uint32_t geometry(const SourceModelResourceWorld& w,std::uint32_t arena,std::uint32_t token) {
     if(token==0xffffffffu || std::bit_cast<std::int32_t>(token)<0)return 0;
     (void)w;return arena+(token&0xfffffff);
 }
-}
-void source_model_build(std::uint32_t owner,float metric,float lighting_metric,
+void build(std::uint32_t owner,float metric,float lighting_metric,
     std::uint32_t out,std::uint32_t rebase,std::uint32_t force_world,
-    std::uint32_t mode,const SourceModelBuildWorld& world) {
-    auto admission=world.admission;auto& w=admission.memory;
-    if(!world.scratch)throw FormatError("source model build scratch owner absent");
-    w.temporary_regions=world.scratch+0x3300;
-    auto nodes_world=world.nodes;nodes_world.memory=w;
+    std::uint32_t mode,const SourceModelBuildWorld& world,const SourceModelAdmissionWorld& admission,
+    const SourceModelNodeWorld& nodes_world,const SourceModelResourceWorld& node_memory) {
+    const auto& w=admission.memory;
     const auto scratch=world.scratch;
     put<std::uint8_t>(w,scratch+0x15,255);
     auto models=std::int32_t(source_model_render_admission(owner,metric,mode,out+0x168,
@@ -65,10 +85,7 @@ void source_model_build(std::uint32_t owner,float metric,float lighting_metric,
         source_model_build_inputs(read<std::uint8_t>(w,out+0x168),std::uint32_t(ordinal),
             scratch+0x38,owner_out,model_out,scratch+0x2c,scratch+0x34,owner,world.cached_models,w);
         const auto resolved=read<std::uint32_t>(w,owner_out);
-        const auto prior=source_model_prior_lod(resolved,w);
-        if(w.view>=0 && w.view<4)(void)acquire(w,resolved);
-        const auto token=acquire(w,resolved);
-        const auto context=token==0xffffffffu?0:record(w,token)+0x44;
+        const auto [prior,context]=model_context(w,resolved,world.readonly_cache_lookups);
         put(w,out+0x44+slot*4,context);
         put(w,out+0x6c+slot,std::uint8_t(read<std::uint8_t>(w,scratch+0x38)&1));
         auto begin=source_render_geometry_begin(context!=0,
@@ -105,9 +122,12 @@ void source_model_build(std::uint32_t owner,float metric,float lighting_metric,
                 world.rebase(owner,read<std::int32_t>(w,scratch+0x34),node_bank,scratch+0x3c);
                 node_bank=scratch+0x3c;
             }
+            // Borrow only the actual 4B88A allocation. Wrapped/empty counts
+            // and exceptional palettes retain the ordinary scalar owner.
+            const auto bytes=count>0 && count<=256?68u+48u*std::uint32_t(count):0;
             source_model_geometry_node_bank(owner,read<std::uint32_t>(w,model_out),node_bank,
                 selected,actual,read<std::uint8_t>(w,out+0x168),
-                geometry(w,world.arena,allocation.token),nodes_world);
+                geometry(w,world.arena,allocation.token),nodes_world,node_memory,bytes);
         }
         bool accepted=true;
         if(!allocation.reused) {
@@ -130,8 +150,33 @@ void source_model_build(std::uint32_t owner,float metric,float lighting_metric,
         put(w,out+0x162,std::uint16_t(read<std::uint16_t>(w,out+0x162)+1));
         const auto rendered=read<std::uint32_t>(w,owner_out);
         const auto cached=read<std::uint32_t>(w,body(w,rendered)+0xcc);
-        if(cached!=0xffffffffu && read<std::uint32_t>(w,record(w,cached)+4)==rendered)
-            put(w,record(w,cached)+0xc,w.render_frame);
+        if(cached!=0xffffffffu) {
+            bool table,link;
+            const auto at=record(w,cached,&table);
+            if(read<std::uint32_t>(w,at+4,&link)==rendered) {
+                // Either reader can rebind the table when the page is partial.
+                const bool reuse=table && link && !model_cache::reference();
+                if(reuse) {
+                    if(auto* stats=model_cache::counts())++stats->stamps;
+                }
+                put(w,(reuse?at:record(w,cached))+0xc,w.render_frame);
+            }
+        }
     }
+}
+}
+void source_model_build(std::uint32_t owner,float metric,float lighting_metric,
+    std::uint32_t out,std::uint32_t rebase,std::uint32_t force_world,
+    std::uint32_t mode,const SourceModelBuildWorld& world) {
+    if(!world.scratch)throw FormatError("source model build scratch owner absent");
+    const auto temporary=world.scratch+0x3300;
+    if(world.borrow_bindings && world.admission.memory.temporary_regions==temporary)
+        return build(owner,metric,lighting_metric,out,rebase,force_world,mode,world,
+            world.admission,world.nodes,world.admission.memory);
+    auto admission=world.admission;
+    admission.memory.temporary_regions=temporary;
+    auto nodes=world.nodes;
+    nodes.memory=admission.memory;
+    build(owner,metric,lighting_metric,out,rebase,force_world,mode,world,admission,nodes,nodes.memory);
 }
 }

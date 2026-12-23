@@ -1,4 +1,5 @@
 #pragma once
+#include "gameplay/objects/source_scene_skin_stats.hpp"
 #include "halo2/source_object_view.hpp"
 #include "halo2/source_geometry_lod.hpp"
 #include "halo2/source_prt.hpp"
@@ -37,6 +38,32 @@ public:
         bool valid{},shader{};
         unsigned lod{};
         std::vector<unsigned> parts;
+        // A different pose replaces vertex values without changing which
+        // source ordinals an identical ordered part selection will admit.
+        bool ordinals_valid{};
+        std::uint64_t vertex_revision{};
+    };
+    // A transient CPU selection can leave the definition's scratch with its
+    // owner. Its receipt has no authority over LOD or shader selection.
+    class CpuDrawReceipt {
+        friend class SourceObjectGeometry;
+        ViewSelection selection;
+        std::vector<unsigned> sections;
+        const RenderModel *model{};
+        const void *pose_owner{};
+        std::uint64_t publication{};
+        unsigned material_base{};
+        const Vertex *records{};
+        const std::uint32_t *indices{};
+        std::size_t count{};
+        bool ordinary{};
+    };
+    struct PreviousCpuDraw {
+        CpuDrawReceipt &receipt;
+        std::vector<Vertex> &vertices;
+        std::vector<std::uint32_t> &ordinals;
+        bool ordinary_lighting;
+        bool reused{};
     };
     // Exact mutable presentation outputs only. The resident RenderModel/LOD,
     // shader/material catalog, section schemas and PRT definitions stay here.
@@ -66,7 +93,9 @@ public:
         static_assert(std::is_nothrow_swappable_v<PresentationState>);
         for(unsigned n=0;n<6;++n){lods[n].vertices.swap(state.vertices[n]);lods[n].palette.swap(state.palettes[n]);std::swap(lods[n].deferred,state.deferred[n]);}
         active_sections.swap(state.active_sections);views.swap(state.views);
+        active_permutations.reset();retained_prt.reset();
         view_selection.swap(state.selections);previous_lod.swap(state.previous_lod);
+        for(auto &item:view_selection)item.vertex_revision=0;
     }
     struct Stats {
         unsigned dynamic_materials{},prt_materials{},section_banks{};
@@ -107,6 +136,10 @@ public:
         ModelSkinWorldPoseView pose;
         const void *owner{};
         std::uint64_t publication{};
+        // A validated local bank + palette for a CPU consumer. Unlike a
+        // renderer-deferred skin, this must become WORLD vertices on read.
+        bool cpu_on_demand{};
+        SourceSceneSkin source{};
     };
     // The producer still samples WORLD and runs its native FP-effects gate.
     // Only a bank already published from that exact result may skip its copy.
@@ -116,7 +149,8 @@ public:
     // deferred; null when that bank holds WORLD records.
     std::shared_ptr<ModelSkinGeometry> view_skin(unsigned view_index,std::uint32_t owner,
                         std::uint32_t definition,std::uint32_t render_model)const;
-    void update_banks(const Cache &,std::span<const Transform>,const SourcePrtLighting &,Mesh &);
+    // Each call publishes fresh owners. True means the coefficients were reused.
+    bool update_banks(const Cache &,std::span<const Transform>,const std::shared_ptr<const SourcePrtLighting> &,Mesh &);
     std::vector<SourcePrtMaterialBank> owner_banks(const Cache &,std::span<const Transform>,
                                                 const SourcePrtLighting &,unsigned lod,
                                                 std::optional<Vec3> retained_incident = {})const;
@@ -140,13 +174,17 @@ public:
     // returned view is scratch storage; copy it before selecting another owner.
     SourceObjectViewSelection select(std::size_t source_object,std::uint32_t handle,
                                     Vec3 sphere_center,float radius,const SourceObjectViewLod &,
-                                    std::array<std::int8_t,4> &owner_previous_lod);
+                                    std::array<std::int8_t,4> &owner_previous_lod,
+                                    PreviousCpuDraw *previous=nullptr);
     void reset_history() noexcept;
     const RenderModel &model()const{return lods[5].model;}
     const SourcePrtDefinition* prt_definition()const{return prt?&*prt:nullptr;}
     const Lod &at(unsigned lod)const{const auto &g=lods.at(lod);publish_pending(lod);return g;}
     // The resident model alone; never copies a pending LOD publication.
     const RenderModel &lod_model(unsigned lod)const{return lods.at(lod).model;}
+    // Collector admission needs only the authored section table. Accessing
+    // the whole posed LOD would skin the fallback bank before selection.
+    const std::vector<unsigned> &lod_sections(unsigned lod)const{return lods.at(lod).sections;}
     // Copy every postponed cached publication now (before this geometry is
     // copied into an independent owner, for example).
     void publish_pending_publications()const{publish_pending();}
@@ -159,6 +197,10 @@ public:
         invalidate_views();
     }
     const ViewDraw &view(unsigned index)const{return views.at(index);}
+    std::uint64_t view_vertex_revision(unsigned index);
+    // Last reader of a transient view only. The selected buffers leave the
+    // geometry together, while every resident pose and other view stays live.
+    ViewDraw take_view(unsigned index,CpuDrawReceipt *receipt=nullptr);
     bool ordinary_lighting()const;
     void validate_material_rebase(unsigned before,unsigned after)const;
     void rebase_materials(unsigned before,unsigned after);
@@ -166,6 +208,7 @@ public:
 private:
     struct PosePublication {
         const void *owner{};std::uint64_t publication{};
+        bool cpu_on_demand{};
         friend bool operator==(const PosePublication &,const PosePublication &)=default;
     };
     std::array<PosePublication,6> pose_publications{};
@@ -176,7 +219,7 @@ private:
     // republish all six banks each frame while views read only their
     // selected LOD, so most of those copies are never needed. The pose stays
     // valid until its producer next runs, which republishes every bank first.
-    struct PendingPose {ModelSkinWorldPoseView pose;bool active{};};
+    struct PendingPose {ModelSkinWorldPoseView pose;bool active{};SourceSceneSkin source{};};
     mutable std::array<PendingPose,6> pending_poses{};
     void publish_pending(unsigned lod)const;
     void publish_pending()const {for(unsigned lod=0;lod<6;++lod)publish_pending(lod);}
@@ -191,6 +234,8 @@ private:
         const SourceInitialModelSelection *,std::uint32_t,bool);
     std::array<Lod,6> lods;
     std::optional<SourcePrtDefinition> prt;
+    struct PrtPublication;
+    std::shared_ptr<const PrtPublication> retained_prt;
     SourceGeometryLodDefinition lod_definition;
     std::vector<Slot> slots;
     struct Part {
@@ -204,12 +249,16 @@ private:
     struct PartRun {std::size_t first{},count{};unsigned part{};};
     std::array<std::vector<PartRun>,6> part_runs;
     std::optional<SourceInitialModelDefinition> region_definition;
+    std::optional<std::vector<std::uint8_t>> active_permutations;
     std::array<std::vector<unsigned>,6> active_sections;
     std::vector<PartRun> active_runs(unsigned lod)const;
     std::vector<SourceShaderLodDefinition> shader_definitions;
     std::array<ViewDraw,4> views;
     std::array<ViewSelection,4> view_selection;
-    void invalidate_views() noexcept {for(auto &selection:view_selection)selection.valid=false;}
+    void invalidate_views() noexcept {
+        for(auto &selection:view_selection)selection.valid=selection.ordinals_valid=false;
+    }
+    void invalidate_pose(unsigned lod)noexcept;
     bool union_ordinary_lighting{};
     std::array<std::int8_t,4> previous_lod{-1,-1,-1,-1};
 };

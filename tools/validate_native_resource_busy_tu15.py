@@ -54,7 +54,7 @@ class OriginalCodeView:
     def read(self,address,size):return self.image.read(address,size)
 
 
-def physical_owner(view,rows,scratch):
+def physical_owner(view,rows,scratch,*,entries=None,boundary=False):
     # PRT's unchanged instruction/FP observer is reused. A local, authenticated
     # assembly-layout extension avoids emitting a second ELF section over the
     # SDK global411568 already contained in the original D3D mapping. Data
@@ -79,8 +79,9 @@ def physical_owner(view,rows,scratch):
         return result
     common.metadata=metadata
     try:
-        proof,receipt=scope['physical_original'](view,rows,scratch,entries=tuple(IMAGES),regions=REGIONS,
-            trace_calls=[dict(entry=pc,gp=True,xmm=True)for pc in IO],trace_extended=True,preserve_x87_prefix=True)
+        proof,receipt=scope['physical_original'](view,rows,scratch,entries=entries or tuple(IMAGES),regions=REGIONS,
+            trace_calls=[dict(entry=pc,gp=True,xmm=True)for pc in IO],trace_extended=True,
+            preserve_x87_prefix=True,capture_boundary_x87=boundary)
     finally:common.metadata=original_metadata
     receipt.update(original_mapping=view.sections,mapping_view_sha256=hashlib.sha256(view.raw).hexdigest(),
         assembly_layout_extension_sha256=hashlib.sha256(modified.encode()).hexdigest(),original_helper_sha256=hashlib.sha256(original.encode()).hexdigest(),

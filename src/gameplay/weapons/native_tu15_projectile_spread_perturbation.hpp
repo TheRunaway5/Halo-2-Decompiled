@@ -20,8 +20,21 @@ inline constexpr std::uint32_t random_directions = 0x44b8e8u, direction_count = 
 inline constexpr std::uint32_t unit = 0x46a0d0u, zero = 0x46a0e8u, axis_epsilon = 0x46a0ecu;
 inline constexpr std::uint32_t unsigned_bias = 0x46a0c8u, sample_to_fraction = 0x46a160u;
 
-template<class State, class Spill, class Sin, class Cos>
-struct Spread : Frame<State> {
+// The object and LiveSupport callers observe instruction sites and C1.
+// Death Cycle has a different C1 contract and can borrow the direction
+// across consecutive reads. Share the calculation and its exact sites.
+template<class State>
+struct Observed : Frame<State> {
+    void clear_rounding() { this->state.fp.status &= ~0x200u; }
+    void publish_spill(std::uint32_t pc, std::uint32_t at, std::uint32_t value) {
+        w(this->state.memory, this->state.observe, pc, at, 4, value);
+    }
+    static __m128 product_ss(__m128 a, __m128 b) { return _mm_mul_ss(a, b); }
+    static __m128 sum_ss(__m128 a, __m128 b) { return _mm_add_ss(a, b); }
+};
+
+template<class State, class Spill, class Sin, class Cos, class Port = Observed<State>>
+struct Spread : Port {
     Spill store_float;
     Sin sine;
     Cos cosine;
@@ -33,12 +46,12 @@ struct Spread : Frame<State> {
     __m128 scalar_at(std::uint32_t pc, std::uint32_t address) { return _mm_set_ss(load(pc, address)); }
     void push_float(std::uint32_t pc, std::uint32_t address) {
         this->state.fp.push(ext(load(pc, address)));
-        this->state.fp.status &= ~0x200u;
+        this->clear_rounding();
     }
     void spill(std::uint32_t pc, std::uint32_t address, bool pop = true) {
         auto &fp = this->state.fp;
         this->at(pc);
-        w(this->state.memory, this->state.observe, pc, address, 4, store_float(fp.st(0), fp.status));
+        this->publish_spill(pc, address, store_float(fp.st(0), fp.status));
         if (pop) fp.pop();
     }
 
@@ -117,12 +130,12 @@ struct Spread : Frame<State> {
         spill(0x148eccu, stack + 8u, false);
         this->at(0x148ed0u);
         fp.st(0) = std::fabs(fp.st(0));
-        fp.status &= ~0x200u;
+        this->clear_rounding();
         push_float(0x148ed2u, axis_epsilon);
         this->at(0x148ed8u);
         this->state.compare_and_pop(fp.st(1));
         this->at(0x148edau);
-        fp.status &= ~0x200u;
+        this->clear_rounding();
         fp.pop();
         this->at(0x148edcu);
         if (!flags.cf && !flags.zf) return false;
@@ -138,11 +151,11 @@ struct Spread : Frame<State> {
         this->at(0x148f0cu);
         x[0] = _mm_div_ss(x[0], x[5]);
         this->at(0x148f10u);
-        x[1] = _mm_mul_ss(x[1], x[0]);
+        x[1] = this->product_ss(x[1], x[0]);
         this->at(0x148f14u);
-        x[2] = _mm_mul_ss(x[2], x[0]);
+        x[2] = this->product_ss(x[2], x[0]);
         this->at(0x148f18u);
-        x[3] = _mm_mul_ss(x[3], x[0]);
+        x[3] = this->product_ss(x[3], x[0]);
         this->at(0x148f1cu);
         return !flags.cf && !flags.zf;
     }
@@ -161,7 +174,7 @@ struct Spread : Frame<State> {
         flags.logic(direction, 4);
         this->store(0x148f35u, stack + 8u, 4, direction);
         fp.push(static_cast<long double>(std::bit_cast<std::int32_t>(this->read(0x148f39u, stack + 8u))));
-        fp.status &= ~0x200u;
+        this->clear_rounding();
         this->at(0x148f3du);
         if (flags.sf != flags.of) fp.st(0) = add(fp.st(0), ext(load(0x148f3fu, unsigned_bias)));
         fp.st(0) = mul(fp.st(0), ext(load(0x148f45u, sample_to_fraction)));
@@ -178,23 +191,23 @@ struct Spread : Frame<State> {
         cross_z = scalar_at(0x148f54u, destination + 4u);
         fp.st(0) = sub(fp.st(0), ext(load(0x148f59u, stack + 0x28u)));
         out_x = scalar_at(0x148f5du, destination + 4u);
-        this->at(0x148f62u); cross_z = _mm_mul_ss(cross_z, axis_y);
+        this->at(0x148f62u); cross_z = this->product_ss(cross_z, axis_y);
         this->at(0x148f66u); fp.st(1) = mul(fp.st(1), fp.st(0)); fp.pop();
-        this->at(0x148f68u); dot = _mm_mul_ss(dot, axis_z);
-        this->at(0x148f6cu); dot = _mm_add_ss(dot, cross_z);
+        this->at(0x148f68u); dot = this->product_ss(dot, axis_z);
+        this->at(0x148f6cu); dot = this->sum_ss(dot, cross_z);
         fp.st(0) = add(fp.st(0), ext(load(0x148f70u, stack + 0x28u)));
         cross_z = scalar_at(0x148f74u, destination);
-        this->at(0x148f78u); cross_z = _mm_mul_ss(cross_z, axis_x);
-        this->at(0x148f7cu); dot = _mm_add_ss(dot, cross_z);
+        this->at(0x148f78u); cross_z = this->product_ss(cross_z, axis_x);
+        this->at(0x148f7cu); dot = this->sum_ss(dot, cross_z);
 
-        this->at(0x148f80u); fp.push(fp.st(0)); fp.status &= ~0x200u;
+        this->at(0x148f80u); fp.push(fp.st(0)); this->clear_rounding();
         this->at(0x148f82u);
         std::uint16_t status;
         fp.st(0) = sine(fp.st(0), status);
         fp.status = (fp.status & ~0x600u) | (status & 0x600u);
-        this->at(0x148f84u); out_x = _mm_mul_ss(out_x, axis_x);
+        this->at(0x148f84u); out_x = this->product_ss(out_x, axis_x);
         this->at(0x148f88u); cross_z = axis_z;
-        cross_z = _mm_mul_ss(cross_z, scalar_at(0x148f8bu, destination));
+        cross_z = this->product_ss(cross_z, scalar_at(0x148f8bu, destination));
         spill(0x148f8fu, stack + 0x2cu);
         this->at(0x148f93u);
         fp.st(0) = cosine(fp.st(0), status);
@@ -203,39 +216,39 @@ struct Spread : Frame<State> {
 
         cos_or_cross_x = scalar_at(0x148f99u, stack + 0x28u);
         this->at(0x148f9fu); cross_y = _mm_sub_ss(cross_y, cos_or_cross_x);
-        this->at(0x148fa3u); dot = _mm_mul_ss(dot, cross_y);
+        this->at(0x148fa3u); dot = this->product_ss(dot, cross_y);
         cross_y = scalar_at(0x148fa7u, destination + 8u);
-        this->at(0x148facu); cross_y = _mm_mul_ss(cross_y, axis_x);
+        this->at(0x148facu); cross_y = this->product_ss(cross_y, axis_x);
         this->at(0x148fb0u); cross_y = _mm_sub_ss(cross_y, cross_z);
         cross_z = scalar_at(0x148fb4u, destination);
-        this->at(0x148fb8u); cross_z = _mm_mul_ss(cross_z, axis_y);
+        this->at(0x148fb8u); cross_z = this->product_ss(cross_z, axis_y);
         this->at(0x148fbcu); cross_z = _mm_sub_ss(cross_z, out_x);
         out_x = scalar_at(0x148fc0u, destination);
-        this->at(0x148fc4u); out_x = _mm_mul_ss(out_x, cos_or_cross_x);
+        this->at(0x148fc4u); out_x = this->product_ss(out_x, cos_or_cross_x);
         cos_or_cross_x = scalar_at(0x148fc8u, destination + 4u);
-        this->at(0x148fcdu); axis_x = _mm_mul_ss(axis_x, dot);
-        this->at(0x148fd1u); out_x = _mm_add_ss(out_x, axis_x);
+        this->at(0x148fcdu); axis_x = this->product_ss(axis_x, dot);
+        this->at(0x148fd1u); out_x = this->sum_ss(out_x, axis_x);
         axis_x = scalar_at(0x148fd5u, destination + 8u);
-        this->at(0x148fdau); axis_x = _mm_mul_ss(axis_x, axis_y);
-        this->at(0x148fdeu); cos_or_cross_x = _mm_mul_ss(cos_or_cross_x, axis_z);
+        this->at(0x148fdau); axis_x = this->product_ss(axis_x, axis_y);
+        this->at(0x148fdeu); cos_or_cross_x = this->product_ss(cos_or_cross_x, axis_z);
         this->at(0x148fe2u); cos_or_cross_x = _mm_sub_ss(cos_or_cross_x, axis_x);
         axis_x = scalar_at(0x148fe6u, stack + 0x2cu);
-        this->at(0x148fecu); cos_or_cross_x = _mm_mul_ss(cos_or_cross_x, axis_x);
+        this->at(0x148fecu); cos_or_cross_x = this->product_ss(cos_or_cross_x, axis_x);
         this->at(0x148ff0u); out_x = _mm_sub_ss(out_x, cos_or_cross_x);
         cos_or_cross_x = scalar_at(0x148ff4u, stack + 0x28u);
         this->store(0x148ffau, destination, 4, u(_mm_cvtss_f32(out_x)));
 
         auto &out_y = x[7], &out_z = x[2];
         out_y = scalar_at(0x148ffeu, destination + 4u);
-        this->at(0x149003u); axis_y = _mm_mul_ss(axis_y, dot);
-        this->at(0x149007u); out_y = _mm_mul_ss(out_y, cos_or_cross_x);
-        this->at(0x14900bu); out_y = _mm_add_ss(out_y, axis_y);
+        this->at(0x149003u); axis_y = this->product_ss(axis_y, dot);
+        this->at(0x149007u); out_y = this->product_ss(out_y, cos_or_cross_x);
+        this->at(0x14900bu); out_y = this->sum_ss(out_y, axis_y);
         out_z = scalar_at(0x14900fu, destination + 8u);
-        this->at(0x149014u); out_z = _mm_mul_ss(out_z, cos_or_cross_x);
-        this->at(0x149018u); axis_z = _mm_mul_ss(axis_z, dot);
-        this->at(0x14901cu); cross_y = _mm_mul_ss(cross_y, axis_x);
-        this->at(0x149020u); out_z = _mm_add_ss(out_z, axis_z);
-        this->at(0x149024u); cross_z = _mm_mul_ss(cross_z, axis_x);
+        this->at(0x149014u); out_z = this->product_ss(out_z, cos_or_cross_x);
+        this->at(0x149018u); axis_z = this->product_ss(axis_z, dot);
+        this->at(0x14901cu); cross_y = this->product_ss(cross_y, axis_x);
+        this->at(0x149020u); out_z = this->sum_ss(out_z, axis_z);
+        this->at(0x149024u); cross_z = this->product_ss(cross_z, axis_x);
         this->at(0x149028u); out_y = _mm_sub_ss(out_y, cross_y);
         this->at(0x14902cu); out_z = _mm_sub_ss(out_z, cross_z);
         this->store(0x149030u, destination + 4u, 4, u(_mm_cvtss_f32(out_y)));
@@ -272,7 +285,7 @@ struct Spread : Frame<State> {
 
 template<class State, class Spill, class Sin, class Cos>
 void perturb(State &state, Spill spill_float, Sin sine, Cos cosine) {
-    Spread<State, Spill, Sin, Cos>{{state},spill_float,sine,cosine}.run();
+    Spread<State, Spill, Sin, Cos>{{{state}},spill_float,sine,cosine}.run();
 }
 
 } // namespace halo2::native_tu15_projectile_spread_perturbation

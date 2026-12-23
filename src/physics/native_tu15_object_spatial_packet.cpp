@@ -1,12 +1,13 @@
 #include "halo2/native_tu15_object_spatial_packet.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <stdexcept>
 namespace halo2 {
 namespace {
 std::uint32_t word(const SourcePhysicsContactMemory&m,std::uint32_t p,unsigned n=4){
-  std::array<std::byte,4>b{};m.read(p,std::span(b).first(n));std::uint32_t out{};
-  for(unsigned i=0;i<n;++i)out|=std::to_integer<unsigned>(b[i])<<(i*8u);return out;
+  return physics_step_detail::r(m,p,n);
 }
 void store(SourcePhysicsContactMemory&m,std::uint32_t site,std::uint32_t p,
     std::span<const std::byte>b,const SourcePhysicsContactRecordObserver&observe){
@@ -53,7 +54,14 @@ template<class Read>std::uint32_t update_record(SourcePhysicsContactMemory&m,
 struct IdentitySource {
   SourcePhysicsContactMemory&m;std::function<std::uint32_t()>parameter;std::uint32_t identity{};
   void begin(){identity=parameter();}
-  void operator()(std::uint32_t offset,std::span<std::byte>b){m.read(identity+offset,b);}
+  void operator()(std::uint32_t offset,std::span<std::byte>b){
+    // REP MOVSD / MOVSB runs forward, including overlapping packets.
+    // Each write can alter the next source value or revoke a direct page.
+    const auto at=identity+offset;
+    if(const auto *page=m.direct_page(at,b.size()))
+      std::memcpy(b.data(),page->bytes+(at&4095u),b.size());
+    else m.read(at,b);
+  }
 };
 struct HostSource {
   const NativeTu15ObjectSpatialPacketData&packet;

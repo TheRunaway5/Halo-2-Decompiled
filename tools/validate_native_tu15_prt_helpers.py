@@ -49,7 +49,9 @@ def physical_original(image, rows, scratch, *, entries=None, regions=None, trace
             site['operands'].append(dict(base=4,index=-1,scale=1,displacement=0,bytes=4,read=True,write=False))
         # Capstone omits/mislabels x87 floating and integer memory stores.
         # The authenticated mnemonic and its real memory operand own the store.
-        if mnemonic in ('fstp', 'fst', 'fistp', 'fist', 'fisttp'):
+        # FNSTCW at 37CE10 also stores the control word, despite its
+        # memory operand being classified as read-only by Capstone.
+        if mnemonic in ('fstp', 'fst', 'fistp', 'fist', 'fisttp', 'fnstcw'):
             for operand in site['operands']:
                 operand.update(read=False, write=True)
     directory = scratch / 'physical-original'
@@ -118,10 +120,21 @@ def physical_original(image, rows, scratch, *, entries=None, regions=None, trace
         observer_text = observer_text.replace(fp_marker,fp_marker+trace_fp)
     if return_x87:
         topology = 'if(finished){check(fp.cwd==entry_fp.cwd&&((fp.swd^entry_fp.swd)&0x3800u)==0&&fp.ftw==entry_fp.ftw,"Original path start changed live x87 topology");for(unsigned n=0;n<depth;++n)check(!std::memcmp(reinterpret_cast<const std::byte*>(fp.st_space)+n*16,reinterpret_cast<const std::byte*>(entry_fp.st_space)+n*16,10),"Original path start changed a live x87 input");}'
+        # The current observer separately admits a static-pose EMMS return.
+        # That policy cannot apply to a child returning a live ST(0).
+        if topology not in observer_text:
+            topology = (
+                'if(finished) {\n'
+                '   if(sampled_pose)check(depth==0 && executed.contains(0x1e5c06u),"Original static-pose return did not execute EMMS with empty x87 inputs");\n'
+                '   const auto top=sampled_pose?0u:(entry_fp.swd&0x3800u);\n'
+                '   check(fp.cwd==entry_fp.cwd&&(fp.swd&0x3800u)==top&&fp.ftw==entry_fp.ftw,"Original path start changed live x87 topology");\n'
+                '   for(unsigned n=0;n<depth;++n)check(!std::memcmp(reinterpret_cast<const std::byte*>(fp.st_space)+n*16,reinterpret_cast<const std::byte*>(entry_fp.st_space)+n*16,10),"Original path start changed a live x87 input");\n'
+                '  }')
         if observer_text.count(topology) != 1:
             raise ValueError('Physical PRT observer returned-x87 topology boundary changed')
         observer_text = observer_text.replace(topology,
-            'if(finished){const auto returned_top=(top+7u)&7u;'
+            'if(finished){check(depth<8&&!c.value("observe_static_pose_top_reset",false),"Invalid returned-ST0 domain");'
+            'const auto returned_top=(top+7u)&7u;'
             'check(fp.cwd==entry_fp.cwd&&((fp.swd>>11u)&7u)==returned_top&&'
             'fp.ftw==(entry_fp.ftw|(1u<<returned_top)),"Original math return changed x87 topology");'
             'for(unsigned n=0;n<depth;++n)check(!std::memcmp('

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/weapons/native_tu15_weapon_reload.hpp"
+#include "physics/runtime/native_tu15_frame_wake_chain.hpp"
 
 namespace halo2::native_tu15_weapon_reload {
 
@@ -79,7 +80,8 @@ void request_state(State& state, Notify&& notify, Parent&& parent,
     frame.store(0x10a9a5u, stack + 0x10u, 4, animation);
     frame.at(0x10a9a9u);
     state.set(ebx, flags.logic(0u, 1), 1);
-    frame.child(0x10a9abu, 0x10a9b0u, notify);
+    if (!native_frame_wake_chain::transfer_live(state, 0x10a9abu, 0x10a9b0u, result))
+        frame.child(0x10a9abu, 0x10a9b0u, notify);
 
     const auto force = frame.read(0x10a9b0u, stack + 0x20u, 1);
     state.set(eax, force, 1);

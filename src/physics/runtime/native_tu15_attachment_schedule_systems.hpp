@@ -13,7 +13,7 @@
 // Each attachment's primary scale (C0700) and color (white, or the object's
 // change color named by the attachment, BCD80) apply to all its markers.
 // Per marker:
-//   - a lens flare is updated (3E9B0) and submitted (2DB80), at most 64 per
+//   - a lens flare is prioritized (3E9B0) and submitted (2DB80), at most 64 per
 //     call; the 65th sets a once-only flag and ends that attachment. Its
 //     scale is 1.0, or the marker's scale when the lens flare asks for it;
 //   - a light volume is submitted (42840) with a scale of 1.0, or the
@@ -219,9 +219,8 @@ struct Walk {
 constexpr std::uint32_t forward_of(std::uint32_t marker){return at(marker,offsetof(ObjectMarker,world.forward));}
 constexpr std::uint32_t up_of(std::uint32_t marker){return at(marker,offsetof(ObjectMarker,world.up));}
 constexpr std::uint32_t position_of(std::uint32_t marker){return at(marker,offsetof(ObjectMarker,world.position));}
-// 3E9B0's arguments (besides the marker's forward axis): 0, the object's
-// index, the flare's index among those submitted, the marker's position, the
-// color, 1.0, the primary scale and the flare's scale.
+// 2DB80's request is staged before 3E9B0 chooses the object's priority.
+// Its actual priority, position, color and constants come from the caller.
 struct LensFlare {
     std::uint32_t object_index;
     std::uint32_t flare_index;
@@ -261,10 +260,13 @@ template<class Memory,class Frame> bool submit_at_marker(Memory &memory,Frame &f
         LensFlare flare{};
         flare.flare_scale=memory.load32(lens_scale,local(Local::flare_scale));
         flare.primary_scale=memory.load32(lens_primary,local(Local::primary_scale));
-        flare.flare_index=memory.load32(lens_index,local(Local::lens_flares));
-        flare.object_index=memory.load32(lens_object_index,local(Local::object_index));
-        const auto state=frame.lens_flare(walk,flare,scale);
-        frame.submit_lens_flare(walk,memory.load32(lens_tag_again,at(walk.attachment,offsetof(ObjectAttachment,tag))),state);
+        frame.with_lens([&](const auto *window) {
+            flare.flare_index=memory.load32(lens_index,local(Local::lens_flares));
+            flare.object_index=memory.load32(lens_object_index,local(Local::object_index));
+            const auto priority=frame.lens_flare(walk,flare,scale,window);
+            const auto current_tag=memory.load32(lens_tag_again,at(walk.attachment,offsetof(ObjectAttachment,tag)));
+            frame.submit_lens_flare(walk,current_tag,priority,flare,window);
+        });
         const auto submitted=memory.load32(lens_count_again,local(Local::lens_flares));
         walk.object=memory.load32(lens_object_again,local(Local::object));
         memory.store32(lens_count_store,local(Local::lens_flares),submitted+1u);

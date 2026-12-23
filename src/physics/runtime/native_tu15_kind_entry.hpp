@@ -8,7 +8,7 @@
 // HALO2_REFERENCE_KIND_ENTRY=1 restores the translated body.
 // HALO2_VERIFY_KIND_ENTRY=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
-#include "physics/runtime/native_tu15_object_tick.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
 #include "physics/runtime/native_tu15_kind_entry_systems.hpp"
 
 namespace halo2::native_kind_entry_detail {
@@ -34,16 +34,23 @@ struct VerifySummary : native_object_tick_detail::Tally {
     }
 };
 inline VerifySummary &summary(){static VerifySummary value;return value;}
-template<class State> struct KindEntry : Port<State> {
+struct LocalCases {
+    std::uint32_t operator()(std::uint32_t target, SourcePhysicsContactImage) const {
+        if (target == logic::first_case || target == logic::second_case) return target;
+        throw std::runtime_error("Unbound TU1.5 contact dispatch target");
+    }
+};
+template<class State,class Canonical> struct KindEntry : Port<State> {
     using Access=logic::kind_entry::Access;
-    KindEntry(State &s,std::uint32_t *c,Trace<State> *t):Port<State>(s,c,t,{}){}
+    Canonical &canonical;
+    KindEntry(State &s,std::uint32_t *c,Trace<State> *t,Canonical &branch):Port<State>(s,c,t,{}),canonical(branch){}
     std::uint32_t instruction(Access a,std::uint32_t) {
         using enum Access;
         switch(a) {
         case kind_case:return 0x11e069u;
         case count:return 0x11e079u;
         case entries:return 0x11e083u;
-        case first_entry:return 0x11e095u;
+        case first_entry:this->test32(this->gp[edx]);return 0x11e095u;
         }
         return 0;
     }
@@ -59,8 +66,14 @@ template<class State> struct KindEntry : Port<State> {
         if(index==0)this->gp[ecx]=this->flags.logic(0u,4);else this->gp[ecx]=index;
         this->reached(index==0?Branch::first_index:Branch::second_index);
     }
-    [[noreturn]] void unknown_case(){throw std::runtime_error("Unbound TU1.5 contact dispatch target");}
-    void run() {
+    std::uint32_t case_target(std::uint32_t target) const {
+        // These two addresses are identity mapped in the authenticated TU1.5
+        // table. Defer any other word to the owning unit's full mapping.
+        if (target == logic::first_case || target == logic::second_case) return target;
+        return canonical(target,this->s.image);
+    }
+    [[noreturn]] void unknown_case(){throw std::runtime_error("Required original solver dispatch target unavailable");}
+    std::uint32_t evaluate() {
         auto &gp=this->gp;
         // XOR EAX,EAX; XOR ECX,ECX; CMP EDX,3.
         gp[eax]=this->flags.logic(0u,4);gp[ecx]=this->flags.logic(0u,4);this->flags.minus(gp[edx],3u,4);
@@ -75,18 +88,19 @@ template<class State> struct KindEntry : Port<State> {
             this->reached(Branch::selected);
             (void)this->flags.plus(this->flags.shift(gp[ecx],4u,4),result.entry-logic::entry_size*result.index,4);
             gp[ecx]=result.entry;gp[eax]=result.entry;exit=0x11e090u;break;
-        case Outcome::first:this->reached(Branch::first);this->test32(gp[edx]);break;   // TEST EDX,EDX (EAX the first entry)
+        case Outcome::first:this->reached(Branch::first);break;
         case Outcome::empty:this->reached(Branch::empty);this->test32(gp[edx]);break;
         }
+        return exit;
+    }
+    void run() {
+        const auto exit=evaluate();
         this->ret(exit,0);this->publish(exit);
     }
 };
-template<class State,class Reference> bool bridge(State &s,Reference reference) {
-    if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
-    std::uint32_t *cursor;
-    if(!native_object_tick_detail::admitted(s,0x11e060u,0x11e09bu,cursor,reference_mode()))return false;
-    native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
-        [&](State &v,std::uint32_t *c,Trace<State> *t){return KindEntry<State>(v,c,t);});
-    return true;
+template<class State,class Reference,class Canonical=LocalCases>
+bool bridge(State &s,Reference reference,Canonical canonical={}) {
+    return native_observed_effect::run(s,true,0x11e060u,0x11e09bu,reference_mode(),verify_mode(),coverage(),summary(),reference,
+        [&](State &v,std::uint32_t *c,Trace<State> *t){return KindEntry<State,Canonical>(v,c,t,canonical);});
 }
 } // namespace halo2::native_kind_entry_detail

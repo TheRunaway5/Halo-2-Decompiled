@@ -81,6 +81,18 @@ fn top(f: &Facts) -> Result<&Frame> {
         .last()
         .ok_or_else(|| "Native account menu has no frame".into())
 }
+fn should_enter_pregame(f: &Facts) -> Result<bool> {
+    // MenuState retains the Theater library below its film, screening and
+    // confirmation pages. It reuses the map chooser's screen number with a
+    // distinct context (halo2::theater_menu_context). Keep the whole stack
+    // during party creation and invitation acceptance from that library.
+    const THEATER_LIBRARY: u32 = 0x5448_0000;
+    Ok(!top(f)?.pcr
+        && !f.launch
+        && !f.frames.iter().any(|page| {
+            page.screen == 14 || (page.screen == 206 && page.context == THEATER_LIBRARY)
+        }))
+}
 pub fn clan_screen(screen: u32, context: u32) -> bool {
     (screen == 26 && context == 1)
         || matches!(screen, 217 | 236)
@@ -174,7 +186,7 @@ pub fn update(flow: &Controller, io: &impl Io) -> Result<()> {
     io.effect(Effect::CommitVoice)?;
     if joined {
         let f = io.facts()?;
-        if !top(&f)?.pcr && !f.launch && !f.frames.iter().any(|f| f.screen == 14) {
+        if should_enter_pregame(&f)? {
             if f.queue_client {
                 io.effect(Effect::CancelQueue)?;
             }
@@ -302,4 +314,30 @@ pub fn update(flow: &Controller, io: &impl Io) -> Result<()> {
         }
     }
     io.effect(Effect::Revision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn joining_a_watch_party_retains_only_the_theater_map_stack() {
+        let mut f = Facts::default();
+        for (screen, context) in [(6, 0), (206, 0x5448_0000), (206, 0x5448_000c), (7, 0)] {
+            f.frames.push(Frame {
+                screen,
+                context,
+                ..Frame::default()
+            });
+        }
+        assert!(!should_enter_pregame(&f).unwrap());
+        f.frames.truncate(2);
+        f.frames[1].context = 0;
+        assert!(should_enter_pregame(&f).unwrap());
+        f.frames[1].screen = 14;
+        assert!(!should_enter_pregame(&f).unwrap());
+        f.frames[1].screen = 186;
+        assert!(should_enter_pregame(&f).unwrap());
+        f.launch = true;
+        assert!(!should_enter_pregame(&f).unwrap());
+    }
 }

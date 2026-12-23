@@ -3,10 +3,13 @@
 #include "halo2/source_lens_query_tu15.hpp"
 #include "halo2/source_lens_query_gpu.hpp"
 #include "halo2/source_lens_draw_tu15.hpp"
+#include "rendering/effects/native_tu15_lens_draw_binding.hpp"
+#include "rendering/effects/native_tu15_lens_pass_plan.hpp"
 #include "core/native_tu15_authored_control_point.hpp"
 #include "halo2/physics_live_support_tu15.hpp"
 #include "halo2/physics_vehicle_motion_math.hpp"
 #include "halo2/physics_live_world_tu15.hpp"
+#include "rendering/effects/native_tu15_lens_frame_projection_views.hpp"
 #include <openssl/evp.h>
 #include <map>
 #include <memory>
@@ -58,6 +61,11 @@ struct QueryMemory final:SourcePhysicsContactMemory {
         auto *inputs=source_execution_inputs(source);
         if(!inputs)throw FormatError("Original lens device recorder lost its input owner");
         inputs->invalidate_recording();recording=false;written.clear();
+    }
+    std::optional<std::span<const std::byte>> try_read_view(std::uint32_t p,std::size_t n)const noexcept override {
+        if(!draw || !native_lens_frame_projection::ordinary_draw_range(p,n,regions,domains))
+            return std::nullopt;
+        return source.try_read_view(p,n);
     }
     void read(std::uint32_t p,std::span<std::byte> bytes)const override {
         if(!external(p,bytes.size(),false)){source.read(p,bytes);return;}
@@ -189,6 +197,7 @@ SourceLensWorldPass draw(SourceRuntimeMemory &source,std::uint32_t entry,SourceP
     SourceExecutionCallScope journal(&source,SourceExecutionCallKind::LensDraw,[&]{
         return domains?source_execution_arguments(entry,abi,planning,*domains):source_execution_arguments(entry,abi,planning,regions);});
     QueryMemory memory(source,device,true,regions,domains);
+    const native_lens_frame_draw::Binding native_draw(memory);
     SourcePhysicsWorldRuntimeServices services;std::function<void(std::uint32_t,SourcePhysicsWorldRuntimeAbi&)> execute;
     services.required_owner=[&](auto &,const auto &call,auto &state,const auto &) {
         if(planning&&call.target==0x2bcb0u){
@@ -208,7 +217,13 @@ SourceLensWorldPass draw(SourceRuntimeMemory &source,std::uint32_t entry,SourceP
                 state,SourcePhysicsContactImage::TitleUpdate15,f,services);
         }else throw FormatError("Original lens drawing reached an unowned service "+std::to_string(target));
     };
-    SourceLensWorldPass pass;try{execute(entry,abi);}catch(const WorldPassBoundary &boundary){pass=boundary.arguments;}
+    SourceLensWorldPass pass;
+    // Only the first world pass of the planning root can terminate by
+    // value. Device-owned words and execution journals keep their reads.
+    std::optional<native_lens_frame_draw::Plan> plan;
+    if(planning && entry==0x13660u && !source_execution_inputs(source))
+        plan.emplace(memory,services,pass);
+    try{execute(entry,abi);}catch(const WorldPassBoundary &boundary){pass=boundary.arguments;}
     journal.complete([&]{return source_execution_lens_draw_result(abi,memory.finish(),pass);});return pass;
 }
 }

@@ -21,7 +21,10 @@ FIXTURE = ROOT / 'tests/native_tu15_death_cycle_motion_tests.cpp'
 def export_reference(body):
     if body.count(binding.HOOK) != 1:
         raise ValueError('Expected the qualified authored motion entry hook')
-    phase = body.split(binding.END, 1)[0].split(binding.HOOK, 1)[1]
+    # The next qualified stage can put its switch on the following
+    # line. L10387C is still the exclusive end of the motion result.
+    phase, _ = re.split(re.escape(binding.END.rstrip()) + r'(?=[ \n])',
+                        body.split(binding.HOOK, 1)[1], maxsplit=1)
     sites = {int(pc, 16) for pc in re.findall(r's\.instruction_literal\(0x([0-9a-f]+)u\)', phase)}
     if len(sites) != 40:
         raise ValueError('Expected all 40 original motion-result sites')

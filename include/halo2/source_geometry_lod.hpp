@@ -18,6 +18,9 @@ struct SourceGeometryLodDefinition {
     std::array<float,9> model_bank{};
 };
 struct SourceGeometryLodChoice {int lod{};float transition{};};
+// 4C450 applies the previous-view hysteresis after acquiring the cache.
+// The distance comparison and transition above that call are already final.
+SourceGeometryLodChoice source_geometry_lod_hysteresis(SourceGeometryLodChoice,std::int8_t previous_lod);
 //4C450: draw_metric is the actual caller's normalized draw distance. Previous
 //LOD is the retained signed byte for this object and source view, NONE=-1.
 SourceGeometryLodChoice source_geometry_lod_choice(const SourceGeometryLodDefinition &,

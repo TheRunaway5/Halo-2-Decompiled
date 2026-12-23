@@ -12,6 +12,7 @@
 // HALO2_VERIFY_SEAT_CAMERA_MODE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_seat_mode.hpp"
 #include "gameplay/vehicles/native_tu15_seat_camera_mode_systems.hpp"
 
 namespace halo2::native_seat_camera_mode_detail {
@@ -106,7 +107,8 @@ template<class State,class Route,class Enter> struct SeatCameraMode : Port<State
         if(!unit_loaded)gp[eax]=fl.logic(0xffffffffu,4);                                              // OR EAX,-1
         else gp[eax]=unit_handle;
         gp[ecx]=gp[esp]+8u;this->push(0x158498u,gp[ecx]);gp[ebx]=gp[eax];
-        this->call_routed(route,0x15849bu,0x1584a0u,0x158340u);
+        if (!native_frame_seat_mode::transfer_port(*this,0x15849bu,0x1584a0u,gp[ebx]))
+            this->call_routed(route,0x15849bu,0x1584a0u,0x158340u);
         refresh(kept);
         to_mode_one=(gp[eax]&0xffffu)==logic::mode_one;
         return gp[eax];

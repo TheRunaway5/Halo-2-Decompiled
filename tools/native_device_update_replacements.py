@@ -1,4 +1,4 @@
-"""Bind the native TU1.5 device update callbacks (1179C0 machine update, 10B840 device update).
+"""Bind the native TU1.5 machine, device and pending component updates.
 
 The prefix is installed only into the build-local specialized copy of the
 scene device constructor unit, and only when the complete canonical body
@@ -15,18 +15,21 @@ import hashlib
 import re
 
 PINS = {
+    '118350': 'd978dc2cff2ef022104065f8e4c6b57e2d21b3fa53b99d61e2bb927516957a56',
     '1179c0': '61dd675747e98ce04be4453ebe6621d15b639dc606fe431be0b54f2e8ae2fc3c',
     '10b840': '6551e54b84794e050498355a702159d6add7072d3aeacd17379600ee3d608758',
 }
 # Direct children of each closure, in the bridge argument order (after the
 # reference and the dispatch).
 CHILDREN = {
+    '118350': ('1d9080', '1d9100'),
     '1179c0': ('1da750', '1ce8d0', '1cebd0', '10c5d0', 'bd080', 'bad60', '10c290', '1181f0', 'bda50', '118350'),
     '10b840': ('10cd70', '10c5d0', '1ce8d0', '10ca30', '121890', '1cebd0', '1181f0'),
 }
 # Dispatched children: the original route text each canonical body must keep,
 # and targets that must not have a body in the unit.
 DISPATCHED = {
+    '118350': (),  # 1183AC is indirect. Preserve its site and the live vtable read.
     '1179c0': (('b7e50', 0x117bd0, 0x117bd5), ('bbff0', 0x117e11, 0x117e16), ('bf050', 0x118096, 0x11809b)),
     '10b840': (('b8760', 0x10bcf0, 0x10bcf5), ('b8760', 0x10bd6d, 0x10bd72), ('bf050', 0x10bdc7, 0x10bdcc)),
 }

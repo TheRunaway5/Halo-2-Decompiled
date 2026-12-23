@@ -1,10 +1,19 @@
 #include "halo2/native_tu15_render_lighting.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include <bit>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace halo2 {
 namespace {
 std::uint32_t read(const SourcePhysicsContactMemory& m,std::uint32_t at,unsigned size=4) {
+    // Each operand acquires its own current page. A prior store or service
+    // can change the next operand, including its backing.
+    static const bool reference=[] {
+        const auto* flag=std::getenv("HALO2_REFERENCE_DRAW_FIELD_READS");
+        return flag && *flag;
+    }();
+    if(!reference)return physics_step_detail::r(m,at,size);
     std::array<std::byte,4> bytes{};m.read(at,std::span(bytes).first(size));std::uint32_t value{};
     for(unsigned i=0;i<size;++i)value|=std::to_integer<unsigned>(bytes[i])<<(8*i);
     return value;

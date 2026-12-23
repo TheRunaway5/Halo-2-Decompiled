@@ -93,6 +93,38 @@ bool native(WorldState &s) {
         [](auto &v){original::run_17cd10(v);});
 }
 void reference(WorldState &s){original::run_179a40(s);}
+bool interrupted_pushes() {
+    std::mt19937 rng(0x179a40u);
+    Totals stops;
+    std::set<std::uint32_t> covered;
+    for(unsigned n=0;n<32;++n) {
+        auto c=author(rng,n);
+        auto bank=c.memory.clone();
+        const auto source=execute(bank,c,false,native,reference);
+        std::map<std::uint32_t,unsigned> writes;
+        std::set<std::uint32_t> seen;
+        for(const auto &store:source.stores) {
+            const auto before=writes[store.address]++;
+            if(!seen.insert(store.instruction).second)continue;
+            covered.insert(store.instruction);
+            // Reused stack cells can have several earlier writes. Stop on
+            // this instruction both before and after the store commits.
+            c.memory.denied_write=store.address;
+            c.memory.writes_before_denial=before;
+            if(!compare(n,c,native,reference,stops,false,{},true))return false;
+            c.memory.denied_write.reset();
+            c.reject_after_store_pc=store.instruction;
+            if(!compare(n,c,native,reference,stops,false,{},true))return false;
+            c.reject_after_store_pc=0;
+        }
+    }
+    for(auto pc:{0x179a40u,0x179a47u,0x179a4cu,0x179a74u,0x179a75u,
+                 0x179abcu,0x179abdu,0x179abeu,0x179ac3u,0x179ac4u})
+        if(!covered.contains(pc))throw std::runtime_error("Missing marked-record stack store");
+    std::fprintf(stderr,"179A40 checked %llu store interruptions at %zu sites\n",
+                 (unsigned long long)stops.faults,covered.size());
+    return stops.faults && stops.faults==stops.compared;
+}
 }
 int main(int argc,char **argv)try {
     const unsigned cases=argc>1?unsigned(std::stoul(argv[1])):4000;
@@ -101,8 +133,9 @@ int main(int argc,char **argv)try {
     std::mt19937 rng(0x179a40u+(census_mode?1u:0u)+(mode=="verify"?2u:0u));
     Totals t;
     for(unsigned n=0;n<cases;++n)
-        if(!compare(n,author(rng,n),native,reference,t))return 1;
+        if(!compare(n,author(rng,n),native,reference,t,false,{},true))return 1;
     if(!census_mode)check_refusals(author(rng,1),native);
+    if(mode.empty() && !interrupted_pushes())return 1;
     report(cases,t,marked::coverage().load(),unsigned(marked::branch_count),mode);
     return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}

@@ -1,10 +1,14 @@
+#include "halo2/native_execution_lane.hpp"
 #include "halo2/native_parallel.hpp"
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -19,6 +23,58 @@ void need(bool condition,const std::string& message) {
 float divide(float a,float b){volatile float x=a,y=b;volatile float z=x/y;return z;}
 std::uint16_t x87_status(){std::uint16_t word;asm volatile("fnstsw %0":"=m"(word));return word;}
 long double x87_divide(long double a,long double b){volatile long double x=a,y=b;volatile long double z=x/y;return z;}
+
+void error_retirement() {
+    using namespace halo2;
+    struct Payload {
+        unsigned index;
+        std::weak_ptr<std::atomic<unsigned>> cleanup;
+        ~Payload() {
+            if(index==0)return;
+            if(auto calls=cleanup.lock()) {
+                // The discarded error can release owners that use the pool.
+                native_parallel_for(4,[&](std::size_t){++*calls;});
+                _mm_setcsr((_mm_getcsr()^0x6000u)&~0x3fu);
+                asm volatile("fnclex");
+                errno=EIO;
+            }
+        }
+    };
+    NativeExecutionLane lane;
+    const auto saved=_mm_getcsr();
+    for(unsigned mode=0;mode<3;++mode) {
+        auto cleanup=std::make_shared<std::atomic<unsigned>>(0);
+        std::array<std::weak_ptr<Payload>,2> errors;
+        const auto fail=[&](std::size_t i) {
+            auto p=std::make_shared<Payload>(unsigned(i),cleanup);
+            errors[i]=p;
+            if(!i) {
+                (void)divide(1.f,0.f);
+                (void)x87_divide(1.L,0.L);
+                errno=EDOM;
+            }
+            throw p;
+        };
+        _mm_setcsr(saved&~0x3fu);
+        asm volatile("fnclex");
+        errno=0;
+        try {
+            if(mode==0)native_parallel_for_owner_first(2,fail);
+            if(mode==1)native_overlap_run([&]{fail(0);},[&]{fail(1);});
+            if(mode==2)lane.run([&]{fail(0);},[&]{fail(1);});
+            need(false,"task error lost");
+        }catch(const std::shared_ptr<Payload>& first) {
+            const auto flags=_mm_getcsr();
+            need(errno==EDOM && (flags&0x6004u)==((saved&0x6000u)|4u) &&
+                 (x87_status()&4u),"error cleanup changed the merged job environment");
+            need(first->index==0 && *cleanup==4,"retire discarded errors before rethrow");
+        }
+        need(errors[0].expired() && errors[1].expired(),"error survived the completed submission");
+    }
+    _mm_setcsr(saved);
+    asm volatile("fnclex");
+    errno=0;
+}
 }
 
 int main() {
@@ -86,6 +142,24 @@ int main() {
     }
     need(ran==20,"every task finished before rethrow");
 
+    if(workers) {
+        error_retirement();
+        // vector rejects this size before allocating. A rejected submission
+        // must leave no callback for the next set of display jobs.
+        const auto too_many=std::vector<std::exception_ptr>{}.max_size()+1;
+        std::atomic<unsigned> rejected{},completed{};
+        const std::function<void(std::size_t)> invalid=[&](std::size_t){++rejected;};
+        for(unsigned trial=0;trial<32;++trial) {
+            try {
+                if(trial&1)halo2::native_parallel_for_owner_first(too_many,invalid);
+                else native_parallel_for(too_many,invalid);
+                need(false,"oversized submission should fail before running");
+            } catch(const std::length_error&) {}
+            halo2::native_parallel_for_owner_first(4,[&](std::size_t){++completed;});
+        }
+        need(rejected==0 && completed==128,"only published generations run after a failed submission");
+    }
+
     // Nested calls run inline on the calling task's thread.
     std::vector<int> nested(8,0);
     native_parallel_for(4,[&](std::size_t i){
@@ -95,18 +169,76 @@ int main() {
     });
     for(int i=0;i<8;++i)need(nested[i]==i,"nested outputs complete");
 
+    // Reserving index zero keeps display-only callbacks on their owner.
+    // No worker may inherit that callback in the race to claim a task.
+    for(unsigned trial=0;trial<64;++trial) {
+        const auto owner=std::this_thread::get_id();
+        std::atomic<bool> remote{};
+        std::atomic<unsigned> calls{};
+        errno=0;
+        try {
+            halo2::native_parallel_for_owner_first(9,[&](std::size_t i) {
+                ++calls;
+                if(!i) {
+                    if(owner!=std::this_thread::get_id())throw 99;
+                    const auto stop=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+                    while(workers && !remote && std::chrono::steady_clock::now()<stop)
+                        std::this_thread::yield();
+                    halo2::native_parallel_for_owner_first(3,[&](std::size_t) {
+                        if(owner!=std::this_thread::get_id())throw 100;
+                    });
+                    errno=EDOM;
+                    if(trial&1)throw 0;
+                } else if(owner!=std::this_thread::get_id())remote=true;
+                if(i==8){errno=ERANGE;throw 8;}
+            });
+            need(false,"owner-first batch lost a failure");
+        } catch(int index) {
+            need(index==((trial&1)?0:8),"owner-first failure order");
+        }
+        need(calls==9 && remote==workers && errno==ERANGE,"owner-first join or errno");
+    }
+
     // native_overlap_run: the job runs on the overlap thread while overlap
     // runs on the caller; results, FP sticky flags, errno and exceptions
     // behave as if job then overlap had run inline.
     {
         using halo2::native_overlap_run;
         const auto self=std::this_thread::get_id();
-        std::thread::id job_thread,overlap_thread;int order=0,job_order=0,overlap_order=0;
+        std::thread::id job_thread,overlap_thread;std::atomic<int> order{};int job_order=0,overlap_order=0;
         native_overlap_run([&]{job_thread=std::this_thread::get_id();job_order=++order;},
                            [&]{overlap_thread=std::this_thread::get_id();overlap_order=++order;});
         need(overlap_thread==self,"overlap runs on the calling thread");
         need(job_thread!=self || !workers,"job runs on the overlap thread");
         need(job_order && overlap_order,"job and overlap both ran before the call returned");
+        using halo2::native_overlap_finished_by;
+        using namespace std::chrono_literals;
+        using Clock=std::chrono::steady_clock;
+        need(native_overlap_finished_by(Clock::now()),"no pending job outside overlap");
+        std::atomic<bool> release{!workers};
+        unsigned ticks=0;
+        native_overlap_run([&] {
+            release.wait(false);
+        },[&] {
+            // Keep this job outstanding across several owner deadlines. An
+            // early wakeup or serial execution cannot create extra ticks.
+            for(int i=0;i<3;++i) {
+                const auto deadline=Clock::now()+1ms;
+                if(native_overlap_finished_by(deadline))break;
+                need(Clock::now()>=deadline,"deadline did not fire early");
+                ++ticks;
+            }
+            release.store(true);release.notify_one();
+            need(native_overlap_finished_by(Clock::now()+5s),"completion wakes timed wait");
+            need(native_overlap_finished_by(Clock::now()),"completion remains observable until join");
+        });
+        need(ticks==(workers?3u:0u),"independent deadlines while a job is outstanding");
+        if(workers)try {
+            native_overlap_run([]{throw std::runtime_error("timed job");},[&] {
+                need(native_overlap_finished_by(Clock::now()+5s),"failed job wakes timed wait");
+            });
+            need(false,"timed wait consumed the job exception");
+        }catch(const std::runtime_error& e){need(std::string(e.what())=="timed job","deferred job exception reaches join");}
         // SSE sticky flags raised by the job are present on the caller afterwards.
         _mm_setcsr(_mm_getcsr()&~0x3fu);
         native_overlap_run([&]{volatile float z=divide(1.f,0.f);(void)z;},[]{});
@@ -124,7 +256,10 @@ int main() {
         bool overlap_done=false;
         try{native_overlap_run([]{throw std::runtime_error("job");},[&]{overlap_done=true;});need(false,"job exception propagated");}
         catch(const std::runtime_error& e){need(std::string(e.what())=="job","job exception rethrown");}
-        need(overlap_done,"overlap completed despite the job's exception");
+        const auto* forced=std::getenv("HALO2_REFERENCE_SERIAL_NATIVE");
+        // The serial reference invokes job() first. An exception stops
+        // there, while an already launched concurrent overlap must join.
+        need(overlap_done==!(forced && *forced),"overlap exception completion order");
         bool job_done=false;
         try{native_overlap_run([&]{job_done=true;},[]{throw std::runtime_error("overlap");});need(false,"overlap exception propagated");}
         catch(const std::runtime_error& e){need(std::string(e.what())=="overlap","overlap exception rethrown");}
@@ -178,7 +313,9 @@ int main() {
             catch(const std::runtime_error& e){need(std::string(e.what())=="second","second job's exception precedes overlap's");}
             try{native_overlap_run2([]{throw std::runtime_error("first");},[]{throw std::runtime_error("second");},[]{});need(false,"overlap2 exception propagated");}
             catch(const std::runtime_error& e){need(std::string(e.what())=="first","first job's exception precedes the others");}
-            int done=0;native_overlap_run2([&]{done|=1;},[&]{done|=2;},[&]{done|=4;});need(done==7,"overlap2 reusable after exceptions");
+            std::atomic<int> done{0};
+            native_overlap_run2([&]{done|=1;},[&]{done|=2;},[&]{done|=4;});
+            need(done==7,"overlap2 reusable after exceptions");
         }
     }
 

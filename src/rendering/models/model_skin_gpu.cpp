@@ -1,4 +1,5 @@
 #include "rendering/models/model_skin_gpu.hpp"
+#include "rendering/renderer/host_buffer_memory.hpp"
 #include <algorithm>
 #include <bit>
 #include <cerrno>
@@ -133,17 +134,25 @@ struct ModelSkinGpu::Impl {
         checked_input_allocation(created);
         VkMemoryRequirements requirements;vkGetBufferMemoryRequirements(device,next.buffer,&requirements);
         VkPhysicalDeviceMemoryProperties types;vkGetPhysicalDeviceMemoryProperties(physical,&types);
-        unsigned type=types.memoryTypeCount;
-        constexpr auto flags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        for(unsigned i=0;i<types.memoryTypeCount;++i)if((requirements.memoryTypeBits&(1u<<i)) &&
-            (types.memoryTypes[i].propertyFlags&flags)==flags){type=i;break;}
-        if(type==types.memoryTypeCount)throw FormatError("model skin GPU has no coherent input memory");
-        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        allocation.allocationSize=requirements.size;allocation.memoryTypeIndex=type;
+        // The shader consumes every record on every dispatch. On the retained
+        // path the CPU compares its own shadow and only writes dirty ranges.
+        // Keep the streamed reference path on the first coherent type.
+        const auto *host=std::getenv("HALO2_REFERENCE_HOST_SKIN_INPUTS");
+        const auto access=retain_mapping && !(host && *host)
+            ?detail::HostBufferAccess::gpu_read_many:detail::HostBufferAccess::automatic;
         VkResult allocated;
-        if(injection==PrepareInjection::allocation)allocated=VK_ERROR_OUT_OF_HOST_MEMORY;
-        else if(injection==PrepareInjection::device_allocation)allocated=VK_ERROR_OUT_OF_DEVICE_MEMORY;
-        else {++stats.input_allocations;allocated=vkAllocateMemory(device,&allocation,nullptr,&next.memory);}
+        try {
+            allocated=detail::allocate_host_buffer(types,requirements.memoryTypeBits,info.usage,[&](unsigned type) {
+                if(injection==PrepareInjection::allocation)return VK_ERROR_OUT_OF_HOST_MEMORY;
+                if(injection==PrepareInjection::device_allocation)return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+                VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+                allocation.allocationSize=requirements.size;allocation.memoryTypeIndex=type;
+                ++stats.input_allocations;
+                return vkAllocateMemory(device,&allocation,nullptr,&next.memory);
+            },access);
+        } catch(const detail::NoHostBufferMemory&) {
+            throw FormatError("model skin GPU has no coherent input memory");
+        }
         if(allocated!=VK_SUCCESS)next.memory={};
         checked_input_allocation(allocated);
         const auto bound=injection==PrepareInjection::bind_allocation?VK_ERROR_OUT_OF_HOST_MEMORY:

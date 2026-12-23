@@ -1,6 +1,8 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
+#include "physics/runtime/native_tu15_frame_countdown_step.hpp"
+#include <type_traits>
 
 namespace halo2::native_animation_request {
 using namespace native_object_tick_detail::boundary;
@@ -115,9 +117,9 @@ template<class State,bool Observed> struct Frame {
         flags.minus(read(site,address,size),value,size);
     }
 
-    void open() {
+    void open(const std::uint32_t *handle=nullptr) {
         pc(entry);g[esp]=flags.minus(g[esp],frame_size,4);
-        g[ecx]=read(0x113d36u,stack(0x84u));
+        g[ecx]=handle?*handle:read(0x113d36u,stack(0x84u));
         push(0x113d3du,g[ebx]);
         push(0x113d3eu,g[ebp]);
         push(0x113d3fu,g[esi]);
@@ -176,7 +178,12 @@ template<class State,bool Observed> struct Frame {
             }
         }
     }
-    template<class Resolve> void resolve_local_activity(Resolve &resolve) {
+    void read_resolution_arguments() {
+        g[edx]=read(0x113e55u,stack(request_argument));
+        s.set(edx,read(0x113e5cu,g[edx]+9u,1),1);
+        g[eax]=read(0x113e5fu,stack(unit_argument));
+    }
+    template<class Resolve,class Inputs> void resolve_local_activity(Resolve &resolve,Inputs inputs) {
         flags.minus(read(0x113defu,g[ebx]+0x14u),none,4);
         pc(0x113df3u);
         if(!flags.zf)return;
@@ -212,9 +219,8 @@ template<class State,bool Observed> struct Frame {
         flags.minus(read(0x113e4bu,stack(0x14u)),default_activity,4);
         pc(0x113e53u);
         if(flags.zf) {
-            g[edx]=read(0x113e55u,stack(request_argument));
-            s.set(edx,read(0x113e5cu,g[edx]+9u,1),1);
-            g[eax]=read(0x113e5fu,stack(unit_argument));
+            if constexpr(std::is_same_v<Inputs,std::nullptr_t>) read_resolution_arguments();
+            else if(!inputs->resolution(*this)) read_resolution_arguments();
             push(0x113e66u,0);
             call(0x113e68u,resolve);
             write(0x113e6du,stack(0x14u),g[eax]);
@@ -229,11 +235,16 @@ template<class State,bool Observed> struct Frame {
         if(!flags.zf)write(0x113e8bu,stack(0x14u),g[esi]);
     }
 
-    template<class Query,class Resolve> void prepare(Query &query,Resolve &resolve) {
-        open();
+    template<class Query,class Resolve,class Inputs=std::nullptr_t>
+    void prepare(Query &query,Resolve &resolve,Inputs inputs=nullptr) {
+        if constexpr(std::is_same_v<Inputs,std::nullptr_t>) open();
+        else open(&inputs->call.handle);
         call(0x113db2u,query);
-        read_requested_activities();
-        resolve_local_activity(resolve);
+        // The query can replace both the pointer and its pointee. A
+        // vehicle caller reopens this block only after the child returns.
+        if constexpr(std::is_same_v<Inputs,std::nullptr_t>) read_requested_activities();
+        else if(!inputs->activities(*this)) read_requested_activities();
+        resolve_local_activity(resolve,inputs);
     }
 
     template<class PrepareGraph> void prepare_channel_graph(PrepareGraph &prepare_graph) {
@@ -864,7 +875,10 @@ template<class State,bool Observed> struct Frame {
                 push(0x1144efu,0xc1630u);
                 push(0x1144f4u,g[ebp]);
                 pc(0x1144f5u);g[eax]=g[edi];
-                call(0x1144f7u,0x1ceb70u,route);
+                if constexpr(!Observed) {
+                    if(!native_frame_countdown_step::transfer_live(s,0x1144f7u,0x1144fcu,g[eax]))
+                        call(0x1144f7u,0x1ceb70u,route);
+                } else call(0x1144f7u,0x1ceb70u,route);
             }
         }
         test_field(0x1144fcu,g[edi]+0x11u,0xau);
@@ -945,7 +959,10 @@ template<class State,bool Observed> struct Frame {
                 push(0x114577u,0xc1630u);
                 push(0x11457cu,g[ebp]);
                 pc(0x11457du);g[eax]=g[edi];
-                call(0x11457fu,0x1ceb70u,route);
+                if constexpr(!Observed) {
+                    if(!native_frame_countdown_step::transfer_live(s,0x11457fu,0x114584u,g[eax]))
+                        call(0x11457fu,0x1ceb70u,route);
+                } else call(0x11457fu,0x1ceb70u,route);
             }
         }
         s.set(eax,read(0x114584u,g[edi]+0x14u,2),2);
@@ -1029,7 +1046,10 @@ template<class State,bool Observed> struct Frame {
                 push(0x114683u,0xc1630u);
                 push(0x114688u,g[ebp]);
                 pc(0x114689u);g[eax]=g[edi];
-                call(0x11468bu,0x1ceb70u,route);
+                if constexpr(!Observed) {
+                    if(!native_frame_countdown_step::transfer_live(s,0x11468bu,0x114690u,g[eax]))
+                        call(0x11468bu,0x1ceb70u,route);
+                } else call(0x11468bu,0x1ceb70u,route);
             }
         }
         s.set(eax,read(0x114690u,g[edi]+0x14u,2),2);
@@ -1076,7 +1096,7 @@ template<class State,bool Observed> struct Frame {
         pc(0x114643u);
         if(flags.zf)update_secondary_slot(route);
     }
-    template<class Route> void close(Route &route) {
+    template<class Route,class Inputs=std::nullptr_t> void close(Route &route,Inputs inputs=nullptr) {
         g[esi]=read(0x114717u,stack(unit_argument));
         pc(0x11471eu);g[eax]=g[esi];
         call(0x114720u,0x110350u,route);
@@ -1084,6 +1104,8 @@ template<class State,bool Observed> struct Frame {
         pc(0x114729u);s.set(ebx,flags.logic(s.reg(ebx,1)|s.reg(eax,1),1),1);
         pc(0x11472bu);g[eax]=g[esi];
         call(0x11472du,0x1111d0u,route);
+        if constexpr(!std::is_same_v<Inputs,std::nullptr_t>)
+            if(inputs->restore(*this))return;
         g[edi]=pop(0x114732u);
         g[esi]=pop(0x114733u);
         g[ebp]=pop(0x114734u);
@@ -1094,7 +1116,7 @@ template<class State,bool Observed> struct Frame {
         g[esp]+=8u;
     }
 
-    template<class Route> void run(Route &route) {
+    template<class Route,class Inputs=std::nullptr_t> void run(Route &route,Inputs inputs=nullptr) {
         auto child=[&](std::uint32_t target,std::uint32_t site) {
             return [&,target,site](State &state){route(state,target,site);};
         };
@@ -1104,7 +1126,7 @@ template<class State,bool Observed> struct Frame {
         auto clock=child(0xe8f70u,0x113f0au);
         auto info=child(0xb8780u,0x113f2fu);
         auto select=child(0xe9050u,0x113facu);
-        prepare(query,resolve);
+        prepare(query,resolve,inputs);
         const auto activity=select_activity(graph,clock,info,select);
         if(activity!=ActivityRoute::missing_channel&&activity!=ActivityRoute::check_channel) {
             switch(activity) {
@@ -1127,7 +1149,7 @@ template<class State,bool Observed> struct Frame {
         if(needs_transition(route))submit_transition(route);
         else idle_transition(route);
         update_pose_slots(route);
-        close(route);
+        close(route,inputs);
     }
 };
 

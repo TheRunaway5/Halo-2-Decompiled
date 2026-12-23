@@ -230,6 +230,9 @@ def main():
         from native_model_color_production import install as install_color
         output, entries = install_color(original_source, output, owner=owner, literal=args.specialize)
         receipt['native_model_color_entries'] = entries
+        from native_frame_model_render import install as install_model_lighting
+        output, entries = install_model_lighting(original_source, output)
+        receipt['native_model_lighting_entries'] = entries
     if owner == 'sandbox_special':
         from native_virtual_alloc_wrapper_replacements import install as install_virtual_alloc
         output, entries = install_virtual_alloc(original_source, output, literal=args.specialize)

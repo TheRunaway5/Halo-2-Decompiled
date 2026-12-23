@@ -30,9 +30,12 @@ ROOT_OBSERVED = '''    if (!halo2::native_attachment_root_detail::reference_mode
 EYE = 'cd4a0'
 EYE_INCLUDE = '#include "gameplay/units/native_tu15_observed_biped_eye.hpp"\n'
 EYE_CANONICAL = 'bbf2b697b06f1da4142c2625b0a016eff8f08ec0a619f14a8475e7bdb67c2cf4'
-EYE_PREPARED = '3d8d8a4d919661b824560fdecb5ec7a3f0421d9cab54bd122ac4bb776d56dde7'
+# Sandbox routes the sealed CD5B9 call to the native LiveSupport correction.
+EYE_PREPARED = '16cfbf1ea5fd638938539b327f905fb50375d46b50b7fc7404863909b8e8b582'
 LIVE_EYE_CANONICAL = '05fe26759161faa58781500768ee00fe0f54a50a528215befb5161afc386b067'
-LIVE_EYE_PREPARED = {'74b64b7c125e21076c12a9df04f79179d8957a9eb2d0cfdfc4a0a2286d44f7aa',
+# The live CD4A0 bridge passes its original E18D0 children to the frame
+# owner. Keep this full-body check independent of the bridge generator.
+LIVE_EYE_PREPARED = {'b901590279484e0da792678b2b6eb1a6e002c7d8b4ad06ce1f9830249cbf02e4',
                      '134f471ab603ced4330c7b78088f5f7605e41b5629f2f4c00c459ca2726f41a7'}
 EYE_BRIDGE_END = '    // END native frame misc cd4a0\n'
 EYE_RAYS = 's.instruction_literal(0xcd606u);'

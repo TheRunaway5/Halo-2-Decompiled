@@ -11,6 +11,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import struct
 import uuid
 import zlib
@@ -68,15 +69,21 @@ def _pin(path):
 
 def _files(root):
     result = {}
-    _owned(root, root, directory=True)
-    _require(root.is_dir(), 'missing compiled content: ' + str(root))
-    for current, directories, names in os.walk(root, followlinks=False):
-        for name in directories:
-            _owned(Path(current) / name, root, directory=True)
-        for name in names:
-            path = _owned(Path(current) / name, root)
-            _require(path.is_file(), 'nonregular content file')
-            result[path.relative_to(root).as_posix()] = path
+    pending = [root]
+    while pending:
+        # Check the shared ancestors once per directory, then inspect each
+        # entry without following links, including broken or directory links.
+        directory = _owned(pending.pop(), root, directory=True)
+        _require(directory.is_dir(), 'missing compiled content: ' + str(directory))
+        relative = directory.relative_to(root)
+        for path in directory.iterdir():
+            mode = path.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                pending.append(path)
+            else:
+                _require(stat.S_ISREG(mode), 'nonregular content file')
+                result[(relative / path.name).as_posix()] = path
+        _owned(directory, root, directory=True)
     return result
 
 

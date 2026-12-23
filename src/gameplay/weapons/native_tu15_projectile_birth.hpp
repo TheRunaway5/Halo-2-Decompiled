@@ -98,6 +98,9 @@ inline void set_source_weapon(physics_world_runtime_detail::WorldState &state) {
 
 template<class State, class Factory>
 bool invoke_factory(State &state, Factory factory) {
+    if constexpr (requires { typename State::FrameFiring; }) {
+        if (const auto result = State::FrameFiring::template requested<true>(state, factory)) return *result;
+    }
     auto &gp = state.gp;
     state.instruction_literal(0x10a2b0u);
     state.set(0, physics_step_detail::r(state.memory, gp[4] + 0x25u, 1), 1, 0);
@@ -118,6 +121,9 @@ bool invoke_factory(State &state, Factory factory) {
 
 template<class State, class Activation>
 void activate_if_requested(State &state, Activation activate) {
+    if constexpr (requires { typename State::FrameFiring; }) {
+        if (State::FrameFiring::template requested<false>(state, activate)) return;
+    }
     state.instruction_literal(0x10a379u);
     state.set(0, physics_step_detail::r(state.memory, state.gp[4] + 0x13u, 1), 1, 0);
     state.instruction_literal(0x10a37du);
@@ -133,6 +139,9 @@ void activate_if_requested(State &state, Activation activate) {
 
 template<class State, class Launch>
 void launch(State &state, Launch launch_projectile) {
+    if constexpr (requires { typename State::FrameFiring; }) {
+        if (State::FrameFiring::deferred_motion(state)) return;
+    }
     state.instruction_literal(0x10a395u);
     native_two_bone_solve::push_word(state, 0x10a395u, 0x10a39au);
     launch_projectile(state);

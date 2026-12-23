@@ -68,7 +68,9 @@ void validate_values(const SceneObjects::AuthorityCheckpoint &saved,const LevelC
             !slots.emplace(o.handle,i).second)
             throw FormatError("Scene continuation has an invalid live generation or pose");
         const auto &p=content.objects[o.placement];
-        if(p.name>=0) {
+        if(o.forge_copy && (p.type!=1 && p.type!=11))
+            throw FormatError("Scene continuation changed a Forge copy type");
+        if(!o.forge_copy && p.name>=0) {
             if(std::size_t(p.name)>=names.size() || names[p.name]!=null_datum)
                 throw FormatError("Scene continuation has duplicate or invalid authored names");
             names[p.name]=o.handle;

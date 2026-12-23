@@ -1,5 +1,6 @@
 #include "halo2/source_effect_frame_tu15.hpp"
 #include "halo2/source_world_particle_draws_tu15.hpp"
+#include "particle_material_owner.hpp"
 #include "halo2/source_particle_render_state_tu15.hpp"
 #include "halo2/source_particle_sprite_context.hpp"
 #include "halo2/particle_movement.hpp"
@@ -130,7 +131,8 @@ struct SourceWorldParticleDrawsTu15::Impl {
     std::set<System> systems;
     std::set<std::uint32_t> first_person_effects;
     std::set<System> first_person_systems;
-    std::map<std::uint32_t,Resource> resources;
+    using Resources=std::map<std::uint32_t,std::shared_ptr<const Resource>>;
+    Resources resources;
     std::map<FailureKey,std::string> rejected;
     std::vector<ResourceFailure> failures;
 
@@ -145,7 +147,7 @@ struct SourceWorldParticleDrawsTu15::Impl {
         rejected.emplace(key,reason);
         if(failures.size()<64)failures.push_back({id,phase,reason});
     }
-    Resource load_resource(std::uint32_t datum) {
+    std::shared_ptr<const Resource> load_resource(std::uint32_t datum) {
         Resource resource;
         try {
             const auto tag=cache.query_tag({.handle=TagHandle{datum},.require_address=true});
@@ -161,8 +163,7 @@ struct SourceWorldParticleDrawsTu15::Impl {
                 if(!context->has_bitmap)resource.sprite.bitmap_type=-1;
                 validate_particle_draw_resource(resource.sprite,resource.context);
             }
-            resource.material=std::make_shared<const ParticleMaterial>(
-                cache.load_particle_material(datum,15,0,resource.model?1:0));
+            resource.material=particle_material_owner(cache,datum,15,0,resource.model?1:0);
             const auto type=resource.material->vertex.classification;
             if(resource.model?type!=1:type!=7 && type!=8 && type!=9)
                 throw FormatError("Particle requires its supported vertex owner");
@@ -176,7 +177,7 @@ struct SourceWorldParticleDrawsTu15::Impl {
         // of the FormatError conversion above so device/system errors cannot
         // accidentally become a recoverable authored-content rejection.
         if(material_validator)material_validator(resource.material);
-        return resource;
+        return std::make_shared<const Resource>(std::move(resource));
     }
     Plan plan(std::uint32_t effect,bool first_person,bool swarm_only)const {
         Plan result;
@@ -229,7 +230,7 @@ struct SourceWorldParticleDrawsTu15::Impl {
         const auto tag=cache.query_tag({.handle=TagHandle{effect},.require_address=true});
         if(!tag || (tag->group!="effe" && tag->group!="prt3" && tag->group!="PRTM" && tag->group!="bsdt"))return false;
         const auto pending=plan(effect,first_person,swarm_only);
-        std::map<std::uint32_t,Resource> staged_resources;
+        Resources staged_resources;
         std::set<System> staged_systems;
         for(const auto& [system,datum]:pending.systems) {
             if(!resources.contains(datum) && !staged_resources.contains(datum)) {
@@ -278,7 +279,7 @@ struct SourceWorldParticleDrawsTu15::Impl {
             if(resources.contains(tag.datum)){++result.admitted;continue;}
             if(rejected.contains({tag.datum,ResourcePhase::catalog})){++result.rejected;continue;}
             try {
-                std::map<std::uint32_t,Resource> staged;
+                Resources staged;
                 staged.emplace(tag.datum,load_resource(tag.datum));resources.merge(staged);
                 ++result.admitted;
             }catch(const ParticleResourceError& error) {
@@ -333,7 +334,7 @@ SourceWorldParticleDrawsTu15::CatalogAdmission SourceWorldParticleDrawsTu15::pre
 }
 std::vector<std::shared_ptr<const ParticleMaterial>> SourceWorldParticleDrawsTu15::resident_materials()const {
     std::vector<std::shared_ptr<const ParticleMaterial>> result;result.reserve(impl_->resources.size());
-    for(const auto& [datum,resource]:impl_->resources){(void)datum;result.push_back(resource.material);}
+    for(const auto& [datum,resource]:impl_->resources){(void)datum;result.push_back(resource->material);}
     return result;
 }
 std::span<const SourceWorldParticleDrawsTu15::ResourceFailure> SourceWorldParticleDrawsTu15::resource_failures()const noexcept {
@@ -403,8 +404,8 @@ std::vector<ParticleDraw> SourceWorldParticleDrawsTu15::draw(PhysicsLiveWorldTu1
 }
 std::vector<ParticleDraw> SourceWorldParticleDrawsTu15::draw_first_person(PhysicsLiveWorldTu15 &world,
     const SourcePortalVisibilitySet &visibility,const MuzzleEffectView &view,
-    unsigned local_view,float angle,float lighting_scale) {
-    return draw_pass(world,visibility,view,local_view,angle,lighting_scale,true,false,false);
+    unsigned local_view,float angle,float lighting_scale,std::span<const FirstPersonParticlePose> poses) {
+    return draw_pass(world,visibility,view,local_view,angle,lighting_scale,true,false,false,poses);
 }
 void SourceWorldParticleDrawsTu15::prepare_view(PhysicsLiveWorldTu15 &world,
     const SourcePortalVisibilitySet &visibility,const MuzzleEffectView &view,
@@ -424,10 +425,123 @@ void SourceWorldParticleDrawsTu15::prepare_view(PhysicsLiveWorldTu15 &world,
     put(world,reset.gp[4],0x60300000u);world.run_actual(0x1373f0u,reset);
     world.call_actual(0x136ea0u,std::array{0x556e18u});
 }
+void SourceWorldParticleDrawsTu15::command_visibility(PhysicsLiveWorldTu15 &world,
+    const SourcePortalVisibilitySet &visibility,const MuzzleEffectView &view,
+    unsigned local_view,float angle,float lighting_scale,bool foreground) {
+    // 1770C0 owns the distance and skipped-view stamp paths. Its queue is
+    // scratch. It is reset again by the next ordinary or foreground pass.
+    // Never resubmit lens requests, execute a draw or age the geometry cache.
+    put(world,0x4c2aa0u,0);put(world,0x4c2aa4u,0);
+    prepare_view(world,visibility,view,local_view,angle,lighting_scale);
+    put(world,0x4c66f4u,local_view);
+    const auto& m=world.memory();
+    const auto mode=word(m,0x4f3218u);
+    if(!mode)throw FormatError("Command particle visibility lost the original 40F08 mode owner");
+    if(word(m,mode+8)!=3)world.call_actual(0x1770c0u,std::array{0u});
+    if(foreground)world.call_actual(0x1770c0u,std::array{1u});
+}
+// The 1E4C0 queue and the live particle pools can both change after admission.
+// Keep the ordered 176B30 operands, including the sort fields outside the
+// callback's payload. No queue offsets or World-backed views cross this point.
+struct SourceWorldParticleDrawsTu15::DrawInputs::Command {
+    SourceParticleRenderStateTu15 state;
+    std::shared_ptr<const Impl::Resource> resident;
+    std::uint32_t owner,effect;
+    float depth;
+    Vec3 center;
+
+    void initialize(ParticleRenderValueCache& values) const {
+        const auto &resource=*resident;
+        if(!resource.model) {
+            values.system_identity=state.state.system_identity;values.location_identity=state.state.location_identity;
+            complete_particle_values(values.values,resource.sprite.required_values&0x107f0u,state.state.sources);
+        }
+    }
+    void append(std::vector<ParticleDraw> &out,const MuzzleEffectView &view,
+        const ShaderFunctionTables &tables,std::span<const FirstPersonParticlePose> poses,bool hide) {
+        ParticleRenderValueCache values;
+        initialize(values);
+        present_first_person_emitters(state.state,state.definition,owner,effect,poses);
+        emit(out,view,tables,values,hide);
+    }
+    void emit(std::vector<ParticleDraw> &out,const MuzzleEffectView &view,
+        const ShaderFunctionTables &tables,ParticleRenderValueCache& values,bool hide) const {
+        const auto &resource=*resident;
+        for_each_particle_render_input(state.definition,state.state,values,tables,
+            [&](auto,const ParticleSpriteInput &input,ParticleValueCache &cache_values,const ParticleValueSources &sources) {
+                ParticleDraw d;d.effect_owner=owner;d.effect_definition=effect;d.material=resource.material;
+                std::copy(resource.material->pass.constants[1].begin(),resource.material->pass.constants[1].end(),d.vertex.constants.begin()+18);
+                std::copy(view.camera.begin(),view.camera.end(),d.vertex.constants.begin());
+                std::copy(view.fog.begin(),view.fog.end(),d.vertex.constants.begin()+12);
+                const auto orientation=particle_view_constants(view.orientation);std::copy(orientation.begin(),orientation.end(),d.vertex.constants.begin()+148);
+                d.vertex.constants[174]={1,0,0,0};d.vertex.constants[175]={0,1,0,0};d.vertex.constants[176]={0,0,1,0};
+                if(resource.model) {
+                    if(!sources.particle)throw FormatError("Source particle model lost its actual simulation seed owner");
+                    const auto model=particle_model_submission(*resource.model,input,sources.particle->random[3],
+                        cache_values,sources,tables);
+                    d.model=resource.model;d.model_first=model.first;d.model_count=model.count;
+                    std::copy(model.transform.begin(),model.transform.end(),d.vertex.attributes.begin()+12);
+                    d.vertex.attributes[2]=input.color;
+                }else {
+                    auto completed=input;completed.width=resource.context.width;
+                    completed.selected_sequence=resource.context.selected_sequence;
+                    const auto sprite=particle_sprite_submission(resource.sprite,completed,cache_values,sources,tables);
+                    d.vertex.attributes=particle_sprite_vertex_attributes(sprite);
+                }
+                d.vertex.clip_range=view.clip_range;
+                d.vertex.surface_fog={float(view.width),float(view.height),1,1};d.depth={view.clip_range,{0,0,1,1}};
+                d.scene_sort_depth=depth;
+                d.scene_sort_owner=ParticleDraw::SortOwner{state.state.system_identity,state.state.location_identity,center};
+                if(!hide)out.push_back(std::move(d));
+            });
+    }
+};
+SourceWorldParticleDrawsTu15::DrawInputs::DrawInputs()=default;
+SourceWorldParticleDrawsTu15::DrawInputs::DrawInputs(DrawInputs &&)noexcept=default;
+SourceWorldParticleDrawsTu15::DrawInputs &
+SourceWorldParticleDrawsTu15::DrawInputs::operator=(DrawInputs &&)noexcept=default;
+SourceWorldParticleDrawsTu15::DrawInputs::~DrawInputs()=default;
+std::size_t SourceWorldParticleDrawsTu15::DrawInputs::size()const noexcept{return commands_.size();}
+
+SourceWorldParticleDrawsTu15::DrawInputs SourceWorldParticleDrawsTu15::admit_world(
+    PhysicsLiveWorldTu15 &world,const SourcePortalVisibilitySet &visibility,const MuzzleEffectView &view,
+    unsigned local_view,float angle,float lighting_scale,bool lens_gates_prepared,bool main_commands_prepared) {
+    DrawInputs inputs;
+    draw_pass(world,visibility,view,local_view,angle,lighting_scale,false,lens_gates_prepared,
+        main_commands_prepared,{},&inputs);
+    return inputs;
+}
+std::vector<ParticleDraw> SourceWorldParticleDrawsTu15::finish_world(DrawInputs inputs) {
+    return finish_first_person(std::move(inputs),{});
+}
+std::vector<ParticleDraw> SourceWorldParticleDrawsTu15::replay_world(const DrawInputs& inputs) {
+    std::vector<ParticleDraw> out;
+    for(const auto& command:inputs.commands_) {
+        ParticleRenderValueCache values;
+        command.initialize(values);
+        command.emit(out,inputs.view_,*inputs.tables_,values,inputs.hide_);
+    }
+    return out;
+}
+SourceWorldParticleDrawsTu15::FirstPersonInputs SourceWorldParticleDrawsTu15::admit_first_person(
+    PhysicsLiveWorldTu15 &world,const SourcePortalVisibilitySet &visibility,const MuzzleEffectView &view,
+    unsigned local_view,float angle,float lighting_scale) {
+    FirstPersonInputs inputs;
+    draw_pass(world,visibility,view,local_view,angle,lighting_scale,true,false,false,{},&inputs);
+    return inputs;
+}
+std::vector<ParticleDraw> SourceWorldParticleDrawsTu15::finish_first_person(FirstPersonInputs inputs,
+    std::span<const FirstPersonParticlePose> poses) {
+    std::vector<ParticleDraw> out;
+    for(auto &command:inputs.commands_)
+        command.append(out,inputs.view_,*inputs.tables_,poses,inputs.hide_);
+    return out;
+}
 std::vector<ParticleDraw> SourceWorldParticleDrawsTu15::draw_pass(PhysicsLiveWorldTu15 &world,
     const SourcePortalVisibilitySet &visibility,const MuzzleEffectView &view,
     unsigned local_view,float angle,float lighting_scale,bool first_person,
-    bool lens_gates_prepared,bool main_commands_prepared) {
+    bool lens_gates_prepared,bool main_commands_prepared,std::span<const FirstPersonParticlePose> poses,
+    DrawInputs *deferred) {
     std::vector<ParticleDraw> out;if(!active())return out;
     auto &m=world.memory();
     if(local_view>=4 || !word(m,0x4c2aa8u))
@@ -460,7 +574,8 @@ std::vector<ParticleDraw> SourceWorldParticleDrawsTu15::draw_pass(PhysicsLiveWor
     }
     const auto count=word(m,0x4c2aa0u),commands=word(m,0x4c2aa8u);
     if(count>1024)throw FormatError("Original particle queue exceeds its constructed capacity");
-    const auto hide=std::getenv("HALO2_REFERENCE_SOURCE_ATTACHMENTS_HIDE");
+    const auto hide_option=std::getenv("HALO2_REFERENCE_SOURCE_ATTACHMENTS_HIDE");
+    const bool hide=hide_option && *hide_option;
     for(unsigned n=0;n<count;++n) {
         const auto p=commands+n*112;
         if(word(m,p)!=3 || word(m,p+0x20)!=0x176b30u)continue;
@@ -469,47 +584,24 @@ std::vector<ParticleDraw> SourceWorldParticleDrawsTu15::draw_pass(PhysicsLiveWor
         const auto &systems=first_person?impl_->first_person_systems:impl_->systems;
         if(!effects.contains(effect))continue;
         if(!systems.contains({effect,word(m,s+0x14),Bytes(m.view(s+0xe,2)).u16(0)}))continue;
-        const auto state=source_particle_render_state_tu15(impl_->cache,m,
+        auto state=source_particle_render_state_tu15(impl_->cache,m,
             identity(m,0x51df74u,s,84),identity(m,0x52d71cu,l,52),{view.position,view.forward,view.up,{}});
         const auto &resource=impl_->resources.at(state.definition.particle_datum);
-        if(!resource.model && !resource.context.has_bitmap)continue;
-        ParticleRenderValueCache values;
-        if(!resource.model) {
-            values.system_identity=state.state.system_identity;values.location_identity=state.state.location_identity;
-            complete_particle_values(values.values,resource.sprite.required_values&0x107f0u,state.state.sources);
-        }
+        if(!resource->model && !resource->context.has_bitmap)continue;
         const auto effect_id=word(m,s+0x18);std::uint32_t owner=none;
         if(effect_id!=none) {
             const auto pool=word(m,0x4f720cu);owner=word(m,word(m,pool+0x44)+(effect_id&65535u)*400u+0x48);
         }
-        for_each_particle_render_input(state.definition,state.state,values,*impl_->cache.shader_function_tables(),
-            [&](auto,const ParticleSpriteInput &input,ParticleValueCache &cache_values,const ParticleValueSources &sources) {
-                ParticleDraw d;d.effect_owner=owner;d.effect_definition=effect;d.material=resource.material;
-                std::copy(resource.material->pass.constants[1].begin(),resource.material->pass.constants[1].end(),d.vertex.constants.begin()+18);
-                std::copy(view.camera.begin(),view.camera.end(),d.vertex.constants.begin());
-                std::copy(view.fog.begin(),view.fog.end(),d.vertex.constants.begin()+12);
-                const auto orientation=particle_view_constants(view.orientation);std::copy(orientation.begin(),orientation.end(),d.vertex.constants.begin()+148);
-                d.vertex.constants[174]={1,0,0,0};d.vertex.constants[175]={0,1,0,0};d.vertex.constants[176]={0,0,1,0};
-                if(resource.model) {
-                    if(!sources.particle)throw FormatError("Source particle model lost its actual simulation seed owner");
-                    const auto model=particle_model_submission(*resource.model,input,sources.particle->random[3],
-                        cache_values,sources,*impl_->cache.shader_function_tables());
-                    d.model=resource.model;d.model_first=model.first;d.model_count=model.count;
-                    std::copy(model.transform.begin(),model.transform.end(),d.vertex.attributes.begin()+12);
-                    d.vertex.attributes[2]=input.color;
-                }else {
-                    auto completed=input;completed.width=resource.context.width;
-                    completed.selected_sequence=resource.context.selected_sequence;
-                    const auto sprite=particle_sprite_submission(resource.sprite,completed,cache_values,sources,*impl_->cache.shader_function_tables());
-                    d.vertex.attributes=particle_sprite_vertex_attributes(sprite);
-                }
-                d.vertex.clip_range=view.clip_range;
-                d.vertex.surface_fog={float(view.width),float(view.height),1,1};d.depth={view.clip_range,{0,0,1,1}};
-                d.scene_sort_depth=std::bit_cast<float>(word(m,p+4));
-                d.scene_sort_owner=ParticleDraw::SortOwner{state.state.system_identity,state.state.location_identity,
-                    {std::bit_cast<float>(word(m,p+0x64)),std::bit_cast<float>(word(m,p+0x68)),std::bit_cast<float>(word(m,p+0x6c))}};
-                if(!(hide && *hide))out.push_back(std::move(d));
-            });
+        DrawInputs::Command command{std::move(state),resource,owner,effect,std::bit_cast<float>(word(m,p+4)),
+            {std::bit_cast<float>(word(m,p+0x64)),std::bit_cast<float>(word(m,p+0x68)),std::bit_cast<float>(word(m,p+0x6c))}};
+        if(deferred) {
+            if(deferred->commands_.empty()) {
+                deferred->tables_=impl_->cache.shader_function_tables();
+                deferred->view_=view;
+                deferred->hide_=hide;
+            }
+            deferred->commands_.push_back(std::move(command));
+        } else command.append(out,view,*impl_->cache.shader_function_tables(),poses,hide);
     }
     return out;
 }

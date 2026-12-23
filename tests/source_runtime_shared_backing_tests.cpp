@@ -64,6 +64,37 @@ void binding(){
   Bank copy;copy.restore(saved);bank.write(0x1000,std::array{std::byte{0xf1}});
   check(copy.checkpoint()==saved,"Restored checkpoint aliases live physical storage");
 }
+void rebind_edges(){
+  // Include a two-page allocation without a single full page, a whole
+  // page with a tail, and an owner ending at the last source address.
+  for(auto [p,n]:std::array<std::pair<std::uint32_t,unsigned>,5>{
+      {{0x1120,64},{0xff0,84},{0x1010,0x2080},{0x1000,0x1050},{0xffffffc0u,64}}}) {
+    Bank bank;
+    Allocation first(n),blocked(n,[](auto,auto){throw std::runtime_error("guard");}),last(n);
+    bank.mount(p,first.backing,Bank::Access::ReadWrite,"rebound edge");
+    const auto expected=bank.checkpoint().regions.front();
+    // Populate both partial lookups before a backing and permission change.
+    const std::array starts{p,p+(n-16u)};
+    for(auto at:starts)check(bank.view(at,16).data()==first.bytes->data()+(at-p),"first edge lost");
+    bank.bind_backing(expected,blocked.backing);
+    std::array<std::byte,16> data{};
+    for(auto at:starts) {
+      const auto offset=at-p;
+      (*first.bytes)[offset]=std::byte{0x51};
+      bank.read(at,data);
+      check(data.front()==std::byte{0x37} && bank.view(at,16).data()==blocked.bytes->data()+offset,
+            "edge retained the old backing");
+      data.fill(std::byte{0x24});
+      rejects([&]{bank.write(at,data);});
+    }
+    bank.bind_backing(expected,last.backing);
+    for(auto at:starts) {
+      bank.write(at,data);
+      check((*last.bytes)[at-p]==data.front() && (*blocked.bytes)[at-p]==std::byte{0x37} &&
+          (*first.bytes)[at-p]==std::byte{0x51},"edge store reached a retired owner");
+    }
+  }
+}
 void admission(){
   rejects([&]{SourceRuntimeMemoryBacking invalid({},std::span<std::byte>{});});
   Allocation allocation(64);Bank bank;
@@ -82,5 +113,5 @@ void admission(){
   check(other.has_backing(0x5000,overlap.backing),"Rejected extent retained the publication claim");
 }
 }
-int main()try{lifetime();guards();binding();admission();std::cout<<"PASS shared allocation lifetime, address identity, atomic guarded transfers, checkpoint isolation and staged binding admission\n";return 0;}
+int main()try{lifetime();guards();binding();rebind_edges();admission();std::cout<<"PASS shared allocation lifetime, address identity, atomic guarded transfers, checkpoint isolation and staged binding admission\n";return 0;}
 catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}

@@ -7,6 +7,7 @@
 // HALO2_REFERENCE_OBJECT_TYPE_BROADCAST=1 restores the translated body.
 // HALO2_VERIFY_OBJECT_TYPE_BROADCAST=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_iterator.hpp"
 #include "physics/runtime/native_tu15_object_type_broadcast_systems.hpp"
 #include <iterator>
 
@@ -85,7 +86,8 @@ struct Adapter : Port<State> {
 
     std::uint32_t next_first() {
         auto route = [&](State &v, std::uint32_t target, std::uint32_t site) { dispatch(v, target, site); };
-        this->call_routed(route, 0xbd8d7u, 0xbd8dcu, 0xbcee0u);
+        if (!native_frame_iterator::advance(*this, slot(logic::slot::init_head + 4), 0xbd8dcu, true))
+            this->call_routed(route, 0xbd8d7u, 0xbd8dcu, 0xbcee0u);
         this->flags.minus(this->gp[eax], this->gp[ebx], 4);
         return this->gp[eax];
     }
@@ -109,9 +111,11 @@ struct Adapter : Port<State> {
     std::uint32_t next_object(std::uint32_t &message) {
         auto &gp = this->gp;
         gp[ecx] = gp[esp] + logic::slot::loop_iterator;
-        this->push(0xbd8feu, gp[ecx]);
         auto route = [&](State &v, std::uint32_t target, std::uint32_t site) { dispatch(v, target, site); };
-        this->call_routed(route, 0xbd8ffu, 0xbd904u, 0xbcee0u);
+        if (!native_frame_iterator::advance(*this, gp[ecx], 0xbd904u)) {
+            this->push(0xbd8feu, gp[ecx]);
+            this->call_routed(route, 0xbd8ffu, 0xbd904u, 0xbcee0u);
+        }
         this->flags.logic(gp[eax] & gp[eax], 4);
         message = gp[esi];
         return gp[eax];

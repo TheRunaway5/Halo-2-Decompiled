@@ -1,6 +1,7 @@
 #include "halo2/source_bsp_resident_plan.hpp"
 #include "halo2/world_material.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <limits>
 #include <set>
@@ -25,7 +26,7 @@ SourceBspResidentPlan::SourceBspResidentPlan(const Cache &cache,Mesh &mesh,std::
     SourceBspResidentLighting lighting,const SourceTextureCameraBindingTu15 *texture_camera,bool live_texture_camera)
     :bsp_index_(bsp),geometry_(cache.load_source_bsp_admission(bsp)),
      parts_(cache.load_source_transparent_bsp_parts(bsp)),materials_(mesh.materials.size()),
-     source_shaders_(mesh.materials.size(),0xffffffffu),raw_vertices_(mesh.vertices) {
+     shader_index_(mesh.materials.size(),~0u),source_shaders_(mesh.materials.size(),0xffffffffu),raw_vertices_(mesh.vertices) {
     if(lighting!=SourceBspResidentLighting::static_lightmap &&
        lighting!=SourceBspResidentLighting::classification3)
         throw FormatError("unsupported explicit BSP resident lighting classification");
@@ -38,16 +39,18 @@ SourceBspResidentPlan::SourceBspResidentPlan(const Cache &cache,Mesh &mesh,std::
     // Literal resident-bank construction from the unchanged ordinary scene.
     const unsigned roots=unsigned(mesh.materials.size());
     std::set<std::string> resolved_camera_materials;
+    std::map<std::uint32_t,unsigned> definitions;
     for(unsigned root=0;root<roots;++root) {
         const auto &original=mesh.materials[root];
         if(original.source_shader_datum==0xffffffffu ||
             (original.water_pass && original.forward_vertex==8))continue;
         const auto shader=original.source_shader_datum;
         source_shaders_[root]=shader;
-        auto [definition,inserted]=shaders_.try_emplace(shader);
-        if(inserted)definition->second=cache.load_source_shader_lod_definition(shader);
+        auto [definition,inserted]=definitions.try_emplace(shader,narrowed(shaders_.size()));
+        if(inserted)shaders_.push_back(cache.load_source_shader_lod_definition(shader));
+        shader_index_[root]=definition->second;
         const auto raw=cache.load_material(shader);
-        if(raw.lods.size()!=definition->second.thresholds.size())
+        if(raw.lods.size()!=shaders_[definition->second].thresholds.size())
             throw FormatError("BSP shader template differs from source LOD bank");
         const bool per_vertex=original.per_vertex_lighting ||
             (original.environment_pass && original.environment_pass->per_vertex_lighting);
@@ -93,12 +96,44 @@ SourceBspResidentPlan::SourceBspResidentPlan(const Cache &cache,Mesh &mesh,std::
         if(v.bsp_cluster==-1)continue;
         if(v.source_part==0xffffffffu || v.source_section==0xffffffffu)
             throw FormatError("BSP shader selection requires authored part identity");
-        auto [it,inserted]=source_materials_.try_emplace(std::pair{v.bsp_cluster,v.source_part},v.material);
-        if(!inserted && it->second!=v.material)throw FormatError("BSP authored part changed its material binding");
         if(v.lightmap)for(const auto slot:materials_.at(v.material))resident_lightmaps.insert({slot,v.lightmap});
     }
     mesh.resident_material_lightmaps.assign(resident_lightmaps.begin(),resident_lightmaps.end());
     build_resident_geometry();
+    index_sections();
+}
+void SourceBspResidentPlan::index_sections() {
+    // Resolve the authored part-to-draw relation once. Camera coverage,
+    // broken surfaces and shader choices stay live on every selection.
+    std::map<std::pair<int,unsigned>,unsigned> first;
+    next_part_.assign(resident_parts_.size(),~0u);
+    for(unsigned id=0;id<resident_parts_.size();++id) {
+        const auto &key=resident_parts_[id].original;
+        if(key.geometry==-1)continue;
+        const auto [it,inserted]=first.try_emplace(std::pair{key.geometry,key.part},id);
+        if(!inserted) {
+            if(resident_parts_[it->second].original.material!=key.material)
+                throw FormatError("BSP authored part changed its material binding");
+            next_part_[id]=it->second;
+            it->second=id;
+        }
+    }
+    const auto index=[&](int owner,const SourceTransparentPartSection& bank,SectionIndex& slots) {
+        for(unsigned n=0;n<bank.parts.size();++n) {
+            const auto it=first.find({owner,bank.parts[n].ordinal});
+            if(it!=first.end())slots.push_back({n,it->second});
+        }
+    };
+    cluster_parts_.resize(parts_.clusters.size());
+    for(unsigned n=0;n<cluster_parts_.size();++n)index(int(n),parts_.clusters[n],cluster_parts_[n]);
+    instance_parts_.resize(geometry_.instances.size());
+    for(unsigned n=0;n<instance_parts_.size();++n) {
+        const auto definition=geometry_.instances[n].definition;
+        // Invalid definitions are still rejected at their original point
+        // of admission, including when the object starts out hidden.
+        if(definition>=0 && unsigned(definition)<parts_.instance_definitions.size())
+            index(-2-int(n),parts_.instance_definitions[unsigned(definition)],instance_parts_[n]);
+    }
 }
 void SourceBspResidentPlan::build_resident_geometry() {
     std::map<SourceBspDrawKey,unsigned> identities;
@@ -128,42 +163,112 @@ SourceBspResidentViewPlan SourceBspResidentPlan::select(const SourceBspShaderVie
 }
 SourceBspResidentViewPlan SourceBspResidentPlan::select(const SourceBspShaderView &view,
     SourceBspShaderLodAuxiliary auxiliary) const {
-    const auto broken=source_bsp_broken_parts(parts_,view.breakable_visibility,bsp_index_);
+    SourceBspResidentViewPlan result;
+    select_into(result,view,auxiliary,nullptr);
+    return result;
+}
+void SourceBspResidentPlan::select_into(SourceBspResidentViewPlan& result,
+    const SourceBspShaderView& view,ViewHistory& history) const {
+    select_into(result,view,{},&history);
+}
+bool SourceBspResidentPlan::same_surfaces(const ViewHistory& history,std::span<const std::byte> bits) const {
+    return catalogue_ && history.catalogue_==catalogue_ && history.surfaces_valid_ &&
+        std::ranges::equal(history.surfaces_,bits);
+}
+void SourceBspResidentPlan::select_into(SourceBspResidentViewPlan& result,
+    const SourceBspShaderView& view,SourceBspShaderLodAuxiliary auxiliary,ViewHistory* history) const {
+    if(!catalogue_)history=nullptr;
+    const bool same_owner=history && history->catalogue_==catalogue_;
+    if(history && !same_owner) {
+        history->surfaces_valid_=false;
+        history->catalogue_.reset();
+    }
+    std::vector<unsigned> hidden_now;
+    auto& hidden=history?history->hidden_:hidden_now;
+    if(!history || !history->surfaces_valid_ ||
+        !std::ranges::equal(history->surfaces_,view.breakable_visibility)) {
+        // The breakable mask also hides parts outside the visible queue.
+        // Do not publish a partial index if an authored reference is bad.
+        if(history)history->surfaces_valid_=false;
+        const auto broken=source_bsp_broken_parts(parts_,view.breakable_visibility,bsp_index_);
+        hidden.clear();
+        if(!broken.empty())for(unsigned id=0;id<resident_parts_.size();++id) {
+            const auto& key=resident_parts_[id].original;
+            if(broken.contains({key.geometry,key.part}))hidden.push_back(id);
+        }
+        if(history) {
+            history->surfaces_.assign(view.breakable_visibility.begin(),view.breakable_visibility.end());
+            history->surfaces_valid_=true;
+            ++history->surface_scans;
+        }
+    }
     const auto [camera,shader_view]=view.shader_lod_inputs(auxiliary.present,auxiliary.byte5);
     const auto multiplier=view.detail_multiplier.value_or(source_shader_lod_player_multiplier(view.local_players));
-    SourceBspResidentViewPlan result;
-    struct Decision {SourceBspPartBinding binding;SourceBspPartDecisionRecord record;};
-    std::map<std::pair<int,unsigned>,Decision> selected;
+    if(history) {
+        const auto scales=std::bit_cast<std::array<std::uint32_t,7>>(shader_view.multipliers);
+        const auto detail=std::bit_cast<std::uint32_t>(multiplier);
+        if(!same_owner || scales!=history->scales_ || detail!=history->detail_ ||
+            view.view_modifier!=history->modifier_) {
+            history->choices_.assign(resident_parts_.size(),{});
+            history->scales_=scales;
+            history->detail_=detail;
+            history->modifier_=view.view_modifier;
+            history->catalogue_=catalogue_;
+        }
+    }
+    result.bindings.clear();
+    result.bindings.reserve(resident_parts_.size());
+    for(const auto& part:resident_parts_)result.bindings.push_back({part.original.material,{}});
+    result.decisions.assign(resident_parts_.size(),{});
+    result.selected_parts.clear();
+    result.selected_parts.reserve(resident_parts_.size());
+    for(const auto id:hidden) {
+        result.bindings[id]={};
+        result.decisions[id]={SourceBspPartDecision::suppressed,SourceBspPartSuppression::broken_surface,{}};
+    }
+    const auto publish=[&](unsigned id,SourceBspPartBinding binding,SourceBspPartDecisionRecord record) {
+        if(result.decisions[id].state!=SourceBspPartDecision::untouched)return;
+        for(;id!=~0u;id=next_part_[id]) {
+            result.bindings[id]=binding;
+            result.decisions[id]=record;
+        }
+    };
     const auto section=[&](int owner,unsigned section_id,const SourceTransparentPartSection &bank,
-                           std::uint8_t coverage,std::uint8_t alpha) {
-        for(const auto &part:bank.parts) {
-            const auto key=std::pair{owner,unsigned(part.ordinal)};
-            const auto source=source_materials_.find(key);
-            if(source==source_materials_.end())continue;
-            if(broken.contains(key))continue;
+                           const SectionIndex& slots_by_part,std::uint8_t coverage,std::uint8_t alpha) {
+        for(const auto [source,first]:slots_by_part) {
+            const auto &part=bank.parts[source];
+            if(result.decisions[first].suppression==SourceBspPartSuppression::broken_surface)continue;
             if(!alpha) {
-                selected.emplace(key,Decision{{{},{}},{SourceBspPartDecision::suppressed,
-                    SourceBspPartSuppression::zero_alpha,{}}});continue;
+                publish(first,{},{SourceBspPartDecision::suppressed,SourceBspPartSuppression::zero_alpha,{}});
+                continue;
             }
-            const auto root=source->second;
+            const auto root=resident_parts_[first].original.material;
             if(root>=materials_.size())throw FormatError("BSP shader root outside resident bank");
             const auto &slots=materials_[root];if(slots.empty())continue;
             if(part.shader!=source_shaders_[root])throw FormatError("BSP authored part differs from its native shader root");
-            const auto shader=shaders_.find(part.shader);
-            if(shader==shaders_.end())throw FormatError("BSP part shader differs from resident root");
-            const auto part_geometry=source_transparent_cluster_geometry(part);
-            const auto metric=source_shader_part_metric(coverage,part_geometry.lod_scale,multiplier);
-            const auto choice=source_shader_lod_choice(shader->second.thresholds,shader->second.bias,
-                metric,shader_view,view.view_modifier);
+            if(shader_index_[root]>=shaders_.size())throw FormatError("BSP part shader differs from resident root");
+            auto* prior=history?&history->choices_[first]:nullptr;
+            if(history)++history->lookups;
+            SourceShaderLodChoice choice;
+            if(prior && prior->part==source && prior->coverage==coverage) {
+                choice={prior->lod,prior->accepted};
+                ++history->hits;
+            } else {
+                const auto &shader=shaders_[shader_index_[root]];
+                const auto part_geometry=source_transparent_cluster_geometry(part);
+                const auto metric=source_shader_part_metric(coverage,part_geometry.lod_scale,multiplier);
+                choice=source_shader_lod_choice(shader.thresholds,shader.bias,metric,shader_view,view.view_modifier);
+                if(prior)*prior={source,choice.index,coverage,choice.accepted};
+            }
             if(!choice.accepted || choice.index<0) {
-                selected.emplace(key,Decision{{{},{}},{SourceBspPartDecision::suppressed,
-                    SourceBspPartSuppression::rejected_lod,{}}});continue;
+                publish(first,{},{SourceBspPartDecision::suppressed,SourceBspPartSuppression::rejected_lod,{}});
+                continue;
             }
             const auto lod=unsigned(choice.index);
             if(lod>=slots.size())throw FormatError("BSP source shader LOD outside resident bank");
             SourceBspShaderPart accepted{owner,section_id,part.ordinal,lod,slots[lod],coverage,alpha};
-            selected.emplace(key,Decision{{slots[lod],source_shader_instance_stipple_level(alpha)},
-                {SourceBspPartDecision::accepted,SourceBspPartSuppression::none,accepted}});
+            publish(first,{slots[lod],source_shader_instance_stipple_level(alpha)},
+                {SourceBspPartDecision::accepted,SourceBspPartSuppression::none,accepted});
             // Preserve the original result push even if a duplicate admission
             // key keeps the earlier emplaced vertex binding.
             result.selected_parts.push_back(accepted);
@@ -173,7 +278,7 @@ SourceBspResidentViewPlan SourceBspResidentPlan::select(const SourceBspShaderVie
         if(record.id>=geometry_.clusters.size() || record.id>=parts_.clusters.size())
             throw FormatError("BSP shader cluster outside authored bank");
         const auto coverage=source_shader_coverage_byte(source_shader_cluster_coverage(geometry_.clusters[record.id].bounds,camera));
-        section(int(record.id),record.id,parts_.clusters[record.id],coverage,255);
+        section(int(record.id),record.id,parts_.clusters[record.id],cluster_parts_[record.id],coverage,255);
     }
     for(const auto &record:view.admission.instances) {
         if(record.id>=geometry_.instances.size())throw FormatError("BSP shader instance outside authored bank");
@@ -181,23 +286,9 @@ SourceBspResidentViewPlan SourceBspResidentPlan::select(const SourceBspShaderVie
         if(instance.definition<0 || unsigned(instance.definition)>=parts_.instance_definitions.size())
             throw FormatError("BSP shader instance definition outside authored bank");
         const auto actual_coverage=source_shader_instance_coverage(instance.center,instance.radius,camera);
-        section(-2-int(record.id),unsigned(instance.definition),parts_.instance_definitions[unsigned(instance.definition)],
+        section(-2-int(record.id),unsigned(instance.definition),parts_.instance_definitions[unsigned(instance.definition)],instance_parts_[record.id],
             source_shader_coverage_byte(actual_coverage),source_shader_instance_alpha(actual_coverage));
     }
-    for(const auto &part:resident_parts_) {
-        if(broken.contains({part.original.geometry,part.original.part})) {
-            result.bindings.push_back({{}, {}});
-            result.decisions.push_back({SourceBspPartDecision::suppressed,SourceBspPartSuppression::broken_surface,{}});
-            continue;
-        }
-        const auto found=selected.find({part.original.geometry,part.original.part});
-        if(found==selected.end()) {
-            result.bindings.push_back({part.original.material,{}});result.decisions.push_back({});
-        } else {
-            result.bindings.push_back(found->second.binding);result.decisions.push_back(found->second.record);
-        }
-    }
-    return result;
 }
 std::vector<Vertex> SourceBspResidentPlan::expand(std::span<const SourceBspPartBinding> bindings) const {
     if(bindings.size()!=resident_parts_.size())throw FormatError("BSP view bindings differ from resident catalogue");

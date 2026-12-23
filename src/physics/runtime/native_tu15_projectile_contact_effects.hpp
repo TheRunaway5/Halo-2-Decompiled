@@ -2,6 +2,7 @@
 
 #include "halo2/native_tu15_bsp_surface_2d_kernel.hpp"
 #include "physics/runtime/native_crt_stack_store.hpp"
+#include "physics/runtime/native_tu15_frame_packed_color.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 
 namespace halo2::native_tu15_projectile_contact_effects {
@@ -146,7 +147,8 @@ void publish(State &state, Invoke invoke) {
         port.store(0xfbf5fu, stack + 0x2cu, 4u, value);
         at(0xfbf63u); value = impact + 0x28u;
         port.store(0xfbf66u, stack + 0x28u, 4u, point);
-        call(0xfbf6au, 0xfbf6fu, 0x18bbc0u);
+        if (!native_frame_packed_color::transfer_port(port, 0xfbf6au, 0xfbf6fu))
+            call(0xfbf6au, 0xfbf6fu, 0x18bbc0u);
         point = read(0xfbf6fu, 0x474d04u);
         definition = read(0xfbf75u, definition + 0x100u);
         port.store(0xfbf7bu, stack + 0x30u, 4u, value);

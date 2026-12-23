@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "gameplay/weapons/native_tu15_weapon_reload.hpp"
 
 namespace halo2::native_tu15_weapon_body_activity {
@@ -136,9 +137,11 @@ void select(State& state,OpenScope&& open_scope,Invoke&& invoke) {
             frame.at(0x11661fu); value = flags.logic(value & 0xffffu,4);
             frame.at(0x116624u); value = flags.shift(value,4,4);
             value = frame.read(0x116627u,value + key + row_body);
-            frame.push(0x11662bu,mode);
-            frame.at(0x11662cu); key = value;
-            call(0x11662eu,0x116633u,0x1e3150u);
+            if (!native_frame_descriptor_nodes::invoke(state, frame.gp, flags, {value, mode, 0x116633u})) {
+                frame.push(0x11662bu,mode);
+                frame.at(0x11662cu); key = value;
+                call(0x11662eu,0x116633u,0x1e3150u);
+            }
             state.set(ebx,frame.read(0x116633u,value + 0x18u,1),1);
             frame.at(0x116636u); state.set(ebx,flags.right(transition & 0xffu,1,1,false),1);
             frame.at(0x116638u); state.set(ebx,~transition,1);

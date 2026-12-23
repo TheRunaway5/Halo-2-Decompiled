@@ -91,6 +91,7 @@ def main():
     if sha(args.xbe)!=PIN:raise ValueError('Wrong original TU1.5 image')
     scratch=Path(os.environ['HALO2_TEST_SCRATCH']);report=dict(passed=False,parent_bound=False,scratch_owner=str(scratch),retained_large_artifacts=[])
     proof_files=('include/halo2/native_tu15_mopp_aabb_traversal_kernel.hpp','include/halo2/native_tu15_mopp_aabb_projection_kernel.hpp','src/physics/runtime/native_tu15_mopp_aabb_traversal.hpp','tests/native_tu15_mopp_aabb_abi_tests.cpp','tools/validate_native_mopp_aabb_abi_tu15.py','src/physics/runtime/physics_world_runtime_internal.hpp','src/physics/runtime/physics_contact_runtime_internal.hpp','tools/native_mopp_aabb_replacements.py','src/physics/runtime/physics_world_runtime_generated.cpp','tools/native_mopp_aabb_canonical_replacements.py','src/physics/runtime/physics_contact_runtime_generated.cpp','tools/specialize_native_operands.py')
+    proof_files+=('src/physics/runtime/native_tu15_collection_mopp.hpp','src/physics/runtime/native_tu15_collection_exchange.hpp')
     source_before={name:sha(ROOT/name)for name in proof_files};report['source_before']=source_before
     try:
         source=(ROOT/'src/physics/runtime/physics_world_runtime_generated.cpp').read_text();bound=replace_mopp_aabb(source)
@@ -111,9 +112,21 @@ def main():
                 try:replace_mopp_aabb(variant.replace(owner,changed,1))
                 except ValueError:rejected+=1
                 else:raise ValueError('Changed whole MOPP supporting owner was admitted')
-        from specialize_native_operands import specialize
-        specialized,receipt=specialize(bound);again,_=specialize(specialized)
-        if specialized!=again:raise ValueError('MOPP specialization is not idempotent')
+        from specialize_native_operands import prepare_operands,specialize
+        def verified_variant(raw,install,entry):
+            # The spatial and contact installers authenticate the original
+            # dispatch strings. Replay those from their canonical input, and
+            # check idempotence on the operand pass and 309940 owner itself.
+            operands,_=prepare_operands(raw)
+            if prepare_operands(operands)[0]!=operands:
+                raise ValueError('MOPP operand preparation is not idempotent')
+            compiled,receipt=specialize(raw)
+            if install(compiled)!=compiled or receipt[entry]!=['309940']:
+                raise ValueError('MOPP specialized binding is not idempotent')
+            if specialize(raw)!=(compiled,receipt):
+                raise ValueError('MOPP production preparation is not reproducible')
+            return compiled,receipt
+        specialized,receipt=verified_variant(bound,replace_mopp_aabb,'native_mopp_aabb_entries')
         owners='\n'.join(re.search(pattern,source,re.S)[0]for pattern in list(OWNER_PINS)[:2])
         owners+='\nstd::uint32_t world_observation_pc(std::uint32_t disc,std::uint32_t tu15,const ObservedWorldState&s){return s.selected_observation_pcs&&s.image==SourcePhysicsContactImage::TitleUpdate15?tu15:disc;}\n'
         generated='namespace copies {\ninline unsigned fallback_calls;\ninline std::function<void(ObservedWorldState&,std::uint32_t,std::uint32_t,bool)> owner;\n'+owners+'\ninline void run_2df780(ObservedWorldState&s){owner(s,0x2e3250u,0x30640du,false);}\n'
@@ -142,8 +155,8 @@ def main():
                 try:canonical_owner.replace_mopp_aabb_canonical(variant.replace(owner,changed,1))
                 except ValueError:rejected+=1
                 else:raise ValueError('Changed complete canonical-State MOPP owner admitted')
-        canonical_specialized,canonical_receipt=specialize(canonical_bound);again,_=specialize(canonical_specialized)
-        if again!=canonical_specialized or canonical_receipt['native_mopp_aabb_canonical_entries']!=['309940']:raise ValueError('Canonical-State MOPP specialized routing changed')
+        canonical_specialized,canonical_receipt=verified_variant(
+            canonical_bound,canonical_owner.replace_mopp_aabb_canonical,'native_mopp_aabb_canonical_entries')
         owners='\n'.join(re.search(pattern,canonical_source,re.S)[0]for pattern in list(canonical_owner.OWNER_PINS)[:2])
         generated+='namespace canonical_copies {\nusing State=halo2::physics_contact_runtime_detail::State;\ninline unsigned fallback_calls;\ninline std::function<void(State&,std::uint32_t,std::uint32_t,bool)> owner;\n'+owners+'\ninline void run_2df780(State&s){owner(s,0x2e3250u,0x30640du,false);}\n'
         for name,body in(('bound',canonical_owner.BODY.search(canonical_bound)[0]),('specialized',canonical_owner.BODY.search(canonical_specialized)[0]),('reference',ordered_body(canonical_owner.canonical_body(canonical_owner.BODY.search(canonical_source)[0])))):

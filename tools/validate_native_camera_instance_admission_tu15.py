@@ -7,6 +7,7 @@ from validate_native_tu15_prt_helpers import PIN
 from native_mopp_ray_dense_original import physical_original_dense
 REGIONS=((0x4ec000,0x1000),(0x61000000,0x2000),(0x62000000,0x1000))
 FILES=('include/halo2/native_tu15_camera_instance_admission_kernel.hpp','include/halo2/native_tu15_camera_instance_admission_value.hpp',
+ 'include/halo2/native_tu15_retained_store_observation.hpp',
  'tools/native_camera_instance_admission_replacements.py','tools/native_camera_instance_admission_inputs.py','tools/native_camera_instance_admission_mutations.py','src/physics/native_tu15_camera_instanced_query.cpp','src/physics/physics_live_support_tu15_generated.cpp','src/campaign/ai/source_ai_frame_tu15_generated.cpp','src/gameplay/units/death_cycle_runtime_tu15_generated.cpp','tools/specialize_native_operands.py','src/physics/runtime/native_tu15_camera_instance_admission.hpp','tests/native_tu15_camera_instance_admission_tests.cpp','tools/validate_native_camera_instance_admission_tu15.py',
  'src/physics/runtime/native_tu15_mopp_ray_caller_frame.hpp','src/physics/runtime/native_tu15_raw_x87_scope.hpp','src/physics/runtime/native_tu15_sse_mmx_scope.hpp',
  'src/physics/runtime/physics_world_runtime_internal.hpp','src/physics/runtime/physics_contact_runtime_internal.hpp','tools/validate_native_tu15_prt_helpers.py',
@@ -39,6 +40,7 @@ def corpus(smoke):
 
 def main():
  parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--xbe',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
+ parser.add_argument('--jobs',type=int,default=2)
  parser.add_argument('--smoke',action='store_true');parser.add_argument('--sanitizers',action='store_true');parser.add_argument('--compiler',action='append');parser.add_argument('--semantic-mutants',action='store_true');parser.add_argument('--require-binding',action='store_true');parser.add_argument('--mmx',action='store_true');args=parser.parse_args()
  if not args.xbe.is_file():return 77
  scratch=Path(os.environ['HALO2_TEST_SCRATCH']);args.output.mkdir(parents=True,exist_ok=False);report=dict(passed=False,production_binding=False,source_before=hashes(),owned_scratch=str(scratch),retained_large_artifacts=[])
@@ -102,15 +104,31 @@ add_test(NAME camera_admission_guards COMMAND camera_admission --refusals)
 add_test(NAME camera_admission_reference_guard COMMAND ${{CMAKE_COMMAND}} -E env HALO2_REFERENCE_CAMERA_INSTANCE_ADMISSION=1 $<TARGET_FILE:camera_admission> --reference-guard)
 add_test(NAME camera_admission_reference COMMAND ${{CMAKE_COMMAND}} -E env HALO2_REFERENCE_CAMERA_INSTANCE_ADMISSION=1 HALO2_CAMERA_INSTANCE_REFERENCE_TEST=1 $<TARGET_FILE:camera_admission> "{fixture}" "{scratch/'reference-report.json'}")
 add_test(NAME camera_admission COMMAND camera_admission "{fixture}" "{scratch/'native-report.json'}")
+add_test(NAME camera_admission_scoped COMMAND ${{CMAKE_COMMAND}} -E env HALO2_REFERENCE_SCOPED_ACCESS=1 $<TARGET_FILE:camera_admission> "{fixture}" "{scratch/'scoped-report.json'}")
 '''
   if args.sanitizers:cmake+='target_compile_options(camera_admission PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)\ntarget_link_options(camera_admission PRIVATE -fsanitize=address,undefined)\n'
   (project/'CMakeLists.txt').write_text(cmake);results=[]
   for compiler in args.compiler or ('g++','clang++'):
    command=[sys.executable,'-B',str(ROOT/'tools/run_tests.py'),'--source',str(project),'--scratch-root',str(scratch/'builds'),'--output',str(args.output/Path(compiler).name),'--target','camera_admission','--filter','^camera_admission','--cmake-arg=-DCMAKE_CXX_COMPILER='+compiler]
-   result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True);assert result.returncode==0,result.stdout[-7000:];native=json.loads((scratch/'native-report.json').read_text());assert native['comparisons']==len(rows)*16;reference=json.loads((scratch/'reference-report.json').read_text());assert reference['reference_calls']>0 and reference['reference_literals']>0;results.append(dict(compiler=compiler,native_observations=native,positive_reference=reference))
+   command.extend(['--jobs',str(args.jobs)])
+   result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+   assert result.returncode==0,result.stdout[-7000:]
+   native=json.loads((scratch/'native-report.json').read_text())
+   scoped=json.loads((scratch/'scoped-report.json').read_text())
+   reference=json.loads((scratch/'reference-report.json').read_text())
+   assert reference['reference_calls']>0 and reference['reference_literals']>0
+   assert native['comparisons']==len(rows)*16
+   assert native['ordinary_returns']==sum(r['returned'] for r in rows)
+   assert native['throwing_hooks']==sum(not r['returned'] for r in rows)
+   assert native['real_hooks']==sum(len(r['calls']) for r in rows)
+   assert native['ordinary_provider_reads']==native['empty_hook_parks']==0
+   assert scoped['empty_hook_parks']==sum(len(r['calls']) for r in rows if r['returned'])
+   assert scoped['ordinary_provider_reads']==sum(3*len(r['calls']) if r['returned'] else len(r['calls'])-1 for r in rows)
+   assert all(native[k]==scoped[k] for k in native if k not in ('ordinary_provider_reads','empty_hook_parks'))
+   results.append(dict(compiler=compiler,native_observations=native,scoped_observations=scoped,positive_reference=reference))
   if args.semantic_mutants:
    from native_camera_instance_admission_mutations import qualify
-   report['compiled_controls']=qualify(scratch,args.output,fixture)
+   report['compiled_controls']=qualify(scratch,args.output,fixture,args.jobs)
   report.update(passed=True,production_binding=args.require_binding,sanitizers=args.sanitizers,hardware_paths=len(rows),complete_returns=sum(row['returned']for row in rows),read_prefixes=sum(row['phase']=='before_read'for row in rows),mmx_hardware_paths=sum('active_mmx'in row for row in rows),mmx_authority=mmx_authority,source_sites=len(executed),authority=authority,prefix_authority=prefix_authority,compilers=results)
  except BaseException as error:report['error']=str(error)or repr(error);raise
  finally:

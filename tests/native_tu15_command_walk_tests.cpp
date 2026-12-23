@@ -81,6 +81,20 @@ void controls() {
     s.prepare_45cd0=[&](auto,auto,auto,auto&){m.put(packet,0xffffffffu);return true;};
     unsigned emitted{};s.emit_41030=[&](const auto& a,auto&){check(a.shader==0xaabbccdd,"44AB0 reloaded pinned override");++emitted;};
     native_tu15_command_parts_44ab0(m,0,0xffffffffu,31,fp,s);check(emitted==1,"44AB0 skipped overridden NONE shader");
+    // A retained packet shares its part array with 460C0, with fresh
+    // signed ranges and unit masks on every part even within one unit.
+    constexpr auto parts=geom+0x300u,mask=geom+0x500u;
+    m.put(unit,0x41);m.put(unit+0x14u,mask);m.put(geom,2);
+    m.put(parts+10,1u<<16);m.put(parts+72+10,(1u<<16)|1u);
+    m.put(0x4cd6f6u,255);
+    const std::optional<std::uint32_t> prepared=parts;
+    s.prepared_parts=&prepared;
+    s.prepare_45cd0=[&](auto,auto p,auto,auto&){m.put(packet,7);m.put(mask,p?1:3);return true;};
+    emitted=0;
+    s.emit_41030=[&](const auto& a,auto&){check(a.part==0 && a.shader==7,"460C0 reused a mask");++emitted;};
+    native_tu15_command_parts_44ab0(m,0,0xffffffffu,31,fp,s);
+    check(emitted==1,"460C0 failed to apply a fresh mask to the borrowed array");
+    s.prepared_parts=nullptr;
     // Special rows bypass all ordinary filtering and retain signed counts.
     m.put(unit,0x400);m.put(0x515f1cu,0xffffffffu);
     std::vector<std::uint32_t> released;

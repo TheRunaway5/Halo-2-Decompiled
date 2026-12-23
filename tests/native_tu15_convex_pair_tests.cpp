@@ -32,8 +32,8 @@
 // every MXCSR mode, an unbound virtual target, and fault injection with one
 // fixture page removed. Each case compares the ordered store events (pc,
 // address, preimage, bytes), the final bank, registers, flags, XMM, x87,
-// MXCSR and the cursor; fault cases compare the exception, the cursor and the
-// bank.
+// MXCSR and the cursor, including the state published by an interrupted
+// service before it has popped its return address.
 // Modes: <cases> [census|verify]. Prints a JSON summary with branch coverage.
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
@@ -95,10 +95,15 @@ inline std::uint32_t fold(ObservedWorldState &s,std::uint32_t seed,std::uint32_t
     return seed;
 }
 // Scratch registers, flags and XMM change, as a real callee may.
+inline bool interrupt_child{};
 inline void scratch(ObservedWorldState &s,std::uint32_t seed) {
     s.gp[1]^=seed*0x45d9f3bu;s.gp[2]=seed^0x5a5a5a5au;s.flags.load((seed*0x2c1b3c6du)&0x8d5u);
     for(unsigned i=1;i<8;i+=1+(seed>>i&1u))
         s.xmm[i]=_mm_castsi128_ps(_mm_set_epi32(int(seed*i),int(seed*3u+i),int(seed^0x80000000u),int(seed+7u*i)));
+    if(interrupt_child) {
+        s.gp[4]-=8;
+        throw std::runtime_error("interrupted convex child");
+    }
 }
 // 30E930 (thiscall on the GSK object; shape A, shape B, the relative
 // transform, the cache, the separation; RET 14): writes the separation and
@@ -420,12 +425,13 @@ bool same_abi(const SourcePhysicsWorldRuntimeAbi &a,const SourcePhysicsWorldRunt
     for(unsigned i=0;i<a.x87_depth && i<8;++i)same=same && !std::memcmp(&a.x87[i],&b.x87[i],10);
     return same;
 }
-struct Totals {std::uint64_t compared{},stores{},faults{},children{};};
+struct Totals {std::uint64_t compared{},stores{},faults{},children{},stopped{};};
 template<class Author,class Native,class Translated>
 int compare(const char *owner,unsigned cases,std::uint32_t seed,Totals &totals,Author author,Native native,Translated translated) {
     std::mt19937 rng(seed);
     for(unsigned n=0;n<cases;++n) {
         auto c=author(rng,n);
+        t_pair::interrupt_child=n%47u==16u;
         auto left=c.memory.clone(),right=c.memory.clone();
         const auto native_result=execute(right,c,true,native,translated);
         if(!native_result.admitted && native_result.fault.empty()){std::fprintf(stderr,"%s case %u refused\n",owner,n);return 1;}
@@ -433,6 +439,7 @@ int compare(const char *owner,unsigned cases,std::uint32_t seed,Totals &totals,A
         ++totals.compared;totals.stores+=reference.stores.size();
         for(const auto &e:reference.stores)totals.children+=e.instruction==0x7a0004u;
         if(!reference.fault.empty())++totals.faults;
+        totals.stopped+=reference.fault=="interrupted convex child";
         if(native_result.fault!=reference.fault) {
             std::fprintf(stderr,"%s case %u (kind %u) fault mismatch: native '%s' translated '%s'\n",owner,n,c.kind,
                 native_result.fault.c_str(),reference.fault.c_str());
@@ -458,7 +465,7 @@ int compare(const char *owner,unsigned cases,std::uint32_t seed,Totals &totals,A
                 reference.fault.c_str());
             return 1;
         }
-        if(reference.fault.empty() && (!same_abi(native_result.abi,reference.abi) || native_result.mxcsr!=reference.mxcsr || !left.same(right))) {
+        if(!same_abi(native_result.abi,reference.abi) || native_result.mxcsr!=reference.mxcsr || !left.same(right)) {
             std::fprintf(stderr,"%s case %u (kind %u) mismatch:%s%s%s",owner,n,c.kind,native_result.mxcsr!=reference.mxcsr?" mxcsr":"",
                 left.same(right)?"":" bank",native_result.abi.eflags!=reference.abi.eflags?" eflags":"");
             if(native_result.abi.eflags!=reference.abi.eflags)std::fprintf(stderr," %x/%x",native_result.abi.eflags,reference.abi.eflags);
@@ -468,9 +475,8 @@ int compare(const char *owner,unsigned cases,std::uint32_t seed,Totals &totals,A
             if(native_result.abi.x87_status!=reference.abi.x87_status || native_result.abi.x87_depth!=reference.abi.x87_depth)
                 std::fprintf(stderr," x87 %x/%x depth %u/%u",native_result.abi.x87_status,reference.abi.x87_status,
                     native_result.abi.x87_depth,reference.abi.x87_depth);
-            std::fprintf(stderr,"\n");return 1;
+            std::fprintf(stderr," at %x (%s)\n",reference.cursor,reference.fault.c_str());return 1;
         }
-        if(!reference.fault.empty() && !left.same(right)){std::fprintf(stderr,"%s case %u fault bank mismatch\n",owner,n);return 1;}
     }
     return 0;
 }
@@ -495,8 +501,8 @@ int main(int argc,char **argv)try {
             [](auto &v,std::uint32_t target,std::uint32_t site){t_pair::dispatch(v,target,site,false);});},
         [](ObservedWorldState &s){t_pair::run_2e14e0(s);}))return 1;
     const auto owner=[](const Totals &t){
-        char text[160];std::snprintf(text,sizeof text,"{\"compared\":%llu,\"faults\":%llu,\"ordered_stores\":%llu,\"child_calls\":%llu}",
-            (unsigned long long)t.compared,(unsigned long long)t.faults,(unsigned long long)t.stores,(unsigned long long)t.children);
+        char text[192];std::snprintf(text,sizeof text,"{\"compared\":%llu,\"faults\":%llu,\"ordered_stores\":%llu,\"child_calls\":%llu,\"stopped\":%llu}",
+            (unsigned long long)t.compared,(unsigned long long)t.faults,(unsigned long long)t.stores,(unsigned long long)t.children,(unsigned long long)t.stopped);
         return std::string(text);
     };
     std::printf("{\"cases\":%u,\"closest\":%s,\"swept\":%s,\"compared\":%llu,\"ordered_stores\":%llu,\"faults\":%llu,"

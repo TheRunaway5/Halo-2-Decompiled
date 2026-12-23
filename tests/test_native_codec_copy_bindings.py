@@ -79,6 +79,7 @@ class CodecCopyBindings(unittest.TestCase):
                 binding.installed_entries(moved)
 
     def test_outside_owner_bridge_and_continuation_refuse_before_install(self):
+        search_path = tuple(sys.path)
         binding = module('native_codec_copy_replacements')
         specializer = module('specialize_native_operands')
         rogue = ('static void rogue_copy_owner(WorldState&s){'
@@ -96,6 +97,7 @@ class CodecCopyBindings(unittest.TestCase):
                                    specializer.specialize):
                         with self.assertRaises(ValueError):
                             action(changed)
+                        self.assertEqual(tuple(sys.path), search_path)
 
     def test_complete_state_wrapper_and_mixed_group_refuse(self):
         binding = module('native_codec_copy_replacements')

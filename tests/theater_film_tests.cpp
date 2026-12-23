@@ -20,6 +20,55 @@ void rejects(auto operation) {
   throw std::runtime_error("invalid film accepted");
 }
 
+void check_extended(const fs::path &root) {
+  TheaterFilm source;
+  source.map="lockout.map";source.players=2;
+  source.inputs.resize(200);source.end_match_tick=96;
+  source.camera_cycles={{12,0},{72,1},{75,0}};
+  auto clip=theater_clip(source,60,75,{{60,1},{75,0}});
+  expect(clip.camera_cycles.size()==2 && !clip.end_match_tick && clip.inputs.size()==150,"clip retained future events");
+  clip.starting_state={std::byte{1},std::byte{2},std::byte{3}};
+  auto stored=save_theater_film(root,clip,false);
+  auto same=load_theater_film(stored);
+  expect(same.starting_state==clip.starting_state && same.camera_cycles[1].player==1,"authenticated state lost");
+  // A foreign signature disables the accelerator without losing the commands.
+  {
+    std::fstream io(stored,std::ios::binary|std::ios::in|std::ios::out);
+    io.seekg(-1,std::ios::end);const auto last=io.get();io.seekp(-1,std::ios::end);io.put(char(last^1));
+  }
+  auto foreign=load_theater_film(stored);
+  expect(foreign.starting_state.empty() && foreign.inputs.size()==150 && foreign.start_tick==60,
+         "untrusted clip state did not fall back to commands");
+  edit_theater_metadata(stored,"Overtime","Follow player two");
+  auto entries=scan_theater_library(root);
+  expect(entries.size()==1 && entries[0].name=="Overtime" && entries[0].description=="Follow player two" && entries[0].clip,
+         "saved clip metadata");
+  rejects([&]{edit_theater_metadata(stored,"bad\nname","");});
+  rejects([&]{edit_theater_metadata(stored,"name",std::string(161,'x'));});
+  TheaterFilm net;
+  net.map=source.map;net.players=12;net.initial_subject=15;
+  net.snapshots={{0,{std::byte{3}}},{4,{std::byte{4},std::byte{5}}}};
+  auto encoded=save_theater_film(root,net);
+  auto replay=load_theater_film(encoded);
+  expect(replay.ticks()==5 && replay.inputs.empty() && replay.snapshots.size()==2 && replay.initial_subject==15,
+         "snapshot-only timeline round trip");
+  {std::fstream io(encoded,std::ios::binary|std::ios::in|std::ios::out);io.seekp(-1,std::ios::end);io.put('X');}
+  rejects([&]{load_theater_film(encoded);});
+  net.snapshots.back().tick=0;
+  rejects([&]{save_theater_film(root,net);});
+  net.snapshots.back().tick=4;net.initial_subject=16;
+  rejects([&]{save_theater_film(root,net);});
+  auto image=root/"frame.ppm";
+  {std::ofstream out(image,std::ios::binary);out<<"P6\n2 1\n255\nRGBabc";}
+  auto png=save_theater_screenshot(root,image);
+  expect(load_theater_image(png).rgba==load_theater_image(image).rgba,"gallery pixels changed");
+  edit_theater_metadata(png,"Last frame","End of the match");
+  auto gallery=scan_theater_library(root);
+  expect(gallery.back().screenshot && gallery.back().name=="Last frame","screenshot metadata lost");
+  {std::ofstream out(png,std::ios::binary|std::ios::app);out<<"trailing bytes";}
+  rejects([&]{load_theater_image(png);});
+}
+
 void check_cameras(const fs::path &root) {
   TheaterFilm clip;
   clip.map = "lockout.map";
@@ -132,10 +181,22 @@ void check_variants(const fs::path &root) {
 }
 }
 
-int main() try {
+int main(int argc, char **argv) try {
   const char *scratch = std::getenv("HALO2_TEST_SCRATCH");
   expect(scratch && *scratch, "use tools/run_test.py");
   const auto root = fs::path(scratch) / "theater";
+  if (argc == 2 && std::string_view(argv[1]) == "--watch-fixture") {
+    TheaterFilm story;
+    story.map = "01a_tutorial.map";
+    story.campaign = true;
+    story.seed = 0x12345678;
+    story.inputs.resize(1800);
+    const auto file = save_theater_film(root, story);
+    expect(load_theater_film(file).ticks() == story.ticks(), "watch film duration");
+    std::cout << "Armory fixture " << file << " ticks=" << story.ticks() << '\n';
+    return 0;
+  }
+  expect(argc == 1, "unsupported Theater test arguments");
   expect(scan_theater_films(root).empty() && !fs::exists(root), "empty library");
   TheaterFilm film;
   film.map = "lockout.map";
@@ -246,6 +307,7 @@ int main() try {
          split.variant.values == couch.variant.values, "four-player custom round trip");
   story.inputs.resize(TheaterFilm::max_ticks);
   expect(!story.append(std::array{a}) && story.ticks() == TheaterFilm::max_ticks, "film limit");
+  check_extended(root / "extended");
   check_cameras(root / "clips");
   check_team_changes(root / "teams");
   check_variants(root / "variants");

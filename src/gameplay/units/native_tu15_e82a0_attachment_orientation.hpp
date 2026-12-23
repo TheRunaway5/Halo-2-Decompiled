@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_perpendicular.hpp"
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include <cstdlib>
@@ -17,9 +18,11 @@ bool run(WorldState &state, Dispatch dispatch) {
         return false;
 
     auto &[eax, ecx, edx, ebx, esp, ebp, esi, edi] = state.gp;
-    state.instruction_literal(0xe8397u);
-    native_two_bone_solve::push_word(state, 0xe8397u, 0xe839cu);
-    dispatch(0x11fa50u, 0xe8397u, false);
+    if (!native_frame_perpendicular::transfer_live(state, 0xe8397u, 0xe839cu)) {
+        state.instruction_literal(0xe8397u);
+        native_two_bone_solve::push_word(state, 0xe8397u, 0xe839cu);
+        dispatch(0x11fa50u, 0xe8397u, false);
+    }
 
     // The basis returned in EDX and both stack-relative addresses are arguments
     // to the original orientation constraint. Each offset uses the current ESP.

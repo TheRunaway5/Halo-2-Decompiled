@@ -41,7 +41,7 @@ Case author(std::mt19937 &rng, unsigned n) {
     c.policy = n % 4u;
     const std::uint32_t item = 0x30001000u;
     m.put(stack + 4u, item);
-    m.put(item + 8u, (n % 2u == 0u) ? 1u : 0u);
+    m.put(item + 8u, ((n >> 1u) & 1u) ? 1u : 0u);
     if ((n % 29u) == 28u) m.denied_write = item + 8u;
     return c;
 }
@@ -66,7 +66,6 @@ int main(int argc, char **argv) try {
     report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
     return 0;
 } catch (const std::exception &e) {
-    std::fprintf(stderr, "%s
-", e.what());
+    std::fprintf(stderr, "%s\n", e.what());
     return 1;
 }

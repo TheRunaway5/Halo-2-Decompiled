@@ -249,6 +249,17 @@ if(BUILD_TESTING)
     add_executable(native_weapon_effect_random_range_tu15_tests tests/native_weapon_effect_random_range_tu15_tests.cpp)
     target_include_directories(native_weapon_effect_random_range_tu15_tests PRIVATE include tests)
     target_link_libraries(native_weapon_effect_random_range_tu15_tests PRIVATE nlohmann_json::nlohmann_json halo2_glm halo2_native_weapon_effect_dispatch_tu15)
+    if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        target_sources(native_weapon_effect_random_range_tu15_tests PRIVATE src/runtime/source_runtime_memory.cpp)
+        target_include_directories(native_weapon_effect_random_range_tu15_tests PRIVATE src)
+        target_compile_definitions(native_weapon_effect_random_range_tu15_tests PRIVATE HALO2_TEST_FRAME_RANGE)
+        target_link_libraries(native_weapon_effect_random_range_tu15_tests PRIVATE halo2_snapshot_storage Threads::Threads)
+        if(HALO2_SANITIZERS)
+            target_compile_options(native_weapon_effect_random_range_tu15_tests PRIVATE
+                -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+            target_link_options(native_weapon_effect_random_range_tu15_tests PRIVATE -fsanitize=address,undefined)
+        endif()
+    endif()
     add_test(NAME native_weapon_effect_random_range_tu15 COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/tools/test_native_weapon_compressed_reference.py"
         --probe "$<TARGET_FILE:native_weapon_effect_random_range_tu15_tests>"
@@ -287,6 +298,12 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tools/test_native_weapon_compressed_reference.py"
         --probe "$<TARGET_FILE:native_weapon_effect_advance_tu15_tests>"
         --fixture "${PROJECT_SOURCE_DIR}/tests/fixtures/weapon_effect_advance_tu15_original.json.gz")
+    add_test(NAME native_weapon_effect_advance_fields_reference_tu15 COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tools/test_native_weapon_compressed_reference.py"
+        --probe "$<TARGET_FILE:native_weapon_effect_advance_tu15_tests>"
+        --fixture "${PROJECT_SOURCE_DIR}/tests/fixtures/weapon_effect_advance_tu15_original.json.gz")
+    set_tests_properties(native_weapon_effect_advance_fields_reference_tu15 PROPERTIES
+        ENVIRONMENT "HALO2_REFERENCE_FRAME_EFFECT_FIELDS=1")
     add_executable(native_weapon_effect_advance_callers_tu15_tests tests/native_weapon_effect_advance_tu15_tests.cpp)
     target_compile_definitions(native_weapon_effect_advance_callers_tu15_tests PRIVATE HALO2_NATIVE_ADVANCE_COMPILED_CALLERS=1)
     target_link_libraries(native_weapon_effect_advance_callers_tu15_tests PRIVATE halo2_systems nlohmann_json::nlohmann_json)

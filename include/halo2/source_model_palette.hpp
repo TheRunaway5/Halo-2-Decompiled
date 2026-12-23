@@ -33,6 +33,7 @@ struct SourceModelPalette {
 };
 //1376C0: actual object WORLD nodes in model order, after any original BD610
 //composition, multiplied by each literal inverse bind using142A60.
+std::array<float,12> source_model_skin_matrix(const Transform& world,const Transform& inverse);
 std::vector<std::array<float,12>> source_model_skin_palette(
     std::span<const Transform> world_nodes,std::span<const Transform> inverse_binds);
 //137800 resident palette and compound blend path. Caller supplies actual selected

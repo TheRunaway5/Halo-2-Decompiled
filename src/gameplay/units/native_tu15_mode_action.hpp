@@ -13,6 +13,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_mode_action_systems.hpp"
+#include "physics/runtime/native_tu15_frame_seat_mode.hpp"
 
 namespace halo2::native_mode_action_detail {
 using native_object_tick_detail::Trace;
@@ -56,7 +57,9 @@ template<class State,class Route,class Still,class Moving> struct Adapter : Port
         auto &gp=this->gp;
         put(0x1582f6u,gp[esi]);put(0x1582f7u,gp[edi]);gp[edi]=gp[eax];
         gp[eax]=gp[esp]+0x18u;put(0x1582feu,gp[eax]);gp[ebx]=gp[edi];
-        this->call_routed(route,0x158301u,0x158306u,0x158340u);depth-=4u;
+        if (!native_frame_seat_mode::transfer_port(*this,0x158301u,0x158306u,gp[ebx]))
+            this->call_routed(route,0x158301u,0x158306u,0x158340u);
+        depth-=4u;
         put(0x158306u,gp[ebp]);gp[esi]=gp[eax];this->flags.logic(gp[esi]&0xffffu,2);
         refresh(kept);
         moving_path=(gp[eax]&0xffffu)!=0u;

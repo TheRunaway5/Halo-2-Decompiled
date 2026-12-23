@@ -21,8 +21,10 @@ inline bool reference_diagonal_split_bytes() noexcept {
     return reference;
 }
 
-template<bool Diagonal=false,class State,class Spill>
+template<std::uint32_t Entry=0x30ad0cu,class State,class Spill>
 std::uint32_t split_bytes(State &s,Spill spill) {
+    constexpr bool Diagonal = Entry != 0x30ad0cu;
+    static_assert(!Diagonal || Entry==0x30ac06u || Entry==0x30ac42u || Entry==0x30ac84u || Entry==0x30acc6u);
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     if(reference_split_bytes() || s.image!=SourcePhysicsContactImage::TitleUpdate15 ||
        s.observe || s.fp.count>6u || !native_raw_x87_detail::supported(s))return 0;
@@ -50,35 +52,91 @@ std::uint32_t split_bytes(State &s,Spill spill) {
     std::uint8_t byte;
     std::uint32_t word;
     if constexpr(Diagonal) {
+        // Keep each byte bias, register destination and store order. The
+        // stream may overlap the stack slot holding the decoded distances.
+        constexpr bool Sum = Entry == 0x30ac06u;
+        constexpr bool minus_z = Entry == 0x30ac42u;
+        constexpr bool minus_y = Entry == 0x30ac84u;
+        struct Sites {
+            std::uint32_t fetch_second,first,adjust,load_first,second,spill_first,load_second,spill_second;
+            std::array<std::uint32_t,2> coordinates;
+            std::uint32_t transfer;
+        };
+        constexpr Sites sites = Sum ?
+            Sites{0x30ac0du,0x30ac11u,0x30ac15u,0x30ac18u,0x30ac1cu,0x30ac20u,0x30ac24u,0x30ac28u,
+                  {0x30ac2cu,0x30ac34u},0x30ac3du} :
+                minus_z ?
+            Sites{0x30ac4cu,0x30ac50u,0x30ac54u,0x30ac5au,0x30ac5eu,0x30ac62u,0x30ac66u,0x30ac6au,
+                  {0x30ac6eu,0x30ac76u},0x30ac7fu} : minus_y ?
+            Sites{0x30ac92u,0x30ac8eu,0x30ac9au,0x30ac96u,0x30aca4u,0x30aca0u,0x30aca8u,0x30acacu,
+                  {0x30acb0u,0x30acb8u},0x30acc1u} :
+            Sites{0x30acd2u,0x30acd6u,0x30acdau,0x30ace2u,0x30ace6u,0x30aceau,0x30aceeu,0x30acf2u,
+                  {0x30acf6u,0x30acfeu},0x30ad07u};
+        const auto adjust=[&](std::uint32_t value) {
+            if constexpr(Sum)return value;
+            else return s.flags.minus(value,(minus_y || minus_z) ? 0x55u : 0xaau,4);
+        };
         if(!read(g[6]+1u,byte))return 0;
-        g[0]=s.flags.minus(byte,0xaau,4);
-        g[2]=g[0]*3u;
-        if(!read(g[6]+2u,byte))return 0x30acd2u;
-        g[0]=byte;
-        if(!store(0x30acd6u,0x14u,g[2],false,depth))return 0x30acdau;
-        g[0]=s.flags.minus(g[0],0xaau,4)*3u;
-        if(!read(g[4]+0x14u,word))return 0x30ace2u;
-        s.fp.push(static_cast<long double>(si(word)));
-        if(!store(0x30ace6u,0x14u,g[0],false,depth+1u))return 0x30aceau;
-        publish(0x30aceau);
-        if(!store(0x30aceau,0x20u,spill(s.fp.st(0),s.fp.status),true,depth))return 0x30aceeu;
-        if(!read(g[4]+0x14u,word))return 0x30aceeu;
-        s.fp.push(static_cast<long double>(si(word)));
-        publish(0x30acf2u);
-        if(!store(0x30acf2u,0x1cu,spill(s.fp.st(0),s.fp.status),true,depth))return 0x30acf6u;
-
-        constexpr std::array load_sites{0x30acf6u,0x30acfeu};
-        constexpr std::array sub_sites{0x30acf8u,0x30acfbu,0x30ad01u,0x30ad04u};
-        for(unsigned endpoint=0;endpoint<2u;++endpoint) {
-            const auto address=g[7]+16u*endpoint;
-            if(!read(address,word))return load_sites[endpoint];
-            s.fp.push(ext(f(word)));
-            for(unsigned axis=0;axis<2u;++axis) {
-                if(!read(address+4u*(axis+1u),word))return sub_sites[2u*endpoint+axis];
-                s.fp.st(0)=sub(s.fp.st(0),ext(f(word)));
-            }
+        g[0]=adjust(byte);
+        if constexpr(minus_y) {
+            // (x - y) + z writes the first distance before reading byte
+            // two and spills that distance before saving the second.
+            g[0]*=3u;
+            if(!store(sites.first,0x14u,g[0],false,depth))return sites.fetch_second;
+            if(!read(g[6]+2u,byte))return sites.fetch_second;
+            g[0]=byte;
+            if(!read(g[4]+0x14u,word))return sites.load_first;
+            s.fp.push(static_cast<long double>(si(word)));
+            g[0]=adjust(g[0]);
+            g[1]=g[0]*3u;
+            publish(sites.spill_first);
+            if(!store(sites.spill_first,0x20u,spill(s.fp.st(0),s.fp.status),true,depth))return sites.second;
+            if(!store(sites.second,0x14u,g[1],false,depth))return sites.load_second;
+        } else {
+            constexpr auto first = minus_z ? 1u : 2u;
+            constexpr auto second = minus_z ? 2u : 0u;
+            g[first]=g[0]*3u;
+            if(!read(g[6]+2u,byte))return sites.fetch_second;
+            g[0]=byte;
+            if(!store(sites.first,0x14u,g[first],false,depth))return sites.adjust;
+            g[0]=adjust(g[0]);
+            g[second]=g[0]*3u;
+            if(!read(g[4]+0x14u,word))return sites.load_first;
+            s.fp.push(static_cast<long double>(si(word)));
+            if(!store(sites.second,0x14u,g[second],false,depth+1u))return sites.spill_first;
+            publish(sites.spill_first);
+            if(!store(sites.spill_first,0x20u,spill(s.fp.st(0),s.fp.status),true,depth))return sites.load_second;
         }
-        publish(0x30ad07u);
+        if(!read(g[4]+0x14u,word))return sites.load_second;
+        s.fp.push(static_cast<long double>(si(word)));
+        publish(sites.spill_second);
+        if(!store(sites.spill_second,0x1cu,spill(s.fp.st(0),s.fp.status),true,depth))return sites.coordinates[0];
+
+        // Bind each endpoint after all stores. If any coordinate needs a
+        // provider, rejoin at the endpoint's FLD with its entire input live.
+        // Save C1 before exporting the extended result. A rounded FADD/FSUB
+        // sets it independently of the host compiler's own x87 spills.
+        for(unsigned endpoint=0;endpoint<2u;++endpoint) {
+            std::array<std::uint32_t,3> xyz;
+            if(!read(g[7]+16u*endpoint,xyz))return sites.coordinates[endpoint];
+            long double value;
+            std::uint16_t status;
+            if constexpr(Sum)
+                asm volatile("flds %4\n\tfadds %3\n\tfadds %2\n\tfnstsw %1\n\tfstpt %0"
+                    :"=m"(value),"=m"(status):"m"(xyz[0]),"m"(xyz[1]),"m"(xyz[2]):"st");
+            else if constexpr(minus_z)
+                asm volatile("flds %3\n\tfadds %2\n\tfsubs %4\n\tfnstsw %1\n\tfstpt %0"
+                    :"=m"(value),"=m"(status):"m"(xyz[0]),"m"(xyz[1]),"m"(xyz[2]):"st");
+            else if constexpr(minus_y)
+                asm volatile("flds %2\n\tfsubs %3\n\tfadds %4\n\tfnstsw %1\n\tfstpt %0"
+                    :"=m"(value),"=m"(status):"m"(xyz[0]),"m"(xyz[1]),"m"(xyz[2]):"st");
+            else
+                asm volatile("flds %2\n\tfsubs %3\n\tfsubs %4\n\tfnstsw %1\n\tfstpt %0"
+                    :"=m"(value),"=m"(status):"m"(xyz[0]),"m"(xyz[1]),"m"(xyz[2]):"st");
+            s.fp.push(value);
+            s.fp.status=(s.fp.status&~0x200u)|(status&0x200u);
+        }
+        publish(sites.transfer);
         return 0x30adc9u;
     }
     if(!read(g[6]+1u,byte))return 0;

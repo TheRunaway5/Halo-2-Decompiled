@@ -7,6 +7,7 @@
 // HALO2_REFERENCE_EFFECT_ATTACHMENT_SUBMIT=1 restores the translated body.
 // HALO2_VERIFY_EFFECT_ATTACHMENT_SUBMIT=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_marked_submission.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 #include "rendering/effects/native_tu15_effect_attachment_submit_systems.hpp"
@@ -121,11 +122,28 @@ template<class State, class Dispatch, class Direct>
 struct Adapter : Port<State> {
     Dispatch &dispatch;
     Direct &direct;
+    const native_frame_marked_submission::Inputs *input;
+    bool in_child{};
 
-    Adapter(State &state, std::uint32_t *cursor, Trace<State> *trace, Dispatch &disp, Direct &dir)
-        : Port<State>(state, cursor, trace, {}), dispatch(disp), direct(dir) {}
+    Adapter(State &state, std::uint32_t *cursor, Trace<State> *trace, Dispatch &disp, Direct &dir,
+            const native_frame_marked_submission::Inputs *args = nullptr)
+        : Port<State>(state, cursor, trace, {}), dispatch(disp), direct(dir), input(args) {}
 
     std::uint32_t instruction(Access access, std::uint32_t) const { return sites[unsigned(access)]; }
+
+    // An exception in a PUSH (including the return address) still belongs
+    // to this frame. After entry the child owns the live exception state.
+    template<class Call>
+    void child(std::uint32_t pc, std::uint32_t next, std::uint32_t target, Call call) {
+        this->call(pc, next, target, [&](State &v) {
+            in_child = true;
+            call(v);
+            in_child = false;
+        });
+    }
+    void routed(std::uint32_t pc, std::uint32_t next, std::uint32_t target) {
+        child(pc, next, target, [&](State &v) { dispatch(v, target, pc); });
+    }
 
     void loaded(Access access, std::uint32_t, std::uint32_t value) {
         auto &gp = this->gp;
@@ -243,36 +261,48 @@ struct Adapter : Port<State> {
             xmm[0] = scalar(value);
             xmm[7] = ordered_mul_ss(xmm[0], xmm[5]);
             xmm[7] = ordered_add_ss(xmm[7], xmm[6]);
+            // Register copies retire before the following MULSS operand
+            // is fetched, including when that memory access faults.
+            xmm[5] = xmm[1]; // 17C9E3
             break;
-        case load_fwd_x_mul: xmm[5] = ordered_mul_ss(xmm[1], scalar(value)); break;
+        case load_fwd_x_mul: xmm[5] = ordered_mul_ss(xmm[5], scalar(value)); break;
         case load_up_x_pre:
             xmm[1] = ordered_mul_ss(xmm[1], scalar(value));
             xmm[7] = ordered_add_ss(xmm[7], xmm[5]);
             break;
         case load_fwd_y_2: xmm[5] = scalar(value); break;
-        case mat_m11_fwd: xmm[5] = ordered_mul_ss(xmm[5], scalar(value)); break;
-        case mat_m21_fwd: xmm[6] = ordered_mul_ss(xmm[0], scalar(value)); break;
+        case mat_m11_fwd:
+            xmm[5] = ordered_mul_ss(xmm[5], scalar(value));
+            xmm[6] = xmm[0]; // 17CA05
+            break;
+        case mat_m21_fwd: xmm[6] = ordered_mul_ss(xmm[6], scalar(value)); break;
         case mat_m22_fwd:
             xmm[0] = ordered_mul_ss(xmm[0], scalar(value));
             xmm[6] = ordered_add_ss(xmm[6], xmm[5]);
             break;
         case load_tmp_fwd_x: xmm[5] = scalar(value); break;
         case load_tmp_fwd_y:
-            xmm[6] = ordered_mul_ss(xmm[3], scalar(value));
+            xmm[6] = ordered_mul_ss(xmm[6], scalar(value));
             xmm[0] = ordered_add_ss(xmm[0], xmm[6]);
             xmm[6] = ordered_mul_ss(xmm[4], xmm[5]);
             break;
         case load_up_y_pre: xmm[5] = scalar(value); break;
         case load_up_x_1:
         case load_up_z_1: xmm[0] = scalar(value); break;
-        case mat_m10_up: xmm[5] = ordered_mul_ss(xmm[5], scalar(value)); break;
+        case mat_m10_up:
+            xmm[5] = ordered_mul_ss(xmm[5], scalar(value));
+            xmm[6] = xmm[0]; // 17CA80
+            break;
         case mat_m20_up:
-            xmm[6] = ordered_mul_ss(xmm[0], scalar(value));
+            xmm[6] = ordered_mul_ss(xmm[6], scalar(value));
             xmm[6] = ordered_add_ss(xmm[6], xmm[5]);
             xmm[6] = ordered_add_ss(xmm[6], xmm[1]);
             break;
-        case load_up_y_2: xmm[1] = scalar(value); break;
-        case mat_m21_up: xmm[5] = ordered_mul_ss(xmm[0], scalar(value)); break;
+        case load_up_y_2:
+            xmm[1] = scalar(value);
+            xmm[5] = xmm[0]; // 17CA9A
+            break;
+        case mat_m21_up: xmm[5] = ordered_mul_ss(xmm[5], scalar(value)); break;
         case mat_m11_up: xmm[1] = ordered_mul_ss(xmm[1], scalar(value)); break;
         case mat_m22_up: xmm[0] = ordered_mul_ss(xmm[0], scalar(value)); break;
         case load_tmp_up_y:
@@ -300,7 +330,11 @@ struct Adapter : Port<State> {
         default: break;
         }
     }
-    void stored(Access, std::uint32_t, std::uint32_t) {}
+    void stored(Access access, std::uint32_t, std::uint32_t) {
+        auto &xmm = this->s.xmm;
+        if (access == Access::store_fwd_y_mat) xmm[6] = xmm[3]; // 17CA3B
+        if (access == Access::store_color_r_mgs2) xmm[2] = xmm[1]; // 17CC3D
+    }
 
     std::uint32_t read4(Access access, std::uint32_t addr) { return Memory<Adapter>{*this}.load32(access, addr); }
     std::uint32_t read2(Access access, std::uint32_t addr) { return Memory<Adapter>{*this}.load16(access, addr); }
@@ -321,6 +355,17 @@ struct Adapter : Port<State> {
 
     void prologue(Kept &) { this->gp[esp] = this->flags.minus(this->gp[esp], 0x94u, 4); }
     void save_ebp() { this->push(0x17c71cu, this->gp[ebp]); }
+    std::uint32_t effect_datum() {
+        const auto address = slot(0x9cu);
+        if (!input) return read4(Access::arg_effect_datum, address);
+        // Only SUB ESP, the tag table base read and PUSH EBP separate the
+        // CALL from this MOV. No child has run or rebound the argument.
+        // The exclusion ends here, even if a later effect read faults.
+        this->at(instruction(Access::arg_effect_datum, address));
+        loaded(Access::arg_effect_datum, address, input->effect);
+        input->finish();
+        return input->effect;
+    }
     void save_esi_edi() {
         this->push(0x17c727u, this->gp[esi]);
         this->push(0x17c728u, this->gp[edi]);
@@ -387,8 +432,7 @@ struct Adapter : Port<State> {
     bool signed_lt_flag() const { return this->flags.sf != this->flags.of; }
 
     bool call_158290(Kept &kept) {
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0x17c7d2u, 0x17c7d7u, 0x158290u);
+        routed(0x17c7d2u, 0x17c7d7u, 0x158290u);
         refresh(kept);
         this->flags.logic(this->gp[eax] & this->gp[eax], 4);
         return this->flags.zf;
@@ -399,8 +443,7 @@ struct Adapter : Port<State> {
         gp[ecx] = this->slot(0x54u);
         this->push(0x17c7f4u, gp[ecx]);
         this->push(0x17c7f5u, kept.effect);
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0x17c7f6u, 0x17c7fbu, 0x17dce0u);
+        routed(0x17c7f6u, 0x17c7fbu, 0x17dce0u);
         refresh(kept);
         return gp[eax];
     }
@@ -410,8 +453,7 @@ struct Adapter : Port<State> {
         gp[eax] = this->slot(0x54u);
         this->push(0x17cccau, gp[eax]);
         this->push(0x17cccbu, kept.effect);
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0x17ccccu, 0x17ccd1u, 0x17dce0u);
+        routed(0x17ccccu, 0x17ccd1u, 0x17dce0u);
         refresh(kept);
         return gp[eax];
     }
@@ -430,8 +472,7 @@ struct Adapter : Port<State> {
         auto &gp = this->gp;
         gp[ecx] = this->slot(0x70u);
         gp[edx] = kept.effect;
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0x17c8afu, 0x17c8b4u, 0x17dd50u);
+        routed(0x17c8afu, 0x17c8b4u, 0x17dd50u);
         refresh(kept);
     }
 
@@ -511,12 +552,12 @@ struct Adapter : Port<State> {
     void clamp_one_minus_t_mgs2(std::uint32_t) {
         this->s.xmm[3] = ordered_div_ss(this->s.xmm[3], this->s.xmm[1]);
         clamp_one_minus_t(mgs2_clamp_lo, mgs2_clamp_hi, mgs2_clamp_mid);
+        this->s.xmm[2] = this->s.xmm[1]; // 17CC2E
     }
 
     void call_17f8a0(Kept &kept) {
         this->s.xmm[0] = ordered_sub_ss(this->s.xmm[0], this->s.xmm[1]);
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0x17cb5du, 0x17cb62u, 0x17f8a0u);
+        routed(0x17cb5du, 0x17cb62u, 0x17f8a0u);
         refresh(kept);
     }
     std::uint32_t finish_lens_scale(std::uint32_t, std::uint32_t) const { return xmm_bits(1); }
@@ -525,7 +566,9 @@ struct Adapter : Port<State> {
         auto &gp = this->gp;
         this->push(0x17cb7eu, 0x3f800000u);
         this->push(0x17cb83u, sc_sub);
-        const std::uint32_t eff_idx = this->read4(Access::arg_effect_idx, this->slot(0xb4u));
+        const auto address = this->slot(0xb4u);
+        const auto current = this->read4(Access::arg_effect_idx, address);
+        const auto eff_idx = input ? input->current_handle(address, current) : current;
         this->push(0x17cb8bu, 0x3f800000u);
         gp[edx] = kept.effect + 0x24u;
         this->push(0x17cb93u, gp[edx]);
@@ -536,12 +579,12 @@ struct Adapter : Port<State> {
         gp[ecx] = this->flags.logic(eff_idx & logic::handle_mask, 4);
         this->push(0x17cba3u, gp[ecx]);
         this->push(0x17cba4u, 1u);
-        this->call(0x17cba6u, 0x17cbabu, 0x3e9b0u, [&](State &v) { direct(v, 0x3e9b0u); });
+        child(0x17cba6u, 0x17cbabu, 0x3e9b0u, [&](State &v) { direct(v, 0x3e9b0u); });
         refresh(kept);
         (void)this->read4(Access::part_tag_datum_lens, kept.part_ptr + 0x10u);
         gp[edi] = this->slot(0x34u);
         this->push(0x17cbb2u, gp[eax]);
-        this->call(0x17cbb3u, 0x17cbb8u, 0x2db80u, [&](State &v) { direct(v, 0x2db80u); });
+        child(0x17cbb3u, 0x17cbb8u, 0x2db80u, [&](State &v) { direct(v, 0x2db80u); });
         refresh(kept);
     }
     std::uint32_t inc_eax(std::uint32_t v) { return this->gp[eax] = this->flags.increment(v, 4, false); }
@@ -561,8 +604,7 @@ struct Adapter : Port<State> {
         gp[edx] = this->slot(0x54u);
         gp[eax] = this->slot(0x38u);
         gp[ecx] = this->slot(0x48u);
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0x17cc76u, 0x17cc7bu, 0x42840u);
+        routed(0x17cc76u, 0x17cc7bu, 0x42840u);
         refresh(kept);
     }
 
@@ -579,8 +621,7 @@ struct Adapter : Port<State> {
     void submit_tdtl_c6120(std::uint32_t e48, std::uint32_t td_t, Kept &kept) {
         this->push(0x17ccbau, e48);
         this->push(0x17ccbbu, td_t);
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0x17ccbcu, 0x17ccc1u, 0xc6120u);
+        routed(0x17ccbcu, 0x17ccc1u, 0xc6120u);
         refresh(kept);
     }
 
@@ -630,15 +671,26 @@ struct Adapter : Port<State> {
     void hit_loc_next_present() { this->reached(loc_next_present); }
     void hit_loc_next_done() { this->reached(loc_next_done); }
 
-    void run() { logic::submit_effect_attachments(*this); }
+    void run() {
+        try {
+            logic::submit_effect_attachments(*this);
+        } catch (...) {
+            if (!in_child) {
+                this->s.gp = this->gp;
+                this->s.flags = this->flags;
+            }
+            throw;
+        }
+    }
 };
 
 template<class State, class Reference, class Dispatch, class Direct>
-bool bridge(State &s, Reference reference, Dispatch dispatch, Direct direct) {
+bool bridge(State &s, Reference reference, Dispatch dispatch, Direct direct,
+            const native_frame_marked_submission::Inputs *input = nullptr) {
     return run_owner(s, 0x17c710u, 0x17cd02u, reference_mode(), verify_mode(),
                      coverage(), summary(), reference,
                      [&](State &v, std::uint32_t *cursor, Trace<State> *trace) {
-                         return Adapter<State, Dispatch, Direct>{v, cursor, trace, dispatch, direct};
+                         return Adapter<State, Dispatch, Direct>{v, cursor, trace, dispatch, direct, input};
                      });
 }
 

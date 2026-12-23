@@ -1,4 +1,6 @@
 #include "halo2/native_vista_flow.hpp"
+#include "halo2/multiplayer_audio.hpp"
+#include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/full_scoreboard_painter.hpp"
 #include "halo2/frontend_lobby.hpp"
 #include "halo2/desktop_session.hpp"
@@ -13,6 +15,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <thread>
 using namespace halo2;
 namespace {
@@ -20,10 +23,80 @@ void check(bool value,const char* message){if(!value)throw FormatError(message);
 void choose(MenuState& state,unsigned row,unsigned screen) {
   state.select(row);state.accept();check(state.frame().screen==screen,"Actual native menu route changed");
 }
+
+// Use the actual menu callbacks, including session_audio_update. Testing
+// only a direct launch misses an entire branch in the audio consumer.
+void check_match_audio(MultiplayerOptions options) {
+  auto& world=*options.prepared_world;
+  check(world.match.source_engine_owned() && !world.uses_legacy_session_announcer() &&
+      world.local_slots.size()==2 && options.session_audio_update && !options.mute,
+      "Expected a two-player MCC match with menu audio accounting");
+  const auto killer=world.local_slots[0],victim=world.local_slots[1];
+  const auto target=world.match.player(victim).source_datum;
+  std::uint32_t unit=null_datum,last_serial{};
+  bool restored{};
+  std::map<std::string,unsigned> played;
+  std::vector<std::uint32_t> countdown;
+  options.objective_audio_observer=[&](const auto& event,auto sounds) {
+    check(event.serial>last_serial,"Menu replayed an event");
+    last_serial=event.serial;
+    if(event.words[0]==0 && (event.words[1]==20 || event.words[1]==21)) {
+      check(event.words[2]==target && sounds.size()==1,"Countdown lost its recipient or sound");
+      countdown.push_back(event.tick);
+    }
+  };
+  options.audio_observer=[&](const MultiplayerAudioSubmission& packet) {
+    const auto* tag=world.cache->find_tag(TagHandle{packet.sound},TagGroup{"snd!"});
+    check(tag && packet.frames,"Menu event did not submit a resident audio packet");
+    ++played[tag->name];
+    std::cout<<"Match audio "<<tag->name<<" frames="<<packet.frames<<'\n';
+  };
+  const auto update=options.session_world_update;
+  options.session_world_update=[&](const MultiplayerMatch& match) {
+    if(update(match))return true;
+    const auto tick=match.simulation().ticks();
+    const auto current=match.player(victim).source_current_object;
+    if(tick==100) {
+      // Declared death input, as in multiplayer_event_messages_tu15_tests.
+      // The engine owns score changes, respawn timing and all events.
+      unit=current;
+      check(unit!=null_datum,"Expected a live second player");
+      world.source_objects->tu15_world().call_actual(0x15f8b0u,
+          std::array{match.player(killer).source_datum,target,0u,63u});
+      world.source_objects->kill_biped(unit);
+    } else if(!restored && unit!=null_datum && current!=null_datum && current!=unit) {
+      restored=true;
+      world.match.request_end_match();
+    }
+    // Let the real SDL callback retire queued lines even on fast headless
+    // machines. No simulated completion or clock is provided to the mixer.
+    std::this_thread::sleep_for(std::chrono::milliseconds(33));
+    return false;
+  };
+  options.ticks=720;
+  MultiplayerRuntimeOutcome result;
+  check(run_multiplayer(options,result)==0 && restored && result.reason==MultiplayerExitReason::session_world_close,
+      "Menu audio match did not finish the native respawn and ending");
+  check(countdown.size()==4 && countdown[1]-countdown[0]==30 && countdown[2]-countdown[1]==30 &&
+      countdown[3]-countdown[2]==29,"Expected countdown notices at 90, 60, 30 and 1 ticks left");
+  check(played[R"(sound\game_sfx\multiplayer\countdown_for_respawn)"]==3 &&
+      played[R"(sound\game_sfx\multiplayer\player_respawn)"]==1,"Menu dropped or repeated a respawn cue");
+  check(played[R"(sound\dialog\multiplayer\games\names\slayer)"]==1 &&
+      played[R"(sound\dialog\multiplayer\general\misc\game_over)"]==1 &&
+      played[R"(sound\dialog\multiplayer\general\misc\gained_the_lead)"]==1 &&
+      played[R"(sound\dialog\multiplayer\general\misc\lost_the_lead)"]==1,
+      "Menu dropped or repeated an announcer line");
+  std::cout<<"PASS menu Slayer activation, lead changes, respawn cues and game over\n";
+}
 }
 int main(int argc,char** argv)try {
   const bool two_players=argc>1 && std::string_view(argv[argc-1])=="--two-players";
   if(two_players)--argc;
+  const bool presentation=argc>1 && std::string_view(argv[argc-1])=="--local-presentation";
+  if(presentation && !std::getenv("DISPLAY"))return 77;
+  if(presentation)--argc;
+  const bool respawn_audio=argc>1 && std::string_view(argv[argc-1])=="--respawn-audio";
+  if(respawn_audio)--argc;
   const bool end_match=argc>1 && std::string_view(argv[argc-1])=="--end-match";
   if(end_match)--argc;
   const unsigned player_count=two_players?2:1;
@@ -45,11 +118,16 @@ int main(int argc,char** argv)try {
     SDL_JoystickUpdate();
   }
   if((argc!=4 && argc!=5) || !std::filesystem::is_regular_file(std::filesystem::path(argv[1])/"mainmenu.map") ||
-      !std::filesystem::is_regular_file(argv[2]) || !std::filesystem::is_regular_file(argv[3]))return 77;
+      !std::filesystem::is_regular_file(argv[2]) ||
+      (!respawn_audio && !presentation && !std::filesystem::is_regular_file(argv[3])))return 77;
   const std::filesystem::path maps=argv[1];
   FrontendSession frontend;
   bool imported{};
   {Cache menu(maps/"mainmenu.map");imported=menu.is_mcc();frontend.retain_content(menu.load_frontend());}
+  if(respawn_audio)check(imported && two_players && argc==4 && std::string_view(argv[3])=="native-mcc",
+      "Respawn audio requires prepared MCC maps and two local players");
+  if(presentation)check(imported && argc==4 && std::string_view(argv[3])=="native-mcc",
+      "Local presentation requires prepared MCC maps");
   frontend.content().vista=load_vista_settings(argv[2]);
   std::filesystem::path preferences;
   if(imported && argc==5) {
@@ -89,7 +167,17 @@ int main(int argc,char** argv)try {
     // argument remains a reference input, never a runtime executable provider.
     defaults.source_object_world=true;
   } else defaults.gameplay_xbe=argv[3];
-  defaults.mute=std::getenv("H2_TEST_DAMAGE_AUDIO")==nullptr;
+  defaults.mute=!respawn_audio && std::getenv("H2_TEST_DAMAGE_AUDIO")==nullptr;
+  if(presentation) {
+    const auto* scratch=std::getenv("HALO2_TEST_SCRATCH");
+    check(scratch,"Local presentation requires owned test storage");
+    defaults.source_object_savegame_directory=std::filesystem::path(scratch)/"native-world";
+    choose(state,1,23);choose(state,0,206);
+    const auto& maps=state.frame().entries;
+    const auto selected=std::find_if(maps.begin(),maps.end(),[](const auto& row){return row.label=="Zanzibar";});
+    check(selected!=maps.end(),"Zanzibar is absent from the actual lobby list");
+    choose(state,unsigned(selected-maps.begin()),14);
+  }
   if(argc==5) {
     defaults.desktop=std::make_shared<DesktopSession>();
     const std::filesystem::path loading=std::getenv("H2_TEST_LOADING_ASSETS")?
@@ -252,6 +340,38 @@ int main(int argc,char** argv)try {
     auto options=defaults;options.map=request.map;options.local_players=request.local_players;
     options.variant=request.variant;options.selected_profiles=request.selected_profiles;options.selected_teams=request.selected_teams;
     options.input_instances=request.input_instances;
+    if(presentation) {
+      check(options.map.stem()=="zanzibar","The lobby did not accept Zanzibar");
+      if(!request.shared_maps.empty())options.shared_maps=request.shared_maps;
+      select_multiplayer_mode_authority(options);
+      flow->bind_runtime(options);
+      const auto scratch=defaults.source_object_savegame_directory.parent_path();
+      options.hidden=true;options.width=1280;options.height=720;
+      options.input_script=scratch/"lobby.tsv";
+      options.screenshot=scratch/"lobby.ppm";
+      options.reference_tick_cadence=true;options.reference_render_fraction=0.5f;
+      options.reference_auxiliary_seed=1;options.capture_tick=67;
+      std::ofstream script(options.input_script);
+      for(unsigned t=0;t<options.capture_tick;++t)
+        for(unsigned p=0;p<player_count;++p)
+          script<<t<<' '<<p<<' '<<unsigned(t>=39 && t<56)<<" 0 "<<unsigned(t==20)
+              <<' '<<(.015*t+1.5*p)<<" 0 move 0 1\n";
+      script.close();
+      check(bool(script),"Offline presentation script write failed");
+      MultiplayerRuntimeOutcome outcome;
+      check(!run_multiplayer(options,outcome) && outcome.reason==MultiplayerExitReason::captured_tick &&
+          flow->player_activation_count()==player_count && NativeVistaOfflineFlow::owns_loaded_session(options) &&
+          std::filesystem::file_size(options.screenshot)>1280*720*3,
+          "Offline presentation missed a controller, display or exact tick");
+      const auto callback=options.session_world_update;
+      flow.reset();active_flow=nullptr;
+      check(!NativeVistaOfflineFlow::owns_loaded_session(options),"Retired launch remained eligible");
+      bool rejected=false;
+      try{(void)callback(options.prepared_world->match);}catch(const FormatError&){rejected=true;}
+      check(rejected,"Retired offline session accepted a stale world update");
+      std::cout<<"PASS native offline presentation and retirement with "<<player_count<<" local players\n";
+      return 0;
+    }
     options.prepared_world=flow->prepared_world();options.session_random_seed=options.prepared_world->rules.random_seed;
     options.ticks=options.prepared_world->rules.time_ticks+600;
     std::weak_ptr<MultiplayerPreparedWorld> world=options.prepared_world;
@@ -303,6 +423,12 @@ int main(int argc,char** argv)try {
       return close;
     };
     options.session_audio_update=[&](float volume,const auto& gains){flow->world_audio_update(volume,gains);};
+    if(respawn_audio) {
+      check_match_audio(options);
+      options.prepared_world.reset();
+      flow->world_unloaded();
+      return 0;
+    }
     MultiplayerRuntimeOutcome outcome;
     if(argc==5) {
       const auto output=std::filesystem::path(argv[4]);std::filesystem::create_directories(output);

@@ -82,6 +82,49 @@ period. It supplies normalized progress, marked checkpoint positions,
 the oldest available rolling position and a conditional clip start marker.
 `0x1802cc530` consumes that timeline data.
 
+### In-game pad and HUD placement
+
+The December 15 pass used the same DLL and the installed Halo 3
+`maps/lockout.map` (header December 21, 2023 22:31:37, SHA-256
+`05a0187987a508d8a2e765adf05ff765d84c1e5f84728440280fffce03935eb5`).
+The following cache offsets are file offsets in that map. The two
+components use different coordinate systems.
+
+* **Control pad.** Screen `scn3 0x192a` at `0x962add4` has one group
+  at `0x962ad68`. Its origin is (783, 400) on the 1152 × 640 wide
+  canvas and (384, 310) on the 640 × 480 standard canvas. The list at
+  `0x962aa34` uses six horizontal slots at x = 0, 47, 94, 141, 188 and
+  235. The highlight is 47 × 36. The label and directional prompt sit
+  below the icons, with a separator at y = 61. The data source at
+  `0x962ae94` supplies more entries than visible slots.
+* **State changes.** During initialization and update, `0x180327b34`
+  filters data source `0x805fb` by field `0x80010`. It removes two of
+  Play, Pause and Replay and chooses between Record, Stop Recording
+  and End Preview. Update `0x18032779c` iterates the children of list
+  `0x805fc`, keeps the highlight and shows the bitmap named by the
+  row. It also checks skip availability through `0x1800f2bb0` and
+  applies action-specific restrictions. In particular the installed
+  update hides the Record entry `0x80602`. Forever keeps its own
+  recording action. The six-action order also appears in the
+  [Halo 3 manual](https://halo.wiki.gallery/images/d/da/H3_Manual.pdf#page=14).
+* **Timeline.** `chdt 0x19b7` defines `playback_bar` at `0x963bc10`
+  and `playback_pie` at `0x963be00`. The anchor switch at
+  `0x1802ee234` takes case 36 to the projected top center calculated
+  at `0x1802eda71`–`0x1802edb5a`. With the default 1280 × 720 HUD
+  and no projection adjustment, the meter spans x = 440–840 and
+  y = 120–140. Total time starts at (845, 132). The arrow and
+  elapsed time move below it at y = 148 and 167. Both use
+  `film_pie_slide` (`chad 0x19ba`), with 400 units of travel.
+  `0x1802ed53f` insets the HUD vertically on narrower displays.
+
+Forever uses the two horizontal origins, scales the slots to its 480-line
+foreground, and fits the default HUD into the viewport. Its 4:3 Lockout
+readback showed the bottom edge covering the match clock at y = 310,
+so both layouts use the wide vertical origin at y = 300. Interpolation
+between aspect ratios, ultrawide safe bounds, a second page for extra
+controls and the viewer layout are local choices. The final MCC safe
+area and 4:3 scaling have not been measured from a Halo 3 framebuffer.
+
 ### How seeking works
 
 1. `0x1801cdf40` considers a checkpoint on a simulation tick divisible

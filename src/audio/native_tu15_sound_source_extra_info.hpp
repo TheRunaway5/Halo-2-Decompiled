@@ -7,14 +7,13 @@
 // HALO2_VERIFY_SOUND_SOURCE_EXTRA_INFO=1 records the native run and replays
 // the unmodified translated body against it.
 #include "audio/native_tu15_sound_source_extra_info_systems.hpp"
-#include "gameplay/native_tu15_small_queries_common.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
 
 namespace halo2::native_sound_source_extra_info_detail {
 using native_object_tick_detail::Trace;
 using namespace native_object_tick_detail::boundary;
 using native_small_queries_detail::flag;
 using native_small_queries_detail::VerifySummary;
-using native_small_queries_detail::run_owner;
 namespace logic = halo2::native_sound_source_extra_info;
 using Access = logic::sound_source_extra_info::Access;
 using Outcome = logic::sound_source_extra_info::Outcome;
@@ -48,11 +47,11 @@ inline constexpr std::uint32_t sites[]{
 };
 static_assert(sizeof(sites) / sizeof(sites[0]) == unsigned(Access::kind0_def_ptr) + 1u);
 
-template<class State, class TailChild> struct Adapter : Port<State> {
+template<class State, class TailChild> struct Adapter : native_observed_effect::EffectPort<State> {
     TailChild &tail_child;
     bool did_tail_enter = false;
     Adapter(State &s, std::uint32_t *c, Trace<State> *t, TailChild &tc)
-        : Port<State>(s, c, t, {}), tail_child(tc) {}
+        : native_observed_effect::EffectPort<State>(s, c, t, {}), tail_child(tc) {}
 
     std::uint32_t instruction(Access a, std::uint32_t) const { return sites[unsigned(a)]; }
 
@@ -129,6 +128,9 @@ template<class State, class TailChild> struct Adapter : Port<State> {
         did_tail_enter = true;
         this->reached(Branch::kind0_tail_forwarded);
         this->at(0x18ff57u);
+        // The tail owns both return and fault state. No local operation or
+        // cursor publication may follow the handoff.
+        this->in_child = true;
         this->enter(logic::def_extra_info_target, tail_child);
     }
 
@@ -200,7 +202,8 @@ template<class State, class TailChild> struct Adapter : Port<State> {
 
 template<class State, class Reference, class TailChild>
 bool bridge(State &s, Reference reference, TailChild tail_child) {
-    return run_owner(s, 0x18fe80u, 0x18ff57u, reference_mode(), verify_mode(), coverage(), summary(), reference,
+    return native_observed_effect::run(s, true, 0x18fe80u, 0x18ff57u, reference_mode(), verify_mode(),
+        coverage(), summary(), reference,
         [&](State &v, std::uint32_t *c, Trace<State> *t) {
             return Adapter<State, TailChild>(v, c, t, tail_child);
         });

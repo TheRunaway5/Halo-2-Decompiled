@@ -173,13 +173,35 @@ Counts verify(const std::filesystem::path &path) {
         require(actor!=objects.objects().end(),"SCEN node invalidation lost its full owner");
         const auto handle=actor->handle;const auto original=*objects.get(handle).solved_nodes;
         for(auto& node:*objects.get(handle).solved_nodes)node.position.x+=.25f;
-        scene.synchronize(objects);scene.update_pose(0,2,mesh);const auto changed=submitted();
+        scene.synchronize(objects);scene.update_pose(0,2,mesh,true);
+        // Capture before either view has consumed its solved LOD. Replay
+        // the same lifetime after replacing both the nodes and the palette.
+        const auto pending=scene.checkpoint();
+        const auto changed=submitted();
+        const auto distant=[&] {
+            std::vector<Vertex> result;std::vector<ObjectLightingBinding> bindings;
+            scene.append_view(result,bindings,view(1,100000,0));return result;
+        };
+        const auto changed_far=distant();
         require(changed.size()==retained.size() && std::memcmp(changed.data(),retained.data(),changed.size()*sizeof(Vertex)),
             "SCEN changed completed nodes reused an old posed stream");
         objects.get(handle).solved_nodes=original;
         scene.synchronize(objects);scene.update_pose(0,3,mesh);const auto restored=submitted();
         require(restored.size()==retained.size() && !std::memcmp(restored.data(),retained.data(),restored.size()*sizeof(Vertex)),
             "SCEN restored completed nodes failed exact pose invalidation");
+        for(auto& node:*objects.get(handle).solved_nodes)node.position.x+=.25f;
+        scene.synchronize(objects);scene.update_pose(0,2,mesh,false);
+        const auto check_views=[&](const char* message) {
+            const auto low=distant(),high=submitted();
+            require(high.size()==changed.size() && low.size()==changed_far.size() &&
+                !std::memcmp(high.data(),changed.data(),high.size()*sizeof(Vertex)) &&
+                (low.empty() || !std::memcmp(low.data(),changed_far.data(),low.size()*sizeof(Vertex))),message);
+        };
+        check_views("SCEN admitted LOD differs from fresh CPU vertices");
+        auto prepared=scene.prepare_restore(pending);
+        require(scene.commit_restore(prepared),"SCEN unconsumed LOD checkpoint did not restore");
+        check_views("SCEN checkpoint changed a solved LOD or its material remap");
+        objects.get(handle).solved_nodes=original;
     }
     // Hidden owners must neither retain a new sphere nor advance LOD/query.
     const auto before=reads;for(const auto &object:objects.objects())objects.visible(object.handle,false);
@@ -306,6 +328,8 @@ void lifetime_inputs() {
         ++births;return prepared;
     };
     scene.synchronize(objects,selected);
+    scene.refresh_regions(selected);
+    require(births==1 && initial_nodes.size()==1,"Repeated scene reconstructed a SCEN lifetime");
     scene.lighting_query_state([&](std::size_t index,std::uint32_t handle,const Transform &node,float scale) {
         require(index==0,"SCEN cached sphere escaped owner");++sphere_reads[handle];
         const auto sphere=source_shadow_sphere(cache.load_object_shadow_definition(found->definition),node,scale);
@@ -319,6 +343,8 @@ void lifetime_inputs() {
     const auto first=objects.resolve(0);scene.update_pose(0,0,mesh);const auto initial=submit();
     require(!initial.empty(),"SCEN lifetime initial source stream missing");
     objects.destroy(first);scene.synchronize(objects);scene.update_pose(130,1,mesh);
+    scene.refresh_regions(selected);
+    require(births==1,"Repeated scene retained a retired SCEN owner");
     require(submit().empty(),"destroyed SCEN retained submitted geometry");
     const auto replacement=objects.create(0,false,130);require(replacement!=first,"SCEN full generation did not change");
     bool rejected=false;

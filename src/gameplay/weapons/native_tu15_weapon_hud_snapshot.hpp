@@ -8,6 +8,7 @@
 // the unmodified translated body against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/weapons/native_tu15_weapon_hud_snapshot_systems.hpp"
+#include "physics/runtime/native_tu15_frame_hud_reserve.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
 #include <bit>
@@ -200,7 +201,8 @@ template<class State, class Dispatch> struct Adapter : Port<State> {
     }
 
     std::uint32_t call_magazine_ammo_query() {
-        dispatch_call(logic::magazine_ammo_query_target, 0x10573du, 0x105742u);
+        static_assert(logic::magazine_ammo_query_target == native_frame_hud_reserve::target);
+        native_frame_hud_reserve::query(*this, dispatch_child);
         return this->gp[eax] & 0xffffu;
     }
 

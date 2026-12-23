@@ -12,6 +12,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/weapons/native_tu15_hud_weapon_flags_systems.hpp"
+#include "physics/runtime/native_tu15_frame_object_body.hpp"
 
 namespace halo2::native_hud_weapon_flags_detail {
 using native_object_tick_detail::Trace;
@@ -72,8 +73,10 @@ template<class State,class Accepts,class Dispatch> struct Adapter : Port<State> 
     std::uint32_t slot(std::uint32_t unit_address){return this->gp[eax]=this->flags.plus(unit_address,logic::unit::slot,4);}   // ADD EAX,1C8
     void compared(std::uint32_t a,std::uint32_t b){this->compare32(a,b);}
     std::uint32_t weapon(std::uint32_t,Kept &kept) {                                                    // CALL BCDF0; MOV ESI,EAX
-        auto child=[&](State &v){dispatch(v,0xbcdf0u,0x13dc7fu);};
-        this->call(0x13dc7fu,0x13dc84u,0xbcdf0u,child);
+        if(!native_frame_object_body::transfer_port(*this,0x13dc7fu,0x13dc84u)) {
+            auto child=[&](State &v){dispatch(v,0xbcdf0u,0x13dc7fu);};
+            this->call(0x13dc7fu,0x13dc84u,0xbcdf0u,child);
+        }
         refresh(kept);
         return this->gp[esi]=this->gp[eax];
     }

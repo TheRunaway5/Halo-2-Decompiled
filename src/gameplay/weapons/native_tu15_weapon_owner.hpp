@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_body_query.hpp"
 #include "gameplay/weapons/native_tu15_weapon_reload.hpp"
 
 namespace halo2::native_tu15_weapon_owner {
@@ -44,7 +45,9 @@ void resolve(State &state, Lookup lookup) {
         frame.push(0x1070a7u, unit_types);
         frame.at(0x1070a9u);
         result = holder;
-        frame.child(0x1070abu, 0x1070b0u, lookup);
+        frame.child(0x1070abu, 0x1070b0u, [&](State &v) {
+            if (!native_frame_body_query::after_call<0x1070abu>(v, holder, unit_types)) lookup(v);
+        });
         frame.at(0x1070b0u);
         flags.logic(result, 4);
         frame.at(0x1070b2u);

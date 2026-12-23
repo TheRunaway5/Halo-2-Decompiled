@@ -1,5 +1,9 @@
 #include "halo2/source_runtime_host_physical_memory.hpp"
 #include "halo2/cache_file_snapshot.hpp"
+#include "halo2/detail/source_runtime_dirty_pages.hpp"
+#include "halo2/detail/source_runtime_render_fields.hpp"
+#include "halo2/detail/source_runtime_excluded_writes.hpp"
+#include "halo2/detail/source_runtime_word_watch.hpp"
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -89,7 +93,11 @@ void copy(){
   clone.regions[0].bytes[18]^=std::byte{0xff};check(saved.regions[0].bytes[18]==sample(18),"Checkpoint copies share mutable bytes");
   std::cout<<"PASS complete large checkpoint copy and pre-existing borrower isolation\n";
 }
+void render_protection(bool reserve);
 void contracts(){
+  // Exercise cold private pages under the same physical protection,
+  // retained-address and dirty-page contracts as eager adoption.
+  render_protection(true);
   Bank bank;const std::array initial{std::byte{1},std::byte{2},std::byte{3},std::byte{4}};
   bank.mount(0x1000,initial,Bank::Access::ReadOnly,"immutable image");
   bank.reserve(0x2000,0x3000,0x1000,"reservation with holes");std::array<std::byte,4096> page{};page[7]=std::byte{0x87};
@@ -116,7 +124,194 @@ void contracts(){
   std::cout<<"PASS version-1 topology/access, exact hole bytes, atomic rejection and future commitment\n";
 }
 
+void render_protection(bool reserve){
+  Bank bank;
+  SourceRuntimeHostPhysicalMemory physical(bank);
+  const auto base=physical.allocate({0x4000,0x61000,0x64fff,4096,4});
+  const auto at=base+0xffeu;
+  const auto native=bank.native_address(at,4);
+  const auto range=physical.retain_range(at,4);
+  const auto token=range.physical_address(at);
+  SourceRuntimeWriteSerial serial(bank,SourceRuntimeWriteSerial::Visibility::CallBoundary);
+  detail::SourceRuntimeDirtyPages dirty(bank);
+  detail::SourceRuntimeRenderFields fields(bank);
+  if(reserve)fields.reserve_nodes(at+1,2);
+  else fields.claim(at+1,2);
+  constexpr std::array value{std::byte{0x51},std::byte{0x52},std::byte{0x53},std::byte{0x54}};
+  bank.write(at,value);
+  std::array<std::byte,4> read{};
+  range.read(token,read);
+  check(read==value && bank.native_address(at,4)!=native,
+        "Retained physical read bypassed the active render bank");
+  physical.protect(at+1,2,2);
+  physical.protect(at,1,2);
+  rejects([&]{bank.write(at,value);});
+  range.read(token,read);
+  check(read==value,"Changing physical permissions replaced the projected fields");
+  physical.protect(at,1,4);
+  fields.claim(at,1);
+  bank.write(at,std::array{std::byte{0x77}});
+  physical.protect(at,1,2);
+  const auto stats=fields.finish();
+  range.read(token,read);
+  check(read==std::array{value[0],std::byte{},std::byte{},value[3]} && bank.native_address(at,4)==native,
+        "Read-only publication lost output, changed an input or restored a stale preimage");
+  check(stats.private_bytes==3 && stats.output_bytes==2 && serial.load()==2,
+        "Physical protection duplicated a store, a private byte or an output");
+  unsigned pages{};
+  dirty.drain([&](auto page){check(page==base+4096u*pages++,"Unexpected dirty physical page");});
+  check(pages==2,"Physical writes did not mark both pages");
+  physical.release(base);
+  rejects([&]{range.read(token,read);});
+}
+void physical_windows(){
+  using Physical=SourceRuntimeHostPhysicalMemory;
+  using Window=SourceRuntimeNativeWriteWindow;
+  using Serial=SourceRuntimeWriteSerial;
+  Bank source,target,replacement,other;
+  Physical original(source),resumed(target),alternate(other);
+  constexpr auto bytes=2u*1024u*1024u;
+  const auto base=original.allocate({bytes,0x61000u,0x61000u+bytes-1,4096,4});
+  const auto page=base+4096u;
+  constexpr std::array value{std::byte{0x1f},std::byte{0x03},std::byte{},std::byte{0x80}};
+  original.protect(base,4096,2);
+  const auto saved=source.checkpoint();
+  const auto ownership=original.ownership_checkpoint();
+  replacement.restore(saved);
+  const auto native=replacement.native_address(page,4096);
+  {
+    detail::SourceRuntimeRenderFields fields(replacement);
+    fields.claim(page,value.size());
+    replacement.write(page,value);
+    // A restored mapping can keep its address and replace just the staged
+    // guard. Even that transition must not invalidate a frame's page slots.
+    rejects([&]{(void)resumed.prepare_ownership(ownership,saved,replacement);});
+    check(replacement.native_address(page,4096)!=native && replacement.view(page,1)[0]==value[0],
+          "Rejected guard replacement displaced live render fields");
+  }
+  check(replacement.native_address(page,4096)==native && replacement.checkpoint()==saved,
+        "Rejected guard replacement changed snapshot input");
+  auto abandoned=resumed.prepare_ownership(ownership,saved,replacement);
+  {
+    auto held=std::move(abandoned);
+    check(!replacement.try_write_extent(page,4),"Active physical staging admitted a raw range");
+    check(!resumed.commit_ownership(std::move(held)),"Committed physical ownership before the bank");
+    check(!replacement.try_write_extent(page,4),"Failed publication released the staging guard");
+  }
+  rejects([&]{replacement.write(base,value);});
+  check(!replacement.try_write_extent(page,4),"Canceled physical staging released its guard");
+  auto next=resumed.prepare_ownership(ownership,saved,replacement);
+  check(replacement.native_address(page,4096)==native,"Repeated preparation did not use the same backing");
+  target.swap_backing(replacement);
+  check(!resumed.commit_ownership(std::move(abandoned)) &&
+        !alternate.commit_ownership(std::move(next)) && !target.try_write_extent(page,4),
+        "A stale or wrong-owner token released a later preparation");
+  check(resumed.commit_ownership(std::move(next)) && !resumed.commit_ownership(std::move(next)),
+        "Physical publication was lost or consumed twice");
+  check(target.try_write_extent(page,4) && target.try_write_extent(page+4094,4) &&
+        !target.try_write_extent(base,4) && !target.try_write_extent(page-2,4),
+        "Committed staging guard does not follow actual physical permissions");
+  replacement.swap_backing(target);
+  check(!replacement.try_write_extent(page,4),"Physical staging receipt escaped its committed bank");
+  target.swap_backing(replacement);
+  Serial serial(target,Serial::Visibility::CallBoundary);
+  detail::SourceRuntimeDirtyPages dirty(target);
+  const auto store=[&] {
+    Window window(target,{page+3u,0xa8u-3u},serial,{},Window::PinPhysicalPages{});
+    if(!window)return false;
+    check(window.store(page+0x54u,value) && window.store(page+0x54u,value) && window.writes()==2,
+          "Physical window lost a repeated lighting store");
+    return true;
+  };
+  check(store() && serial.load()==2 && target.view(page+0x54,1)[0]==value[0],
+        "Committed physical allocation lost a native window or its write serial");
+  unsigned visited{};
+  dirty.drain([&](auto p){check(p==page,"Physical native store marked another page");++visited;});
+  check(visited==1,"Physical native window bypassed the display dirty tracker");
+  resumed.protect(page,4096,2);
+  check(!store() && !target.try_write_extent(page,4),"Re-protected live page admitted native stores");
+  rejects([&]{target.write(page,value);});
+  resumed.protect(page,4096,4);
+  unsigned observed{};
+  source_runtime_register_write_observer(target,&observed,[&](auto,auto){++observed;});
+  check(!store() && !observed,"Native admission skipped or called a non-inert observer");
+  target.write(page,value);
+  check(observed==1,"A refused native window lost ordinary observation");
+  source_runtime_unregister_write_observer(target,&observed);
+  {Serial individual(target);check(!store(),"Native window bypassed a per-store serial");}
+  source_runtime_register_write_guard(target,&observed,[&](auto,auto){++observed;});
+  check(!store() && observed==1,"Native window invoked or skipped a later write guard");
+  source_runtime_unregister_write_guard(target,&observed);
+  check(store() && serial.load()==5,"Restoring writable permissions lost physical store accounting");
+
+  {
+    using Journal=detail::SourceRuntimeExcludedWrites;
+    const auto at=page+0x100u;
+    const auto before=serial.load();
+    detail::SourceRuntimeRenderFields fields(target);
+    const std::array keep{Journal::Range{at+24u,at+28u}};
+    unsigned persistent{},watched{};
+    Journal owner(0x60000000u,0x60100000u,[&](auto p,auto n){
+      if(p==at+24u && n==4u){++persistent;return;}
+      if(p<at+28u && std::uint64_t(p)+n>at+24u)throw std::runtime_error("mixed field");
+      fields.claim(p,n);
+    });
+    owner.capture_into(fields,keep);
+    detail::SourceRuntimeWordWatch watch([&](auto p,auto n){
+      if(p==at+12u && n==4u) {
+        check(target.view(p,n)[0]==std::byte{},"Restored page callback ran after the write");
+        ++watched;
+      }
+    });
+    source_runtime_register_write_observer(target,&owner,owner);
+    source_runtime_register_write_observer(target,&watch,std::ref(watch));
+    target.write(at,value);
+    target.write(at+3u,value);
+    watch.reset(std::array{at+13u});
+    target.write(at+12u,value);
+    watch.reset();
+    target.write(at+24u,value);
+    rejects([&]{target.write(at+22u,value);});
+    resumed.protect(page,4096,2);
+    rejects([&]{target.write(at+3u,value);});
+    resumed.protect(page,4096,4);
+    target.write(page+4094u,value);
+    target.write(at+3u,value);
+    source_runtime_unregister_write_observer(target,&watch);
+    source_runtime_unregister_write_observer(target,&owner);
+    const auto r=fields.finish();
+    check(watched==1 && persistent==1 && serial.load()==before+7 && r.render_writes==5 &&
+          r.pages==2 && r.private_bytes==15 && r.output_bytes==3 && target.view(at,1)[0]==std::byte{} &&
+          target.view(at+24u,1)[0]==value[0],"Restored physical fields lost a check, observer or output");
+    if(!std::getenv("HALO2_REFERENCE_STAGED_FIELD_STORES") && !std::getenv("HALO2_REFERENCE_WARM_SCALAR_STORE") &&
+       !std::getenv("HALO2_REFERENCE_DIRECT_WRITE_FUSION") && !std::getenv("HALO2_REFERENCE_PAIRED_POSE_WRITES") &&
+       !std::getenv("HALO2_REFERENCE_DISPATCH_PHYSICAL_WRITES"))
+      check(r.pinned_writes==2,"Restored physical field missed warm dispatch");
+  }
+
+  // An old, still-live preparation cannot publish a later replacement for
+  // a second owner. These preparations retain different allocation leases.
+  Bank staged,first,last;
+  Physical owner_a(first),owner_b(last);
+  staged.restore(saved);
+  auto older=owner_a.prepare_ownership(ownership,saved,staged);
+  auto newer=owner_b.prepare_ownership(ownership,saved,staged);
+  first.swap_backing(staged);
+  check(!owner_a.commit_ownership(std::move(older)) && !first.try_write_extent(page,4),
+        "An earlier physical preparation authorized a newer backing");
+  last.swap_backing(first);
+  check(owner_b.commit_ownership(std::move(newer)) && last.try_write_extent(page,4),
+        "A superseded token damaged the matching physical publication");
+
+  // An unrelated high backing with an arbitrary callback remains guarded.
+  auto raw=std::make_shared<std::array<std::byte,4096>>();
+  auto custom=std::make_shared<SourceRuntimeMemoryBacking>(raw,std::span(*raw),[&](auto,auto){++observed;});
+  staged.mount(page,custom,Bank::Access::ReadWrite,"unrelated physical guard");
+  check(!staged.try_write_extent(page,4) && observed==1,"Unrelated backing guard was admitted or invoked");
+}
 void adoption(){
+  render_protection(false);
+  physical_windows();
   Bank source;initialize(source,42u*1024u*1024u);SourceRuntimeHostPhysicalMemory physical(source);
   constexpr auto extent=0x30e4000u,used=10u*1024u*1024u;
   const auto token=physical.allocate({extent,0x61000u,0x61000u+extent-1,4096,4});

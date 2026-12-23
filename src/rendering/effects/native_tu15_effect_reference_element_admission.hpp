@@ -5,7 +5,12 @@
 #include <cstdlib>
 
 namespace halo2::native_effect_reference_element_detail {
-struct Noop {template<class State>void operator()(State&,std::uint32_t)const{}};
+// Frame::at still publishes the instruction cursor. Only the empty default
+// callback can omit the floating-point save and restore at every read.
+struct Noop {
+    static constexpr bool silent_hook=true;
+    template<class State>void operator()(State&,std::uint32_t)const{}
+};
 inline bool reference(){
     static const bool enabled=[]{const auto*p=std::getenv("HALO2_REFERENCE_EFFECT_REFERENCE_ELEMENT");return p&&*p;}();return enabled;
 }

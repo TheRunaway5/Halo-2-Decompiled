@@ -1,4 +1,6 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_inverse.hpp"
+#include "physics/runtime/native_tu15_frame_transform_product.hpp"
 // Boundary adapter for the node chain, entered at 1E1390
 // (native_tu15_node_chain_systems.hpp). Its callers and the children keep
 // the original ABI, which the adapter owns:
@@ -9,7 +11,8 @@
 //     EDI is too); the arguments and locals are addressed from the live
 //     ESP, so a child that leaves the stack unbalanced moves them as it does
 //     for the original;
-//   - 144090 (through the unit's route) gets ECX the source and EAX the
+//   - 144090 receives the current source and output in the frame scope.
+//     Its checked route gets ECX the source and EAX the
 //     destination; 145560 gets ECX, EDX and one stack argument; 122BE0 EAX
 //     and ECX and two; 170730 five; every register a child returns comes
 //     back;
@@ -155,19 +158,23 @@ template<class State,class Route,class Transform,class Solve,class Store> struct
     void returned(Kept &kept)const{kept={this->gp[ebx],this->gp[esi],this->gp[ebp],this->gp[edi]};}
     // LEA EAX,[ESP+10]; CALL 144090.
     void copy_target(Kept &kept) {
-        this->gp[eax]=local(Local::goal);this->call_routed(route,0x1e13edu,0x1e13f2u,0x144090u);returned(kept);
+        native_frame_inverse::call<native_frame_inverse::target>(*this,route,this->gp[ecx],local(Local::goal));
+        returned(kept);
     }
     // LEA EDX,[ESP+10]; PUSH EDX; CALL 145560.
     void transform_goal(Kept &kept) {
         auto &gp=this->gp;
         gp[edx]=local(Local::goal);save(0x1e13fdu,gp[edx]);
-        this->call(0x1e13feu,0x1e1403u,0x145560u,transform_child);depth-=4u;returned(kept);
+        if(!native_frame_transform_product::transfer_port(*this,0x1e13feu,0x1e1403u))
+            this->call(0x1e13feu,0x1e1403u,0x145560u,transform_child);
+        depth-=4u;returned(kept);
     }
     // MOV EAX,ESI; IMUL EAX,EAX,34; LEA EDI,[EAX+EBX]; LEA EAX,[ESP+44]; MOV ECX,EDI; CALL 144090.
     void copy_node(Kept &kept) {
         auto &gp=this->gp;
-        gp[eax]=this->flags.product(gp[esi],logic::matrix_size);gp[edi]=gp[eax]+gp[ebx];gp[eax]=local(Local::node_matrix);
-        gp[ecx]=gp[edi];this->call_routed(route,0x1e1411u,0x1e1416u,0x144090u);returned(kept);
+        gp[edi]=this->flags.product(gp[esi],logic::matrix_size)+gp[ebx];
+        native_frame_inverse::call<native_frame_inverse::node>(*this,route,gp[edi],local(Local::node_matrix));
+        returned(kept);
     }
     // FCOMIP ST,ST1; FSTP ST0; JA: the full weight above |weight - 1|.
     bool weight_full() {
@@ -191,7 +198,9 @@ template<class State,class Route,class Transform,class Solve,class Store> struct
     void compose(Kept &kept) {
         auto &gp=this->gp;
         gp[eax]=local(Local::result);save(0x1e14bfu,gp[eax]);gp[edx]=local(Local::node_matrix);gp[ecx]=gp[edi];
-        this->call(0x1e14c6u,0x1e14cbu,0x145560u,transform_child);depth-=4u;returned(kept);
+        if(!native_frame_transform_product::transfer_port(*this,0x1e14c6u,0x1e14cbu))
+            this->call(0x1e14c6u,0x1e14cbu,0x145560u,transform_child);
+        depth-=4u;returned(kept);
     }
     // PUSH EBX; PUSH ECX; PUSH ESI; LEA EDX,[ESP+84]; PUSH EDX; PUSH EBP; CALL 170730.
     void store_poses(Kept &kept) {

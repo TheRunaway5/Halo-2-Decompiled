@@ -1,5 +1,7 @@
 #include "halo2/source_shadow_scene.hpp"
+#include "source_shadow_draw_packets.hpp"
 #include "source_shadow_material_completion.hpp"
+#include "source_shadow_ordered_plan.hpp"
 #include "source_shadow_raw_plan_internal.hpp"
 #include "source_shadow_root_reads.hpp"
 #include "assets/tag_owner_index.hpp"
@@ -21,6 +23,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <thread>
 #include <tuple>
 
 namespace halo2 {
@@ -233,6 +236,8 @@ struct SourceShadowScene::Impl {
     std::map<MaterialKey,Slot> slots;
     std::vector<SourceShadowRawPlanMaterial> resident;
     SourceShadowModelPartBank model_parts;
+    using OrderedPlans=detail::ShadowOrderedPlans<Section,Slot>;
+    mutable OrderedPlans ordered_plans;
     // A scene owns immutable sections and shader declarations. Only the
     // input layout is shared across roots, never a live palette or owner.
     mutable MenuWorldSourceBindingCache bindings{cache};
@@ -380,11 +385,37 @@ struct SourceShadowScene::Impl {
         return at->second;
     }
 };
+struct SourceShadowSealedRoot::Impl {
+    // Scene slots are immutable after preload. Pin them while an ordered
+    // plan and its batches refer to them, even if admission is abandoned.
+    const std::shared_ptr<const SourceShadowScene::Impl> scene;
+    const std::thread::id producer=std::this_thread::get_id();
+    SourceShadowSceneRoot output;
+    std::array<detail::ShadowDrawPackets,2> phases;
+    std::optional<detail::ShadowPacketResult> prepared;
+    std::array<ShaderVector,12> camera{};
+    std::unique_ptr<SourceShadowScene::Impl::OrderedPlans::Root> ordered_plan;
+    bool fresh{};
+    explicit Impl(std::shared_ptr<const SourceShadowScene::Impl> owner):scene(std::move(owner)){}
+};
+SourceShadowSealedRoot::SourceShadowSealedRoot(std::shared_ptr<Impl> impl):impl_(std::move(impl)){}
+SourceShadowSealedRoot::SourceShadowSealedRoot(SourceShadowSealedRoot&&) noexcept=default;
+SourceShadowSealedRoot& SourceShadowSealedRoot::operator=(SourceShadowSealedRoot&&) noexcept=default;
+SourceShadowSealedRoot::~SourceShadowSealedRoot()=default;
+void SourceShadowSealedRoot::require_producer() const {
+    if(!impl_)throw FormatError("shadow root has already been consumed");
+    if(impl_->producer!=std::this_thread::get_id())
+        throw FormatError("shadow root moved to a different display lane");
+}
+bool SourceShadowSealedRoot::has_receiver_draws() const {
+    require_producer();
+    return !impl_->phases[1].empty();
+}
 SourceShadowRawPlanRoot SourceShadowSceneRoot::view() const {
     return {owner_,uniforms_,command_masks_,casters_,receivers_,model_commands_};
 }
 SourceShadowScene::SourceShadowScene(const Cache& cache,Mesh& mesh,std::size_t bsp,
-    std::span<const std::uint32_t> models):impl_(std::make_unique<Impl>(cache,mesh,bsp,models)){}
+    std::span<const std::uint32_t> models):impl_(std::make_shared<Impl>(cache,mesh,bsp,models)){}
 SourceShadowScene::~SourceShadowScene()=default;
 std::span<const SourceShadowRawPlanMaterial> SourceShadowScene::resident()const{return impl_->resident;}
 const SourceShadowModelPartBank& SourceShadowScene::model_parts()const{return impl_->model_parts;}
@@ -443,18 +474,76 @@ SourceShadowSceneRoot SourceShadowScene::draw(PhysicsLiveWorldTu15& world,
 SourceShadowSceneRoot SourceShadowScene::draw(PhysicsLiveWorldTu15& world,
     const SourceLiveShadowRootTu15& root,const SourceShadowUniforms& uniforms,
     const SourceLiveShadowPhaseInputsTu15& owner,const RendererTargets::Use& use)const {
+    return draw_live(world,root,uniforms,owner,use,nullptr);
+}
+SourceShadowSealedRoot SourceShadowScene::seal(PhysicsLiveWorldTu15& world,
+    const SourceLiveShadowRootTu15& root,const SourceShadowUniforms& uniforms,
+    const SourceLiveShadowPhaseInputsTu15& owner,const RendererTargets::Use& use)const {
+    auto pending=std::make_shared<SourceShadowSealedRoot::Impl>(impl_);
+    pending->output=draw_live(world,root,uniforms,owner,use,pending.get());
+    return SourceShadowSealedRoot(std::move(pending));
+}
+SourceShadowScene::PacketJob::PacketJob(SourceShadowSealedRoot&& root):root_(std::move(root)){}
+SourceShadowScene::PacketJob SourceShadowScene::packet_job(SourceShadowSealedRoot root)const {
+    root.require_producer();
+    if(root.impl_->scene!=impl_)throw FormatError("shadow packet job has a foreign Scene owner");
+    if(root.impl_->prepared)throw FormatError("shadow packet job has already been prepared");
+    return PacketJob(std::move(root));
+}
+SourceShadowSealedRoot SourceShadowScene::PacketJob::build() && {
+    if(!root_.impl_)throw FormatError("shadow packet job has already been consumed");
+    auto& pending=*root_.impl_;
+    if(source_shadow_raw_phases_present(pending.output.command_masks_))
+        pending.prepared.emplace(pending.phases,pending.output.uniforms_);
+    return std::move(root_);
+}
+SourceShadowScene::PacketJob::Draft::Draft(std::shared_ptr<const SourceShadowSealedRoot::Impl> input)
+    :input_(std::move(input)) {
+    if(!input_)throw FormatError("shadow packet job has already been consumed");
+    if(source_shadow_raw_phases_present(input_->output.command_masks_))
+        prepared_.emplace(input_->phases,input_->output.uniforms_);
+}
+SourceShadowScene::PacketJob::Draft SourceShadowScene::PacketJob::draft() const & {
+    return Draft(root_.impl_);
+}
+SourceShadowSealedRoot SourceShadowScene::PacketJob::adopt(Draft draft) && {
+    root_.require_producer();
+    if(root_.impl_!=draft.input_)throw FormatError("shadow packet draft belongs to another root");
+    if(draft.prepared_)root_.impl_->prepared.emplace(std::move(*draft.prepared_));
+    return std::move(root_);
+}
+SourceShadowSceneRoot SourceShadowScene::finish(SourceShadowSealedRoot sealed)const {
+    sealed.require_producer();
+    auto& pending=*sealed.impl_;
+    if(pending.scene!=impl_)throw FormatError("shadow root has a foreign Scene owner");
+    auto& output=pending.output;
+    if(!source_shadow_raw_phases_present(output.command_masks_))return std::move(output);
+    if(pending.prepared)std::move(*pending.prepared).publish(output.casters_,output.receivers_);
+    else {
+        std::move(pending.phases[0]).finish(output.casters_,output.uniforms_);
+        std::move(pending.phases[1]).finish(output.receivers_,output.uniforms_);
+    }
+    validate_root(output,pending.camera,pending.fresh);
+    if(pending.ordered_plan)impl_->ordered_plans.publish(std::move(pending.ordered_plan));
+    return std::move(output);
+}
+SourceShadowSceneRoot SourceShadowScene::draw_live(PhysicsLiveWorldTu15& world,
+    const SourceLiveShadowRootTu15& root,const SourceShadowUniforms& uniforms,
+    const SourceLiveShadowPhaseInputsTu15& owner,const RendererTargets::Use& use,
+    SourceShadowSealedRoot::Impl* pending)const {
     return draw_with_phase(world,root,uniforms,[&](SourceShadowPhase phase,
         const SourceLiveShadowPassTu15& pass,unsigned vertex_class,
         const SourceShadowMaterial& material)->const SourceShadowScenePhaseInput& {
         if(reference_shadow_collection())
             return owner.phase(use,impl_->cache,phase,pass.pass(),vertex_class,material);
         return owner.phase(use,impl_->cache,phase,pass,vertex_class,material);
-    },[&] {return owner.camera(use);},nullptr);
+    },[&] {return owner.camera(use);},nullptr,pending);
 }
 SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& world,
     const SourceLiveShadowRootTu15& root,const SourceShadowUniforms& uniforms,
     const PhaseProvider& provide,const CameraProvider& provide_camera,
-    const std::array<SourceShadowScenePhaseInput,2>* diagnostic_inputs)const {
+    const std::array<SourceShadowScenePhaseInput,2>* diagnostic_inputs,
+    SourceShadowSealedRoot::Impl* pending)const {
     const auto& i=*impl_;SourceShadowSceneRoot output;
     if(root.owner==0xffffffffu || root.route!=SourceLiveShadowRootRouteTu15::projected ||
        !root.frame || !root.uniforms || !root.commands)
@@ -522,6 +611,8 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
     std::map<CompletedKey,Completed> completed;
     const bool reference=reference_shadow_collection();
     const bool reuse=!reference && !diagnostic_inputs;
+    using OrderedPlans=Impl::OrderedPlans;
+    auto ordered_plan=reuse && !OrderedPlans::reference()?i.ordered_plans.take(root.owner):nullptr;
     detail::ShadowRootReads reads(state.draw_count,reuse,
         (*root.ordered_draws)[0].records.size()+(*root.ordered_draws)[1].records.size());
     const auto first_interval=reads.interval();
@@ -547,23 +638,37 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
         // The validated command bank is dense. Unowned entries must still
         // reject a descriptor that tries to mark one as a model command.
         std::array<unsigned,1024> model_command_indices;
-        if(phase)std::fill_n(model_command_indices.begin(),bank.commands.size(),~0u);
+        if(ordered_plan)ordered_plan->phases[phase].resize(ordered.records.size());
+        if(phase) {
+            std::fill_n(model_command_indices.begin(),bank.commands.size(),~0u);
+            if(ordered_plan)ordered_plan->models.resize(bank.commands.size()-bank.header[3]);
+        }
         if(phase)for(unsigned index=bank.header[3];index<bank.commands.size();++index) {
             const auto& command=bank.commands[index];const auto unit_index=command[3]>>8&65535u;
             if(unit_index>=state.draw_count)throw FormatError("shadow model part command escaped actual unit bank");
             const auto& unit=state.units[unit_index];const auto& u=unit.words;
             if(u[1]==~0u || state.override_slots[unit_index]!=255)continue;
             const auto section=u[3]>>9&511u,part=command[3]&255u,lod=command[5]>>8&255u;
-            const auto& authored=i.model_parts.at({u[1],section,part});
-            if(command[0]!=0x4cbe0u || command[1]!=0x4d0a0u || command[2]!=authored.shader ||
-               lod>=authored.template_lod_layers.size() || command[4]!=authored.template_lod_layers[lod])
-                throw FormatError("shadow model command lost its authored shader/template-LOD layers");
+            const OrderedPlans::ModelKey selected{u[1],section,command};
+            auto* prior=ordered_plan?&ordered_plan->models[index-bank.header[3]]:nullptr;
+            if(stats)++stats->planned_models;
+            if(prior && *prior==selected) {
+                if(stats)++stats->model_reuses;
+            } else {
+                const auto& authored=i.model_parts.at({u[1],section,part});
+                if(command[0]!=0x4cbe0u || command[1]!=0x4d0a0u || command[2]!=authored.shader ||
+                   lod>=authored.template_lod_layers.size() || command[4]!=authored.template_lod_layers[lod])
+                    throw FormatError("shadow model command lost its authored shader/template-LOD layers");
+                if(prior)*prior=selected;
+            }
             const auto owner=model_owner(reads.unit(unit_index),u[4]);
             model_command_indices[index]=unsigned(output.model_commands_.size());
             output.model_commands_.push_back({owner,u[1],section,part,command[2],lod,command[4],false});
         }
         auto& draws=phase?output.receivers_:output.casters_;
-        draws.reserve(ordered.records.size());
+        auto* packets=pending?&pending->phases[phase]:nullptr;
+        if(packets)packets->reserve(ordered.records.size());
+        else draws.reserve(ordered.records.size());
         detail::ShadowPhaseConstants phase_constants(uniforms);
         for(unsigned ordinal=0;ordinal<ordered.records.size();++ordinal) {
             const auto& descriptor=ordered.records[ordinal];const auto command_index=descriptor[0]&65535u;
@@ -574,10 +679,15 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
                 throw FormatError("shadow scene unit or shader override has no admitted owner");
             const auto& unit=state.units[unit_index];const auto& u=unit.words;
             if(!(u[0]&1u))throw FormatError("shadow scene command consumes an unadmitted original unit");
-            const auto& section=i.section(unit);const bool model=u[1]!=0xffffffffu;
+            auto* prepared_draw=ordered_plan?&ordered_plan->phases[phase][ordinal]:nullptr;
+            const auto draw_key=OrderedPlans::Draw::key(unit,command);
+            const bool planned=prepared_draw && prepared_draw->matches(draw_key);
+            if(stats){++stats->planned_draws;if(planned)++stats->draw_reuses;}
+            const auto& section=planned?*prepared_draw->section:i.section(unit);
+            const bool model=u[1]!=0xffffffffu;
             const bool instance=!model && (u[0]&0x1000u);
             const auto part=command[3]&255u;
-            if(part>=section.raw->parts().size() || section.raw->parts()[part].shader!=command[2])
+            if(!planned && (part>=section.raw->parts().size() || section.raw->parts()[part].shader!=command[2]))
                 throw FormatError("shadow scene selected a missing part or unowned shader override");
             auto& current=reads.unit(unit_index);
             auto& owner=current.owner;auto& palette=current.palette;
@@ -606,12 +716,17 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
             }
             current.geometry=true;
             const Impl::MaterialKey key{kind,command[2],command[5]>>8&255u,command[5]&255u};
-            const auto slot=i.slots.find(key);
-            if(slot==i.slots.end())throw FormatError("shadow scene selected a pass that was not preloaded");
+            const auto* slot=planned?prepared_draw->slot:nullptr;
+            if(!slot) {
+                const auto found=i.slots.find(key);
+                if(found==i.slots.end())throw FormatError("shadow scene selected a pass that was not preloaded");
+                slot=&found->second;
+                if(prepared_draw)prepared_draw->select(draw_key,section,*slot);
+            }
             // Empty filtered descriptors still own a source binding. Validate
             // their command identity even though no nonempty GPU range follows.
-            const auto& pass=slot->second.resident_pass.pass();
-            const bool animated=slot->second.material.animated();
+            const auto& pass=slot->resident_pass.pass();
+            const bool animated=slot->material.animated();
             const CompletedKey completed_key{key,animated?unsigned(owner.kind):0u,
                 animated?owner.scope_datum:0xffffffffu,animated?owner.ordinal:0xffffffffu,
                 animated?owner.generation.value_or(0xffffffffu):0xffffffffu};
@@ -624,7 +739,7 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
                 if(stats)++stats->shared_passes;
             }
             auto pass_owner=reuse?
-                SourceShadowRawPassOwnerTu15(slot->second.resident_pass.share(),bound.pass_address):
+                SourceShadowRawPassOwnerTu15(slot->resident_pass.share(),bound.pass_address):
                 source_shadow_raw_pass_owner_tu15(world,i.cache,pass);
             if(command[0]!=0x4cbe0u || command[1]!=0x4d0a0u ||
                !(command[4]&(1u<<(phase?11u:10u))) ||
@@ -639,13 +754,13 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
                 // if the command names only one of its implementations.
                 std::shared_ptr<const SourceShadowMaterial> material;
                 std::optional<SourceShadowBitmapFrameOwnerTu15> frames;
-                if(!reference && slot->second.single_pass)
-                    material=slot->second.material.complete(uniforms.opacity);
+                if(!reference && slot->single_pass)
+                    material=slot->material.complete(uniforms.opacity);
                 if(!material) {
                     if(auto* stats=detail::shadow_collection_stats())++stats->full;
                     auto authored=i.shaders.at(command[2]);authored.selected_shader_lod=command[5]>>8&255u;
                     auto values=prepare_shadow_material(i.cache,authored,kind,true,false,uniforms.opacity);
-                    const auto& expected=slot->second.material.authored().material;
+                    const auto& expected=slot->material.authored().material;
                     const auto& expected_pass=expected.passes.at(expected.forward_pass_index);
                     const auto selected=std::find_if(values.begin(),values.end(),[&](const auto& value) {
                         const auto& m=value.material;const auto& pass=m.passes.at(m.forward_pass_index);
@@ -683,7 +798,7 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
             const auto* prepared=reuse && vertex_class<bound.inputs.size()?bound.inputs[vertex_class]:nullptr;
             if(!prepared) {
                 static_pass(material->material);
-                prepared=&provide(kind,slot->second.resident_pass.selected(),vertex_class,*material);
+                prepared=&provide(kind,slot->resident_pass.selected(),vertex_class,*material);
                 phase_input(*prepared,phase);
                 if(std::memcmp(camera.data(),prepared->constants.data(),sizeof(camera)))
                     throw FormatError("shadow scene selected phases changed the actual main camera bank");
@@ -739,12 +854,20 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
                 if(main==secondary)throw FormatError("shadow scene mask has no unique main/secondary arena owner");
                 if(secondary){arena=&state.arena;arena_address=root.collected->secondary_arena_address;}
             }
-            const auto ranges=source_effect_light_part_ranges(unit,section.ranges,part,*arena,arena_address);
+            SourceOpaquePartRanges transient;
+            bool range_hit=false;
+            if(!prepared_draw)
+                transient=source_effect_light_part_ranges(unit,section.ranges,part,*arena,arena_address);
+            const auto& ranges=prepared_draw?prepared_draw->resolve(unit,*arena,arena_address,range_hit):transient;
+            if(stats && range_hit)++stats->range_reuses;
             bool submitted=false;
             SourceShadowRawCommandTu15 proof{kind,root.owner,address,phase?1u:2u,phase?11u:10u,
                 ordinal,unit_index,descriptor,command,u,owner};
             proof.native_pass_owner=std::move(pass_owner);
-            for(const auto& range:ranges.ranges) {
+            if(packets && !reference && ranges.topology==topology) {
+                submitted=packets->append(slot->material_slot,*material,pass,
+                    std::move(whole_binding),std::move(proof),input,clip_range,bound.frames,entry,ranges.ranges);
+            } else for(const auto& range:ranges.ranges) {
                 if(!range.count)continue;
                 // Every filtered range belongs to this same admitted part.
                 // Keep the range checks and the original independent bind
@@ -760,9 +883,11 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
                     binding.set_index_range(range);
                     if(!binding.draw().triangle_count())continue;
                 }
-                draws.push_back(source_shadow_raw_draw(slot->second.material_slot,*material,pass,
-                    std::move(binding),last?std::move(proof):proof,uniforms,input.controls,input.raster,
-                    clip_range,input.fog_parameters,input.surface_size,bound.frames,entry));
+                if(packets)packets->append(slot->material_slot,*material,pass,
+                    std::move(binding),last?std::move(proof):proof,input,clip_range,bound.frames,entry);
+                else draws.push_back(source_shadow_raw_draw(slot->material_slot,*material,pass,
+                        std::move(binding),last?std::move(proof):proof,uniforms,input.controls,input.raster,
+                        clip_range,input.fog_parameters,input.surface_size,bound.frames,entry));
                 submitted=true;
             }
             if(!submitted) {
@@ -771,15 +896,26 @@ SourceShadowSceneRoot SourceShadowScene::draw_with_phase(PhysicsLiveWorldTu15& w
             }
         }
     }
+    const bool fresh=reuse && reads.interval()==first_interval;
+    if(pending) {
+        pending->camera=camera;
+        pending->fresh=fresh;
+        pending->ordered_plan=std::move(ordered_plan);
+    } else {
+        validate_root(output,camera,fresh);
+        if(ordered_plan)i.ordered_plans.publish(std::move(ordered_plan));
+    }
+    return output;
+}
+void SourceShadowScene::validate_root(const SourceShadowSceneRoot& output,
+    const std::array<ShaderVector,12>& camera,bool fresh) const {
     const auto view=output.view();SourceShadowRawPlan plan;
     plan.camera=camera;plan.roots=std::span(&view,1);
     // source_shadow_raw_draw checked every draw as it was emitted. If the
     // root remained private and no bitmap callback ran, only the cross-draw,
     // root, camera and residency joins remain. Published plans still undergo
     // the complete independent validation before recording.
-    if(reuse && reads.interval()==first_interval)
-        detail::ShadowScenePlanChecks::validate_new_root(plan,i.resident);
-    else (void)validate_source_shadow_raw_plan(plan,i.resident);
-    return output;
+    if(fresh)detail::ShadowScenePlanChecks::validate_new_root(plan,impl_->resident);
+    else (void)validate_source_shadow_raw_plan(plan,impl_->resident);
 }
 } // namespace halo2

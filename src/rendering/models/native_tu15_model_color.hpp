@@ -40,7 +40,7 @@ inline ColorResult unpack(SourcePhysicsContactMemory& memory,std::uint32_t outpu
 // Complete1349E0 RGB packing, including source x87 integer conversion instead
 // of C++ casts, byte wrapping and all observable intermediate stack stores.
 inline ColorResult pack(SourcePhysicsContactMemory& memory,std::uint32_t stack,
-    const SourcePhysicsContactRecordObserver& observe) {
+    const auto& observe) {
     const auto frame=stack-8u;
     const auto put=[&](std::uint32_t word,std::uint32_t pc){store(memory,frame,word,4,pc,observe);};
     const auto factor=read(memory,0x46a148u);

@@ -16,6 +16,8 @@ int material_alias_history_gpu(const std::filesystem::path& shaders,const std::f
     std::array<WorldMaterialUniform,2> primary_uniforms,ambient;
     for(unsigned n=0;n<2;++n) {
         primary_uniforms[n].program=root.forward_program.words;primary_uniforms[n].forward_transforms=root.forward_transforms;
+        // Exercise the full gloss mask first, then use the authored zero
+        // mask below to isolate the ambient and history controls.
         primary_uniforms[n].program[24]=0x80000000;
         ambient[n].program=root.forward_program.words;ambient[n].program[15]=0x007f7f7f;
         ambient[n].forward_transforms[0]=ambient[n].forward_transforms[2]={1,1,0,0};
@@ -45,6 +47,13 @@ int material_alias_history_gpu(const std::filesystem::path& shaders,const std::f
         return gpu.draw(scene,receiver,{},camera,~0u,false,true,nullptr,true,capture,capture);
     };
     const auto warm=[&] {for(unsigned n=0;n<15;++n)draw(false);return draw();};
+    refresh();const auto coated=warm();
+    // At normal incidence the .26 coat reserves that fraction of 250/255
+    // diffuse retention. The alias's packed ambient is 2 * 127/255.
+    constexpr float reserved=254.f*(250.f/255.f)*(1.f-.26f);
+    require(std::abs(mean(coated,0,8,24)-reserved)<1.f && std::abs(mean(coated,1,40,56)-reserved)<1.f,
+        "Reflected alias lost the full-mask coated hull response");
+    for(auto& uniform:primary_uniforms)uniform.program[24]=root.forward_program.words[24];
     refresh();const auto before=warm();inputs[0].surface_images[0]=&blue;refresh();const auto changed=draw();
     std::cout<<"Alias image history: prior_red="<<mean(before,0,8,24)<<" changed_red="<<mean(changed,0,8,24)
         <<" changed_blue="<<mean(changed,2,8,24)<<" other_green="<<mean(changed,1,40,56)<<std::endl;

@@ -1,10 +1,11 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_body_query.hpp"
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 
 namespace halo2::native_tu15_placement_request {
 
-template<class State, class Lookup>
+template<bool Routed = false, class State, class Lookup>
 void initialize(State &state, Lookup lookup) {
     using physics_step_detail::f;
     using physics_step_detail::r;
@@ -77,7 +78,11 @@ void initialize(State &state, Lookup lookup) {
     at(0xb99cdu); g[eax] = g[ebp];
     store(0xb99cfu, request + 0x14u, 0u, 1);
     push(0xb99d3u, 0xb99d8u);
-    lookup(state);
+    if constexpr (Routed) {
+        if (!native_frame_body_query::after_call<0xb99d3u>(state, g[ebp], absent)) lookup(state);
+    } else {
+        lookup(state);
+    }
 
     at(0xb99d8u); flags.minus(g[eax], g[edi], 4);
     store(0xb99dau, request + 0x64u, g[ebx]);

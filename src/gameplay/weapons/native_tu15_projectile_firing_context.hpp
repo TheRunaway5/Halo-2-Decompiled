@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 
 namespace halo2::native_tu15_projectile_firing_context {
@@ -30,7 +31,8 @@ struct FiringContext {
     }
     void call(std::uint32_t pc, std::uint32_t continuation, std::uint32_t target) {
         push(pc, continuation);
-        dispatch(state, target, pc);
+        if (pc != 0x1067acu || !native_frame_integer_queries::complete(state, pc, target))
+            dispatch(state, target, pc);
     }
 
     void check_equipped_weapon() {

@@ -13,6 +13,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_unit_view_systems.hpp"
+#include "physics/runtime/native_tu15_frame_object_body.hpp"
 
 namespace halo2::native_unit_view_detail {
 using native_object_tick_detail::Trace;
@@ -110,7 +111,9 @@ template<class State,class Route> struct Adapter : Port<State> {
     std::uint32_t find(std::uint32_t,std::uint32_t kind,Kept &kept) {
         auto &gp=this->gp;
         put(0x244fceu,kind);gp[eax]=gp[edi];
-        this->call_routed(route,0x244fd2u,0x244fd7u,0xbcdf0u);depth-=4u;
+        if(!native_frame_object_body::transfer_port(*this,0x244fd2u,0x244fd7u))
+            this->call_routed(route,0x244fd2u,0x244fd7u,0xbcdf0u);
+        depth-=4u;
         this->test32(gp[eax]);refresh(kept);
         return gp[eax];
     }

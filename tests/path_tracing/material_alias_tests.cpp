@@ -125,6 +125,34 @@ int main(int argc,char** argv)try {
         pt::clear_material_aliases(scene,1);pt::refresh_materials(scene,std::span(&root,1));
         aliases=pt::refresh_material_aliases(scene,std::span(&root,1),inputs);
         require(scene.texture_texel_count==image_size,"Next-frame ambient aliases appended duplicate source images");
+        // The two full object handles share one native shader. Only the first
+        // is flagged for the live HSC key and fill.
+        const auto ordinary_a=scene.material_image_keys[first_a],ordinary_b=scene.material_image_keys[first_b];
+        state_a.primary_direction={0,0,-1};state_a.primary_color={.75f,.125f,0};
+        state_a.secondary_direction={0,1,0};state_a.secondary_color={0,.25f,.5f};
+        inputs[1].cinematic_lighting=&state_a;
+        const auto refresh=[&] {
+            pt::clear_material_aliases(scene,1);pt::refresh_materials(scene,std::span(&root,1));
+            aliases=pt::refresh_material_aliases(scene,std::span(&root,1),inputs);
+        };
+        refresh();
+        const auto scripted=scene.material_image_keys[first_a];
+        const auto& selected=scene.materials[first_a];
+        require((selected.texture[3]&pt::cinematic_lighting_flag) && scripted!=ordinary_a &&
+            !(scene.materials[first_b].texture[3]&pt::cinematic_lighting_flag) &&
+            scene.material_image_keys[first_b]==ordinary_b && scene.lights.empty(),
+            "Cinematic object lighting leaked to the shared root or scene light bank");
+        const auto start=std::bit_cast<std::uint32_t>(selected.base[3])-1+pt::cinematic_lighting_offset;
+        constexpr std::array expected_lights{0.f,0.f,1.f,.75f,.125f,0.f,0.f,-1.f,0.f,0.f,.25f,.5f};
+        for(unsigned i=0;i<expected_lights.size();++i)
+            require(std::bit_cast<float>(scene.pixels.at(start+i))==expected_lights[i],
+                "Owner key or fill lost the source color or incident direction");
+        state_a.secondary_color.z=.35f;refresh();
+        require(scene.material_image_keys[first_a]!=scripted && scene.material_image_keys[first_b]==ordinary_b,
+            "Changing a cinematic fill did not invalidate just the selected owner's history");
+        state_a.primary_direction={};state_a.secondary_color={};refresh();
+        require(scene.material_image_keys[first_a]==ordinary_a,"Inactive scripted lights left a stale alias");
+        inputs[1].cinematic_lighting=nullptr;
         std::vector<pt::MaterialAliasInput> expanded(inputs.begin(),inputs.end());
         for(unsigned n=0;n<63;++n) {
             auto input=inputs[0];input.key.owner=0xe5000000u+n;expanded.push_back(input);

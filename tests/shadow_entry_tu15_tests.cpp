@@ -1,5 +1,6 @@
 #include "halo2/source_shadow_frame_tu15.hpp"
 #include "halo2/source_runtime_memory.hpp"
+#include "../src/rendering/shadows/native_tu15_shadow_classify_direct.hpp"
 #include "../src/rendering/shadows/source_live_shadow_queue_columns.hpp"
 #include <fstream>
 #include <algorithm>
@@ -62,11 +63,8 @@ struct Classification {
   std::vector<SourcePhysicsContactRecordStore> observations;
   bool failed{};
 };
-Classification classify(ShadowCase kind,bool trace,unsigned stop=0,bool callback_free=false,
-                        bool observe=false,bool literal=true) {
-  Classification out;
+void seed(ShadowCase kind,Classification& out) {
   auto& m=out.memory;
-  m.calls.reserve(512);m.stop=stop;m.callback_free=callback_free;
   m.rewrite=kind==ShadowCase::rewrite;
   m.bank.fill(std::byte{0xbd});
   constexpr unsigned owner=0x110001;
@@ -96,6 +94,14 @@ Classification classify(ShadowCase kind,bool trace,unsigned stop=0,bool callback
   m.put(0x1708,kind==ShadowCase::self?0x80000001u:0x80000000u);m.put(0x170c,4);
   auto& a=out.abi;a.gp={0x1234,0xbaba,0x9876,0xc003,0x1700,0xfefe,0x1ace,0x900};
   a.eflags=0xed7;a.xmm[2]={0x81234567u,1,2,3};a.fs_base=0x400000;
+}
+Classification classify(ShadowCase kind,bool trace,unsigned stop=0,bool callback_free=false,
+                        bool observe=false,bool literal=true) {
+  Classification out;
+  seed(kind,out);
+  auto& m=out.memory;
+  auto& a=out.abi;
+  m.calls.reserve(512);m.stop=stop;m.callback_free=callback_free;
   SourcePhysicsWorldRuntimeServices services;
   services.instruction=[&](auto pc){m.cursor=pc;};
   constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
@@ -107,6 +113,79 @@ Classification classify(ShadowCase kind,bool trace,unsigned stop=0,bool callback
   catch(const QueueFault&){out.failed=true;}
   return out;
 }
+void mount_queue(SourceRuntimeMemory& memory,const QueueBank& fixture) {
+  constexpr auto writable=SourceRuntimeMemory::Access::ReadWrite;
+  const auto bytes=std::span(fixture.bank);
+  memory.mount(0x100,bytes.subspan(0x100),writable,"TU1.5 shadow frame and queues");
+  memory.mount(0x4ecbd0,bytes.first(4),writable,"object pool pointer");
+  memory.mount(0x4f0414,bytes.subspan(4,4),writable,"tag table pointer");
+}
+void direct_classification(ShadowCase kind,const Classification& expected,bool reference) {
+  Classification direct;
+  seed(kind,direct);
+  SourceRuntimeMemory memory;
+  mount_queue(memory,direct.memory);
+  SourceRuntimeWriteSerial serial(memory,SourceRuntimeWriteSerial::Visibility::CallBoundary);
+  auto& abi=direct.abi;
+  abi.floating_point=SourcePhysicsFactoryFloatingPoint{0x27f,0x1f80};
+  const auto initial=abi;
+  const auto ran=detail::try_shadow_classify_direct(memory,abi,&direct,serial,direct.memory.cursor,
+      std::array{0x4c6854u,0x51df54u,0x4ecc18u,0x1100u});
+  check(ran!=reference,"Shadow direct dispatch ignored the reference control");
+  const auto& target=ran?expected.abi:initial;
+  check(abi.gp==target.gp && abi.eflags==target.eflags && abi.fs_base==target.fs_base &&
+        abi.xmm==target.xmm && abi.x87==target.x87 && abi.x87_status==target.x87_status &&
+        abi.x87_depth==target.x87_depth && !abi.active_mmx && abi.floating_point &&
+        abi.floating_point->x87_control_word==target.floating_point->x87_control_word &&
+        abi.floating_point->mxcsr==target.floating_point->mxcsr,"Shadow direct ABI differs");
+  const auto writes=std::count_if(expected.memory.calls.begin(),expected.memory.calls.end(),
+      [](const auto& call){return call[3]!=0;});
+  check(serial.load()==(ran?std::uint64_t(writes):0u) &&
+        direct.memory.cursor==(ran?expected.memory.cursor:0u),"Shadow direct store count or cursor differs");
+  const auto& bank=ran?expected.memory.bank:direct.memory.bank;
+  check(std::ranges::equal(memory.view(0x100,bank.size()-0x100),std::span(bank).subspan(0x100)) &&
+        std::ranges::equal(memory.view(0x4ecbd0,4),std::span(bank).first(4)) &&
+        std::ranges::equal(memory.view(0x4f0414,4),std::span(bank).subspan(4,4)),
+        "Shadow direct stack or queues differ");
+}
+void direct_refusals() {
+  Classification data;
+  seed(ShadowCase::ordinary,data);
+  data.abi.floating_point=SourcePhysicsFactoryFloatingPoint{0x27f,0x1f80};
+  SourceRuntimeMemory memory;
+  mount_queue(memory,data.memory);
+  SourceRuntimeWriteSerial serial(memory,SourceRuntimeWriteSerial::Visibility::CallBoundary);
+  const auto refused=[&](std::span<const std::uint32_t> anchors={}) {
+    auto abi=data.abi;
+    const auto writes=serial.load();
+    std::array<std::byte,0x1700> initial;
+    memory.read(0x100,initial);
+    std::uint32_t cursor=0xfeed;
+    check(!detail::try_shadow_classify_direct(memory,abi,&data,serial,cursor,anchors) &&
+          cursor==0xfeed && abi.gp==data.abi.gp && abi.eflags==data.abi.eflags &&
+          serial.load()==writes && std::ranges::equal(memory.view(0x100,initial.size()),initial),
+          "Shadow direct refusal published a partial result");
+  };
+  refused(std::array{0xb00u}); // The watched word straddles the first flag.
+  refused(std::array{0x16fcu}); // Last saved stack word.
+  unsigned callbacks{};
+  source_runtime_register_write_observer(memory,&callbacks,[&](auto,auto){++callbacks;});
+  refused();
+  source_runtime_unregister_write_observer(memory,&callbacks);
+  source_runtime_register_write_guard(memory,&callbacks,[&](auto,auto){++callbacks;});
+  refused();
+  source_runtime_unregister_write_guard(memory,&callbacks);
+  check(!callbacks,"Shadow direct admission invoked a callback");
+  {SourceRuntimeWriteSerial every(memory);refused();}
+  const auto set=[&](std::uint32_t at,std::uint32_t value) {
+    memory.write(at,std::as_bytes(std::span(&value,1)));
+  };
+  set(0x208+12*2,0x2000);refused(); // late receiver lookup misses
+  set(0x208+12*2,0x700);
+  for(auto alias:{0x16f8u,0xa04u,0xc03u,0xe00u,0x8aau}) {
+    set(0xa08,alias);refused(); // stack, header, IDs, second column, following receiver
+  }
+}
 void shadow_classification() {
   const auto* control=std::getenv("HALO2_REFERENCE_SHADOW_QUEUES");
   const bool reference=control && *control;
@@ -116,6 +195,7 @@ void shadow_classification() {
       ShadowCase::instances_only,ShadowCase::self,ShadowCase::rewrite}) {
     const auto original=classify(kind,true);
     check(!original.failed && !original.memory.attempted,"Trace bypassed the original classifier");
+    if(kind!=ShadowCase::rewrite)direct_classification(kind,original,reference);
     const auto compare=[&](const Classification& expected,const Classification& actual) {
       const auto& a=expected.abi;const auto& b=actual.abi;
       check(a.gp==b.gp && a.xmm==b.xmm && a.eflags==b.eflags && a.fs_base==b.fs_base &&
@@ -141,10 +221,34 @@ void shadow_classification() {
     for(unsigned n=1;n<=original.memory.calls.size();++n)
       compare(classify(kind,true,n),classify(kind,false,n));
   }
-  std::cout<<"PASS "<<compared<<" secondary shadow queue classifications and fault prefixes\n";
+  direct_refusals();
+  std::cout<<"PASS "<<compared<<" secondary shadow queue classifications and fault prefixes, "
+           <<"8 direct classifications and guarded refusals\n";
 }
 std::vector<std::byte> bytes(const std::string &hex){std::vector<std::byte>b;for(unsigned n=0;n<hex.size();n+=2)b.push_back(std::byte(std::stoul(hex.substr(n,2),nullptr,16)));return b;}
 void shadow_queue_columns() {
+  // Retain every column's address, width and identity across batch edges.
+  std::array<SourceBspAdmissionRecord,35> rows{};
+  const std::array<std::uint32_t,4> layout{0x1021,0x3101,0x4ff9,0x8021};
+  for(unsigned n=0;n<rows.size();++n)
+    rows[n]={0x80ab0000u+n,std::uint16_t(0x8000u+n),std::uint16_t(65535u-n),0x12345678u+n};
+  for(const unsigned count:{0u,1u,15u,16u,17u,32u,35u}) {
+    unsigned calls{},stores{};
+    detail::publish_shadow_queue_rows(std::span(rows).first(count),layout,[&](auto inputs) {
+      ++calls;
+      check(!inputs.empty() && inputs.size()<=64 && inputs.size()%4==0,"Partial queue row");
+      for(const auto &[at,data]:inputs) {
+        const unsigned column=stores%4,row=stores/4;
+        const auto& value=rows.at(row);
+        const std::array<const void*,4> fields{&value.flags,&value.id,&value.other,&value.association};
+        const unsigned width=column==0 || column==3?2:4;
+        check(at==layout[column]+width*row && data.size()==width && data.data()==fields[column],
+              "Queue input order, address, width or field changed");
+        ++stores;
+      }
+    });
+    check(stores==4*count && calls==(count+15)/16,"Queue batch dropped a row");
+  }
   SourceRuntimeMemory memory;
   constexpr auto writable=SourceRuntimeMemory::Access::ReadWrite;
   memory.mount(0x1000,std::vector<std::byte>(256),writable,"shadow queue with unaligned columns");

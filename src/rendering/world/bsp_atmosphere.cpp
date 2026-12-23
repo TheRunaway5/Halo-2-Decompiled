@@ -162,7 +162,9 @@ const BspPatchyDefinition *BspAtmosphere::patchy_definition(std::uint32_t datum)
 }
 BspFogSample BspAtmosphere::sample(Vec3 eye,Vec3 forward,std::optional<int> selected) const {
     BspFogSample out;
-    out.cluster=selected.value_or(cluster_at(eye));
+    // A caller that has already located this camera supplies its cluster,
+    // including the outside-BSP sentinel. value_or would walk the tree again.
+    out.cluster=selected?*selected:cluster_at(eye);
     if(out.cluster<0)return out;
     if(std::size_t(out.cluster)>=clusters.size())throw FormatError("atmosphere cluster outside BSP");
     const auto &containing=clusters[out.cluster];

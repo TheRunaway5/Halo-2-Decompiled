@@ -434,12 +434,12 @@ COLLECTOR_INCLUDE='#include "physics/runtime/native_tu15_mopp_ray_collector.hpp"
 COLLECTOR_STAGES=(
     ('select','30b5f5','30b603','L30b624','30b605',{'read_key':'30b5f9','read_filter':'30b5fc'}),
     ('shape_call','30b624','30b632','30b634',None,{'read_collection_table':'30b627',
-        'push_shape_output':'30b630','push_shape_key':'30b631','set_shape_receiver':'30b632'}),
+        'push_shape_output':'30b630','push_shape_key':'30b631','set_shape_receiver':'30b632','returned':'30b637'}),
     ('shape_result','30b637','30b642','L30b671','30b644',{'read_output':'30b63b','read_shape_table':'30b640'}),
     ('collector_call','30b671','30b692','30b696',None,{'save_parent':'30b674','read_parent_value':'30b678',
         'save_parent_value':'30b67b','read_collector':'30b67f','push_collector':'30b682',
         'resolve_query':'30b683','push_query':'30b687','resolve_ray':'30b688','push_ray':'30b68b',
-        'set_collector_receiver':'30b68c','save_shape':'30b68e','save_key':'30b692'}),
+        'set_collector_receiver':'30b68c','save_shape':'30b68e','save_key':'30b692','returned':'30b699'}),
     ('collector_result','30b699','30b69f','30b6a2',None,{'read_fraction':'30b69c'}),
 )
 
@@ -554,13 +554,18 @@ OFFSET_KEY_COPY_HANDOFFS={
     'write_old_key':'30b4a5','read_property':'30b4a9','write_property':'30b4ac',
     'set_cache':'30b4b0','advance_key':'30b4b8',
 }
+BYTE_KEY_COPY_HANDOFFS={
+    'read_vector':'30b443','read_shift':'30b44b','write_shift':'30b44e',
+    'read_scale':'30b452','write_scale':'30b455','read_old_key':'30b459',
+    'write_old_key':'30b45c','read_property':'30b460','write_property':'30b463',
+    'set_cache':'30b467','advance_key':'30b46f',
+}
 
 
 def install_key_copy(body):
     entry='L30b4c0: '
     tail='L30b50f: '
-    offset='L30b477: '
-    if body.count(entry)!=1 or body.count(tail)!=1 or body.count(offset)!=1 or body.count('L30b4b4: ')!=1:
+    if body.count(entry)!=1 or body.count(tail)!=1:
         raise ValueError('Prepared MOPP key-copy boundary drift')
     jumps=' '.join(f'case Continuation::{name}: goto L_native_key_copy_{pc};'
                    for name,pc in KEY_COPY_HANDOFFS.items())
@@ -574,14 +579,18 @@ def install_key_copy(body):
                'case Continuation::advance_key: goto L_native_key_copy_30b513; '
                'case Continuation::resume: goto L30ae02; default: break; } } ')
     body=body.replace(tail,tail+tail_hook,1)
-    jumps=' '.join(f'case Continuation::{name}: goto L_native_key_copy_{pc};'
-                   for name,pc in OFFSET_KEY_COPY_HANDOFFS.items())
-    offset_hook=('{ using namespace halo2::native_mopp_ray_key_copy_detail; '
-                 'switch(key_copy<false,true>(s)) { case Continuation::original: break; '
-                 +jumps+' case Continuation::write_key: goto L30b4b4; '
-                 'case Continuation::resume: goto L30ae02; } } ')
-    body=body.replace(offset,offset+offset_hook,1)
-    for pc in (*KEY_COPY_HANDOFFS.values(), *OFFSET_KEY_COPY_HANDOFFS.values()):
+    for offset,store,width,sites in (('L30b437: ','L30b46b',',1',BYTE_KEY_COPY_HANDOFFS),
+                                     ('L30b477: ','L30b4b4','',OFFSET_KEY_COPY_HANDOFFS)):
+        if body.count(offset)!=1 or body.count(store+': ')!=1:
+            raise ValueError('Prepared MOPP offset-key boundary drift: '+offset)
+        jumps=' '.join(f'case Continuation::{name}: goto L_native_key_copy_{pc};'
+                       for name,pc in sites.items())
+        offset_hook=('{ using namespace halo2::native_mopp_ray_key_copy_detail; '
+                     f'switch(key_copy<false,true{width}>(s)) {{ case Continuation::original: break; '
+                     +jumps+f' case Continuation::write_key: goto {store}; '
+                     'case Continuation::resume: goto L30ae02; } } ')
+        body=body.replace(offset,offset+offset_hook,1)
+    for pc in (*KEY_COPY_HANDOFFS.values(), *BYTE_KEY_COPY_HANDOFFS.values(), *OFFSET_KEY_COPY_HANDOFFS.values()):
         literal=f's.instruction_literal(0x{pc}u);'
         if body.count(literal)!=1:
             raise ValueError('Prepared MOPP key-copy provider handoff drift: '+pc)
@@ -806,8 +815,17 @@ def install_final_routes(body):
     # dispatch label. Zero is the untouched entry. The prepared owner pin
     # above authenticates the complete source carrying those frontiers.
     runs = (
-        ('30acc6', 'split_bytes_detail::split_bytes<true>(s,native_single_spill)',
-         ('30acd2','30acda','30ace2','30acea','30acee','30acf6','30acf8','30acfb','30acfe','30ad01','30ad04'),
+        ('30ac06', 'split_bytes_detail::split_bytes<0x30ac06u>(s,native_single_spill)',
+         ('30ac0d','30ac15','30ac18','30ac20','30ac24','30ac2c','30ac34'),
+         ('30adc9',)),
+        ('30ac42', 'split_bytes_detail::split_bytes<0x30ac42u>(s,native_single_spill)',
+         ('30ac4c','30ac54','30ac5a','30ac62','30ac66','30ac6e','30ac76'),
+         ('30adc9',)),
+        ('30ac84', 'split_bytes_detail::split_bytes<0x30ac84u>(s,native_single_spill)',
+         ('30ac92','30ac96','30aca4','30aca8','30acb0','30acb8'),
+         ('30adc9',)),
+        ('30acc6', 'split_bytes_detail::split_bytes<0x30acc6u>(s,native_single_spill)',
+         ('30acd2','30acda','30ace2','30acea','30acee','30acf6','30acfe'),
          ('30adc9',)),
         ('30ad0c', 'split_bytes_detail::split_bytes(s,native_single_spill)',
          ('30ad10','30ad18','30ad1e','30ad28','30ad2c','30ad30','30ad34','30ad3e','30ad41'), ('30ade0',)),
@@ -866,9 +884,10 @@ def install_setup_call(canonical, prepared):
         raise ValueError('Complete prepared MOPP call-site setup drift')
     child,spill=('dispatch(s,0x30aa70u,0x30b952u,false);','halo2::native_bsp_segment_detail::spill_reference') \
         if owner=='live_support' else ('run_30aa70(s);','native_single_spill')
+    mode = '<true>' if owner == 'live_support' else ''
     jumps=' '.join(f'case 0x{pc}u: goto L_native_setup_{pc};' for pc in SETUP_FRONTIERS)
     bridge=('\n    { using namespace halo2::native_mopp_ray_setup_detail; '
-            f'switch(setup_provider(s,[&]{{{child}}},{spill})) {{ '
+            f'switch(setup_provider{mode}(s,[&]{{{child}}},{spill})) {{ '
             'case 0: break; case setup_complete: return; '+jumps+
             ' default: throw std::logic_error("Invalid MOPP setup continuation"); } }')
     if owner=='live_support':
@@ -1033,5 +1052,7 @@ def install_prepared_entry(canonical, prepared):
     patched=install_geometry_prep(patched)
     patched=install_increasing_resume(patched)
     patched=install_final_routes(patched)
+    if owner == 'death':
+        prepared = '#define HALO2_FRAME_RAY_PROGRAM 1\n' + prepared
     prepared=FINAL_ROUTE_INCLUDES+GEOMETRY_PREP_INCLUDE+prepared
     return SLAB_BOUNDS_INCLUDE+ENDPOINT_ORDER_INCLUDE+SLAB_DELTA_INCLUDE+SLAB_INTERVAL_INCLUDE+DECREASING_RESUME_INCLUDE+WIDE_PLANE_INCLUDE+AXIS_PLANE_INCLUDE+PLANE_COMPARE_INCLUDE+SCALE_VECTORS_INCLUDE+SCALE_TAIL_INCLUDE+OPCODE_RESUME_INCLUDE+SCALE_TRANSLATION_INCLUDE+DISPATCH_INCLUDE+INCLUDE+prepared.replace(retained,patched,1),owner

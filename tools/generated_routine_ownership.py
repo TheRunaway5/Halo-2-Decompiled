@@ -17,7 +17,10 @@ NON_CODE=re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
 # signature share a line. Nested template arguments remain outside this grammar.
 TYPE_PARAMETER=r'(?:class|typename)[ \t]+[A-Za-z_]\w*'
 SAME_LINE_TEMPLATE=rf'template[ \t]*<[ \t]*{TYPE_PARAMETER}(?:[ \t]*,[ \t]*{TYPE_PARAMETER})*[ \t]*>[ \t]+'
-FUNCTION=re.compile(r'^[ \t]*(?:'+SAME_LINE_TEMPLATE+r')?(?:\[\[[^\]]+\]\][ \t]*)?(?:(?:inline|static|constexpr)\s+)*(?:[\w:<>]+(?:\s*[&*])?\s+)+(?P<name>[\w:]+)\s*\((?P<parameters>(?:[^;{}]|=\s*\{\s*\})*?)\)\s*\{',re.M)
+# Out-of-line definitions such as Frame<State>::seed_block retain the
+# qualified owner. Restrict this extension to simple type arguments.
+CLASS_METHOD=r'(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*<[A-Za-z_]\w*(?:,[ \t]*[A-Za-z_]\w*)*>::[A-Za-z_]\w*'
+FUNCTION=re.compile(r'^[ \t]*(?:'+SAME_LINE_TEMPLATE+r')?(?:\[\[[^\]]+\]\][ \t]*)?(?:(?:inline|static|constexpr)\s+)*(?:[\w:<>]+(?:\s*[&*])?\s+)+(?P<name>'+CLASS_METHOD+r'|[\w:]+)\s*\((?P<parameters>(?:[^;{}]|=\s*\{\s*\})*?)\)\s*\{',re.M)
 CALLBACK=re.compile(r'\b(?:[A-Za-z_]\w*(?:\(\))?\.)*instruction(?:_literal)?\s*\(')
 BRACES=re.compile(r'[{}]')
 LITERAL_START=re.compile(r'(?:0x[0-9a-fA-F]+[uU]?\b|selected\s*\(|(?:world|damage)_observation_pc\s*\(|\(s\.image==SourcePhysicsContactImage::MapPack11\?)')

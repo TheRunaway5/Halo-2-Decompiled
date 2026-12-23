@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_census_admission.hpp"
+#include "rendering/effects/native_tu15_lens_pass_plan.hpp"
 #include "rendering/effects/native_tu15_lens_draw_packet_publication.hpp"
 
 namespace halo2::native_lens_world_pass_handoff {
@@ -59,6 +60,8 @@ struct Handoff {
 
         before<call_site>();
         state.push(call_site, resume);
+        if (native_lens_frame_draw::Plan::stop<call_site>(
+                state, {1, 1, registers[ecx], registers[eax], 0, 0})) return;
         draw_world_pass(state, world_pass, call_site);
 
         restore_register<resume, edi>();

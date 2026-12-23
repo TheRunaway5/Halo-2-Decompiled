@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/weapons/native_tu15_weapon_reload.hpp"
+#include "physics/runtime/native_tu15_frame_search.hpp"
 
 namespace halo2::native_tu15_weapon_overlay_query {
 
@@ -33,13 +34,19 @@ Result find_overlay(State& state, SearchMode&& search_mode, SearchTable&& search
     Frame frame{state};
     auto& [value, key, mode, result_slot, stack, class_output, graph_cursor, query] = frame.gp;
     auto& flags = frame.flags;
+    // This owner's authenticated PUSH exposes the decremented stack even
+    // when the write or its observer preimage read rejects the access.
+    const auto push = [&](std::uint32_t pc, std::uint32_t word) {
+        frame.at(pc);
+        state.push(pc, word);
+    };
     frame.at(0x1e3f30u); stack = flags.minus(stack, stored_query_frame, 4);
     mode = frame.read(0x1e3f33u, stack + 0x3cu);
-    frame.push(0x1e3f37u, class_output);
+    push(0x1e3f37u, class_output);
     class_output = frame.read(0x1e3f38u, stack + 0x48u);
     frame.at(0x1e3f3cu); key = flags.logic(absent, 4);
     frame.at(0x1e3f3fu); flags.minus(mode, key, 4);
-    frame.push(0x1e3f41u, query);
+    push(0x1e3f41u, query);
     frame.at(0x1e3f42u); query = value;
     value = frame.read(0x1e3f44u, stack + 0x3cu);
     frame.store(0x1e3f48u, stack + 0x14u, 2, key);
@@ -67,19 +74,20 @@ Result find_overlay(State& state, SearchMode&& search_mode, SearchTable&& search
     frame.store(0x1e3f79u, stack + 0x2cu, 4, value);
     frame.store(0x1e3f7du, stack + 0x30u, 4, value);
     value = frame.read(0x1e3f81u, stack + 0x48u);
-    frame.push(0x1e3f85u, result_slot);
-    frame.push(0x1e3f86u, graph_cursor);
+    push(0x1e3f85u, result_slot);
+    push(0x1e3f86u, graph_cursor);
     frame.store(0x1e3f87u, stack + 0x24u, 4, key);
     frame.store(0x1e3f8bu, stack + 0x28u, 4, mode);
     frame.store(0x1e3f8fu, stack + 0x2cu, 4, value);
     for (;;) {
         frame.at(0x1e3f93u); key = stack + 0x14u;
         frame.at(0x1e3f97u); mode = stack + 0x10u;
-        frame.push(0x1e3f9bu, key);
+        push(0x1e3f9bu, key);
         frame.at(0x1e3f9cu); graph_cursor = stack + 0x24u;
         frame.at(0x1e3fa0u); result_slot = stack + 0x1cu;
-        frame.push(0x1e3fa4u, mode);
-        frame.child(0x1e3fa5u, 0x1e3faau, search_mode);
+        push(0x1e3fa4u, mode);
+        push(0x1e3fa5u, 0x1e3faau);
+        search_mode(state);
         frame.at(0x1e3faau); graph_cursor = flags.logic(absent, 4);
         frame.at(0x1e3fadu); flags.logic(value, 4);
         frame.at(0x1e3fafu);
@@ -87,14 +95,34 @@ Result find_overlay(State& state, SearchMode&& search_mode, SearchTable&& search
             key = frame.read(0x1e3fe6u, stack + 0x1cu);
             break;
         }
-        frame.push(0x1e3fb1u, overlay_stride);
-        frame.at(0x1e3fb3u);
-        native_two_bone_solve::push_word(state, 0x1e3fb3u, overlay_symbol(state, query));
-        frame.at(0x1e3fb4u); value = flags.plus(value, overlay_records, 4);
-        frame.push(0x1e3fb7u, value);
-        frame.store(0x1e3fb8u, stack + 0x60u, 2, graph_cursor);
-        frame.store(0x1e3fbdu, stack + 0x62u, 2, graph_cursor);
-        frame.child(0x1e3fc2u, 0x1e3fc7u, search_table);
+        // A mode lookup can replace the instruction owner. Recheck the
+        // caller as well as the search before skipping its argument stores.
+        const auto direct = [&] {
+            if constexpr (std::is_convertible_v<State*, native_frame_search::State*>) {
+                if (!native_frame_search::Provider::current) return false;
+                const auto* pc = state.live_instruction_cursor();
+                if (!pc || !State::has_literal_service_sites(*pc) || state.observe ||
+                    (pc->first_trace && *pc->first_trace) || (pc->second_trace && *pc->second_trace)) return false;
+                for (auto site : pc->service_sites)
+                    if (site >= 0x1e3fb1u && site <= 0x1e3fc2u) return false;
+                const auto symbol = overlay_symbol(state, query);
+                return native_frame_search::invoke(state, frame.gp, flags, frame.gp,
+                    {value + overlay_records, symbol, overlay_stride, 0x1e3fc7u},
+                    {stack + 0x54u, 2, {graph_cursor, graph_cursor}, 2});
+            }
+            return false;
+        };
+        if (!direct()) {
+            push(0x1e3fb1u, overlay_stride);
+            frame.at(0x1e3fb3u);
+            state.push(0x1e3fb3u, overlay_symbol(state, query));
+            frame.at(0x1e3fb4u); value = flags.plus(value, overlay_records, 4);
+            push(0x1e3fb7u, value);
+            frame.store(0x1e3fb8u, stack + 0x60u, 2, graph_cursor);
+            frame.store(0x1e3fbdu, stack + 0x62u, 2, graph_cursor);
+            push(0x1e3fc2u, 0x1e3fc7u);
+            search_table(state);
+        }
         frame.at(0x1e3fc7u); flags.logic(value, 4);
         frame.at(0x1e3fc9u);
         if (!flags.zf) {

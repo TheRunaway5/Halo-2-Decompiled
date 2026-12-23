@@ -107,6 +107,7 @@ struct Memory : SourcePhysicsContactMemory {
 };
 struct Case {Memory memory;SourcePhysicsWorldRuntimeAbi abi{};std::uint32_t mxcsr{0x1f80u};std::uint32_t policy{};
     std::function<std::uint32_t(std::uint32_t)> reciprocal_sqrt{};
+    std::function<std::uint64_t()> timestamp_counter{};
     bool full_observation{};
     std::uint32_t reject_instruction{};
     unsigned reject_instruction_occurrence{1u};
@@ -114,6 +115,8 @@ struct Case {Memory memory;SourcePhysicsWorldRuntimeAbi abi{};std::uint32_t mxcs
     std::uint32_t reject_after_store_pc{};
     std::array<std::uint32_t,2> census_child_range{};
     std::function<void(std::uint32_t)> on_service_site{};
+    std::function<void(std::uint32_t)> on_observed_instruction{};
+    bool without_store_observer{};
 };
 struct Result {
     std::vector<SourcePhysicsContactRecordStore> stores;std::vector<std::uint64_t> calls;
@@ -161,15 +164,18 @@ Result execute(Memory &memory,const Case &c,bool is_native,Native native,Origina
         if(c.reject_after_store_pc && e.instruction==c.reject_after_store_pc)
             throw std::runtime_error("Observer rejected committed store");
     };
+    if(c.without_store_observer)observe={};
     SourcePhysicsWorldRuntimeServices services;
     if(required)services.required_owner=required;
     if(c.reciprocal_sqrt)services.reciprocal_sqrt=c.reciprocal_sqrt;
+    if(c.timestamp_counter)services.timestamp_counter=c.timestamp_counter;
     constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
     unsigned observed_rejection_site{};
     if(c.full_observation) {
         services.instruction=[&](std::uint32_t pc) {
             result.cursor=pc;
             result.instructions.push_back(pc);
+            if(c.on_observed_instruction)c.on_observed_instruction(pc);
             if(pc==c.reject_instruction && ++observed_rejection_site==c.reject_instruction_occurrence)
                 throw std::runtime_error("Instruction rejected by observer");
         };

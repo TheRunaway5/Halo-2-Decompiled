@@ -136,6 +136,59 @@ unsigned source_guards(){
     return count;
 }
 #endif
+std::vector<PhysicsInstructionRemapTu15::Binding> marker_bindings(){
+    std::vector<PhysicsInstructionRemapTu15::Binding> bindings;
+    for(auto pc:native_model_marker_lookup_detail::marker_sites)bindings.push_back({pc,pc+0x48c0u});
+    return bindings;
+}
+unsigned remap_guards(bool forced){
+    using namespace native_model_marker_lookup_detail;
+    constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
+    const auto count=forced?1u:unsigned(marker_sites.size())+12u;
+    for(unsigned n=0;n<count;++n) {
+        Memory memory;
+        unsigned callbacks{},stores{};bool trace{},another{};
+        auto bindings=marker_bindings();
+        SourcePhysicsWorldRuntimeServices source;
+        source.instruction=[&](auto pc){++callbacks;memory.pc=pc;};
+        source.instruction_cursor={&memory.pc,&trace,&another,sites,std::this_thread::get_id(),
+            &source.instruction.target_type(),true,true};
+        auto services=source;
+        services.instruction=PhysicsInstructionRemapTu15{&source,bindings};
+        auto image=SourcePhysicsContactImage::TitleUpdate15;
+        auto domain=Observation::canonical;
+        SourcePhysicsContactRecordObserver observe=[&](const auto&){++stores;};
+        if(!forced) {
+            if(n<marker_sites.size())bindings[n].value^=1;
+            else switch(n-marker_sites.size()){
+            case 0:domain=Observation::actual;break;
+            case 1:image=SourcePhysicsContactImage::MapPack11;break;
+            case 2:trace=true;break;
+            case 3:another=true;break;
+            case 4:source.instruction_cursor.executor={};break;
+            case 5:source.instruction=[](auto){};break;
+            case 6:services.instruction_cursor.callback_type=nullptr;break;
+            case 7:services.instruction_cursor.position=nullptr;break;
+            case 8:source.instruction_cursor.literal_service_sites=false;break;
+            case 9:source.instruction_cursor.observation_only_stores=services.instruction_cursor.observation_only_stores=false;break;
+            case 10:services.instruction=PhysicsInstructionRemapTu15{nullptr,bindings};break;
+            case 11:services.instruction=PhysicsInstructionRemapTu15{&source,std::span(bindings).subspan(1)};break;
+            }
+        }
+        State state{memory,observe,services,image};
+        SourcePhysicsWorldRuntimeAbi input{};
+        input.gp={1,2,3,4,0x62000e00,6,7,8};input.eflags=0x246;
+        input.floating_point=SourcePhysicsFactoryFloatingPoint{0x37f,0x1f80};state.load(input);
+        const auto gp=state.gp;const auto flags=state.flags.bits();
+        memory.pc=0xdeadbeefu;
+        const auto fp=native_raw_x87_detail::capture();
+        check(!bridge(state,domain) && state.gp==gp && state.flags.bits()==flags &&
+            memory.pc==0xdeadbeefu && memory.reads.empty() && memory.writes.empty() &&
+            !callbacks && !stores && native_raw_x87_detail::equivalent(fp,native_raw_x87_detail::capture()),
+            "unqualified canonical marker remap entered native execution");
+    }
+    return count;
+}
 unsigned guards(bool forced=false){
     unsigned checks{};constexpr std::array good{0x38846eu,0x21f590u,0x33b595u},wrong{0x38846eu,0x21f590u,0x1e11c1u};
     for(unsigned route=0;route<2;++route)for(unsigned policy=0;policy<(forced?1u:18u);++policy){
@@ -187,7 +240,8 @@ int main(int argc,char**argv)try{
     }
 #endif
     if(argc==2&&(std::string_view(argv[1])=="--guards"||std::string_view(argv[1])=="--reference-guard")){
-        std::cout<<J{{"passed",true},{"untouched_refusals",guards(std::string_view(argv[1])=="--reference-guard")}}.dump()<<'\n';return 0;
+        const bool forced=std::string_view(argv[1])=="--reference-guard";
+        std::cout<<J{{"passed",true},{"untouched_refusals",guards(forced)},{"remap_refusals",remap_guards(forced)}}.dump()<<'\n';return 0;
     }
     check(argc==2,"Supply original marker lookup fixture");std::ifstream file(argv[1]);const auto fixture=J::parse(file);
     unsigned comparisons{},packets{},source_calls{},retained{};
@@ -198,16 +252,20 @@ int main(int argc,char**argv)try{
 #else
         4u;
 #endif
-    for(const auto&original:fixture.at("cases"))for(unsigned mode=forced?4u:0u;mode<maximum_mode;++mode){
+    unsigned remapped_calls{};
+    for(const auto&original:fixture.at("cases"))for(unsigned mode=forced?4u:0u;mode<18u;++mode){
+        const bool composed=mode>=16;
+        if(mode>=maximum_mode && (!composed || forced))continue;
         if(forced&&original.contains("fault"))continue;
         const bool legacy=original.at("image")=="MapPack11";
+        if(composed && legacy)continue;
         if((mode==3||mode==4||(mode>=5&&mode<13))&&legacy)continue;
         if(mode==15&&(!legacy||original.contains("active_mmx")))continue;
         const bool mapped=mode==13||mode==14;
         auto row=!legacy&&mapped?canonical_observation(original):original;
         if(!legacy&&mapped)for(auto&pc:row.at("write_sites"))pc=pc.get<std::uint32_t>()-0x48c0u;
         const bool observer_fault=row.contains("fault")&&row.at("fault").at("phase")=="after_write";
-        if(observer_fault&&mode<2)continue;
+        if(observer_fault&&(mode<2||mode==17))continue;
         Memory memory;
         for(const auto&bank:row.at("banks"))memory.banks.emplace(bank.at("address"),bytes(bank.at("before")));
         for(auto pc:row.at("write_sites"))memory.write_sites.insert(pc.get<std::uint32_t>());
@@ -216,7 +274,11 @@ int main(int argc,char**argv)try{
         unsigned callbacks{};bool trace{};constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
         services.instruction=[&](auto pc){++callbacks;memory.pc=pc;};
         services.instruction_cursor={&memory.pc,&trace,nullptr,sites,std::this_thread::get_id(),&services.instruction.target_type(),true,true};
-        if(!forced&&mode>=2)observe=[&](const auto&){
+        auto source=services;
+        const auto bindings=marker_bindings();
+        if(composed)services.instruction=PhysicsInstructionRemapTu15{&source,bindings};
+        if(!forced&&mode>=2&&mode!=17)observe=[&](const auto& event){
+            if(composed)check(event.instruction+0x48c0u==memory.pc,"remapped store observation PC differs");
             if(observer_fault&&memory.write_count-1==memory.fault->at("ordinal"))throw Fault{};hostile();
         };
         const auto image=row.at("image")=="TitleUpdate15"?SourcePhysicsContactImage::TitleUpdate15:SourcePhysicsContactImage::MapPack11;
@@ -249,7 +311,9 @@ int main(int argc,char**argv)try{
         };
         const auto observation=row.at("observation")=="actual"?native_model_marker_lookup_detail::Observation::actual:native_model_marker_lookup_detail::Observation::canonical;
         bool stopped{};try{
-            if(mode==3)check(native_model_marker_lookup_detail::effect(memory,effect_abi,services,observe),"Real Effect ABI candidate refused");
+            if(composed)check(native_model_marker_lookup_detail::bridge(state,native_model_marker_lookup_detail::Observation::canonical),
+                "qualified vehicle marker remap refused");
+            else if(mode==3)check(native_model_marker_lookup_detail::effect(memory,effect_abi,services,observe),"Real Effect ABI candidate refused");
 #ifdef HALO2_MODEL_MARKER_SOURCE_COPIES
             else if(mode==4){check(native_weapon_effect_dispatch_tu15_owns_entry(0x1e11b0u),"Real Effect owner missing");native_weapon_effect_dispatch_tu15_run(memory,0x1e11b0u,effect_abi,services,observe);}
             else if(mode>=5&&mode<15)copied(state,(mode-5u)/2u,(mode-5u)%2u);
@@ -275,10 +339,10 @@ int main(int argc,char**argv)try{
         }
         check(memory.reads==row.at("reads"),name+": ordered reads differ");check(memory.writes==row.at("writes"),name+": ordered stores differ");
         for(const auto&bank:row.at("banks"))check(hex(memory.banks.at(bank.at("address")))==bank.at("after").get<std::string>(),name+": backed bytes differ");
-        ++comparisons;if(mode>=4)++source_calls;
+        ++comparisons;if(composed)++remapped_calls;else if(mode>=4)++source_calls;
 #ifdef HALO2_MODEL_MARKER_SOURCE_COPIES
         if(death)check(death->save().mmx==software_mmx,name+": real fixed1.1 software MMX fields changed");
 #endif
     }
-    std::cout<<J{{"passed",true},{"comparisons",comparisons},{"complete_pre_io_packets",packets},{"actual_source_calls",source_calls},{"positive_reference_statements",retained},{"reference_full_pre_io_packet_parity",false}}.dump()<<'\n';return 0;
+    std::cout<<J{{"passed",true},{"comparisons",comparisons},{"remapped",remapped_calls},{"complete_pre_io_packets",packets},{"actual_source_calls",source_calls},{"positive_reference_statements",retained},{"reference_full_pre_io_packet_parity",false}}.dump()<<'\n';return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

@@ -241,6 +241,38 @@ int main(int argc, char **argv) try {
   for (int round : {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO})
     for (unsigned p : {1u, 3u, 4u, 7u})
       check(plan(p, 23), art, 64, round);
+  // A 128x128 imported mask feeds the ordinary 64 raster and the
+  // explicit 128 pack. Exercise both horizontal flips, both blend
+  // weights and the same object with a retained writable pointer.
+  auto pages = artwork(1);
+  pages.sweep = texture(128, 128, 31, false);
+  std::fill(pages.sweep.pixels.begin(), pages.sweep.pixels.end(), std::byte{255});
+  pages.mask = texture(128, 128, 9, true);
+  const auto pulse = plan(7, 34);
+  auto mask_only = plan(1, 34);
+  mask_only.pulse = 1.f;
+  auto *writer = pages.mask.pixels.data();
+  const auto prior = pages;
+  for (unsigned size : {64u, 128u}) {
+    for (int rounding : {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO})
+      check(pulse, pages, size, rounding);
+    const auto before = functions[1](mask_only, pages, {1, 1, 1}, size);
+    writer[3] ^= std::byte{0x7f};
+    writer[128 * 128 * 4 - 1] ^= std::byte{0x55};
+    check(mask_only, pages, size);
+    check(mask_only, prior, size);
+    const auto after = functions[1](mask_only, pages, {1, 1, 1}, size);
+    require(before.pixels != after.pixels, "retained mask writer went stale");
+  }
+  auto shifted = pages;
+  shifted.mask.pixels.insert(shifted.mask.pixels.cbegin(), 13, std::byte{0x33});
+  for (auto &level : shifted.mask.mips)
+    level.offset += 13;
+  check(pulse, shifted, 64);
+  check(pulse, shifted, 128);
+  shifted.mask = texture(128, 64, 11, true);
+  check(pulse, shifted, 64);
+  check(pulse, shifted, 128);
   std::cout << "PASS " << cases
             << " complete RGBA/metadata/fingerprint/FP/errno cases, "
             << cow_checks << " copy isolation checks\n";

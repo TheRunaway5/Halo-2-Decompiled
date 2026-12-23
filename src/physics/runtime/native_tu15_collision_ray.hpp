@@ -41,6 +41,8 @@
 // commits the native result. A summary is printed at exit.
 // HALO2_COLLISION_RAY_STATS=1 prints call/refusal/time counts at exit.
 #include "physics/runtime/physics_world_runtime_internal.hpp"
+#include "physics/runtime/native_tu15_collision_ray_arguments.hpp"
+#include "physics/runtime/forge_collision_binding.hpp"
 #include "halo2/native_tu15_camera_query_binding.hpp"
 #include "halo2/native_tu15_retained_store_observation.hpp"
 #include "halo2/source_runtime_memory.hpp"
@@ -187,7 +189,6 @@ public:
     }
 };
 
-struct Arguments {std::uint32_t entry_esp,mask,origin,displacement,ignore_first,ignore_second,result;};
 template<class State> Arguments arguments(State &s) {
     const auto sp=s.gp[4];
     const auto word=[&](std::uint32_t at){return physics_step_detail::r(s.memory,at,4);};
@@ -373,7 +374,8 @@ inline bool in_closure(std::uint32_t site) {
     return site>=0x16b800u && site<0x16cea0u;
 }
 
-template<class State,class Reference> bool bridge(State &s,Reference reference) {
+template<class State,class Reference> bool stock_bridge(State &s,Reference reference,
+    const PreparedArguments *prepared=nullptr) {
     if constexpr(!backend){(void)s;(void)reference;return false;}
     else {
     if(bypass() || s.image!=SourcePhysicsContactImage::TitleUpdate15)return false;
@@ -406,7 +408,7 @@ template<class State,class Reference> bool bridge(State &s,Reference reference) 
         for(const auto site:policy->service_sites)if(in_closure(site))return decline("service site inside 16C620");
         cursor=policy->position;
     }
-    const auto a=arguments(s);
+    const auto a=prepared ? prepared->value() : arguments(s);
     if(verify_mode()){verify(s,reference,a);if(cursor)*cursor=final_pc;total.native.fetch_add(1,std::memory_order_relaxed);return true;}
     const auto started=stats_mode()?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
     NativeTu15PhysicsFrameFp fp{cw,s.fp.word(),mxcsr};
@@ -423,5 +425,22 @@ template<class State,class Reference> bool bridge(State &s,Reference reference) 
     if(stats_mode())total.ns.fetch_add(std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-started).count()),std::memory_order_relaxed);
     return true;
     }
+}
+template<class State,class Reference> bool bridge(State &s,Reference reference,
+    const PreparedArguments *prepared=nullptr) {
+    const auto *forge=ForgeCollisionBinding::find(s.memory);
+    if(!forge || bypass() || s.image!=SourcePhysicsContactImage::TitleUpdate15)
+        return stock_bridge(s,reference,prepared);
+    const auto segment=prepared ? prepared->value() : arguments(s);
+    if(!(segment.mask&4u))return stock_bridge(s,reference,prepared); // Instanced structure geometry.
+    if(!stock_bridge(s,reference,prepared)) {
+        // The translated fallback also needs to finish before selecting
+        // the nearer surface. Its recursive bridge entry must pass through.
+        struct Hold{Hold(){bypass()=true;}~Hold(){bypass()=false;}} hold;
+        reference(s);
+    }
+    if(forge->query(segment.origin,segment.displacement,segment.result))
+        s.gp[0]=(s.gp[0]&0xffffff00u)|1u;
+    return true;
 }
 } // namespace halo2::native_collision_ray_detail

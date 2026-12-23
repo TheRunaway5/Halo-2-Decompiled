@@ -383,6 +383,17 @@ def encode_manifest(manifest):
     encoded=json.dumps(manifest,indent=2,sort_keys=True)+'\n'
     if len(encoded.encode())>1_048_576:
         encoded=json.dumps(manifest,separators=(',',':'),sort_keys=True)+'\n'
+    if len(encoded.encode())>1_048_576 and manifest.get('schema')=='native-execution-instrumentation-v1':
+        # Large units retain a reference body alongside each new native
+        # admission. Store the shared field names once, preserving order,
+        # optional keys, body hashes and all callback evidence.
+        rows=manifest['functions']
+        if rows:
+            columns=sorted(set.intersection(*(set(row) for row in rows)))
+            packed=dict(manifest,schema='native-execution-instrumentation-v2',function_columns=columns)
+            packed['functions']=[[*(row[k] for k in columns),
+                                  {k:v for k,v in row.items() if k not in columns}] for row in rows]
+            encoded=json.dumps(packed,separators=(',',':'),sort_keys=True)+'\n'
     if len(encoded.encode())>1_048_576:raise ValueError('Instrumentation manifest exceeds bounded report size')
     return encoded
 

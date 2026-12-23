@@ -1,5 +1,6 @@
 #pragma once
 #include "gameplay/objects/native_tu15_object_type_query_frame.hpp"
+#include "gameplay/objects/native_tu15_frame_machine_property.hpp"
 
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 namespace halo2::native_object_type_query_detail {
@@ -26,6 +27,8 @@ template<class State,class Call,class Continue,class Before>class SourceFrame:
         std::array<std::byte,4>bytes{};
         for(unsigned n=0;n<width;++n)bytes[n]=std::byte(value>>(8u*n));
         const auto data=std::span(bytes).first(width);
+        if(!observed && !native_raw_x87_detail::scoped_access_reference() &&
+           s_.memory.try_callback_free_write(address,data))return;
         io([&]{s_.memory.write(address,data);});
         if(observed&&s_.observe){event.written.assign(data.begin(),data.end());io([&]{s_.observe(event);});}
     }
@@ -72,6 +75,13 @@ public:
     void invoke() {
         auto&g=s_.gp;
         g[2]=read(0x10de8du,g[4]+16u);checkpoint(0x10de91u);
+        if constexpr(std::is_same_v<Before,Noop>) {
+            if(g[1]==native_frame_machine_property::target &&
+               native_frame_machine_property::try_query(s_,{g[5],g[2],g[3],g[7]})) {
+                checkpoint(0x10de97u);
+                return;
+            }
+        }
         push(0x10de91u,g[7],0x10de92u);push(0x10de92u,g[3],0x10de93u);
         push(0x10de93u,g[2],0x10de94u);push(0x10de94u,g[5],0x10de95u);
         at(0x10de95u);const auto target=g[1];g[4]-=4u;store(0x10de95u,g[4],0x10de97u);

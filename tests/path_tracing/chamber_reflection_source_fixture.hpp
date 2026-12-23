@@ -1,6 +1,7 @@
 #pragma once
 #include "halo2/path_tracing/chamber_reflection.hpp"
 #include "halo2/path_tracing/color_guide.hpp"
+#include "halo2/path_tracing/lightmap_emission.hpp"
 #include "halo2/path_tracing/scene.hpp"
 #include "halo2/path_tracing/source_lights.hpp"
 #include "halo2/path_tracing/surface_material.hpp"
@@ -42,6 +43,49 @@ inline nlohmann::json chamber_reflection_source_fixture(const halo2::Cache& cach
         ++visible_beam_materials;
     }
     if(visible_beam_materials==0)throw FormatError("Missing the original Council light beam material");
+    auto lamps=pt::bsp_downlights(mesh);
+    if(lamps.size()!=2)throw FormatError("Council ceiling requires one downlight per paired strip, not per face");
+    std::ranges::sort(lamps,{},[](const auto& l){return l.position.y;});
+    Json fixtures=Json::array();
+    // The two sets of four crossed cards cover z=22.367..41.406. The
+    // curved ceiling caps extend slightly below the tops of the cards.
+    // Their x extent is [-219.366,-213.544], offset from the cards' axis.
+    for(unsigned i=0;i<lamps.size();++i) {
+        const auto& l=lamps[i];const auto p=l.position;
+        if(std::abs(p.x+216.455f)>.01f || std::abs(p.y+(i?135.997f:143.174f))>.01f ||
+           std::abs(p.z-41.257f)>.01f || std::abs(l.radius-37.78f)>.04f ||
+           l.direction || l.planes[0]!=ShaderVector{0,0,1,p.z} ||
+           !(l.color.z>l.color.y && l.color.y>l.color.x && l.color.x>.8f))
+            throw FormatError("Council downlight escaped its original beam or lost the cap's cool-white color");
+        fixtures.push_back({{"position",{p.x,p.y,p.z}},{"radius",l.radius},
+            {"color",{l.color.x,l.color.y,l.color.z}}});
+    }
+    pt::Scene bank;
+    bank.downlights=lamps;
+    const std::array live{pt::Light{{1,2,3},4,{1,1,1}}};
+    pt::update_geometry(bank,{},{});
+    pt::update_geometry(bank,{},live);
+    if(bank.lights.size()!=3 || bank.uniform().transport[1]!=2 ||
+       bank.lights.front().position_radius!=ShaderVector{1,2,3,4})
+        throw FormatError("Live lights and the ceiling bank were reordered or accumulated");
+    bank.downlights.front().intensity=0;
+    pt::update_geometry(bank,{},live);
+    if(bank.lights.size()!=2 || bank.uniform().transport[1]!=1)
+        throw FormatError("A disabled ceiling fixture redirected a live light");
+    Mesh isolated;
+    isolated.materials=mesh.materials;
+    for(const auto& v:mesh.vertices) {
+        const auto& name=mesh.materials.at(v.material).name;
+        if(name.ends_with("\\c_light_white_x"))isolated.vertices.push_back(v);
+    }
+    if(!pt::bsp_downlights(isolated).empty())
+        throw FormatError("An unpaired bloom surface became a downlight");
+    for(const auto& v:mesh.vertices)
+        if(mesh.materials.at(v.material).name.ends_with("\\long_volume"))isolated.vertices.push_back(v);
+    for(auto& v:isolated.vertices)v.position.x+=20.f;
+    auto translated=pt::bsp_downlights(isolated);
+    if(translated.size()!=2 || std::abs(translated[0].position.x-lamps[0].position.x-20.f)>.01f)
+        throw FormatError("Ceiling lighting did not follow translated source geometry");
     pt::Scene scene;
     pt::refresh_color_guides(scene,mesh.lightmaps);
     for(const auto& material:mesh.materials)scene.materials.push_back(pt::material_response(material));
@@ -161,7 +205,7 @@ inline nlohmann::json chamber_reflection_source_fixture(const halo2::Cache& cach
     }
     return {{"passed",true},{"materials",materials},{"council_camera_cluster",45},
         {"council_baked_guide_samples",guide_samples},{"council_mean_baked_rgb",guide_mean},
-        {"raster_only_beam_materials",visible_beam_materials},
+        {"raster_only_beam_materials",visible_beam_materials},{"ceiling_lights",fixtures},
         {"interior_clusters",interior_clusters},
         {"outdoor_clusters",outdoor_clusters}};
 }

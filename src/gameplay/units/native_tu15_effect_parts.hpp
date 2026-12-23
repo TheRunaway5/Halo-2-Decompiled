@@ -19,6 +19,7 @@
 // HALO2_VERIFY_EFFECT_PARTS=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_effect_update.hpp"
 #include "gameplay/units/native_tu15_effect_parts_systems.hpp"
 #include <emmintrin.h>
 
@@ -69,10 +70,49 @@ template<class State,class Route,class Make,class Create> struct Parts : Port<St
     using Local=logic::effect_parts::Local;
     using Kept=logic::effect_parts::Kept;
     Route &route;Make &make_child;Create &create_child;
+    const native_frame_effect_update::Inputs *input{};
+    bool original_arguments{};
     // The frame's bytes below the return address: it sits at ESP+depth.
     std::uint32_t depth{};bool saved_esi{};
     Parts(State &s,std::uint32_t *c,Trace<State> *t,Route &r,Make &m,Create &k)
-        :Port<State>(s,c,t,parts_edges),route(r),make_child(m),create_child(k){}
+        :Port<State>(s,c,t,parts_edges),route(r),make_child(m),create_child(k) {
+        input=native_frame_effect_update::take(s);
+        original_arguments=input && input->parts;
+    }
+    // Before the first child every local write is below the return word in
+    // one private stack extent. The three genuine children may change the
+    // argument words, their backing or ESP. Release the permission before
+    // entering a child and never use the caller's values again on this walk.
+    void before_child() {
+        if(std::exchange(original_arguments,false))input->finish();
+    }
+    std::uint32_t read(std::uint32_t pc,std::uint32_t address,unsigned width) {
+        if(input && input->parts && width==4u &&
+           (pc==0x17bec4u || pc==0x17bfc9u || pc==0x17bfe5u || pc==0x17bfe9u)) {
+            const auto &args=*input->parts;
+            auto *stats=args.reads;
+            const auto offset=pc==0x17bfe5u?12u:pc==0x17bfe9u?8u:4u;
+            if(address==input->entry_sp+offset) {
+                this->at(pc);
+                if(original_arguments) {
+                    if(stats) {
+                        stats->handles+=pc==0x17bec4u;
+                        stats->repeats+=pc==0x17bfc9u;
+                        stats->locations+=pc==0x17bfe5u;
+                        stats->scales+=pc==0x17bfe9u;
+                    }
+                    return offset==12u?args.location:offset==8u?args.scale:input->handle;
+                }
+                std::uint32_t value;
+                if(args.reload(args.context,address,value)) {
+                    if(stats)++stats->fields;
+                    return value;
+                }
+            }
+            if(stats)++stats->ordered;
+        }
+        return Port<State>::read(pc,address,width);
+    }
     std::uint32_t local(Local l)const {
         const auto entry=this->gp[esp]+depth;
         switch(l) {
@@ -195,6 +235,7 @@ template<class State,class Route,class Make,class Create> struct Parts : Port<St
     void stored(Access,std::uint32_t,std::uint32_t){}
     void returned(Kept &kept)const{kept={this->gp[edi],this->gp[ebp],this->gp[ebx],this->gp[esi]};}
     std::uint32_t classify_owner(std::uint32_t,Kept &kept) {
+        before_child();
         this->call_routed(route,0x17bf01u,0x17bf06u,0x158290u);
         returned(kept);this->test32(this->gp[eax]);
         return this->gp[eax];
@@ -205,12 +246,14 @@ template<class State,class Route,class Make,class Create> struct Parts : Port<St
         gp[eax]=this->flags.logic(0u,4);gp[edx]=this->flags.logic(0u,4);gp[ecx]=gp[edi]+logic::effect::slots;
     }
     std::uint32_t make_element(Kept &kept) {
+        before_child();
         save(0x17bfd1u,this->gp[edx]);
         this->call(0x17bfd2u,0x17bfd7u,0x17bd40u,make_child);depth-=4u;
         returned(kept);this->test32(this->gp[eax]);
         return this->gp[eax];
     }
     void create_part(std::uint32_t,Kept &kept) {
+        before_child();
         auto &gp=this->gp;
         save(0x17bfefu,gp[ecx]);save(0x17bff0u,gp[edx]);save(0x17bff1u,gp[esi]);save(0x17bff2u,gp[eax]);
         save(0x17bff3u,gp[edi]);

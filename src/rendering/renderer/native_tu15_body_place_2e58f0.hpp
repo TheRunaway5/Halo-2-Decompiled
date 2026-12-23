@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
+#include "physics/runtime/native_tu15_frame_motion_vector.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
 #include <cmath>
@@ -95,10 +96,12 @@ class Placement {
 
     void first_correction() {
         gp_[eax] = gp_[edi] + 0x20u;
-        push(0x2e5908u, gp_[eax]);
-        push(0x2e5909u, gp_[ebx]);
-        gp_[ecx] = local(0x38u);
-        call(0x2e590eu, 0x2e5913u, 0x2e5810u);
+        if (!native_frame_motion_vector::rotate(state_,cursor_,gp_[eax],gp_[ebx])) {
+            push(0x2e5908u, gp_[eax]);
+            push(0x2e5909u, gp_[ebx]);
+            gp_[ecx] = local(0x38u);
+            call(0x2e590eu, 0x2e5913u, 0x2e5810u);
+        }
 
         gp_[ecx] = word(0x2e5913u, argument(8u));
         xmm_[1] = vector(0x2e5916u, gp_[ecx]);
@@ -134,6 +137,8 @@ class Placement {
         gp_[ecx] = word(motion, gp_[esi] + 0x3cu);
         gp_[edx] = word(vtable, gp_[ecx]);
         gp_[eax] = local(output);
+        if (native_frame_motion_vector::complete(state_,cursor_,
+                {method,gp_[esp],gp_[ecx],gp_[edx],gp_[eax]})) return;
         push(argument_site, gp_[eax]);
         const auto target = word(method, gp_[edx] + slot);
         call(method, continuation, target);
@@ -158,8 +163,11 @@ class Placement {
         compare_extended(0x2e5996u, 0x46a0d0u);
         test_x87_condition(1u);
         if (!flags_.zf) {
-            load_extended(0x2e59c4u, local(0x1cu));
-            call(0x2e59c8u, 0x2e59cdu, 0x32ccd8u);
+            const auto magnitude = word(0x2e59c4u, local(0x1cu));
+            if (!native_frame_motion_vector::measure(state_,cursor_,magnitude)) {
+                fp_.push(ext(f(magnitude)));
+                call(0x2e59c8u, 0x2e59cdu, 0x32ccd8u);
+            }
         } else {
             load_extended(0x2e59a3u, local(0x1cu));
             compare_extended(0x2e59a7u, 0x46a0e8u);

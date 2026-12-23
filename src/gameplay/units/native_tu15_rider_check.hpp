@@ -12,6 +12,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_rider_check_systems.hpp"
+#include "physics/runtime/native_tu15_frame_unit_chain.hpp"
 
 namespace halo2::native_rider_check_detail {
 using native_object_tick_detail::Trace;
@@ -82,7 +83,10 @@ template<class State,class Route> struct Adapter : Port<State> {
     std::uint32_t next_unit(Kept &kept) {
         auto &gp=this->gp;
         gp[esi]=cursor(0u);
-        this->call_routed(route,steps?0x1ae7d4u:0x1ae750u,steps?0x1ae7d9u:0x1ae755u,0xd2b00u);++steps;
+        const std::uint32_t pc=steps?0x1ae7d4u:0x1ae750u,next=steps?0x1ae7d9u:0x1ae755u;
+        if(!native_frame_unit_chain::transfer_port(*this,pc,next))
+            this->call_routed(route,pc,next,0xd2b00u);
+        ++steps;
         this->test32(gp[eax]);refresh(kept);
         return gp[eax];
     }
@@ -160,7 +164,8 @@ void run_native(State &state, Route route) {
     g[eax] = p.read(0x1ae745u, g[edx] + object::first_child, 4);
     p.at(0x1ae748u); g[esi] = g[esp] + frame_size;
     p.store(0x1ae74cu, g[esp] + frame_size + cursor::next, 4, g[eax]);
-    p.call_routed(route, 0x1ae750u, 0x1ae755u, 0xd2b00u);
+    if (!native_frame_unit_chain::transfer_port(p, 0x1ae750u, 0x1ae755u))
+        p.call_routed(route, 0x1ae750u, 0x1ae755u, 0xd2b00u);
     p.at(0x1ae755u); p.test32(g[eax]);
     p.at(0x1ae757u);
     if (flags.zf) {
@@ -208,7 +213,8 @@ void run_native(State &state, Route route) {
             }
         }
         p.at(0x1ae7d0u); g[esi] = g[esp] + frame_size;
-        p.call_routed(route, 0x1ae7d4u, 0x1ae7d9u, 0xd2b00u);
+        if (!native_frame_unit_chain::transfer_port(p, 0x1ae7d4u, 0x1ae7d9u))
+            p.call_routed(route, 0x1ae7d4u, 0x1ae7d9u, 0xd2b00u);
         p.at(0x1ae7d9u); p.test32(g[eax]);
         p.at(0x1ae7dbu);
         if (flags.zf) break;

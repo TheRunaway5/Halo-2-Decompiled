@@ -79,6 +79,8 @@ def prepared_reference(canonical):
 
 def stage_switch(label, bridge, continuations, boundary, boundary_label):
     routes = ''.join(f'    case 0x{pc}u: goto L_wheel_curve_{pc};\n' for pc in continuations)
+    if bridge == 'before_curve':
+        routes += f'    case 0x{RETURN}u: goto L_wheel_curve_return;\n'
     return (f'{label}\n'
             f'    switch (halo2::native_vehicle_wheel_curve_20e84a_detail::{bridge}(s)) {{\n'
             '    case 0: break;\n' + routes +

@@ -300,6 +300,12 @@ template<class Memory,class Frame> bool append(Memory &memory,Frame &frame,std::
 // register, read before the fog query and again after each admission; the
 // non-collideable walk reads its pool before each step.
 template<class Memory,class Frame> void admit_cluster_objects(Memory &memory,Frame &frame,Kept &k) {
+    // Only this part of the walk has no stores or callbacks between
+    // adjacent object admissions on the ordinary, unobserved path.
+    [[maybe_unused]] const auto walk=[&]{
+        if constexpr(requires{frame.shadow_rejection_scope();})return frame.shadow_rejection_scope();
+        else return false;
+    }();
     using enum Access;
     const auto heads=memory.load32(collideable_heads,at(globals::collideable,offsetof(ClusterPartition,heads)));
     const auto first=memory.load32(collideable_head,head_of(heads,k.cluster));

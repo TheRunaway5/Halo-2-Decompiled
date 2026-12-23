@@ -1078,6 +1078,18 @@ impl Client {
         drop(d);
         io.wake();
     }
+    // A grant is valid only for this account session and the configured service.
+    pub fn theater_grant(&self, io: &impl Io) -> Result<String> {
+        let identity = io.identity()?;
+        let now = io.now();
+        let d = self.data();
+        if self.config.profile_only || !d.active || d.state["authenticated"] != true
+            || now >= d.voice_expires || identity.is_none_or(|id| id.subject != d.subject)
+        {
+            return Ok(String::new());
+        }
+        Ok(d.voice_bearer.clone())
+    }
     pub fn voice(&self, is_party: bool, io: &impl Io) -> Result<Option<Voice>> {
         if self.config.profile_only {
             return Ok(None);

@@ -12,6 +12,7 @@
 #include "physics/runtime/physics_solver_internal.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "rendering/effects/native_tu15_curve_table_sample_systems.hpp"
+#include "physics/runtime/native_tu15_frame_curve_remainder.hpp"
 #include <array>
 #include <bit>
 #include <iterator>
@@ -210,6 +211,19 @@ struct Adapter : Port<State> {
         }
         this->s.fp.push(static_cast<long double>(std::bit_cast<double>(bits)));
         this->s.fp.status &= ~0x200u;
+        if (!this->trace) {
+            this->push(0x17f8e9u, 0x17f8eeu);
+            this->s.gp = this->gp;
+            this->s.flags = this->flags;
+            using native_frame_curve_remainder::Sample;
+            if (native_frame_curve_remainder::reduce(this->s, Sample::transition, this->cursor)) {
+                this->gp = this->s.gp;
+                this->flags = this->s.flags;
+                return;
+            }
+            this->enter(0x37dc0au, fmod_child);
+            return;
+        }
         this->call(0x17f8e9u, 0x17f8eeu, 0x37dc0au, fmod_child);
     }
 

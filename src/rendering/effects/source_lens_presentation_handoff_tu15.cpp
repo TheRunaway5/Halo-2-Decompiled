@@ -2,8 +2,25 @@
 #include "halo2/source_peer_host_takeover.hpp"
 #include "halo2/multiplayer_runtime_authority.hpp"
 #include "halo2/multiplayer_world.hpp"
+#include "halo2/renderer.hpp"
 
 namespace halo2 {
+void SourceLensPresentationHandoffTu15::bind_initial_display(
+    SourceLensQueryFrameTu15 &queries,SourceLensDrawFrameTu15 &draws,std::thread::id recipient) {
+    if(recipient==std::thread::id{} || queries.renderer_owner()!=draws.renderer_owner())
+        throw FormatError("Initial lens display requires one bound renderer and a recipient executor");
+    // Validate and pin both actual device leases before changing either
+    // owner. The GPU query ring belongs to the renderer, independently of
+    // the two CPU histories. Never discard or harvest it to qualify a bind.
+    const auto query_device=queries.acquire_initial_display();
+    const auto draw_device=draws.acquire_initial_display();
+    if(query_device.native_address()!=draw_device.native_address() ||
+       !queries.renderer_owner()->initial_lens_display_ready())
+        throw FormatError("Initial lens display lost its idle renderer or original executor");
+    queries.publish_initial_display(recipient);
+    draws.publish_initial_display(recipient);
+}
+
 SourceLensPresentationHandoffTu15::Prepared::Prepared(
     SourceLensQueryFrameTu15::PreparedRebind &&queries,
     SourceLensDrawFrameTu15::PreparedRebind &&draws):

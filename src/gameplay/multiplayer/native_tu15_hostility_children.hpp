@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_hostility_relation.hpp"
 
 namespace halo2::native_hostility_children {
 using namespace native_object_tick_detail::boundary;
@@ -42,6 +43,7 @@ void engine_dispatch(State &state, Tail tail) {
     }
     g[eax] = p.read(0x160a79u, g[ecx], 4);
     const auto method = p.read(0x160a7bu, g[eax] + 0x6cu, 4);
+    if (native_frame_hostility_relation::transfer_tail(p, method)) return;
     tail(state, method);
 }
 

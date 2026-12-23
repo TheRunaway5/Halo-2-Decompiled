@@ -85,6 +85,10 @@ detail::ModelDepthApplyIndex::ModelDepthApplyIndex(const SourceShadowRawPlan &so
     }
     std::sort(receiving.begin(),receiving.end());
 }
+bool detail::ModelDepthApplyIndex::receives(std::uint32_t object) const {
+    const auto it=std::lower_bound(receiving.begin(),receiving.end(),Part{object,0,0,0});
+    return it!=receiving.end() && std::get<0>(*it)==object;
+}
 std::vector<SourceModelDepthSelection> source_model_depth_apply_selections_tu15(
     std::span<const SourceModelDepthSelection> selections,const SourceShadowRawPlan& plan) {
     return detail::ModelDepthApplyIndex(plan).select(selections);

@@ -12,6 +12,7 @@ class Frame {
     const Services &services;
     IteratorRegisters registers{abi.gp, abi.eflags};
     const Services::InstructionCursor *cursor;
+    const native_frame_effect_systems::Inputs *input;
 
     void at(std::uint32_t site) const {
         if (cursor)
@@ -36,12 +37,19 @@ class Frame {
 
     void save(std::uint32_t site, std::uint32_t value) {
         at(site);
+        const auto address = abi.gp[4] - 4u;
+        if (native_frame_effect_systems::write(memory, input, address, value)) {
+            abi.gp[4] = address;
+            return;
+        }
         push(memory, abi, observer, site, value);
     }
 
     void write_local(std::uint32_t site, unsigned offset, std::uint32_t value, unsigned width = 4) {
         at(site);
-        store(memory, observer, site, abi.gp[4] + offset, value, width);
+        const auto address = abi.gp[4] + offset;
+        if (width != 4u || !native_frame_effect_systems::write(memory, input, address, value))
+            store(memory, observer, site, address, value, width);
     }
 
     std::uint32_t add(std::uint32_t left, std::uint32_t right) {
@@ -66,7 +74,8 @@ class Frame {
     }
 
     void invoke(std::uint32_t site, std::uint32_t target) {
-        call(memory, abi, observer, services, site, target);
+        if (!native_frame_definition::lookup(memory, abi, observer, services, target, site + 5u))
+            call(memory, abi, observer, services, site, target);
         recheck(site + 5u);
     }
 
@@ -74,6 +83,10 @@ class Frame {
         if (services.instruction)
             services.instruction(site);
         const auto target = read(memory, abi.gp[2] + offset);
+        if (native_frame_emitter_flags::complete(memory, abi, observer, services, site, target)) {
+            recheck(site + 3u);
+            return;
+        }
         push(memory, abi, observer, site, site + 3u);
         if (!services.required_owner)
             throw std::runtime_error("Native effect system requires its actual virtual owner");
@@ -94,7 +107,8 @@ class Frame {
         recheck(0x179ee3u);
         save(0x179ee3u, gp[5]);
         recheck(0x179ee4u);
-        gp[5] = local(0x179ee4u, 0x60u);
+        at(0x179ee4u);
+        gp[5] = input ? input->handle() : read(memory, gp[4] + 0x60u);
         recheck(0x179ee8u);
         gp[0] &= 65535u;
         test(gp[0]);
@@ -118,6 +132,9 @@ class Frame {
         recheck(0x179f0eu);
         write_local(0x179f0eu, 0x18u, gp[7]);
         recheck(0x179f12u);
+        // A definition owner can replace the stack or install observation.
+        // No typed argument or write permission crosses this boundary.
+        input = nullptr;
         invoke(0x179f12u, 0x178070u);
         gp[1] = read_at(0x179f17u, gp[0] + 8u);
         recheck(0x179f1au);
@@ -191,14 +208,20 @@ class Frame {
         recheck(sites.mode);
         gp[0] = read_at(sites.mode, gp[0] + 0x12u, 2);
         recheck(sites.push_mode);
-        save(sites.push_mode, gp[0]);
-        recheck(sites.cursor_address);
-        gp[1] = gp[4] + 0x18u;
-        save(sites.push_cursor, gp[1]);
-        recheck(sites.push_effect);
-        save(sites.push_effect, gp[5]);
-        recheck(sites.call);
-        invoke(sites.call, 0x17dce0u);
+        native_frame_effect_systems::Inputs arguments;
+        if (native_frame_effect_systems::enter(memory, abi, observer, services, sites.call, arguments)) {
+            next_effect_location(memory, registers, observer, services, &arguments);
+            recheck(sites.call + 5u);
+        } else {
+            save(sites.push_mode, gp[0]);
+            recheck(sites.cursor_address);
+            gp[1] = gp[4] + 0x18u;
+            save(sites.push_cursor, gp[1]);
+            recheck(sites.push_effect);
+            save(sites.push_effect, gp[5]);
+            recheck(sites.call);
+            invoke(sites.call, 0x17dce0u);
+        }
         gp[3] = gp[0];
         test(gp[3]);
         return !zero();
@@ -270,9 +293,10 @@ class Frame {
     }
 
 public:
-    Frame(Memory &memory, Abi &abi, const Observer &observer, const Services &services)
+    Frame(Memory &memory, Abi &abi, const Observer &observer, const Services &services,
+          const native_frame_effect_systems::Inputs *arguments)
         : memory(memory), abi(abi), observer(observer), services(services),
-          cursor(services.instruction ? &services.instruction_cursor : nullptr) {}
+          cursor(services.instruction ? &services.instruction_cursor : nullptr), input(arguments) {}
 
     void run() {
         if (!open_systems()) {

@@ -7,7 +7,7 @@
 namespace halo2::native_observed_object_root_location {
 
 template<bool Literal,class State>
-void run(State &state) {
+void run(State &state, const std::uint32_t &object, const std::uint32_t &destination) {
     namespace layout=halo2::native_object_root_location;
     using Port=native_object_tick_detail::boundary::Port<State,true,Literal>;
     enum Register : unsigned {eax,ecx,edx,ebx,esp,ebp,esi,edi};
@@ -25,14 +25,14 @@ void run(State &state) {
     frame.at(0xbc330u);
     gp[edx]=flags.logic(layout::none,4u);
     frame.at(0xbc333u);
-    flags.minus(gp[ecx],layout::none,4u);
+    flags.minus(object,layout::none,4u);
     push(0xbc336u,edi);
     gp[edi]=read(0xbc337u,layout::pool);
     frame.at(0xbc33du);
     if (!flags.zf) {
         push(0xbc33fu,esi);
         gp[esi]=read(0xbc340u,gp[edi]+layout::rows_offset);
-        layout::find_root(gp[ecx],[&](std::uint32_t handle) {
+        layout::find_root(object,[&](std::uint32_t handle) {
             frame.at(0xbc343u);
             gp[edx]=handle;
             frame.at(0xbc345u);
@@ -55,11 +55,18 @@ void run(State &state) {
     gp[edx]*=layout::row_stride/4u;
     gp[edx]=read(0xbc367u,gp[ecx]+gp[edx]*4u+layout::object_offset);
     gp[ecx]=read(0xbc36bu,gp[edx]+layout::location_offset);
-    frame.store(0xbc36eu,gp[eax],4u,gp[ecx]);
+    frame.store(0xbc36eu,destination,4u,gp[ecx]);
     gp[edx]=read(0xbc370u,gp[edx]+layout::location_offset+4u);
-    frame.store(0xbc373u,gp[eax]+4u,4u,gp[edx]);
+    frame.store(0xbc373u,destination+4u,4u,gp[edx]);
     gp[edi]=frame.pop(0xbc376u);
     frame.ret(0xbc377u,0u);
+}
+
+// Retained callers may change a register during instruction callbacks.
+// Keep a live reference, including across the first output store.
+template<bool Literal,class State>
+void run(State &state) {
+    run<Literal>(state,state.gp[1],state.gp[0]);
 }
 
 } // namespace halo2::native_observed_object_root_location

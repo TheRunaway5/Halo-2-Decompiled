@@ -1,4 +1,5 @@
 #include "halo2/object_body_heap.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include <algorithm>
 #include "halo2/source_runtime_memory.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
@@ -37,6 +38,44 @@ std::uint32_t word(const SourceRuntimeMemory &m, std::uint32_t p) {
   for (unsigned i = 0; i < 4; ++i)
     v |= std::to_integer<unsigned>(b[i]) << (8 * i);
   return v;
+}
+
+void scalar_writes() {
+  using namespace halo2::physics_step_detail;
+  struct Device final : M {
+    mutable unsigned reads{};
+    unsigned writes{};
+    std::vector<std::byte> value;
+    void read(std::uint32_t p,std::span<std::byte> output) const override {
+      check(p==4095,"wrong scalar device read address");
+      ++reads;
+      std::fill(output.begin(),output.end(),std::byte{0xee});
+    }
+    void write(std::uint32_t p,std::span<const std::byte> input) override {
+      check(p==4095,"wrong scalar device write address");
+      ++writes;
+      value.assign(input.begin(),input.end());
+    }
+  };
+  constexpr std::uint64_t v=0xf7e6d5c4b3a29180ull;
+  for(unsigned n=0;n<=8;++n) {
+    Device device;
+    std::vector<std::byte> bytes;
+    for(unsigned i=0;i<n;++i)bytes.push_back(std::byte((v>>(8*i))&255));
+    w(device,{},0x1234,4095,n,v);
+    check(!device.reads && device.writes==1 && device.value==bytes,"silent scalar changed device access");
+    unsigned observed{};
+    w(device,[&](const auto& event) {
+      ++observed;
+      check(event.instruction==0x1234 && event.address==4095 && event.written==bytes &&
+            event.before==std::vector<std::byte>(n,std::byte{0xee}) && device.writes==2,"scalar trace changed");
+    },0x1234,4095,n,v);
+    check(observed==1 && device.reads==1 && device.writes==2 && device.value==bytes,"scalar access count");
+  }
+  Device device;
+  bool refused=false;
+  try {w(device,{},0,4095,9,v);} catch(const std::runtime_error&) {refused=true;}
+  check(refused && !device.reads && !device.writes,"oversized scalar reached its device");
 }
 
 // Tiny owner regions sharing one page (the image's globals) resolve through
@@ -106,6 +145,43 @@ void short_partial_reads() {
     }
   }
 }
+void partial_transform_transfers() {
+  using A=SourceRuntimeMemory::Access;
+  constexpr auto base=0x02ffffe3u;
+  SourceRuntimeMemory bank;
+  std::array<std::byte,92> initial{};
+  for(unsigned i=0;i<initial.size();++i)initial[i]=std::byte(i);
+  bank.mount(base,initial,A::ReadWrite,"straddling transform");
+  bank.mount(base+initial.size(),std::array<std::byte,8>{},A::ReadOnly,"adjacent read-only owner");
+  for(unsigned width:{9u,12u,16u,24u,36u,48u,52u,64u,65u}) {
+    bank.write(base,initial);
+    auto expected=initial;
+    std::memmove(expected.data()+9,expected.data()+1,width);
+    unsigned observed{};
+    halo2::source_runtime_register_write_observer(bank,&observed,[&](auto at,auto size) {
+      ++observed;
+      check(at==base+9 && size==width && bank.view(at,size).front()==initial[9],
+            "transform store lost its original pre-write observation");
+    });
+    bank.write(base+9,bank.view(base+1,width));
+    halo2::source_runtime_unregister_write_observer(bank,&observed);
+    std::array<std::byte,92> read{};
+    bank.read(base,read);
+    check(observed==1 && read==expected,"partial transform alias changed bytes or store count");
+    std::array<std::byte,65> block{};
+    bank.read(base+9,std::span(block).first(width));
+    check(std::equal(block.begin(),block.begin()+width,initial.begin()+1),"short block read changed bytes");
+    const auto denied=base+initial.size()+1-width;
+    fails([&]{bank.write(denied,std::span(block).first(width));});
+    bank.read(base,read);
+    check(read==expected,"split read-only transform store changed its writable prefix");
+  }
+}
+bool native_views_enabled() {
+  for(const auto *name:{"HALO2_REFERENCE_SMALL_MEMORY_TRANSFERS","HALO2_REFERENCE_SCALAR_VECTOR_READS"})
+    if(const auto *value=std::getenv(name);value && *value)return false;
+  return true;
+}
 void dense_small_region_index() {
   using A = SourceRuntimeMemory::Access;
   constexpr std::uint32_t page=0xfffff000u;
@@ -115,11 +191,18 @@ void dense_small_region_index() {
     bank.mount(page+offset,std::vector<std::byte>(size,value),A::ReadOnly,"partial image region");
     for(unsigned i=offset;i<offset+size;++i)expected[i]=value;
   };
+  const auto enabled=native_views_enabled();
   const auto check_all=[&](const SourceRuntimeMemory& memory) {
     for(unsigned i=0;i<expected.size();++i) {
       const auto view=memory.try_read_view(page+i,1);
-      check(bool(view)==bool(expected[i]),"dense partial owner or gap differs");
+      check(bool(view)==(enabled && expected[i].has_value()),"dense partial owner or gap differs");
       if(view)check(view->front()==*expected[i],"dense partial owner bytes differ");
+      if(expected[i]) {
+        std::array<std::byte,1> read{};
+        memory.read(page+i,read);
+        check(memory.view(page+i,1).front()==*expected[i] && read.front()==*expected[i],
+              "indexed partial transfer differs from mounted bytes");
+      } else fails([&] { (void)memory.view(page+i,1); });
     }
   };
   const std::array edge{std::byte{0xd6},std::byte{0xd7}};
@@ -129,14 +212,22 @@ void dense_small_region_index() {
   mount(0x300u,768,std::byte{0xe2});
   mount(4095,1,std::byte{0xe3});
   for(unsigned i=0;i<270;++i)mount(0x800u+4u*i,2,std::byte(i));
-  check_all(bank); // More than 255 entries use the complete page search.
-  for(unsigned remaining=270;remaining>3;) {
+  check_all(bank); // The high ordinals must not alias the low byte.
+  for(unsigned remaining=270;remaining>0;) {
     const auto offset=0x800u+4u*(--remaining);
     bank.release(page+offset);
     expected[offset].reset();expected[offset+1].reset();
-    if(remaining==251 || remaining==4 || remaining==3)check_all(bank);
+    if(remaining==251 || remaining==4 || remaining==1 || !remaining)check_all(bank);
   }
-  for(unsigned i=3;i<65;++i)mount(0x800u+4u*i,2,std::byte(255u-i));
+  for(unsigned i=0;i<65;++i)mount(0x800u+4u*i,2,std::byte(255u-i));
+  // An insertion in the middle changes all later ordinals. Replacing part
+  // of the region with a shorter owner must also remove the former tail.
+  mount(0x207u,137,std::byte{0x63});
+  check_all(bank);
+  bank.release(page+0x207u);
+  for(unsigned i=0x207u;i<0x207u+137u;++i)expected[i].reset();
+  mount(0x208u,61,std::byte{0x91});
+  check_all(bank);
   SourceRuntimeMemory restored;
   restored.restore(bank.checkpoint());
   bank.swap_backing(restored);
@@ -144,6 +235,27 @@ void dense_small_region_index() {
   check_all(restored);
   SourceRuntimeMemory moved(std::move(restored));
   check_all(moved);
+  // All 4096 separate one-byte owners fit, including an owner at UINT32_MAX.
+  SourceRuntimeMemory full;
+  for(unsigned i=0;i<4096;++i) {
+    expected[i]=std::byte((i^(i>>8))&255u);
+    full.mount(page+i,std::array{*expected[i]},A::ReadOnly,"one byte");
+  }
+  check_all(full);
+  full.release(page+254);expected[254].reset();
+  check_all(full);
+  full.mount(page+254,std::array{std::byte{0xd4}},A::ReadOnly,"replacement");
+  expected[254]=std::byte{0xd4};
+  check_all(full);
+  SourceRuntimeMemory pair,spread;
+  for(unsigned i=0;i<10;++i) {
+    const std::array value{std::byte(i)};
+    pair.mount(0x10000+(i/5)*4096+i,value,A::ReadOnly,"test");
+    spread.mount(0x10000+i*4096,value,A::ReadOnly,"test");
+  }
+  check(SourceRuntimeMemory::restore_storage_overhead(pair.checkpoint())>=
+        SourceRuntimeMemory::restore_storage_overhead(spread.checkpoint())+2*4096*sizeof(std::uint16_t),
+        "restore missed packed owner tables");
 }
 // The gap query answers exactly as a full walk of the region map for any
 // query extent and alignment, including candidates inside, between and above
@@ -339,14 +451,14 @@ void full_page_topology() {
 }
 void native_read_view_queries() {
   using A=SourceRuntimeMemory::Access;
-  const auto enabled=[] {
-    for(const auto *name:{"HALO2_REFERENCE_SMALL_MEMORY_TRANSFERS","HALO2_REFERENCE_SCALAR_VECTOR_READS"})
-      if(const auto *value=std::getenv(name);value && *value)return false;
-    return true;
-  }();
+  const auto enabled=native_views_enabled();
   SourceRuntimeMemory bank;
   const std::vector<std::byte> bytes(0x230,std::byte{0x53});
   bank.mount(0x3fff03,bytes,A::ReadOnly,"native query partial/full source pages");
+  const std::vector<std::byte> mixed(0x2379,std::byte{0x61});
+  bank.mount(0x700007,mixed,A::ReadWrite,"two indexed edges and a full page");
+  bank.mount(0x702380,std::span(bytes).first(16),A::ReadWrite,"adjacent writable owner");
+  bank.mount(0x710000,mixed,A::ReadOnly,"full read-only page and edge");
   bank.mount(0x1000,std::span(bytes).first(16),A::ReadWrite,"first adjacent native owner");
   bank.mount(0x1010,std::span(bytes).first(16),A::ReadOnly,"second adjacent native owner");
   bank.mount(0x2000,std::span(bytes).first(16),A::ReadWrite,"first adjacent writable extent");
@@ -389,6 +501,11 @@ void native_read_view_queries() {
     Query{0x1008,16,false},Query{0xfffffff0,16,true},Query{0xfffffff8,16,false},
     Query{0x600ff0,16,true,true},Query{0x600ff8,16,false},Query{0x601000,16,false},
     Query{0x2000,16,true,true},Query{0x2008,16,false},
+    Query{0x700007,0x2379,true,true},Query{0x700ffc,0x1008,true,true},
+    Query{0x701000,0x1000,true,true},Query{0x701ff8,12,true,true},
+    Query{0x70237c,4,true,true},Query{0x70237c,5,false},
+    Query{0x700007,0x237a,false},Query{0x701000,0x1381,false},
+    Query{0x710030,64,true},Query{0x712000,0x379,true},
     Query{0x48c558,12,true,true},Query{0x48c564,12,true,true},Query{0x48c530,0x88,true,true},
     Query{0x48c52f,1,false},Query{0x48c5b8,1,false},Query{0x48c5b4,8,false},
     Query{0x600000,std::numeric_limits<std::size_t>::max(),false}};
@@ -454,6 +571,8 @@ void native_read_view_queries() {
   opaque.mount(0x900000,backing,A::ReadWrite,"unreadable native-view lease");
   const auto borrowed=opaque.try_read_view(0x90000d,0x1230);
   const auto writable=opaque.try_write_extent(0x90000d,0x1230);
+  check(bool(opaque.try_read_view(0x90000d,4))==enabled && !opaque.try_write_extent(0x90000d,4),
+        "Indexed page query sampled a guarded backing or exposed a mutable extent");
   check(bool(borrowed)==enabled && !writable && platform_guards==0,"Native extent sampled backing or invoked/bypassed its platform guard");
   if(borrowed)check(borrowed->data()==static_cast<const std::byte*>(mapped)+13 && borrowed->size()==0x1230,
                     "Native read capability lost its actual host extent");
@@ -481,8 +600,10 @@ int main() {
     const auto dense_cost=SourceRuntimeMemory::restore_storage_overhead(dense);
     const auto sparse_cost=SourceRuntimeMemory::restore_storage_overhead(sparse);
     check(sparse_cost>dense_cost+1024*1024,"Sparse restore topology escaped derived index accounting");
+    scalar_writes();
     small_region_index();
     short_partial_reads();
+    partial_transform_transfers();
     dense_small_region_index();
     gap_query_matches_full_walk();
     topology_gap_queries();

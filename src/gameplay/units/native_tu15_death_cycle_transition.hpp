@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "gameplay/units/native_tu15_death_cycle_opening.hpp"
 
 namespace halo2::native_death_cycle_transition {
@@ -80,9 +81,11 @@ struct TransitionFrame : Frame<State> {
         g[eax] = flags.shift(g[eax], 4u, 4);
         g[edx] = read(0x103231u, [&] { return g[eax] + g[ecx] + 8u; });
         g[eax] = read(0x103235u, descriptor(4u));
-        push(0x103238u, field(eax));
-        push(0x103239u, constant(0x10323eu));
-        dispatch(s, 0x1e3150u, 0x103239u);
+        if (!native_frame_descriptor_nodes::invoke(s, g, flags, {g[edx], g[eax], 0x10323eu})) {
+            push(0x103238u, field(eax));
+            push(0x103239u, constant(0x10323eu));
+            dispatch(s, 0x1e3150u, 0x103239u);
+        }
         site(0x10323eu);
         g[edi] = g[eax];
     }

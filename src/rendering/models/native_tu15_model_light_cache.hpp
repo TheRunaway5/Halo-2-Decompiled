@@ -20,11 +20,22 @@ inline bool above(__m128 left,__m128 right) {
 inline std::uint32_t signed_half(std::uint32_t value) {
     return std::uint32_t(std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(value))));
 }
+// The same observer covers the cache hit path, 2C390 default lighting and
+// the 3DD00 channel writes. Position each store before its preimage read.
+// Passing the original observer to required owners leaves their own cursor
+// and policy checks intact.
+template<class State> struct CacheStores { State& state; };
+template<class State> void store(SourcePhysicsContactMemory& memory,std::uint32_t address,
+    std::uint32_t value,unsigned width,std::uint32_t pc,const CacheStores<State>& writes) {
+    auto& state=writes.state;
+    if(state.observe)state.instruction_literal(pc);
+    prt_helpers_detail::store(memory,address,value,width,pc,state.observe);
+}
 // Complete3DDC0 cache policy, native defaults and authored record copies.
 // Pool allocation/iteration are genuine owner boundaries; their existing
 // instruction-shaped implementations remain separately counted residuals.
 template<class Call>void update(SourcePhysicsContactMemory& memory,Caller& out,
-    const SourcePhysicsContactRecordObserver& observe,Call&& owner) {
+    const auto& observe,Call&& owner) {
     const auto get=[&](std::uint32_t at,unsigned width=4){return read(memory,at,width);};
     const auto put=[&](std::uint32_t at,std::uint32_t value,std::uint32_t pc,unsigned width=4){store(memory,at,value,width,pc,observe);};
     const auto push=[&](std::uint32_t value,std::uint32_t pc){out.stack-=4u;put(out.stack,value,pc);};
@@ -133,13 +144,14 @@ template<class State>Caller capture(const State& state) {
 }
 template<class State>void bridge(State& state,const std::function<void(std::uint32_t)>& trace={}) {
     auto out=capture(state);
+    const CacheStores writes{state};
     const auto call=[&](std::uint32_t target,std::uint32_t site,Caller& context){
         install(state,context);if(trace)trace(target);
-        if(target==0x2c390u)model_lighting_leaves_detail::bridge(state,target);
-        else if(target==0x3dd00u)model_color_publish_detail::bridge(state);
+        if(target==0x2c390u)model_lighting_leaves_detail::initialize_frame(state,writes);
+        else if(target==0x3dd00u)model_color_publish_detail::publish_frame(state,writes);
         else state.required(site,target,false);
         context=capture(state);
     };
-    update(state.memory,out,state.observe,call);install(state,out);
+    update(state.memory,out,writes,call);install(state,out);
 }
 }

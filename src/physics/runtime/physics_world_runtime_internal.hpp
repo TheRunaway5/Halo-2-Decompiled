@@ -1,5 +1,6 @@
 #pragma once
 #include "halo2/physics_world_runtime.hpp"
+#include "physics/runtime/native_tu15_frame_direct_dispatch.hpp"
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
 
 namespace halo2::physics_world_runtime_detail {
@@ -47,6 +48,8 @@ struct WorldState : physics_contact_runtime_detail::State {
     }
     void required(std::uint32_t site,std::uint32_t target,bool tail) {
         if(active_mmx)throw std::runtime_error("Required original active MMX callee owner unavailable");
+        if(image==SourcePhysicsContactImage::TitleUpdate15 && !observe &&
+           native_frame_direct_dispatch::try_world_state(*this,site,target,tail))return;
         physics_contact_runtime_detail::State::required(site,target,tail);
     }
     void compare_and_pop(long double other) {

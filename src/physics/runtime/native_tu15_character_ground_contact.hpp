@@ -7,6 +7,7 @@
 // HALO2_VERIFY_CHARACTER_GROUND_CONTACT=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "physics/runtime/native_tu15_character_ground_contact_systems.hpp"
+#include "physics/runtime/native_tu15_frame_object_updates.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 #include <atomic>
@@ -591,8 +592,10 @@ struct Adapter : Port<State> {
 
     bool call_1d9ec0(Kept &kept) {
         this->gp[esi] = kept.havok_entry;
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0x1fa033u, 0x1fa038u, 0x1d9ec0u);
+        if (!native_frame_object_updates::transfer(*this, native_frame_object_updates::Island{0x1fa033u, this->gp[esi]})) {
+            auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
+            this->call_routed(route, 0x1fa033u, 0x1fa038u, 0x1d9ec0u);
+        }
         refresh(kept);
         this->test8(this->gp[eax]);
         if (this->flags.zf) { this->reached(d9ec0_clear_bit0); return false; }

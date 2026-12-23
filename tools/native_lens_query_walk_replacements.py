@@ -10,9 +10,18 @@ OWNER = '20b90'
 PIN = 'afadfebc4158ae795c3970145d69f1366d562b370591e4fb0cc2b6e66809fa60'
 PREPARED = 'd1067c928356a57fba800ad163393fea41a2d950fc2e657964c999eb61cfbd8d'
 CHILDREN = {
-    'c1e90': '46c83b17377dccecd8a078cf050eb0807d7007188907022f8bfc858b1cf9d852',
-    '402710': 'b5aa6af01b6df74fc724ddccc2fb31a49125ddca07617a28999f21ab098f3ebc',
-    '4026b0': '26ae5ddcaaa0465022eb9ad7d5f6e8325b7eec36d3a8f43c0576b83896b7e35a',
+    'c1e90': frozenset({
+        '46c83b17377dccecd8a078cf050eb0807d7007188907022f8bfc858b1cf9d852',
+        '8fda5b01f3da20e3c8d59565f40bce4be1db1e4c63c2e000a506f2a38cec6036',
+    }),
+    '402710': frozenset({
+        'b5aa6af01b6df74fc724ddccc2fb31a49125ddca07617a28999f21ab098f3ebc',
+        '481762de5a97638afa82cc21a4eba75166d2f1b44209572dad90650a0613011b',
+    }),
+    '4026b0': frozenset({
+        '26ae5ddcaaa0465022eb9ad7d5f6e8325b7eec36d3a8f43c0576b83896b7e35a',
+        '9a29ac6f72b5497e937019d01cb3e8fcc3fb7ea4dec007a9dc3717d16edbd38c',
+    }),
 }
 NAMESPACE = 'halo2::native_lens_query_walk_detail'
 INCLUDE = '#include "rendering/effects/native_tu15_lens_query_walk.hpp"\n'
@@ -48,7 +57,8 @@ def admitted(canonical):
 
 def prepared_by_pin(output, name, pin):
     found = world.body(output, name)
-    return found if found and hashlib.sha256(found[0].encode()).hexdigest() == pin else None
+    accepted = (pin,) if isinstance(pin, str) else pin
+    return found if found and hashlib.sha256(found[0].encode()).hexdigest() in accepted else None
 
 
 def install(canonical, output):

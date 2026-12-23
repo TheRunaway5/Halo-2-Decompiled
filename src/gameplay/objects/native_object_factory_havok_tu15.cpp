@@ -22,6 +22,7 @@
 #include "halo2/native_tu15_pair_consumer.hpp"
 #include "halo2/native_tu15_phantom_body_velocity.hpp"
 #include "halo2/native_tu15_phantom_overlap_add.hpp"
+#include "halo2/native_tu15_phantom_overlap_remove.hpp"
 #include "halo2/native_tu15_phantom_pair_delete.hpp"
 #include "halo2/native_tu15_retained_counter_update.hpp"
 #include "halo2/native_tu15_simple_phantom_overlap_remove.hpp"
@@ -74,7 +75,9 @@ constexpr std::uint32_t body_policy_destructor=0x31e7f0u;
 constexpr std::uint32_t havok_world_global=0x52be48u;
 constexpr std::uint32_t broadphase_add_method=0x2ec4b0u,broadphase_remove_method=0x2ec9b0u;
 constexpr std::uint32_t aabb_phantom_aabb=0x315170u,aabb_phantom_destructor=0x315620u;
+constexpr std::uint32_t complex_phantom_aabb=0x31c810u,complex_phantom_destructor=0x315c60u;
 constexpr std::uint32_t aabb_phantom_add_overlap=0x315300u,aabb_phantom_remove_overlap=0x315100u;
+constexpr std::uint32_t complex_phantom_add_overlap=0x315b00u,complex_phantom_remove_overlap=0x315a70u;
 constexpr std::uint32_t group_filter=0x2e9a00u,phantom_pair_create=0x31ffc0u,phantom_pair_delete=0x320040u;
 
 std::string hex(std::uint32_t value) {
@@ -329,6 +332,16 @@ void destroy_gameplay_policy(M& m,std::uint32_t policy,HavokFp& fp) {
 }
 
 // 31B610 (flag 1) owns 31B4B0 and its base chain before the sized body free.
+void destroy_phantom(M& m,std::uint32_t phantom,std::uint32_t method,HavokFp& fp);
+// 315400 is shared by rigid bodies and both phantom classes.
+void destroy_world_object_base(M& m,std::uint32_t body,HavokFp& fp) {
+  w32(m,body,0x41d840u);
+  if(const auto shape=r32(m,body+0xcu);shape && release_reference(m,shape))
+    destroy_body_shape(m,shape,fp);
+  if(const auto capacity=r32(m,body+0x38u);s32(capacity)>=0)
+    havok_array_release(m,r32(m,body+0x30u),(capacity&0x7fffffffu)*8u,0x12u,fp);
+  destroy_reference_base(m,body,fp);
+}
 void destroy_rigid_body(M& m,std::uint32_t body,HavokFp& fp) {
   w32(m,body,0x41e3c0u);
   const auto motion=r32(m,body+0x3cu);
@@ -358,12 +371,7 @@ void destroy_rigid_body(M& m,std::uint32_t body,HavokFp& fp) {
       havok_array_release(m,r32(m,body+array),(capacity&0x7fffffffu)*4u,0x12u,fp);
   }
 
-  w32(m,body,0x41d840u);  // 315400
-  if(const auto shape=r32(m,body+0xcu);shape && release_reference(m,shape))
-    destroy_body_shape(m,shape,fp);
-  if(const auto capacity=r32(m,body+0x38u);s32(capacity)>=0)
-    havok_array_release(m,r32(m,body+0x30u),(capacity&0x7fffffffu)*8u,0x12u,fp);
-  destroy_reference_base(m,body,fp);
+  destroy_world_object_base(m,body,fp);
   havok_array_release(m,body,r16(m,body+4u),0x28u,fp);
 }
 }
@@ -378,6 +386,8 @@ void havok_component_reset(M& m,std::uint32_t component,HavokFp& fp) {
     NativeTu15ComponentResetServices s;
     s.allocation=havok_allocator(memory);
     s.destroy_body=[&memory](NativeTu15PhysicsBody body,NativeTu15PhysicsVirtualOwner owner,std::uint32_t flags,HavokFp& state,unsigned) {
+      if((owner.identity==aabb_phantom_destructor || owner.identity==complex_phantom_destructor) && flags==1u)
+        return destroy_phantom(memory,body.identity,owner.identity,state);
       if(owner.identity!=rigid_body_destructor || flags!=1u)
         refuse("1D8470","body destructor "+hex(owner.identity));
       destroy_rigid_body(memory,body.identity,state);
@@ -809,14 +819,17 @@ NativeTu15PairConsumerServices pair_services(HavokMemory& m) {
     NativeTu15PhantomPairCreateServices phantom;
     phantom.add_overlap=[&m](std::uint32_t receiver,NativeTu15ContactVirtualOwner child,NativeTu15ContactPayload other,
         std::uint32_t flag_word,HavokFp& state) {
-      if(child.identity!=aabb_phantom_add_overlap)refuse("31FFC0","phantom overlap addition "+hex(child.identity));
+      if(child.identity!=aabb_phantom_add_overlap&&child.identity!=complex_phantom_add_overlap)
+        refuse("31FFC0","phantom overlap addition "+hex(child.identity));
       Frame event(m,0x10u);
       NativeTu15PhantomOverlapAddServices overlap;
       overlap.allocation=havok_allocator(m);
       overlap.added=[](std::uint32_t,NativeTu15ContactVirtualOwner target,NativeTu15PhantomOverlapAddedEvent,HavokFp&) {
         if(target.identity!=default_listener)refuse("314F80","phantom overlap-added listener "+hex(target.identity));
       };
-      native_tu15_add_simple_phantom_overlap(m,receiver,other,flag_word,{event.at},state,overlap);
+      if(child.identity==complex_phantom_add_overlap)
+        native_tu15_add_phantom_overlap(m,receiver,other,flag_word,{event.at},state,overlap);
+      else native_tu15_add_simple_phantom_overlap(m,receiver,other,flag_word,{event.at},state,overlap);
     };
     native_tu15_create_phantom_pair(m,pair,fp,phantom);
   };
@@ -853,13 +866,17 @@ NativeTu15PairConsumerServices pair_services(HavokMemory& m) {
     phantom.remove_overlap=[&m](std::uint32_t receiver,NativeTu15ContactVirtualOwner child,NativeTu15ContactPayload other,
         HavokFp& state) {
       if(child.identity==default_listener){native_tu15_ignore_removed_phantom_overlap();return;}
-      if(child.identity!=aabb_phantom_remove_overlap)refuse("320040","phantom overlap removal "+hex(child.identity));
+      if(child.identity!=aabb_phantom_remove_overlap&&child.identity!=complex_phantom_remove_overlap)
+        refuse("320040","phantom overlap removal "+hex(child.identity));
       Frame event(m,0x10u);
       NativeTu15PhantomOverlapRemoveServices overlap;
       overlap.removed=[](std::uint32_t,NativeTu15ContactVirtualOwner target,NativeTu15PhantomOverlapEvent,HavokFp&) {
         if(target.identity!=default_listener)refuse("314FE0","phantom overlap-removed listener "+hex(target.identity));
+        native_tu15_ignore_removed_phantom_overlap();
       };
-      native_tu15_remove_simple_phantom_overlap(m,receiver,other,{event.at},state,overlap);
+      if(child.identity==complex_phantom_remove_overlap)
+        native_tu15_remove_phantom_overlap(m,receiver,other,{event.at},state,overlap);
+      else native_tu15_remove_simple_phantom_overlap(m,receiver,other,{event.at},state,overlap);
     };
     native_tu15_delete_phantom_pair(m,pair,fp,phantom);
   };
@@ -933,14 +950,17 @@ void world_listeners(M& m,std::uint32_t world,std::uint32_t array,std::uint32_t 
 void phantom_listeners(M& m,std::uint32_t world,std::uint32_t slot,const char* owner) {
   world_listeners(m,world,0x54u,slot,owner);
 }
-// 315620(1): the hkAabbPhantom destructor chain 315570, 31FAA0, 315400,
-// B4150, then the release of the phantom itself.
-void destroy_aabb_phantom(M& m,std::uint32_t phantom,HavokFp& fp) {
-  const auto method=r32(m,r32(m,phantom));
-  if(method!=aabb_phantom_destructor)refuse("1CE340","phantom destructor "+hex(method));
-  w32(m,phantom,0x41d87cu);                                   // 315570
-  if(const auto capacity=r32(m,phantom+0x88u);s32(capacity)>=0)
-    havok_array_release(m,r32(m,phantom+0x80u),(capacity&0x7fffffffu)*4u,0x12u,fp);
+void shape_bounds(HavokMemory&,std::uint32_t shape,std::uint32_t transform,std::uint32_t margin,
+    std::uint32_t output,HavokFp&,const char* caller);
+// Deleting virtuals 315620(1) and 315C60(1) call 315570 and 315BE0.
+// Both release a pointer array before descending into the shared 31FAA0.
+void destroy_phantom(M& m,std::uint32_t phantom,std::uint32_t method,HavokFp& fp) {
+  const bool complex=method==complex_phantom_destructor;
+  if(!complex && method!=aabb_phantom_destructor)refuse("1CE340","phantom destructor "+hex(method));
+  w32(m,phantom,complex?0x41d8dcu:0x41d87cu);
+  const auto overlaps=phantom+(complex?0xc0u:0x80u);
+  if(const auto capacity=r32(m,overlaps+8u);s32(capacity)>=0)
+    havok_array_release(m,r32(m,overlaps),(capacity&0x7fffffffu)*4u,0x12u,fp);
   w32(m,phantom,0x41d854u);                                   // 31FAA0
   for(auto k=r32(m,phantom+0x4cu)-1u;s32(k)>=0;--k) {
     const auto listener=r32(m,r32(m,phantom+0x48u)+k*4u);
@@ -952,27 +972,14 @@ void destroy_aabb_phantom(M& m,std::uint32_t phantom,HavokFp& fp) {
     havok_array_release(m,r32(m,phantom+0x48u),(capacity&0x7fffffffu)*4u,0x12u,fp);
   if(const auto capacity=r32(m,phantom+0x44u);s32(capacity)>=0)
     havok_array_release(m,r32(m,phantom+0x3cu),(capacity&0x7fffffffu)*4u,0x12u,fp);
-  w32(m,phantom,0x41d840u);                                   // 315400
-  if(const auto shape=r32(m,phantom+0xcu)) {
-    w16(m,shape+6u,std::uint16_t(r16(m,shape+6u)-1u));
-    if(!r16(m,shape+6u)) {
-      if(!native_tu15_reserved_body_reference(m,{shape}))refuse("315400","phantom shape destructor");
-      w16(m,shape+6u,1);
-    }
-  }
-  if(const auto capacity=r32(m,phantom+0x38u);s32(capacity)>=0)
-    havok_array_release(m,r32(m,phantom+0x30u),(capacity&0x7fffffffu)*8u,0x12u,fp);
-  const auto size=r16(m,phantom+4u);                          // B4150
-  w32(m,phantom,0x45eddcu);
-  if(size&0x8000u)refuse("B4150","2E12A0 for a flagged phantom allocation");
-  w32(m,phantom,0x45edf0u);
-  havok_array_release(m,phantom,r16(m,phantom+4u),0x2cu,fp);  // 315620 flag 1
+  destroy_world_object_base(m,phantom,fp);
+  havok_array_release(m,phantom,r16(m,phantom+4u),0x2cu,fp);
 }
 // A phantom reference that reached zero: 283450 keeps a reserved one alive
 // (count 1), anything else runs the destructor virtual.
 void release_phantom(M& m,std::uint32_t phantom,HavokFp& fp) {
   if(native_tu15_reserved_body_reference(m,{phantom}))w16(m,phantom+6u,1);
-  else destroy_aabb_phantom(m,phantom,fp);
+  else destroy_phantom(m,phantom,r32(m,r32(m,phantom)),fp);
 }
 }
 
@@ -1104,15 +1111,23 @@ std::uint32_t havok_world_add_phantom(M& base,std::uint32_t world,std::uint32_t 
   return with_havok(base,[&](HavokMemory& m)->std::uint32_t{
     // The calcAabb (+18) and broadphase addObject (+4) owners are named
     // before any store.
-    if(const auto method=r32(m,r32(m,phantom)+0x18u);method!=aabb_phantom_aabb)
-      refuse("318550","phantom AABB method "+hex(method));
-    if((phantom+0x60u)&15u)refuse("315170","a misaligned phantom AABB (MOVAPS fault)");
+    const auto bounds=r32(m,r32(m,phantom)+0x18u);
+    if(bounds!=aabb_phantom_aabb && bounds!=complex_phantom_aabb)
+      refuse("318550","phantom AABB method "+hex(bounds));
+    if(bounds==aabb_phantom_aabb && ((phantom+0x60u)&15u))refuse("315170","a misaligned phantom AABB (MOVAPS fault)");
     if(const auto method=r32(m,r32(m,r32(m,world+0xc4u))+4u);method!=broadphase_add_method)
       refuse("318550","broadphase addObject "+hex(method));
     w32(m,phantom+8u,world);
     Frame frame(m,0x40u);const auto pairs=frame.at,aabb=frame.at+0x20u;
     arena_array_construct(m,pairs,r32(m,world+0x234u),8u,fp);
-    w128(m,aabb,r128(m,phantom+0x60u));w128(m,aabb+0x10u,r128(m,phantom+0x70u));  // 315170
+    if(bounds==complex_phantom_aabb) {
+      // 31C810 passes the world's full margin and the phantom transform.
+      const auto settings=r32(m,r32(m,phantom+8u)+0xccu),shape=r32(m,phantom+0xcu);
+      const auto margin=r32(m,settings+8u);
+      shape_bounds(m,shape,phantom+0x80u,margin,aabb,fp,"31C810");
+    } else {
+      w128(m,aabb,r128(m,phantom+0x60u));w128(m,aabb+0x10u,r128(m,phantom+0x70u));  // 315170
+    }
     const auto collidable=phantom+0xcu;
     havok_broadphase_add_object(m,r32(m,world+0xc4u),collidable?collidable+0x10u:0u,aabb,pairs,fp);
     const auto id=r32(m,world+0x130u);

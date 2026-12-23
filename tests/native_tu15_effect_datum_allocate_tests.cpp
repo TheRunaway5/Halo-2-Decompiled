@@ -75,6 +75,47 @@ void same_floating(const SourcePhysicsWorldRuntimeAbi&a,const SourcePhysicsWorld
         a.floating_point->mxcsr==b.floating_point->mxcsr&&a.floating_point->x87_control_word==b.floating_point->x87_control_word,name+": live FP transport changed");
     for(unsigned n=0;n<a.x87_depth;++n)check(!std::memcmp(&a.x87[n],&b.x87[n],10),name+": live80 payload changed");
 }
+// An ordinary memory adapter may install or remove a delivery target
+// inside write(). Only a target present before a write gets before bytes.
+struct ChangingObserverMemory final:Memory {
+    SourcePhysicsContactRecordObserver target,listener;
+    unsigned pattern{};
+    void write(std::uint32_t p,std::span<const std::byte> input)override {
+        Memory::write(p,input);
+        if((pattern+write_count)%3u)target=listener;
+        else target={};
+    }
+};
+void changing_observers(const J&row) {
+    for(unsigned pattern=0;pattern<3;++pattern) {
+        ChangingObserverMemory memory;std::uint32_t pc{};memory.pc=&pc;memory.pattern=pattern;
+        for(const auto&bank:row.at("banks"))memory.banks.emplace(bank.at("address"),bytes(bank.at("before")));
+        auto abi=abi_for(row);
+        SourcePhysicsWorldRuntimeServices services;unsigned callbacks{};
+        services.instruction=[&](auto at){++callbacks;pc=at;};
+        constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
+        services.instruction_cursor={&pc,nullptr,nullptr,sites,std::this_thread::get_id(),&services.instruction.target_type(),true,true};
+        J expected=J::array(),seen=J::array();
+        unsigned n=0;
+        for(auto e:row.at("writes")) {
+            const bool active=(pattern+n)%3u!=0;
+            if((pattern+(++n))%3u) {
+                if(!active)e["before"]="";
+                expected.push_back(e);
+            }
+        }
+        memory.listener=[&](const auto&e){
+            check(pc==e.instruction,"Changed datum observer at wrong instruction");
+            seen.push_back(J{{"instruction",e.instruction},{"address",e.address},{"before",hex(e.before)},{"written",hex(e.written)}});
+        };
+        if(pattern)memory.target=memory.listener;
+        native_weapon_effect_dispatch_tu15_run(memory,0x16e6a0u,abi,services,memory.target);
+        check(!callbacks&&seen==expected&&memory.writes==row.at("writes"),"Changed datum observer lost ordered stores");
+        check(abi.gp==row.at("boundary_gp").get<std::array<std::uint32_t,8>>()&&abi.eflags==row.at("boundary_eflags"),
+              "Changed datum observer altered continuation");
+        for(const auto&bank:row.at("banks"))check(memory.banks.at(bank.at("address"))==bytes(bank.at("after")),"Changed datum observer bank mismatch");
+    }
+}
 J fallback(const J&row,bool forced) {
     Memory seed;std::uint32_t pc{};seed.pc=&pc;
     for(const auto&bank:row.at("banks"))seed.banks.emplace(bank.at("address"),bytes(bank.at("before")));
@@ -108,6 +149,7 @@ int main(int argc,char**argv)try {
     fallback(first,false);unsigned checked_io{},expected_io{};
     for(const auto&row:fixture.at("cases"))if(row.contains("io_states"))expected_io+=unsigned(row.at("io_states").size())*4u;
     for(const auto&row:fixture.at("cases")) {
+      if(row.at("completed").get<bool>())changing_observers(row);
       for(unsigned route=0;route<11;++route) {
         if(!row.at("completed").get<bool>()&&route>=9)continue;
         const auto name=row.at("name").get<std::string>()+" route="+std::to_string(route);Memory memory;std::uint32_t pc{};memory.pc=&pc;

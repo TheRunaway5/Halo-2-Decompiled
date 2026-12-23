@@ -3,6 +3,7 @@
 #include "halo2/texture.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstring>
 namespace halo2::private_cpu_bitmap {
 bool raw_resource_format(unsigned format) noexcept {
  switch(format){
@@ -244,7 +245,8 @@ Delivery delivery(const Owner&owner,const SourceRuntimeMemory&bank,
  const auto words=owner.header(encoded);
  if(std::uint64_t(encoded)<std::uint64_t(header)+20&&std::uint64_t(header)<std::uint64_t(encoded)+owner.encoded.size())
   throw FormatError("CPU bitmap header aliases its encoded resource");
- if(!std::ranges::equal(bank.view(actual_encoded,owner.encoded.size()),owner.encoded))
+ const auto image=bank.view(actual_encoded,owner.encoded.size());
+ if(image.size()!=owner.encoded.size()||std::memcmp(image.data(),owner.encoded.data(),image.size())!=0)
   throw FormatError("CPU bitmap encoded binding differs from actual retained bytes");
  const Bytes existing(bank.view(actual_header,20));for(unsigned n=0;n<5;++n)
   if(existing.u32(n*4)!=words[n])throw FormatError("CPU bitmap header binding differs from actual encoded owner");

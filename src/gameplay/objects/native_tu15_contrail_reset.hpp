@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/objects/native_tu15_factory_contrail.hpp"
+#include "physics/runtime/native_tu15_frame_object_velocity.hpp"
 
 namespace halo2::native_tu15_contrail_reset {
 using namespace native_tu15_factory_contrail;
@@ -279,7 +280,8 @@ struct Reset : Frame<State> {
         value = read(0x17f1ddu,value + 8u);
         push(0x17f1e0u,0);
         at(0x17f1e2u); argument = stack + 0x50u;
-        call(0x17f1e6u,0x17f1ebu,0xbc200u);
+        if (!native_frame_object_velocity::transfer_live(state, 0x17f1e6u, 0x17f1ebu))
+            call(0x17f1e6u,0x17f1ebu,0xbc200u);
     }
 
     // Transform point motion from the attachment frame using the authored

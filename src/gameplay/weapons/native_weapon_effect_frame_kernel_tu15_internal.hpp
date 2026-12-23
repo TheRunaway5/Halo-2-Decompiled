@@ -77,7 +77,8 @@ class Frame {
         gp[2] = 0;
         test(0);
         gp[1] = gp[3];
-        invoke(0x179dfcu, 0x16ea60u);
+        if (!native_frame_slots::next(memory, abi, observer, services, 0x179e01u))
+            invoke(0x179dfcu, 0x16ea60u);
         gp[6] = none;
         test(none);
         compare(gp[0], none);
@@ -110,9 +111,15 @@ class Frame {
         if (equal()) return;
 
         do {
-            save(0x179e50u, gp[6]);
-            recheck(0x179e51u);
-            invoke(0x179e51u, 0x179ed0u);
+            native_frame_effect_systems::Inputs input;
+            if (native_frame_effect_systems::enter(memory, abi, observer, services, 0x179e51u, input)) {
+                advance_effect_systems(memory, abi, observer, services, &input);
+                recheck(0x179e56u);
+            } else {
+                save(0x179e50u, gp[6]);
+                recheck(0x179e51u);
+                invoke(0x179e51u, 0x179ed0u);
+            }
             compare(gp[0], none);
         } while (!equal());
         gp[3] = load(0x179e5bu, 0x4f720cu);
@@ -197,7 +204,10 @@ public:
         recheck(0x179ec7u);
         gp[3] = restore(0x179ec7u);
         recheck(0x179ec8u);
-        tail(0x179ec8u, 0x177830u);
+        if (native_frame_effect_transfer::enter(memory, abi, observer, services, 0x179ec8u))
+            advance_particle_frame(memory, abi, observer, services, true);
+        else
+            tail(0x179ec8u, 0x177830u);
     }
 };
 

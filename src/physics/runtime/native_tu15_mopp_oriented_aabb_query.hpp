@@ -23,6 +23,24 @@ namespace logic = halo2::native_mopp_oriented_aabb_query;
 namespace fp_math = halo2::physics_step_detail;
 using Access = logic::Access;
 
+// 30A0B1..30A15F use FSUB/FMUL m32real for the six intervals. A
+// separate FLD could raise the denormal exception when the bound is a
+// NaN and can quiet a signaling NaN before arithmetic selects its payload.
+template<bool Multiply>
+inline long double memory_operand(long double lhs, std::uint32_t bits) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    long double value;
+    if constexpr (Multiply)
+        asm volatile("fldt %1\n\tfmuls %2\n\tfstpt %0" : "=m"(value) : "m"(lhs), "m"(bits) : "st");
+    else
+        asm volatile("fldt %1\n\tfsubs %2\n\tfstpt %0" : "=m"(value) : "m"(lhs), "m"(bits) : "st");
+    return value;
+#else
+    const auto operand = fp_math::ext(fp_math::f(bits));
+    return Multiply ? fp_math::mul(lhs, operand) : fp_math::sub(lhs, operand);
+#endif
+}
+
 inline bool reference_mode() {
     static const bool value = flag("HALO2_REFERENCE_MOPP_ORIENTED_AABB_QUERY");
     return value;
@@ -144,8 +162,8 @@ struct Adapter : Port<State> {
     }
 
     void x87_push(std::uint32_t bits) { this->s.fp.push(fp_math::ext(fp_math::f(bits))); }
-    void x87_sub(std::uint32_t bits) { this->s.fp.st(0) = fp_math::sub(this->s.fp.st(0), fp_math::ext(fp_math::f(bits))); }
-    void x87_mul(std::uint32_t bits) { this->s.fp.st(0) = fp_math::mul(this->s.fp.st(0), fp_math::ext(fp_math::f(bits))); }
+    void x87_sub(std::uint32_t bits) { this->s.fp.st(0) = memory_operand<false>(this->s.fp.st(0), bits); }
+    void x87_mul(std::uint32_t bits) { this->s.fp.st(0) = memory_operand<true>(this->s.fp.st(0), bits); }
 
     void x87_spill_float(Access access, std::uint32_t address) {
         const auto pc = sites[unsigned(access)];

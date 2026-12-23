@@ -60,6 +60,17 @@ void boundaries() {
     try {memory.write(0x10fc,first);}catch(const std::exception&){rejected=true;}
     check(rejected && std::equal(before.begin(),before.end(),unchanged.begin()),
           "Rejected transfer published bytes before validating the entire destination");
+    rejected=false;
+    try {memory.write(0x10fe,std::span(first).first<4>());}catch(const std::runtime_error&){rejected=true;}
+    check(rejected && std::equal(before.begin(),before.end(),unchanged.begin()),
+          "Scalar write escaped its partial-page owner into read-only data");
+    memory.write(0x107e,std::span(first).first<4>());
+    check(memory.view(0x107e,2)[0]==first[0] && memory.view(0x1080,2)[1]==first[3],
+          "Scalar write failed to cross adjacent writable owners");
+    memory.write(0x1010,std::span(first).first<8>());
+    memory.write(0x1011,memory.view(0x1010,8));
+    check(std::ranges::equal(memory.view(0x1011,8),std::span(first).first<8>()),
+          "Overlapping scalar store lost original partial-page bytes");
     // Empty token transfers previously required no region owner.
     memory.read(0xffffffffu,{});memory.write(0xffffffffu,{});
     std::cout << "PASS cross-owner staging, full rejection and empty transfer policy\n";

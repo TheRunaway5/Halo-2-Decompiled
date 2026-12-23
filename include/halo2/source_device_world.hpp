@@ -85,6 +85,9 @@ private:
 class SourceDeviceWorld {
 public:
     explicit SourceDeviceWorld(const LevelContent &);
+    // Machines consume completed owners and shared position/power groups.
+    // Collision meshes, event queues and controller inputs stay in Simulation.
+    SourceDeviceWorld presentation_copy() const;
     bool synchronize(const SceneObjects &);
     void step(float dt);
     struct DoorWorld {

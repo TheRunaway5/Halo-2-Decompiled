@@ -113,6 +113,8 @@ struct ModelObjectDraw {
     // dynamic object) whose posed geometry casts the pStencil sun shadow.
     // The renderer never reads it; Original submission is unaffected.
     bool pstencil_sun_caster{};
+    // The current full source object selected the script's lighting bank.
+    bool source_cinematic_lighting{};
     // Borrowed with the immutable vertices through frame material selection.
     const ModelMaterialRuns* material_runs{};
     std::uint64_t object_motion_epoch{}; // Same owner after a teleport starts a new pose.
@@ -407,7 +409,19 @@ struct RendererTextureCameraSubmissionTu15 {
 // SDL owns the platform window/input; only this module knows Vulkan handles.
 class Renderer {
     struct LensQueryRetirementData;
+    struct Impl;
 public:
+    // A successful world preparation samples the SDL drawable before any
+    // internal scaling. Copies name the same single draw on that renderer.
+    struct WorldDrawable {
+        int width{},height{};
+        bool polled_queries{};
+    private:
+        friend class Renderer;
+        std::weak_ptr<const Impl> owner_;
+        RendererDeviceLease device_;
+        std::uint64_t generation_{},ticket_{};
+    };
     // The optional shadow table names actual root Mesh slots allocated before
     // construction. Its authored records must outlive this Renderer.
     // A scene handoff borrows presentation_owner only during construction and
@@ -431,6 +445,9 @@ public:
     // Frontend worlds and model widgets retain native resolution while
     // players edit their saved world-upscaling choices.
     void upscale_world(bool enabled);
+    // Request an offscreen still for this paused Theater frame. Never
+    // modify the player's shared display settings or resize their window.
+    void theater_still(bool enabled);
     bool can_skin_models() const noexcept;
     static bool object_motion_blur_requested();
     Renderer(const Renderer&) = delete;
@@ -468,7 +485,17 @@ public:
               // When set, this draw runs on the renderer's own thread while
               // *overlap runs on the calling thread; draw returns after both.
               // Every borrowed input must stay valid until it returns.
-              const std::function<void()> *overlap = nullptr);
+              const std::function<void()> *overlap = nullptr,
+              // For an unobserved local frame with prepared world targets,
+              // allow one present to overlap CPU preparation of the next
+              // view. All draw inputs are still consumed before returning.
+              bool overlap_presentation = false,
+              // Consume these already prepared targets without querying the
+              // window or recreating its swapchain on the display worker.
+              const WorldDrawable *prepared_drawable = nullptr);
+    // Collect any pending display result before handing off the renderer.
+    // Queue operations, target recreation and destruction also do this.
+    void finish_presentation();
     // Isolated loading submission: only resident loading image descriptors,
     // supplied original triangles/constants, and frame synchronization are used.
     // No CPU world/cache/view owner participates.
@@ -578,10 +605,15 @@ public:
     void scene_particles(std::vector<ParticleDraw>);
     std::string device_name() const;
     SourceWorldDeviceState source_world_device_state() const;
-    bool prepare_world_targets();
+    // The renderer executor retains the lease. A dirty target rebuild or
+    // an outstanding query poll can run while this executor services input.
+    // A new preparation supersedes even an unused previous drawable.
+    bool prepare_world_targets(const std::function<void()>& while_rebuilding = {},
+                               WorldDrawable *drawable = nullptr,bool poll_queries = false);
     RendererDeviceLease device_lease();
 private:
-    struct Impl;
+    friend class SourceLensPresentationHandoffTu15;
+    bool initial_lens_display_ready() const noexcept;
     std::shared_ptr<Impl> impl_;
     RendererDeviceLease device_lease_;
     RendererPaletteFactory palette_factory_;

@@ -9,43 +9,31 @@
 #include "halo2/raw_datum_pool.hpp"
 #include "halo2/source_transparent_queue.hpp"
 #include "native_tu15_contrail_vertex_emission.hpp"
+#include "native_tu15_contrail_draw_memory.hpp"
 #include "source_contrail_program.hpp"
 #include <cstring>
 #include <map>
+#include <optional>
 #include <set>
 namespace halo2 {
 namespace {
 class ReadViews final:public SourcePhysicsContactMemory {
     const SourcePhysicsContactMemory &source;
+    // Raw datum validation can keep several spans. Only the completed
+    // snapshot guarantees that all borrowed rows coexist for this draw.
+    const SourceContrailSnapshotMemory *snapshot;
     mutable std::map<std::pair<std::uint32_t,std::size_t>,std::vector<std::byte>> buffers;
 public:
-    explicit ReadViews(const SourcePhysicsContactMemory &s):source(s){}
+    explicit ReadViews(const SourcePhysicsContactMemory &s)
+        :source(s),snapshot(dynamic_cast<const SourceContrailSnapshotMemory *>(&s)){}
     std::span<const std::byte> view(std::uint32_t p,std::size_t n)const {
+        if(snapshot)if(const auto bytes=snapshot->try_read_view(p,n))return *bytes;
         auto &b=buffers[{p,n}];b.resize(n);source.read(p,b);return b;
     }
     void read(std::uint32_t p,std::span<std::byte> out)const override{source.read(p,out);}
     void write(std::uint32_t,std::span<const std::byte>)override{throw FormatError("Contrail read view cannot mutate source inputs");}
 };
-class DrawMemory final:public SourcePhysicsContactMemory {
-public:
-    static constexpr std::uint32_t base=0x6ff00000u;
-    const SourcePhysicsContactMemory &source;Vec3 eye;
-    std::vector<std::byte> scratch=std::vector<std::byte>(0x100000);
-    DrawMemory(const SourcePhysicsContactMemory &m,Vec3 e):source(m),eye(e){}
-    void read(std::uint32_t p,std::span<std::byte> out)const override {
-        if(p>=base && std::uint64_t(p)+out.size()<=std::uint64_t(base)+scratch.size())
-            std::memcpy(out.data(),scratch.data()+p-base,out.size());
-        else if(p>=0x4c65c0u && std::uint64_t(p)+out.size()<=0x4c65ccu)
-            std::memcpy(out.data(),reinterpret_cast<const std::byte*>(&eye)+p-0x4c65c0u,out.size());
-        else source.read(p,out);
-    }
-    void write(std::uint32_t p,std::span<const std::byte> in)override {
-        if(p<base || std::uint64_t(p)+in.size()>std::uint64_t(base)+scratch.size())
-            throw FormatError("Contrail presentation attempted to mutate source state");
-        std::memcpy(scratch.data()+p-base,in.data(),in.size());
-    }
-    void word(std::uint32_t p,std::uint32_t value){write(p,std::as_bytes(std::span(&value,1)));}
-};
+using native_frame_contrail::DrawMemory;
 }
 struct SourceContrailScene::Impl {
     struct Bank {std::uint32_t bitmap{};unsigned blend{};std::uint8_t properties{};ShaderTextureState sampler;std::vector<Texture> images;};
@@ -105,7 +93,10 @@ std::vector<SourceContrailDraw> SourceContrailScene::draw(const SourcePhysicsCon
     if(high>capacity || capacity>4096 || point_capacity>16384)
         throw FormatError("Contrail pool exceeds its actual bounded storage");
     const SourceRawDatumPoolServices storage{.read=[&](auto p,auto n){return memory.view(p,n);}};
-    DrawMemory call(memory,eye);constexpr SourcePhysicsFactoryFloatingPoint fp{0x27f,0x1f80};
+    // Keep all pool and tag checks even when a prior frame left a nonzero
+    // high-water mark. Only an admitted bitmap call needs the 1 MiB arena.
+    std::optional<DrawMemory> storage_for_calls;
+    constexpr SourcePhysicsFactoryFloatingPoint fp{0x27f,0x1f80};
     SourcePhysicsWorldRuntimeServices services;
     services.required_owner=[&](auto &m,const auto &c,auto &a,const auto &o) {
         auto controls=fp;source_run_physics_phantom_world_tu15_runtime(m,c.target,a,controls,services,o);
@@ -122,6 +113,8 @@ std::vector<SourceContrailDraw> SourceContrailScene::draw(const SourcePhysicsCon
         if(bank==impl_->banks.end())throw FormatError("Live contrail definition was not prepared");
         // Actual2C16B ordinary world mask is FFFFFFF3, excluding modes2/3.
         if(!(0xfffffff3u&(1u<<(word(tag+0x18,2)&31u))))continue;
+        if(!storage_for_calls)storage_for_calls.emplace(source,eye);
+        auto &call=*storage_for_calls;
         SourcePhysicsWorldRuntimeAbi bitmap{};bitmap.gp[1]=bank->second.bitmap;
         bitmap.gp[7]=word(row+0x1a,2);bitmap.gp[4]=DrawMemory::base+0xf0000;bitmap.eflags=0x202;
         call.word(bitmap.gp[4],0);call.word(bitmap.gp[4]+4,word(row+0x18,2));
@@ -175,7 +168,8 @@ std::vector<SourceContrailDraw> SourceContrailScene::draw(const SourcePhysicsCon
 std::vector<SourceContrailDraw> SourceContrailScene::draw(const SourceContrailSnapshot &snapshot,
     Vec3 eye,Vec3 forward,const std::array<ShaderVector,192> &constants,ShaderVector viewport,ShaderVector clip)const {
     if(!snapshot.authoritative || !impl_->enabled)return {};
-    if(!impl_->replica_original_data) {
+    const auto original_bank=[this]() -> const SourceRuntimeMemory& {
+        if(impl_->replica_original_data)return *impl_->replica_original_data;
         const auto original=impl_->cache.original_data();
         if(!original || original->image!=OriginalData::Image::TitleUpdate15)
             throw FormatError("Contrail replica requires authenticated original TU1.5 static data");
@@ -183,8 +177,12 @@ std::vector<SourceContrailDraw> SourceContrailScene::draw(const SourceContrailSn
             ? native_tu15_world_memory(SourceRuntimeKernelTickCount{0x6fe00000u,{},
                 "contrail replica static-data bank unused tick import"})
             : load_source_runtime_image(original->source,SourcePhysicsContactImage::TitleUpdate15));
-    }
-    SourceContrailSnapshotMemory memory(snapshot,*impl_->replica_original_data);
+        return *impl_->replica_original_data;
+    };
+    // MCC verified the TU1.5 owner in Impl. The snapshot includes pool
+    // headers and occupancy, so empty frames require no static input.
+    if(!impl_->cache.is_mcc())(void)original_bank();
+    SourceContrailSnapshotMemory memory(snapshot,original_bank);
     return draw(memory,eye,forward,constants,viewport,clip);
 }
 }

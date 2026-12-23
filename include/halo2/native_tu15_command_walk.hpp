@@ -1,5 +1,6 @@
 #pragma once
 #include "halo2/native_tu15_command_emit.hpp"
+#include <optional>
 
 namespace halo2 {
 // These services run synchronously against the same retained memory. The
@@ -13,6 +14,10 @@ struct NativeTu15CommandPartServices {
     // End the optional retained-store lease before a special row or a
     // subsequent producer can enter another source call.
     std::function<void()> finish_stores;
+    // Only the retained World producer can borrow the part-array address
+    // from this packet's 45CD0 through visibility and the start of emit.
+    // Generic services must resolve live geometry after every callback.
+    const std::optional<std::uint32_t>* prepared_parts{};
 };
 struct NativeTu15CommandFrameServices {
     NativeTu15CommandPartServices parts;

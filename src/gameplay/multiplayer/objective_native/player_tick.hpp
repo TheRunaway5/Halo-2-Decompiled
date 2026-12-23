@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_session_variant.hpp"
 
 namespace halo2::source_objective_native_tu15_detail {
 // The per-player objective tick has two paths: arm an unarmed bomb while
@@ -11,7 +12,8 @@ template<class State,class Dispatch>bool player_tick(State& s,Dispatch&& dispatc
     unsigned saved{};
     const auto process=[&] {
         if(s.reg(1,1,0)==4)return;
-        call(s,dispatch,0x15dd10u,0x2496c4u,0x2496c9u);s.flags.logic(s.reg(0,1,0),1);if(!s.reg(0,1,0))return;
+        if(!native_frame_session_variant::transfer_live(s,0x2496c4u,0x2496c9u))call(s,dispatch,0x15dd10u,0x2496c4u,0x2496c9u);
+        s.flags.logic(s.reg(0,1,0),1);if(!s.reg(0,1,0))return;
         s.gp[1]=read(s,0x2496d1u,0x4f54f4u);s.gp[2]=read(s,0x2496d7u,s.gp[1]+0x44u);
         push(s,0x2496dau,s.gp[3]);s.gp[3]=read(s,0x2496dbu,s.gp[4]+0x44u)&65535u;
         s.flags.logic(s.gp[3],4);s.gp[3]=s.flags.product(s.gp[3],0x21cu);

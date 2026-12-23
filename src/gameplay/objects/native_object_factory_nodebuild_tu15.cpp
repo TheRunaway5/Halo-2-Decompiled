@@ -3,6 +3,7 @@
 // cases are tools/native_object_factory_cases_nodebuild.py, the harness
 // kernels tests/native_object_factory_nodebuild_kernels.cpp.
 #include "halo2/native_object_factory_nodebuild_tu15.hpp"
+#include "halo2/detail/render_visibility_stats.hpp"
 #include "halo2/native_object_factory_nodes_tu15.hpp"
 #include "halo2/native_object_factory_placement_tu15.hpp"
 #include "halo2/native_object_factory_deviceanim_tu15.hpp"
@@ -13,6 +14,9 @@
 #include "halo2/native_object_factory_unitactions_tu15.hpp"
 #include "halo2/native_tu15_object_motion.hpp"
 #include "native_object_factory_tu15_internal.hpp"
+#include "gameplay/objects/native_tu15_frame_node_chain.hpp"
+#include "gameplay/objects/native_tu15_deferred_nodes.hpp"
+#include "gameplay/objects/native_tu15_frame_codec.hpp"
 #include "gameplay/animation/native_tu15_animation_channel_postprocess.hpp"
 #include "campaign/scripting/native_campaign_script_fp_tu15.hpp"
 #if HALO2_NATIVE_SCRIPT_X86_FP
@@ -20,6 +24,7 @@
 #endif
 #include "halo2/native_tu15_page_allocator.hpp"
 #include "halo2/native_tu15_data_array_delete.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -29,6 +34,7 @@
 #include <xmmintrin.h>
 #include <cstdio>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -71,6 +77,8 @@ float rcpss(float value,u32 mxcsr) {
 #endif
 }
 
+enum class NodeOwner { matrices, bounds, rebuild, consumer, unchanged };
+
 // Native stand-in for the original stack locals that routines pass by
 // pointer: they live in a private extent above every world address, so
 // aliasing and store order are the original's while only world stores
@@ -82,10 +90,12 @@ float rcpss(float value,u32 mxcsr) {
 // reachable through it.
 class Frame {
 public:
+  enum class Storage { eager, on_access };
   static constexpr u32 base=0xfffe0000u,size=0x4000u;
   Frame(M& m,u32 mxcsr,std::uint16_t x87=0x027fu):m_(m),own_{x87,0,mxcsr},fp_(own_){enter();}
   // The caller's FP controls: callees in other tracks may change them.
-  Frame(M& m,NodeRebuildFp& fp):m_(m),fp_(fp){enter();}
+  Frame(M& m,NodeRebuildFp& fp,Storage storage=Storage::eager,NodeOwner owner=NodeOwner::unchanged)
+    :m_(m),fp_(fp){enter(storage,owner);}
   ~Frame(){innermost()=outer_;}
   Frame(const Frame&)=delete;
   Frame& operator=(const Frame&)=delete;
@@ -104,15 +114,19 @@ public:
     if(a<base) {
       if(Size>base-a)return false;
       if(const auto* page=m_.direct_page(a,Size)) {
-        std::memcpy(words.data(),page->bytes+(a&4095u),Size);
+        if constexpr(Size)std::memcpy(words.data(),page->bytes+(a&4095u),Size);
         return true;
       }
       if(const auto view=m_.try_read_view(a,Size);view && view->size()==Size) {
-        std::memcpy(words.data(),view->data(),Size);
+        if constexpr(Size)std::memcpy(words.data(),view->data(),Size);
         return true;
       }
     } else if(a>=base+floor_ && a<=base+size && Size<=base+size-a) {
-      std::memcpy(words.data(),locals_.data()+(a-base),Size);
+      if constexpr(Size) {
+        const auto end=a-base+Size;
+        if(end>initialized_) [[unlikely]] initialize_through(end);
+        std::memcpy(words.data(),locals_.data()+(a-base),Size);
+      }
       return true;
     }
     return false;
@@ -141,6 +155,7 @@ public:
     m_.write(a,b);
   }
   u32 mark()const{return top_;}
+  u32 initialized()const{return initialized_;}
   void release(u32 mark){top_=mark;}
   // Scalar SSE steps (bits in, bits out); operand order is the original's
   // destination, source (NaN payload selection).
@@ -158,10 +173,56 @@ public:
   bool at_least(u32 a,u32 b)const{return sse::sse_compared(a,mxcsr())>=sse::sse_compared(b,mxcsr());}
 private:
   static Frame*& innermost(){thread_local Frame* frame=nullptr;return frame;}
-  void enter(){outer_=innermost();if(outer_)floor_=top_=outer_->top_;innermost()=this;}
+  static void note_eager(NodeOwner owner) {
+    static const bool enabled=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+    if(!enabled)return;
+    struct Counts {
+      unsigned long long unchanged{},matrices{},bounds{},rebuilds{},consumers{},initialized{};
+      ~Counts() {
+        std::fprintf(stderr,"Native eager node storage: unchanged=%llu matrices=%llu bounds=%llu rebuilds=%llu "
+            "consumers=%llu initialized=%llu\n",unchanged,matrices,bounds,rebuilds,consumers,initialized);
+      }
+    };
+    thread_local Counts counts;
+    switch(owner) {
+    case NodeOwner::unchanged:++counts.unchanged;break;
+    case NodeOwner::matrices:++counts.matrices;break;
+    case NodeOwner::bounds:++counts.bounds;break;
+    case NodeOwner::rebuild:++counts.rebuilds;break;
+    case NodeOwner::consumer:++counts.consumers;break;
+    }
+    counts.initialized+=size;
+  }
+  void enter(Storage storage=Storage::eager,NodeOwner owner=NodeOwner::unchanged) {
+    outer_=innermost();
+    if(outer_)floor_=top_=outer_->top_;
+    if(storage==Storage::eager) {
+      locals_.fill(0);
+      initialized_=size;
+      // Count the completed fill before a caller can return early or fault.
+      // The on-access owners report their materialized bytes separately.
+      note_eager(owner);
+    }
+    innermost()=this;
+  }
+  // Allocation and release only move the stack cursor. Preserve prior local
+  // bytes, including partial stores and holes, until this entire Frame dies.
+  // All accesses to the private bytes pass through local() or try_read_words().
+  // Check the range first so a declined view or a fault has no side effects.
+  [[gnu::cold,gnu::noinline]] void initialize_through(u32 end)const {
+    if(end>size)refuse("BF0C0","native frame access past its locals");
+    constexpr u32 block=256;
+    static_assert(size%block==0);
+    const auto next=(end+block-1u)&~(block-1u);
+    std::memset(locals_.data()+initialized_,0,next-initialized_);
+    initialized_=next;
+  }
   bool local(u32 a,u32 n)const {
-    if(a<base+floor_)return false;
-    if(a-base+n>size)refuse("BF0C0","native frame access past its locals");
+    if(a<base || a-base<floor_)return false;
+    // At most 0x1ffff bytes from base plus a scalar width of 1..16.
+    // initialized_ never exceeds size, so one test covers both limits.
+    const u32 end=a-base+n;
+    if(end>initialized_) [[unlikely]] initialize_through(end);
     return true;
   }
   u32 load(u32 a,u32 n)const{u32 v=0;for(u32 k=0;k<n;++k)v|=u32(locals_[a-base+k])<<(8u*k);return v;}
@@ -172,7 +233,8 @@ private:
   Frame* outer_=nullptr;
   u32 floor_=0;
   u32 top_=0;
-  std::array<std::uint8_t,size> locals_{};
+  mutable u32 initialized_{};
+  mutable std::array<std::uint8_t,size> locals_;
 };
 class Locals {
 public:
@@ -197,7 +259,10 @@ public:
     if(a<Frame::base){f_.world().read(a,out);return;}
     for(std::size_t k=0;k<out.size();++k)out[k]=std::byte(f_.r8(a+u32(k)));
   }
-  void write(u32 a,std::span<const std::byte> in)override {
+  // Keep bytewise parent forwarding out of ordinary world stores. Inlining
+  // this virtual call also makes GCC diagnose unreachable local writes for
+  // constant world addresses below Frame::base.
+  [[gnu::noinline]] void write(u32 a,std::span<const std::byte> in)override {
     if(a<Frame::base){f_.world().write(a,in);return;}
     for(std::size_t k=0;k<in.size();++k)f_.w8(a+u32(k),u32(in[k]));
   }
@@ -209,6 +274,36 @@ private:
 void copy_words(Frame& f,u32 to,u32 from,u32 words){for(u32 n=0;n<words;++n)f.w32(to+4u*n,f.r32(from+4u*n));}
 
 #if HALO2_NATIVE_SCRIPT_X86_FP
+// This scope can only enclose computations on local rows and stores
+// through a pre-admitted node window. Preserve host sticky flags outside
+// the scope, including those of the original quaternion comparison.
+template<bool in_chain=false>
+class NodeArithmetic {
+  u32 saved_;
+public:
+  explicit NodeArithmetic(u32 mxcsr) {
+    if constexpr(!in_chain) {
+      const auto mode=sse::sse_control(mxcsr);
+      asm volatile("stmxcsr %0\n\tldmxcsr %1":"=&m"(saved_):"m"(mode):"memory");
+    }
+  }
+  ~NodeArithmetic(){if constexpr(!in_chain)asm volatile("ldmxcsr %0"::"m"(saved_):"memory");}
+  NodeArithmetic(const NodeArithmetic&)=delete;
+  NodeArithmetic& operator=(const NodeArithmetic&)=delete;
+  u32 mul(u32 a,u32 b)const {
+    using namespace native_tu15_leaves;
+    return low_bits(ordered_mul_ss(scalar_bits(a),scalar_bits(b)));
+  }
+  u32 add(u32 a,u32 b)const {
+    using namespace native_tu15_leaves;
+    return low_bits(ordered_sum_ss(scalar_bits(a),scalar_bits(b)));
+  }
+  u32 sub(u32 a,u32 b)const {
+    using namespace native_tu15_leaves;
+    return low_bits(ordered_difference_ss(scalar_bits(a),scalar_bits(b)));
+  }
+};
+
 struct ProductRows {
   __m128 forward,left,up,position;
 
@@ -218,7 +313,7 @@ struct ProductRows {
   static __m128 broadcast(u32 word) {
     return std::bit_cast<__m128>(std::array{word,word,word,word});
   }
-  template<bool translation>
+  template<bool translation,bool in_node_scope=false>
   std::array<u32,3> compose(u32 bx,u32 by,u32 bz,u32 scale,u32 mxcsr)const {
     using native_tu15_leaves::ordered_add_ps;
     using native_tu15_leaves::ordered_mul_ps;
@@ -227,7 +322,7 @@ struct ProductRows {
     u32 host;
     // Arithmetic depends on the three coefficients after the mode load.
     // Restore the host environment before any subsequent bank observation.
-    asm volatile("stmxcsr %0\n\tldmxcsr %4"
+    if constexpr(!in_node_scope)asm volatile("stmxcsr %0\n\tldmxcsr %4"
         :"=&m"(host),"+x"(x),"+x"(y),"+x"(z):"m"(mode):"memory");
     x=ordered_mul_ps(x,forward);
     y=ordered_mul_ps(y,left);
@@ -236,7 +331,7 @@ struct ProductRows {
       x=ordered_add_ps(ordered_mul_ps(ordered_add_ps(ordered_add_ps(x,y),z),broadcast(scale)),position);
     else
       x=ordered_add_ps(x,ordered_add_ps(y,z));
-    asm volatile("ldmxcsr %1":"+x"(x):"m"(host):"memory");
+    if constexpr(!in_node_scope)asm volatile("ldmxcsr %1":"+x"(x):"m"(host):"memory");
     const auto words=std::bit_cast<std::array<u32,4>>(x);
     return {words[0],words[1],words[2]};
   }
@@ -296,27 +391,29 @@ u32 product(Frame& f,u32 a,u32 b,u32 out) {
 }
 
 #if HALO2_NATIVE_SCRIPT_X86_FP
+template<bool in_chain>
 u32 packed_orientation_length(__m128 q,u32 mxcsr) {
   using namespace native_tu15_leaves;
   const auto mode=sse::sse_control(mxcsr);
   u32 host;
-  asm volatile("stmxcsr %0\n\tldmxcsr %2":"=&m"(host),"+x"(q):"m"(mode):"memory");
+  if constexpr(!in_chain)asm volatile("stmxcsr %0\n\tldmxcsr %2":"=&m"(host),"+x"(q):"m"(mode):"memory");
   auto length=ordered_mul_ps(q,q);
   length=ordered_add_ps(length,_mm_movehl_ps(length,length));
   length=ordered_sum_ss(length,_mm_shuffle_ps(length,length,0x55));
-  asm volatile("ldmxcsr %1":"+x"(length):"m"(host):"memory");
+  if constexpr(!in_chain)asm volatile("ldmxcsr %1":"+x"(length):"m"(host):"memory");
   return low_bits(length);
 }
 
 struct PackedOrientationProducts {
   __m128 scaled,i,w,j;
 
+  template<bool in_chain>
   static PackedOrientationProducts make(__m128 q,u32 length,u32 mxcsr) {
     using namespace native_tu15_leaves;
     auto n=scalar_bits(length);
     const auto mode=sse::sse_control(mxcsr);
     u32 host;
-    asm volatile("stmxcsr %0\n\tldmxcsr %3"
+    if constexpr(!in_chain)asm volatile("stmxcsr %0\n\tldmxcsr %3"
         :"=&m"(host),"+x"(q),"+x"(n):"m"(mode):"memory");
     const auto r=_mm_rcp_ss(n);
     const auto nr=ordered_mul_ss(ordered_mul_ss(n,r),r);
@@ -326,10 +423,11 @@ struct PackedOrientationProducts {
     auto i=ordered_mul_ps(_mm_shuffle_ps(q,q,0),scaled);
     auto w=ordered_mul_ps(_mm_shuffle_ps(q,q,0xff),scaled);
     auto j=ordered_mul_ps(_mm_shuffle_ps(q,q,0x55),scaled);
-    asm volatile("ldmxcsr %4":"+x"(scaled),"+x"(i),"+x"(w),"+x"(j):"m"(host):"memory");
+    if constexpr(!in_chain)asm volatile("ldmxcsr %4":"+x"(scaled),"+x"(i),"+x"(w),"+x"(j):"m"(host):"memory");
     return {scaled,i,w,j};
   }
 
+  template<bool in_chain>
   std::pair<std::array<u32,4>,u32> finish(u32 k,u32 mxcsr) const {
     using namespace native_tu15_leaves;
     auto kk=_mm_movehl_ps(scaled,scaled);
@@ -338,51 +436,55 @@ struct PackedOrientationProducts {
     const auto right=_mm_xor_ps(_mm_shuffle_ps(w,w,0x66),signs);
     const auto mode=sse::sse_control(mxcsr);
     u32 host;
-    asm volatile("stmxcsr %0\n\tldmxcsr %3"
+    if constexpr(!in_chain)asm volatile("stmxcsr %0\n\tldmxcsr %3"
         :"=&m"(host),"+x"(kk),"+x"(left):"m"(mode):"memory");
     kk=ordered_mul_ss(kk,scalar_bits(k));
     left=ordered_add_ps(left,right);
-    asm volatile("ldmxcsr %2":"+x"(kk),"+x"(left):"m"(host):"memory");
+    if constexpr(!in_chain)asm volatile("ldmxcsr %2":"+x"(kk),"+x"(left):"m"(host):"memory");
     return {std::bit_cast<std::array<u32,4>>(left),low_bits(kk)};
   }
 };
 #endif
 
-// 144CF0. Keep the world observations between masked arithmetic scopes.
-void orientation(Frame& f,u32 out,u32 q) {
-  if(!(f.r8(epsilon_flag)&1u)) {
-    f.w32(epsilon_flag,f.r32(epsilon_flag)|1u);
-    f.w32(epsilon_value,epsilon_f);
-  }
-  static const bool scalar_reads=[] {
-    const auto* value=std::getenv("HALO2_REFERENCE_NODE_ORIENTATION_READS");
-    return value && *value && *value!='0';
-  }();
-  std::array<u32,4> operands;
-  if(scalar_reads || !f.try_read_words(q,std::as_writable_bytes(std::span(operands))))
-    operands={f.r32(q),f.r32(q+4u),f.r32(q+8u),f.r32(q+0xcu)};
+// A sealed nonzero quaternion already passed the ordinary arithmetic and
+// range gates. It carries only a numeric control word, never a live Frame.
+struct PrivateNodeMath {
+  u32 control;
+  u32 mxcsr()const{return control;}
+  u32 mul(u32 a,u32 b)const{return bits(sse::mulss(f32(a),f32(b),control));}
+  u32 add(u32 a,u32 b)const{return bits(sse::addss(f32(a),f32(b),control));}
+  u32 sub(u32 a,u32 b)const{return bits(sse::subss(f32(a),f32(b),control));}
+  u32 rcp(u32 a)const{return bits(rcpss(f32(a),control));}
+  bool greater(u32 a,u32 b)const{return sse::sse_compared(a,control)>sse::sse_compared(b,control);}
+};
+// The native and observed paths use exactly the same 144CF0 operations.
+// A bank observer may affect the later epsilon and quaternion reads.
+template<bool private_output=false,bool in_chain=false,class Math,class Output, class Threshold, class Reload>
+void orientation_basis(Math& f,Output& dst,u32 out,const std::array<u32,4>& operands,
+                       Threshold epsilon,Reload reload_k) {
   const auto [i,j,k,w]=operands;
   u32 n;
 #if HALO2_NATIVE_SCRIPT_X86_FP
   static const bool reference=[] {
+    if constexpr(in_chain || std::is_same_v<Math,PrivateNodeMath>)return false;
     const auto* value=std::getenv("HALO2_REFERENCE_NODE_ORIENTATION_MATH");
     return value && *value;
   }();
   const auto quaternion=std::bit_cast<__m128>(std::array{i,j,k,w});
-  if(!reference)n=packed_orientation_length(quaternion,f.mxcsr());
+  if(!reference)n=packed_orientation_length<in_chain>(quaternion,f.mxcsr());
   else
 #endif
     n=f.add(f.add(f.mul(i,i),f.mul(k,k)),f.add(f.mul(j,j),f.mul(w,w)));
-  if(!f.greater(n,f.r32(epsilon_value))) {
-    f.w64(out+4u,one,0);f.w64(out+0xcu,0,0);f.w64(out+0x14u,one,0);f.w64(out+0x1cu,0,0);f.w32(out+0x24u,one);
+  if(!in_chain && !f.greater(n,epsilon())) {
+    dst.w64(out+4u,one,0);dst.w64(out+0xcu,0,0);dst.w64(out+0x14u,one,0);dst.w64(out+0x1cu,0,0);dst.w32(out+0x24u,one);
   } else {
     u32 ii,jj,jk,wi,kk;
     std::array<u32,4> X;
 #if HALO2_NATIVE_SCRIPT_X86_FP
     if(!reference) {
-      const auto products=PackedOrientationProducts::make(quaternion,n,f.mxcsr());
-      const u32 current_k=f.r32(q+8u);
-      const auto cross=products.finish(current_k,f.mxcsr());
+      const PackedOrientationProducts products=PackedOrientationProducts::make<in_chain>(quaternion,n,f.mxcsr());
+      const u32 current_k=reload_k();
+      const auto cross=products.finish<in_chain>(current_k,f.mxcsr());
       const auto j_products=std::bit_cast<std::array<u32,4>>(products.j);
       ii=native_tu15_leaves::low_bits(products.i);
       jj=j_products[1];
@@ -399,20 +501,43 @@ void orientation(Frame& f,u32 out,u32 q) {
       const std::array qs{f.mul(i,s),f.mul(j,s),f.mul(k,s),f.mul(w,s)};
       std::array<u32,4> I,W,J;
       for(u32 n2=0;n2<4;++n2){I[n2]=f.mul(i,qs[n2]);W[n2]=f.mul(w,qs[n2]);J[n2]=f.mul(j,qs[n2]);}
-      kk=f.mul(qs[2],f.r32(q+8u));
+      kk=f.mul(qs[2],reload_k());
       X={f.add(I[1],W[2]^sign_bit),f.add(I[2],W[1]),f.add(I[1],W[2]),f.add(I[2],W[1]^sign_bit)};
       ii=I[0];jj=J[1];jk=J[2];wi=W[0];
     }
-    f.w64(out+8u,X[2],X[3]);
-    f.w32(out+0x10u,X[0]);
-    f.w64(out+0x18u,X[0],X[1]);
-    const u32 a=f.sub(one,kk);
-    f.w32(out+4u,f.sub(a,jj));
-    f.w32(out+0x14u,f.sub(a,ii));
-    f.w32(out+0x24u,f.sub(f.sub(one,ii),jj));
-    f.w32(out+0x20u,f.sub(jk,wi));
-    f.w32(out+0x18u,f.add(jk,wi));
+    dst.w64(out+8u,X[2],X[3]);
+    dst.w32(out+0x10u,X[0]);
+    dst.w64(out+0x18u,X[0],X[1]);
+    const auto diagonal=[&](const auto& math) {
+      const u32 a=math.sub(one,kk);
+      dst.w32(out+4u,math.sub(a,jj));
+      dst.w32(out+0x14u,math.sub(a,ii));
+      dst.w32(out+0x24u,math.sub(math.sub(one,ii),jj));
+      dst.w32(out+0x20u,math.sub(jk,wi));
+      dst.w32(out+0x18u,math.add(jk,wi));
+    };
+#if HALO2_NATIVE_SCRIPT_X86_FP
+    if constexpr(private_output)diagonal(NodeArithmetic<in_chain>(f.mxcsr()));
+    else
+#endif
+    diagonal(f);
   }
+}
+
+// 144CF0. Keep the world observations between masked arithmetic scopes.
+void orientation(Frame& f,u32 out,u32 q) {
+  if(!(f.r8(epsilon_flag)&1u)) {
+    f.w32(epsilon_flag,f.r32(epsilon_flag)|1u);
+    f.w32(epsilon_value,epsilon_f);
+  }
+  static const bool scalar_reads=[] {
+    const auto* value=std::getenv("HALO2_REFERENCE_NODE_ORIENTATION_READS");
+    return value && *value && *value!='0';
+  }();
+  std::array<u32,4> operands;
+  if(scalar_reads || !f.try_read_words(q,std::as_writable_bytes(std::span(operands))))
+    operands={f.r32(q),f.r32(q+4u),f.r32(q+8u),f.r32(q+0xcu)};
+  orientation_basis(f,f,out,operands,[&] {return f.r32(epsilon_value);},[&] {return f.r32(q+8u);});
   f.w32(out,f.r32(q+0x1cu));
   std::array<u32,2> translation;
   if(scalar_reads || !f.try_read_words(q+0x10u,std::as_writable_bytes(std::span(translation))))
@@ -466,7 +591,11 @@ void root_matrix(Frame& f,u32 up,u32 fwd,bool parent_mirrored,u32 position,u32 s
 
 // 1707A0.
 void default_orientations(Frame& f,u32 model,u32 orientations) {
-  if(s32(f.r32(model+0x48u))<=0)return;
+  const auto count=f.r32(model+0x48u);
+  if(s32(count)<=0)return;
+  if(const auto *provider=native_frame_nodes::Provider::current;
+     provider && provider->memory==&f.world() &&
+     provider->defaults(provider->context,model,orientations,count))return;
   for(u32 n=0;;) {
     const u32 record=f.r32(model+0x4cu)+n*0x60u,to=orientations+n*0x20u;
     for(u32 k=0;k<4;++k)f.w32(to+4u*k,f.r32(record+0x18u+4u*k));
@@ -653,8 +782,76 @@ V4 dequantized(Frame& f,u32 at) {
   return {bits(float(std::int16_t(low))),bits(float(std::int16_t(low>>16))),
           bits(float(std::int16_t(high))),bits(float(std::int16_t(high>>16)))};
 }
+#if HALO2_NATIVE_SCRIPT_X86_FP
+// Rotation work is local between the two checked reads and the original
+// MOVUPS. Complete and restore its caller FP scope before exposing a store.
+namespace private_rotations {
+using native_tu15_leaves::ordered_add_ps;
+using native_tu15_leaves::ordered_mul_ps;
+using native_tu15_leaves::ordered_sum_ss;
+
+const native_frame_nodes::Provider* owner(const Frame& f) {
+  static const bool reference=std::getenv("HALO2_REFERENCE_FRAME_CODEC_ROTATIONS")!=nullptr;
+  const auto* p=native_frame_nodes::Provider::current;
+  return !reference && p && p->memory==&f.world()?p:nullptr;
+}
+bool inputs(const Frame& f,u32 at_a,u32 at_b,V4& a,V4& b) {
+  return f.try_read_words(at_a,std::as_writable_bytes(std::span(a))) &&
+         f.try_read_words(at_b,std::as_writable_bytes(std::span(b)));
+}
+__m128 difference(__m128 a,__m128 b) {
+  asm volatile("subps %1,%0":"+x"(a):"x"(b));
+  return a;
+}
+V4 normalize(const V4& words,u32 mxcsr) {
+  const NodeArithmetic math(mxcsr);
+  const auto q=vector(words);
+  const auto square=ordered_mul_ps(q,q);
+  const auto pairs=ordered_add_ps(square,_mm_shuffle_ps(square,square,0x4eu));
+  auto total=ordered_add_ps(pairs,_mm_shuffle_ps(pairs,pairs,0x11u));
+  asm volatile("rsqrtps %0,%0":"+x"(total));
+  return lanes(ordered_mul_ps(q,total));
+}
+V4 product(const V4& left,const V4& right,u32 mxcsr) {
+  const NodeArithmetic math(mxcsr);
+  const auto a=vector(left),b=vector(right);
+  const auto sign=vector({0,0,0,sign_bit});
+  auto x=_mm_shuffle_ps(a,a,0x24u);
+  auto result=ordered_mul_ps(_mm_shuffle_ps(a,a,0xffu),b);
+  const auto first=ordered_mul_ps(_mm_shuffle_ps(b,b,0x3fu),x);
+  x=_mm_shuffle_ps(x,x,0x49u);
+  result=ordered_add_ps(result,_mm_xor_ps(first,sign));
+  const auto second=ordered_mul_ps(_mm_shuffle_ps(b,b,0x52u),x);
+  x=_mm_shuffle_ps(x,x,0x49u);
+  result=ordered_add_ps(result,_mm_xor_ps(second,sign));
+  return lanes(difference(result,ordered_mul_ps(x,_mm_shuffle_ps(b,b,0x89u))));
+}
+__m128 total_low(__m128 values) {
+  const auto pairs=ordered_add_ps(values,_mm_shuffle_ps(values,values,0x4eu));
+  return ordered_sum_ss(pairs,_mm_shuffle_ps(pairs,pairs,0x11u));
+}
+V4 interpolate(const V4& first,const V4& second,u32 weight,u32 mxcsr) {
+  const NodeArithmetic math(mxcsr);
+  const auto a=vector(first),b=vector(second);
+  const auto dot=total_low(ordered_mul_ps(a,b));
+  const auto sign=vector(broadcast(native_tu15_leaves::low_bits(dot)&sign_bit));
+  const auto delta=difference(_mm_xor_ps(b,sign),a);
+  const auto value=ordered_add_ps(ordered_mul_ps(delta,vector(broadcast(weight))),a);
+  auto length=total_low(ordered_mul_ps(value,value));
+  asm volatile("rsqrtss %0,%0":"+x"(length));
+  return lanes(ordered_mul_ps(value,_mm_shuffle_ps(length,length,0)));
+}
+} // namespace private_rotations
+#endif
+
 // MULPS q,q; ADDPS with SHUFPS 4E; ADDPS with SHUFPS 11; RSQRTPS; MULPS.
 V4 normalized(Frame& f,const V4& q) {
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(const auto* p=private_rotations::owner(f)) {
+    if(p->rotations)++p->rotations->normalized;
+    return private_rotations::normalize(q,f.mxcsr());
+  }
+#endif
   const V4 square=mulps(q,q,f.mxcsr());
   const V4 pairs=addps(square,{square[2],square[3],square[0],square[1]},f.mxcsr());
   const V4 total=addps(pairs,{pairs[1],pairs[0],pairs[1],pairs[0]},f.mxcsr());
@@ -922,6 +1119,16 @@ V4 load128(Frame& f,u32 at){return {f.r32(at),f.r32(at+4u),f.r32(at+8u),f.r32(at
 // Quaternion product out = a * b (the shared SHUFPS sequence; XMM0 = a,
 // XMM1 = b).
 void quaternion_compose(Frame& f,u32 out,u32 at_a,u32 at_b) {
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(const auto* p=private_rotations::owner(f)) {
+    V4 left,right;
+    if(private_rotations::inputs(f,at_a,at_b,left,right)) {
+      if(p->rotations)++p->rotations->products;
+      f.w128(out,private_rotations::product(left,right,f.mxcsr()));
+      return;
+    }
+  }
+#endif
   const u32 c=f.mxcsr();
   const V4 a=load128(f,at_a),b=load128(f,at_b);
   V4 x0=shuffle(a,a,0x24u),x3=shuffle(a,a,0xffu),x7=shuffle(b,b,0x3fu);
@@ -986,6 +1193,16 @@ u32 rsqrtss(u32 value,u32 mxcsr);
 // r = (second - first) * w + first, then r * RSQRTSS((r0r0+r2r2)+(r1r1+r3r3))
 // as one 16-byte store to `out`.
 void nlerp(Frame& f,u32 out,u32 at_first,u32 at_second,u32 w) {
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(const auto* p=private_rotations::owner(f)) {
+    V4 first,second;
+    if(private_rotations::inputs(f,at_first,at_second,first,second)) {
+      if(p->rotations)++p->rotations->interpolated;
+      f.w128(out,private_rotations::interpolate(first,second,w,f.mxcsr()));
+      return;
+    }
+  }
+#endif
   const V4 q1=load128(f,at_first),q2=load128(f,at_second);
   V4 p;
   for(u32 k=0;k<4;++k)p[k]=f.mul(q1[k],q2[k]);
@@ -1238,6 +1455,24 @@ void frames_layered_remapped_second(Frame& f,bool masked,bool root_only,bool ble
     if(pass==0u && root_only && s32(count)>1)count=1;
   }
 }
+#if HALO2_NATIVE_SCRIPT_X86_FP
+// 296450/296680 followed by 28ADA0. The two SSE steps use the same
+// source order and non-fused operations as codec_track and compose.
+native_frame_codec::Output sample_rotation(const native_frame_codec::Rotation& sample) noexcept {
+  const auto unpack=[](const native_frame_codec::Keys& q) {
+    return V4{bits(float(q[0])),bits(float(q[1])),bits(float(q[2])),bits(float(q[3]))};
+  };
+  const u32 mode=sample.mxcsr;
+  V4 q=unpack(sample.current);
+  if(sample.interpolate) {
+    const u32 keep=NodeArithmetic(mode).sub(one,sample.fraction);
+    q=addps(mulps(q,broadcast(keep),mode),
+            mulps(unpack(sample.next),broadcast(sample.fraction),mode),mode);
+  }
+  const auto decoded=private_rotations::normalize(q,mode);
+  return {decoded,private_rotations::product(sample.base,decoded,mode)};
+}
+#endif
 // 283570 with the selectors 2840D0 (kind 0), 2841B0 (kind 2), 284220
 // (kind 3), 284300/284360/284390 (mode 2).
 void codec_frames(Frame& f) {
@@ -1246,6 +1481,12 @@ void codec_frames(Frame& f) {
   const u32 mode=state(f,4u);
   if(mode>2u)return;
   const bool masked=state(f,0x2cu)!=0,flag=f.r8(codec_state+0x50u)!=0;
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(kind==2u && !mode && !masked && !flag) {
+    if(const auto* output=native_frame_codec::Provider::for_memory(f.world());
+       output && output->layer(output->context,f.mxcsr(),sample_rotation))return;
+  }
+#endif
   if(kind==1u) {  // 284140, 284330 (mode 2)
     if(flag) {
       if(mode!=0u)frames_layered_remapped_second(f,masked,mode==2u,false,true);
@@ -1425,16 +1666,22 @@ void select_decoders(Frame& f,u32 data,u32 forced,bool translation_first) {
   if(translation_first){set_state(f,0x38u,translation);set_state(f,0x34u,rotation);set_state(f,0x3cu,scale);}
   else{set_state(f,0x34u,rotation);set_state(f,0x3cu,scale);set_state(f,0x38u,translation);}
 }
-// 2835B0. `block` is 1E5DF0's record: +0 data, +4 header, +8 node count.
-void codec_setup(Frame& f,u32 block,u32 frame,u32 weight,u32 graph,u32 animation,u32 count,u32 entry,u32 mask,
-    u32 orientations,u32 force,u32 flag,u32 second,u32 second_weight) {
-  if(!f.greater(weight,epsilon_f))return;
-  u32 index=truncated(frame);
-  const u32 last=sx16(std::uint16_t(f.r16(animation+0x14u)))-1u;
-  for(u32 at=0x56e000u;at<0x56e058u;at+=4u)f.w32(at,0);
+// 2835B0. Recheck the current owner after the intervening stores.
+u32 initialize_codec_channel(Frame& f,u32 index,u32 last,u32 animation,u32 count,u32 entry,u32 mask,
+                             u32 orientations,u32 flag) {
+  if(const auto* output=native_frame_codec::Provider::for_memory(f.world());output && output->initialize) {
+    const auto clamped=clamp_index(index,last);
+    if(output->initialize(output->context,{entry,mask,clamped,animation,orientations,flag},count))return clamped;
+  }
+  if(const auto *provider=native_frame_nodes::Provider::current;
+     !provider || provider->memory!=&f.world() || !provider->clear_tracks(provider->context))
+    for(u32 at=0x56e000u;at<0x56e058u;at+=4u)f.w32(at,0);
   set_state(f,0x0cu,count);set_state(f,0x10u,count);
   f.w32(0x56e058u,0);f.w32(0x56e05cu,0);
   index=clamp_index(index,last);
+  if(const auto *provider=native_frame_nodes::Provider::current;
+     provider && provider->memory==&f.world() &&
+     provider->reset_channel(provider->context,{entry,mask,index,animation,orientations,flag}))return index;
   set_state(f,0x28u,entry);set_state(f,0x2cu,mask);
   set_state(f,0x34u,0);set_state(f,0x38u,0);set_state(f,0x3cu,0);
   set_state(f,0x20u,one);
@@ -1443,6 +1690,15 @@ void codec_setup(Frame& f,u32 block,u32 frame,u32 weight,u32 graph,u32 animation
   set_state(f,0x40u,0);set_state(f,0x44u,0);set_state(f,0x48u,0);
   set_state(f,0x4cu,orientations);
   f.w8(codec_state+0x50u,flag);
+  return index;
+}
+// 2835B0. `block` is 1E5DF0's record: +0 data, +4 header, +8 node count.
+void codec_setup(Frame& f,u32 block,u32 frame,u32 weight,u32 graph,u32 animation,u32 count,u32 entry,u32 mask,
+    u32 orientations,u32 force,u32 flag,u32 second,u32 second_weight) {
+  if(!f.greater(weight,epsilon_f))return;
+  u32 index=truncated(frame);
+  const u32 last=sx16(std::uint16_t(f.r16(animation+0x14u)))-1u;
+  index=initialize_codec_channel(f,index,last,animation,count,entry,mask,orientations,flag);
   if(flag&0xffu) {
     const u32 raw=truncated(second);
     const u32 second_index=clamp_index(raw,last);
@@ -1488,22 +1744,32 @@ void codec_setup(Frame& f,u32 block,u32 frame,u32 weight,u32 graph,u32 animation
     const u32 bytes=((f.r8(block+8u)+0x1fu)>>3)&~3u;
     set_state(f,0x40u,base);set_state(f,0x44u,base+bytes);set_state(f,0x48u,base+bytes*2u);
   };
+  const auto select=[&](bool first) {
+    const auto* output=native_frame_codec::Provider::for_memory(f.world());
+    std::array<u32,3> record;
+    if(!output || block<Frame::base || !f.try_read_words(block,std::as_writable_bytes(std::span(record))))return false;
+    return output->select(output->context,{record[0],record[1],record[2]&0xffu},first,!first && (force&0xffu));
+  };
   if(!f.r8(animation+0x10u) && f.r16(f.r32(block+4u)+6u)) {
-    const u32 data=f.r32(block);
-    set_state(f,0x30u,data);
-    select_decoders(f,data,0,true);
-    const u32 header=f.r32(block+4u);
-    streams(sx16(std::uint16_t(f.r16(header+6u)))+f.r32(header+0xcu)+f.r32(block));
+    if(!select(true)) {
+      const u32 data=f.r32(block);
+      set_state(f,0x30u,data);
+      select_decoders(f,data,0,true);
+      const u32 header=f.r32(block+4u);
+      streams(sx16(std::uint16_t(f.r16(header+6u)))+f.r32(header+0xcu)+f.r32(block));
+    }
     f.w8(codec_state+8u,0);
     codec_frames(f);
   }
   if(!f.r32(f.r32(block+4u)+0xcu))return;
   if(!state(f,0) && codec_previous(f,graph,animation,entry,count,orientations))set_state(f,0,4u);
-  const u32 header=f.r32(block+4u);
-  const u32 data=sx16(std::uint16_t(f.r16(header+6u)))+f.r32(block);
-  set_state(f,0x30u,data);
-  select_decoders(f,data,(force&0xffu)!=0,false);
-  streams(sx16(std::uint16_t(f.r16(header+6u)))+f.r32(header+0xcu)+sx8(std::uint8_t(f.r8(header)))+f.r32(block));
+  if(!select(false)) {
+    const u32 header=f.r32(block+4u);
+    const u32 data=sx16(std::uint16_t(f.r16(header+6u)))+f.r32(block);
+    set_state(f,0x30u,data);
+    select_decoders(f,data,(force&0xffu)!=0,false);
+    streams(sx16(std::uint16_t(f.r16(header+6u)))+f.r32(header+0xcu)+sx8(std::uint8_t(f.r8(header)))+f.r32(block));
+  }
   f.w8(codec_state+8u,force);
   codec_frames(f);
 }
@@ -2859,6 +3125,35 @@ bool crate_sphere(Frame& f,u32 component,u32 center,u32 radius) {
   return true;
 }
 
+#if HALO2_NATIVE_SCRIPT_X86_FP
+// BFF20's disconnected case, after the owner has checked ordinary
+// comparison operands. Exact ordered scalar multiplies and adds share one
+// FP scope. No bank access or callback may occur inside that scope.
+native_frame_nodes::Spheres compose_bounds(const native_frame_nodes::BoundsInput& input,u32 mxcsr) noexcept {
+  const auto& node=input.node;
+  const auto& def=input.definition;
+  const NodeArithmetic math(mxcsr);
+  auto ox=def[2],oy=def[3],oz=def[4];
+  if(node[0]!=one) {
+    ox=math.mul(node[0],ox);
+    oy=math.mul(node[0],oy);
+    oz=math.mul(node[0],oz);
+  }
+  native_frame_nodes::Spheres out;
+  for(u32 k=0;k<3;++k) {
+    const auto zy=math.add(math.mul(node[7+k],oz),math.mul(node[4+k],oy));
+    out.model[k]=math.add(math.add(zy,math.mul(node[1+k],ox)),node[10+k]);
+  }
+  out.model[3]=math.mul(input.scale,def[1]);
+  if(def[8] && !(def[8]>>31)) {
+    for(u32 k=0;k<3;++k)out.secondary[k]=math.add(out.model[k],def[9+k]);
+    out.secondary[3]=math.mul(input.scale,def[8]);
+  } else out.secondary=out.model;
+  out.partition=(def[0]&(1u<<28))?out.secondary:out.model;
+  return out;
+}
+#endif
+
 // BFF20.
 bool update_bounds(Frame& f,u32 object) {
   M& m=f.world();
@@ -2871,6 +3166,11 @@ bool update_bounds(Frame& f,u32 object) {
     physical=crate_sphere(f,f.r32(f.r32(component_pool)+0x44u)+(physics&0xffffu)*0xa0u,body+0x30u,body+0x3cu);
   if(!physical) {
     const u32 nodes=sx16(std::uint16_t(f.r16(body+0x116u)))+body;
+#if HALO2_NATIVE_SCRIPT_X86_FP
+    if(const auto* provider=native_frame_nodes::Provider::current;
+       !connected && provider && provider->memory==&m && provider->bounds &&
+       provider->bounds(provider->context,body,definition,nodes,f.mxcsr(),compose_bounds))return true;
+#endif
     u32 ox=f.r32(definition+8u),oy=f.r32(definition+0xcu),oz=f.r32(definition+0x10u);
     if(!f.equal(f.r32(nodes),one)){ox=f.mul(f.r32(nodes),ox);oy=f.mul(f.r32(nodes),oy);oz=f.mul(f.r32(nodes),oz);}
     for(u32 k=0;k<3;++k) {
@@ -2901,6 +3201,160 @@ bool update_bounds(Frame& f,u32 object) {
   if(connected)object_reconnect_to_map(m,object,0,f.fp());  // BA630 (track placement)
   return true;
 }
+
+#if HALO2_NATIVE_SCRIPT_X86_FP
+// This writer is bound to preclaimed render output. Retain the order and
+// widths of the source publications, including the repeated basis word.
+struct NodeWriter {
+  SourceRuntimeNativeWriteWindow &window;
+  void w32(u32 address,u32 value) {
+    if(!window.store(address,std::as_bytes(std::span{&value,1})))std::terminate();
+  }
+  void w64(u32 address,u32 low,u32 high) {
+    const std::array values{low,high};
+    if(!window.store(address,std::as_bytes(std::span(values))))std::terminate();
+  }
+  void row(u32 address,const std::array<u32,3>& value) {
+    w32(address,value[0]);
+    w64(address+4,value[1],value[2]);
+  }
+};
+
+// The direct output names the whole preflighted matrix window, including
+// unaligned ends. Count each source operation, even repeated basis words,
+// instead of charging by byte count or assuming a quaternion branch.
+struct DirectNodeWriter {
+  std::byte *base;
+  std::uint64_t stores{};
+  void w32(u32 offset,u32 value) {
+    std::memcpy(base+offset,&value,sizeof(value));
+    ++stores;
+  }
+  void w64(u32 offset,u32 a,u32 b) {
+    const std::array values{a,b};
+    std::memcpy(base+offset,values.data(),sizeof(values));
+    ++stores;
+  }
+  void row(u32 offset,const std::array<u32,3>& value) {
+    w32(offset,value[0]);
+    w64(offset+4u,value[1],value[2]);
+  }
+};
+
+// This kernel observes only an admitted local orientation and a completed
+// parent product. Both immediate and lazy outputs use the original SSE
+// operations, including the source's repeated basis word.
+template<bool in_chain=false,class Math,class Output,class Read>
+void build_child(Math& f,Output& output,u32 at,const native_frame_nodes::Orientation& local,
+                 u32 epsilon,Read read,u32 parent_index,u32 index) {
+  orientation_basis<true,in_chain>(f,output,at,{local[0],local[1],local[2],local[3]},
+                    [&]{return epsilon;},[&]{return local[2];});
+  output.w32(at,local[7]);
+  output.w64(at+0x28u,local[4],local[5]);
+  output.w32(at+0x30u,local[6]);
+  const auto parent=read(parent_index),child=read(index);
+  const auto row=[&](unsigned i) {
+    return ProductRows::row({parent[i],parent[i+1],parent[i+2]});
+  };
+  const ProductRows basis{row(1),row(4),row(7),row(10)};
+  const NodeArithmetic<in_chain> math(f.mxcsr());
+  const auto scale=math.mul(child[0],parent[0]);
+  output.row(at+0x28u,basis.compose<true,true>(child[10],child[11],child[12],parent[0],f.mxcsr()));
+  for(const auto axis:{7u,4u,1u})
+    output.row(at+4u*axis,basis.compose<false,true>(child[axis],child[axis+1],child[axis+2],parent[0],f.mxcsr()));
+  output.w32(at,scale);
+}
+
+using Program=halo2::detail::SourceRenderNodeProgram;
+void resolve_children(const Program::Root& root,std::span<const Program::Child> inputs,
+                      std::span<std::byte> destination) noexcept {
+  // The first borrower can be a topology-only view. Compute entirely
+  // from the sealed input, without loading any bytes of its backing.
+  std::array<std::byte,Program::max_children*sizeof(Program::Matrix)> scratch;
+  DirectNodeWriter output{scratch.data()};
+  const auto read=[&](u32 index) {
+    if(!index)return root.matrix;
+    Program::Matrix matrix;
+    std::memcpy(matrix.data(),scratch.data()+(index-1u)*sizeof(matrix),sizeof(matrix));
+    return matrix;
+  };
+  const NodeArithmetic host(root.mxcsr);
+  PrivateNodeMath math{root.mxcsr};
+  for(u32 i=0;i<inputs.size();++i)
+    build_child(math,output,i*0x34u,inputs[i].local,root.epsilon,read,inputs[i].parent,i+1u);
+  std::memcpy(destination.data(),scratch.data(),destination.size());
+}
+
+template<bool in_chain=false,class Output>
+void write_children(void *frame,const native_frame_nodes::Chain& chain,
+                    const native_frame_nodes::Views& data,Output& output,u32 first) {
+  using native_frame_nodes::Matrix;
+  using native_frame_nodes::Orientation;
+  auto &f=*static_cast<Frame*>(frame);
+  const auto read=[&](u32 index) {
+    Matrix matrix;
+    std::memcpy(&matrix,data.matrices.data()+index*sizeof(Matrix),sizeof(matrix));
+    return matrix;
+  };
+  for(u32 i=1;i<chain.count;++i) {
+    if(chain.driven(i))continue;
+    const auto at=first+i*0x34u;
+    Orientation local;
+    std::memcpy(&local,data.orientations.data()+i*sizeof(Orientation),sizeof(local));
+    build_child<in_chain>(f,output,at,local,data.epsilon,read,data.parent[i],i);
+  }
+}
+// BF0C0 has already admitted the complete private output and its disjoint
+// inputs. An ordinary 144CF0 comparison is the only operation between the
+// masked arithmetic scopes that can affect the caller's MXCSR. With every
+// magnitude <= 2 and at least one >= 1/4, the sum of squares is normal,
+// finite and above the literal epsilon under every rounding/DAZ/FTZ mode.
+// Inspect bits only, before changing the mode or writing any child.
+bool private_chain_math(const native_frame_nodes::Chain& chain,const native_frame_nodes::Views& data) {
+  static const bool reference=[] {
+    const auto* scalar=std::getenv("HALO2_REFERENCE_NODE_ORIENTATION_MATH");
+    return (scalar && *scalar) || std::getenv("HALO2_REFERENCE_PLACEMENT_CHAIN_MATH");
+  }();
+  if(reference || data.epsilon!=epsilon_f)return false;
+  for(u32 i=1;i<chain.count;++i) {
+    if(chain.driven(i))continue;
+    std::array<u32,4> q;
+    std::memcpy(q.data(),data.orientations.data()+i*sizeof(native_frame_nodes::Orientation),sizeof(q));
+    u32 largest=0;
+    for(const auto word:q)largest=std::max(largest,word&0x7fffffffu);
+    if(largest<0x3e800000u || largest>0x40000000u)return false;
+  }
+  return true;
+}
+
+// Keep the full per-child arithmetic loop separate. Inlining both paths
+// together regressed the last-child NaN case in the matched CPU sweep.
+template<class Output>
+[[gnu::noinline]] void write_separate_children(void *frame,const native_frame_nodes::Chain& chain,
+                            const native_frame_nodes::Views& data,Output& output) {
+  write_children(frame,chain,data,output,0u);
+}
+template<class Output>
+void write_direct_children(void* frame,const native_frame_nodes::Chain& chain,
+                           const native_frame_nodes::Views& data,Output& output) {
+  if(!private_chain_math(chain,data))return write_separate_children(frame,chain,data,output);
+  const NodeArithmetic arithmetic(static_cast<Frame*>(frame)->mxcsr());
+  write_children<true>(frame,chain,data,output,0u);
+}
+constexpr native_frame_nodes::Build build_children{
+  [](void *frame,const native_frame_nodes::Chain& chain,const native_frame_nodes::Views& data,
+     SourceRuntimeNativeWriteWindow& window) {
+    NodeWriter output{window};
+    write_children(frame,chain,data,output,chain.nodes);
+  },
+  [](void *frame,const native_frame_nodes::Chain& chain,const native_frame_nodes::Views& data,
+     std::span<std::byte> destination) noexcept {
+    DirectNodeWriter output{destination.data()};
+    write_direct_children(frame,chain,data,output);
+    return output.stores;
+  }
+};
+#endif
 
 // BF0C0.
 void update_node_matrices(Frame& f,u32 object) {
@@ -2995,18 +3449,38 @@ void update_node_matrices(Frame& f,u32 object) {
     }
     type_node_hooks(f,object,nodes);
   }
-  if(s32(f.r32(mode+0x48u))<=0)return;
+  const auto model_count=f.r32(mode+0x48u);
+  if(s32(model_count)<=0)return;
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(const auto *provider=native_frame_nodes::Provider::current;
+     provider && provider->memory==&m && model_count==count && count>1 && count<=256) {
+    native_frame_nodes::Chain chain{count,nodes,orientations,mode,epsilon_flag,epsilon_value,{},f.mxcsr(),resolve_children};
+    for(u32 i=0;i<mask_words;++i)chain.mask[i]=f.r32(mask+4*i);
+    if(provider->build(provider->context,chain,&f,build_children)) {
+      if(halo2::detail::RenderVisibilityStats::Placement::current) {
+        u32 built=0;
+        for(u32 i=1;i<count;++i)built+=!chain.driven(i);
+        halo2::detail::RenderVisibilityStats::Placement::note(&m,object,{.matrices=built});
+      }
+      return;
+    }
+  }
+#endif
+  u32 built=0;
   for(u32 node=1;s32(node)<s32(f.r32(mode+0x48u));++node) {
     const u32 record=f.r32(mode+0x4cu)+node*0x60u;
     if(mask_bit(node))continue;
     const u32 matrix=nodes+node*0x34u;
     orientation(f,matrix,orientations+node*0x20u);
     product(f,sx16(std::uint16_t(f.r16(record+4u)))*0x34u+nodes,matrix,matrix);
+    ++built;
   }
+  halo2::detail::RenderVisibilityStats::Placement::note(&m,object,{.matrices=built});
 }
 
 void rebuild(Frame& f,u32 object) {
   M& m=f.world();
+  halo2::detail::RenderVisibilityStats::Placement::note(&m,object,{.rebuilds=1});
   const u32 body=object_body(m,object);
   update_node_matrices(f,object);
   update_bounds(f,object);
@@ -3346,6 +3820,153 @@ void unit_hand_ik(Frame& f,u32 object,u32 mask,u32 count,u32 matrices) {
     hand_ik(f,marker+0x38u,target,matrices+hand*0x34u);
   }
 }
+#if HALO2_NATIVE_SCRIPT_X86_FP
+namespace deferred_children {
+struct Counts {
+  unsigned long long attempts{},direct{},nodes{},stores{},disabled{},ranges{},math{},refused{},claimed{},claimed_nodes{};
+  ~Counts() {
+    std::fprintf(stderr,"Deferred node chains: attempts=%llu direct=%llu nodes=%llu stores=%llu "
+        "disabled=%llu ranges=%llu math=%llu refused=%llu claimed=%llu claimed_nodes=%llu\n",
+        attempts,direct,nodes,stores,disabled,ranges,math,refused,claimed,claimed_nodes);
+  }
+};
+Counts* counts() {
+  static const bool report=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+  if(!report)return nullptr;
+  thread_local Counts stats;
+  return &stats;
+}
+bool reference() {
+  static const bool value=[] {
+    const auto* product=std::getenv("HALO2_REFERENCE_NODE_MATRIX_PRODUCT");
+    if(product && *product)return true;
+    for(const auto* name:{"HALO2_REFERENCE_DEFERRED_NODE_CHAINS","HALO2_REFERENCE_NODE_MATRIX_READS",
+                          "HALO2_REFERENCE_NODE_ORIENTATION_READS"}) {
+      const auto* flag=std::getenv(name);
+      if(flag && *flag && *flag!='0')return true;
+    }
+    return false;
+  }();
+  return value;
+}
+// Mirror each original 144CF0 and 145560 store in private rows so a
+// subsequent child can consume its completed parent without keeping an
+// input view across writes. The actual bank sees every intermediate word.
+struct Output {
+  model_writes::Scope& fields;
+  std::byte* rows;
+  u32 base;
+  unsigned written{};
+  template<class T> void put(u32 offset,const T& value) {
+    const auto bytes=std::as_bytes(std::span(&value,1));
+    if(!fields.store(base+offset,bytes))std::terminate();
+    std::memcpy(rows+offset,bytes.data(),sizeof(T));
+    ++written;
+  }
+  void w32(u32 offset,u32 value){put(offset,value);}
+  void w64(u32 offset,u32 lo,u32 hi){put(offset,std::array{lo,hi});}
+  void row(u32 offset,const std::array<u32,3>& value) {
+    w32(offset,value[0]);w64(offset+4u,value[1],value[2]);
+  }
+};
+
+// In BF640 the mask selects children, the inverse of BF0C0's exclusion
+// mask. Only the post-sample, non-overlay sequence qualifies. Re-read all
+// pointers after BFB90. No lease or source span crosses a service call.
+[[gnu::noinline]] bool build(Frame& f,const native_deferred_nodes::Binding& grant,u32 mask,
+                              u32 render,u32 count,u32 nodes,u32 source) {
+  using native_frame_nodes::Chain;
+  using native_frame_nodes::Matrix;
+  using native_frame_nodes::Orientation;
+  using native_frame_nodes::Views;
+  auto* stats=counts();
+  if(stats)++stats->attempts;
+  const auto refuse=[&](auto member){if(stats)++(stats->*member);return false;};
+  if(reference() || std::endian::native!=std::endian::little)return refuse(&Counts::disabled);
+  const auto service=grant.stores(f.world());
+  if(!service.begin)return refuse(&Counts::refused);
+  // At most two output pages. Each contains a selected store, including
+  // when intervening masked nodes retain their old values.
+  constexpr auto capacity=Program::max_children;
+  if(count<2 || count>capacity || nodes>Frame::base-count*sizeof(Matrix) ||
+     render>Frame::base-0x50u)return refuse(&Counts::ranges);
+  Chain chain{count,nodes,source,render,epsilon_flag,epsilon_value,{},f.mxcsr()};
+  for(u32 i=0;i<(count+31u)/32u;++i)chain.mask[i]=~f.r32(mask+4u*i);
+  u32 first=count,last=0,selected=0;
+  for(u32 i=1;i<count;++i)if(!chain.driven(i)) {
+    first=std::min(first,i);last=i;++selected;
+  }
+  if(!selected)return refuse(&Counts::ranges);
+  std::array<Orientation,capacity> local;
+  std::array<Matrix,capacity> rows;
+  Views data{std::as_bytes(std::span(local).first(count)),std::as_bytes(std::span(rows).first(count)),{},0};
+  {
+    const auto matrices=f.world().try_write_extent(nodes,count*sizeof(Matrix));
+    if(!matrices || matrices->size()!=count*sizeof(Matrix))return refuse(&Counts::ranges);
+    const auto input=[&](u32 at,std::size_t n)->native_frame_nodes::Bytes {
+      if(at>=Frame::base || n>Frame::base-at ||
+         (at<std::uint64_t(nodes)+matrices->size() && nodes<std::uint64_t(at)+n))return {};
+      const auto block=f.world().try_read_view(at,n);
+      if(!block || block->size()!=n)return {};
+      const std::less<const std::byte*> before;
+      if(before(matrices->data(),block->data()+n) &&
+         before(block->data(),matrices->data()+matrices->size()))return {};
+      return *block;
+    };
+    const auto flag=input(epsilon_flag,1),epsilon=input(epsilon_value,4),ptr=input(render+0x4cu,4);
+    if(flag.empty() || (flag[0]&std::byte{1})==std::byte{} || epsilon.empty() || ptr.empty())
+      return refuse(&Counts::ranges);
+    std::memcpy(&data.epsilon,epsilon.data(),4);
+    u32 table;
+    std::memcpy(&table,ptr.data(),4);
+    const auto records=input(table,count*0x60u);
+    const auto rotations=input(source,count*sizeof(Orientation));
+    if(records.empty() || rotations.empty())return refuse(&Counts::ranges);
+    for(u32 i=first;i<=last;++i) {
+      if(chain.driven(i))continue;
+      auto& parent=data.parent[i];
+      std::memcpy(&parent,records.data()+i*0x60u+4u,2);
+      if(parent>=i)return refuse(&Counts::ranges);
+      // Earlier selected parents will be filled by the ordered stores.
+      if(!parent || chain.driven(parent))
+        std::memcpy(&rows[parent],matrices->data()+parent*sizeof(Matrix),sizeof(Matrix));
+      std::memcpy(&local[i],rotations.data()+i*sizeof(Orientation),sizeof(Orientation));
+    }
+  }
+  if(!private_chain_math(chain,data))return refuse(&Counts::math);
+  model_writes::Scope fields;
+  const auto begin=nodes+first*0x34u,bytes=(last-first+1u)*0x34u;
+  static const bool checked=std::getenv("HALO2_REFERENCE_DEFERRED_RENDER_ROWS")!=nullptr;
+  // Only the sampled rows are temporary. A skipped parent or sibling
+  // between them can still carry output the next tick must see.
+  std::array<SourceRuntimeNativeWriteRange,2> runs{};
+  unsigned n=0;
+  if(!checked && begin>=0x80000000u && (begin&4095u)+bytes<=4096u) {
+    for(u32 i=first;i<=last;) {
+      if(chain.driven(i)){++i;continue;}
+      if(n==runs.size()){n=0;break;}
+      const auto start=i++;
+      while(i<=last && !chain.driven(i))++i;
+      runs[n++]={nodes+start*0x34u,(i-start)*0x34u};
+    }
+  }
+  model_writes::DeferredRows deferred{std::span(runs).first(n)};
+  fields.begin(service,begin,bytes,n?&deferred:nullptr);
+  if(!fields.active())return refuse(&Counts::refused);
+  Output output{fields,std::as_writable_bytes(std::span(rows)).data(),nodes};
+  {
+    const NodeArithmetic arithmetic(f.mxcsr());
+    write_children<true>(&f,chain,data,output,0u);
+  }
+  if(stats) {
+    ++stats->direct;stats->nodes+=selected;stats->stores+=output.written;
+    if(deferred.claimed){++stats->claimed;stats->claimed_nodes+=selected;}
+  }
+  return true;
+}
+} // namespace deferred_children
+#endif
+
 // BF640 (object, selected sections, matrices): the render presentation's
 // node matrices. Unless the object has no orientations (+112), is frozen
 // (+B3) or has no model: a deferred (+4 bit 30), unparented-animation
@@ -3356,7 +3977,8 @@ void unit_hand_ik(Frame& f,u32 object,u32 mask,u32 count,u32 matrices) {
 // (1112E0, 110C10) under a private copy of the +A4 mask; then the masked
 // child nodes rebuild (144CF0, 145560) and a unit's hands take IK
 // (1159D0). Returns the matrices used (`matrices` or 0x4E57E8).
-u32 deferred_node_matrices(Frame& f,u32 object,u32 selected,u32 matrices) {
+u32 deferred_node_matrices(Frame& f,u32 object,u32 selected,u32 matrices,
+                           const native_deferred_nodes::Binding* grant=nullptr) {
   M& m=f.world();
   const u32 row=f.r32(f.r32(object_pool)+0x44u)+(object&0xffffu)*12u;
   if(f.r16(f.r32(row+8u)+0x112u)==0xffffu)return matrices;
@@ -3406,11 +4028,18 @@ u32 deferred_node_matrices(Frame& f,u32 object,u32 selected,u32 matrices) {
     if(ik_matrices && unit)unit_hand_ik(f,object,model+0xa4u,count,ik_matrices);
     return result;
   }
-  for(u32 n=1;s32(n)<s32(count);++n) {
-    if(!node_bit(f,mask,n))continue;
-    const u32 out=sampled+n*0x34u;
-    orientation(f,out,source+n*0x20u);
-    product(f,sx16(u16(f.r16(f.r32(render+0x4cu)+n*0x60u+4u)))*0x34u+sampled,out,out);
+  bool rebuilt=false;
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  if(grant && sampled!=deferred_matrices && source!=orientation_scratch)
+    rebuilt=deferred_children::build(f,*grant,mask,render,count,sampled,source);
+#endif
+  if(!rebuilt) {
+    for(u32 n=1;s32(n)<s32(count);++n) {
+      if(!node_bit(f,mask,n))continue;
+      const u32 out=sampled+n*0x34u;
+      orientation(f,out,source+n*0x20u);
+      product(f,sx16(u16(f.r16(f.r32(render+0x4cu)+n*0x60u+4u)))*0x34u+sampled,out,out);
+    }
   }
   result=sampled;
   if(ik_matrices && unit)unit_hand_ik(f,object,model+0xa4u,count,ik_matrices);
@@ -4900,8 +5529,51 @@ void orientation_matrix(M& m,std::uint32_t out,std::uint32_t q,std::uint32_t mxc
   Frame f(m,mxcsr);
   orientation(f,out,q);
 }
+namespace {
+Frame::Storage node_storage() {
+  static const auto mode=[] {
+    const auto *p=std::getenv("HALO2_REFERENCE_NODE_FRAME_STORAGE");
+    return p && *p && *p!='0' ? Frame::Storage::eager : Frame::Storage::on_access;
+  }();
+  return mode;
+}
+
+// The deferred mesh, first-person and matrix product wrappers each own
+// private original locals. Count initialized bytes at scope exit so early
+// returns and interrupted calls are measured too.
+class ConsumerFrame final : public Frame {
+public:
+  enum class Use { deferred, update, rebuild, state, product };
+  ConsumerFrame(M& m,NodeRebuildFp& fp,Use use)
+    :Frame(m,fp,node_storage(),NodeOwner::consumer),use_(use){}
+  ~ConsumerFrame() {
+    static const bool enabled=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+    if(!enabled || node_storage()==Storage::eager)return;
+    struct Counts {
+      unsigned long long deferred{},updates{},rebuilds{},states{},products{},initialized{};
+      ~Counts() {
+        std::fprintf(stderr,"Native consumer node storage: deferred=%llu updates=%llu rebuilds=%llu "
+            "states=%llu products=%llu initialized=%llu full=%llu\n",deferred,updates,rebuilds,states,products,
+            initialized,(deferred+updates+rebuilds+states+products)*Frame::size);
+      }
+    };
+    thread_local Counts counts;
+    switch(use_) {
+    case Use::deferred:++counts.deferred;break;
+    case Use::update:++counts.updates;break;
+    case Use::rebuild:++counts.rebuilds;break;
+    case Use::state:++counts.states;break;
+    case Use::product:++counts.products;break;
+    }
+    counts.initialized+=initialized();
+  }
+private:
+  Use use_;
+};
+}
 std::uint32_t matrix_product(M& m,std::uint32_t a,std::uint32_t b,std::uint32_t out,std::uint32_t mxcsr) {
-  Frame f(m,mxcsr);
+  NodeRebuildFp fp{0x027fu,0,mxcsr};
+  ConsumerFrame f(m,fp,ConsumerFrame::Use::product);
   return product(f,a,b,out);
 }
 void object_root_matrix(M& m,std::uint32_t up,std::uint32_t forward,bool parent_mirrored,std::uint32_t position,
@@ -4966,13 +5638,40 @@ bool crate_physics_sphere(M& m,std::uint32_t component,std::uint32_t center,std:
   Frame f(m,fp);
   return crate_sphere(f,component,center,radius);
 }
+namespace {
+void note_node_storage(const Frame& f,NodeOwner owner) {
+  static const bool enabled=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+  if(!enabled || node_storage()==Frame::Storage::eager)return;
+  struct Counts {
+    unsigned long long matrices{},bounds{},initialized{},trees{},tree_initialized{};
+    ~Counts() {
+      if(matrices || bounds)std::fprintf(stderr,"Native node storage: matrices=%llu bounds=%llu initialized=%llu full=%llu\n",
+          matrices,bounds,initialized,(matrices+bounds)*Frame::size);
+      if(trees)std::fprintf(stderr,"Native rebuild storage: calls=%llu initialized=%llu full=%llu\n",
+          trees,tree_initialized,trees*Frame::size);
+    }
+  };
+  thread_local Counts counts;
+  if(owner==NodeOwner::rebuild) {
+    ++counts.trees;
+    counts.tree_initialized+=f.initialized();
+    return;
+  }
+  if(owner==NodeOwner::bounds)++counts.bounds;
+  else ++counts.matrices;
+  counts.initialized+=f.initialized();
+}
+}
 bool object_update_bounds(M& m,std::uint32_t object,NodeRebuildFp& fp) {
-  Frame f(m,fp);
-  return update_bounds(f,object);
+  Frame f(m,fp,node_storage(),NodeOwner::bounds);
+  const auto result=update_bounds(f,object);
+  note_node_storage(f,NodeOwner::bounds);
+  return result;
 }
 void object_update_node_matrices(M& m,std::uint32_t object,NodeRebuildFp& fp) {
-  Frame f(m,fp);
+  Frame f(m,fp,node_storage(),NodeOwner::matrices);
   update_node_matrices(f,object);
+  note_node_storage(f,NodeOwner::matrices);
 }
 void animation_sample_channel(M& m,std::uint32_t channel,std::uint32_t weight,std::uint32_t mask,std::uint32_t count,
     std::uint32_t orientations,NodeRebuildFp& fp) {
@@ -4991,8 +5690,8 @@ void object_function_overlays(M& m,std::uint32_t object,std::uint32_t manager,st
 }
 std::uint32_t object_deferred_node_matrices(M& m,std::uint32_t object,std::uint32_t selected,std::uint32_t matrices,
     NodeRebuildFp& fp) {
-  Frame f(m,fp);
-  return deferred_node_matrices(f,object,selected,matrices);
+  ConsumerFrame f(m,fp,ConsumerFrame::Use::deferred);
+  return deferred_node_matrices(f,object,selected,matrices,native_deferred_nodes::Binding::take(m));
 }
 FirstPersonResidualScope::FirstPersonResidualScope(const FirstPersonResiduals& residuals):previous_(bound_residuals) {
   bound_residuals=&residuals;
@@ -5003,15 +5702,15 @@ void first_person_animation(M& m,std::uint32_t user,std::uint32_t slot,NodeRebui
   first_person_animation(f,user,slot);
 }
 void first_person_rebuild(M& m,std::uint32_t user,std::uint32_t slot,NodeRebuildFp& fp) {
-  Frame f(m,fp);
+  ConsumerFrame f(m,fp,ConsumerFrame::Use::rebuild);
   first_person_rebuild(f,user,slot);
 }
 void first_person_state(M& m,std::uint32_t key,std::uint32_t user,std::uint32_t slot,bool stop_sound,NodeRebuildFp& fp) {
-  Frame f(m,fp);
+  ConsumerFrame f(m,fp,ConsumerFrame::Use::state);
   first_person_state(f,key,user,slot,stop_sound);
 }
 void first_person_update(M& m,std::uint32_t user,NodeRebuildFp& fp) {
-  Frame f(m,fp);
+  ConsumerFrame f(m,fp,ConsumerFrame::Use::update);
   first_person_update(f,user);
 }
 void animation_node_hierarchy(M& m,std::uint32_t graph,std::uint32_t out,std::uint32_t orientations,std::uint32_t root,
@@ -5047,8 +5746,9 @@ void euler_matrix(M& m,std::uint32_t out,std::uint32_t a,std::uint32_t b,std::ui
   euler_matrix(f,out,a,b,c);
 }
 void object_rebuild_nodes(M& m,std::uint32_t object,NodeRebuildFp& fp) {
-  Frame f(m,fp);
+  Frame f(m,fp,node_storage(),NodeOwner::rebuild);
   rebuild(f,object);
+  note_node_storage(f,NodeOwner::rebuild);
 }
 std::uint32_t animation_interpolation_fraction(const M& m,std::uint32_t state,std::uint32_t mxcsr) {
   Frame f(const_cast<M&>(m),mxcsr);

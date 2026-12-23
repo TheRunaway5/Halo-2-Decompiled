@@ -220,6 +220,26 @@ if(BUILD_TESTING)
         --compiler "${CMAKE_CXX_COMPILER}" --report "${CMAKE_CURRENT_BINARY_DIR}/native-tu15-campaign-fog-stages.json")
     set_tests_properties(native_tu15_campaign_fog_stages PROPERTIES TIMEOUT 2400)
     if(EXISTS "${HALO2_TU15_GAMEPLAY_XBE}")
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+            foreach(owner IN ITEMS acceleration attachment_product attachment_resets audio_distance body_query
+                                   channel_position convex_bounds hull_support instance_query machine_property
+                                   ray_program record_step surface_filter)
+                set(_halo2_frame_checks)
+                if(HALO2_SANITIZERS)
+                    list(APPEND _halo2_frame_checks --sanitizers)
+                endif()
+                if(owner STREQUAL "body_query" OR owner STREQUAL "acceleration")
+                    list(APPEND _halo2_frame_checks --all-references)
+                endif()
+                add_test(NAME native_tu15_frame_${owner}
+                    COMMAND "${HALO2_RENDERER_ORACLE_PYTHON}" -B
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/validate_native_frame_${owner}_tu15.py"
+                    --xbe "${HALO2_TU15_GAMEPLAY_XBE}" --compiler "${CMAKE_CXX_COMPILER}" ${_halo2_frame_checks}
+                    --report "${CMAKE_CURRENT_BINARY_DIR}/native-tu15-frame-${owner}.json")
+                set_tests_properties(native_tu15_frame_${owner} PROPERTIES TIMEOUT 1200)
+            endforeach()
+            unset(_halo2_frame_checks)
+        endif()
         add_test(NAME native_tu15_particle_observer_lod
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/run_test.py" --
             "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/validate_native_particle_observer_lod_tu15.py"

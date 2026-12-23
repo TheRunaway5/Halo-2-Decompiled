@@ -48,8 +48,10 @@ struct FinalizeFrame : Frame<State> {
         s.set(ecx, read(load, field(esi, offset), 2), 2, 0);
         site(move);
         g[eax] = g[edi];
-        push(call, constant(resume));
-        apply(s);
+        if (!native_frame_trigger::Provider::release(s,resume)) {
+            push(call, constant(resume));
+            apply(s);
+        }
     }
 
     template<class Apply>

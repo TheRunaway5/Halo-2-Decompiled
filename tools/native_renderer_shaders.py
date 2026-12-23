@@ -83,7 +83,7 @@ _GENERATED_PATH = re.compile(
     r"|native-fragments/[a-z][a-z0-9-]*/[0-9a-f]{64}\.frag)\.spv")
 
 
-def _direct_bytes(path, maximum):
+def _direct_bytes(path, maximum, *, with_identity=False):
     if path.is_symlink() or not path.is_file() or path.resolve(strict=True) != path:
         raise ValueError("Native shader package has no direct file owner")
     with path.open('rb') as stream:
@@ -93,7 +93,7 @@ def _direct_bytes(path, maximum):
         raw = stream.read()
         if before != descriptor_identity(stream.fileno()) or before != path_identity(path):
             raise ValueError("Native shader owner changed during validation")
-    return raw
+    return (before, raw) if with_identity else raw
 
 
 def _path_tracing_temporal_abi(ops):
@@ -285,9 +285,13 @@ def _bound_shader_requirements(executable):
             volume_geometry, ambient_surface, water, glow, object_motion_blur, ray_tracing)
 
 
-def _module_contract_job(raw, name):
-    # Spawned workers import this module without inheriting a Tk/renderer thread.
-    return native_module_contract(raw, name)
+def _module_contract_job(path, name, size, pin):
+    # Read and audit the same bytes in the worker. Only paths and small
+    # contracts cross the process boundary, never the entire shader bank.
+    identity, data = _direct_bytes(path, 32*1024*1024, with_identity=True)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != pin:
+        raise ValueError("Native shader bytes differ from their package identity")
+    return identity, native_module_contract(data, name)
 
 
 def validate_native_package(directory, *, expected_sha256=None, executable, workers=None):
@@ -318,12 +322,14 @@ def validate_native_package(directory, *, expected_sha256=None, executable, work
         workers = min(4, max(1, available - 1)) if len(rows) >= 128 else 1
     if type(workers) is not int or not 1 <= workers <= 4:
         raise ValueError('Native shader audit requires one to four workers')
+    executable = Path(executable)
+    executable_identity = path_identity(executable)
     files, generated, identities, contracts = {}, set(), {}, {}
     pending = deque()
 
     def completed():
         name, declared, job = pending.popleft()
-        contracts[name] = job.result()
+        identities[directory / name], contracts[name] = job.result()
         if declared != contracts[name]:
             raise ValueError("Native shader package falsified its executable contract")
 
@@ -340,20 +346,14 @@ def validate_native_package(directory, *, expected_sha256=None, executable, work
                 not isinstance(pin, str) or not re.fullmatch('[0-9a-f]{64}', pin)):
             raise ValueError("Native shader package lacks an immutable module identity")
         path = directory/name
-        identity = path_identity(path)
-        data = _direct_bytes(path, 32*1024*1024)
-        if identity != path_identity(path):
-            raise ValueError("Native shader changed before its contract was checked")
-        identities[path] = identity
-        if len(data) != size or hashlib.sha256(data).hexdigest() != pin:
-            raise ValueError("Native shader bytes differ from their package identity")
         if pool is None:
-            contracts[name] = native_module_contract(data, name)
+            identities[path], contracts[name] = _module_contract_job(path, name, size, pin)
             if row.get('native_contract') != contracts[name]:
                 raise ValueError("Native shader package falsified its executable contract")
         else:
-            pending.append((name, row.get('native_contract'), pool.submit(_module_contract_job, data, name)))
-            # Bound outstanding byte payloads and preserve deterministic errors.
+            job = pool.submit(_module_contract_job, path, name, size, pin)
+            pending.append((name, row.get('native_contract'), job))
+            # Keep the work queue bounded and preserve deterministic errors.
             if len(pending) >= 2 * workers:
                 completed()
         files[name] = pin
@@ -365,12 +365,17 @@ def validate_native_package(directory, *, expected_sha256=None, executable, work
             from concurrent.futures import ProcessPoolExecutor
             pool = stack.enter_context(ProcessPoolExecutor(
                 max_workers=workers, mp_context=multiprocessing.get_context('spawn')))
+            # Scan the executable catalog alongside the independent modules.
+            catalog = pool.submit(_bound_shader_requirements, executable)
         for row in rows:
             validate_module(row)
         while pending:
             completed()
+        requirements = catalog.result() if pool else _bound_shader_requirements(executable)
+    if executable.is_symlink() or path_identity(executable) != executable_identity:
+        raise ValueError("Native shader catalog executable changed during validation")
     (bound_generated, path_tracing, visibility, lighting, temporal, surface, player_flash,
-     volume_geometry, ambient_surface, water, glow, object_motion_blur, ray_tracing) = _bound_shader_requirements(executable)
+     volume_geometry, ambient_surface, water, glow, object_motion_blur, ray_tracing) = requirements
     fixed = AOT_BASE_FIXED_FILES
     if player_flash:
         fixed |= PLAYER_FLASH_FILES

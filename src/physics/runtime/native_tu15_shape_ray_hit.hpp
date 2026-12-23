@@ -98,12 +98,19 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         auto &gp=this->gp;
         gp[esi]=this->pop(0x2e91c1u);gp[esp]=gp[ebp];gp[ebp]=this->pop(0x2e91c4u);
     }
+    void finish(Outcome outcome) {
+        this->reached(unsigned(outcome));
+        this->ret(0x2e91c5u,12u);this->publish(0x2e91c5u);
+    }
     void run() {
         auto &gp=this->gp;
         Memory<Adapter> memory{*this};
-        const auto outcome=logic::shape_ray_hit::cast(memory,*this,gp[ecx],Kept{gp[esi]});
-        this->reached(unsigned(outcome));
-        this->ret(0x2e91c5u,12u);this->publish(0x2e91c5u);
+        finish(logic::shape_ray_hit::cast(memory,*this,gp[ecx],Kept{gp[esi]}));
+    }
+    void after_inputs() {
+        auto &gp=this->gp;
+        Memory<Adapter> memory{*this};
+        finish(logic::shape_ray_hit::cast_prepared(memory,*this,gp[edx],Kept{gp[esi]}));
     }
 };
 template<class State,class Reference,class Dispatch> bool bridge(State &s,Reference reference,Dispatch dispatch) {

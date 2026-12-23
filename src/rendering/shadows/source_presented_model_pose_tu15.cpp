@@ -1,15 +1,25 @@
 #include "halo2/source_presented_model_pose_tu15.hpp"
 #include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
+#include "halo2/detail/source_runtime_excluded_writes.hpp"
+#include "halo2/detail/source_runtime_render_fields.hpp"
+#include "halo2/detail/render_visibility_stats.hpp"
+#ifdef HALO2_ACCOUNT_NATIVE_FRAME
+#include "halo2/detail/native_frame_accounting.hpp"
+#endif
 #include "halo2/source_presentation_resource_regions_tu15.hpp"
 #include "halo2/source_execution_calls.hpp"
-#include "halo2/raw_datum_pool.hpp"
+#include "halo2/source_execution_inputs.hpp"
+#include "runtime/source_runtime_object_lookup.hpp"
+#include "presented_node_claim.hpp"
+#include "presented_read_fields.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <bitset>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -24,6 +34,64 @@
 namespace halo2 {
 namespace {
 using Poses=std::shared_ptr<const SourcePresentedModelFrameTu15>;
+using Spatial=detail::RenderVisibilityStats::Spatial;
+void record_field_ownership(const detail::SourceRuntimeRenderFields::Stats *fields,
+                            std::size_t journal_writes,std::size_t journal_bytes,bool render,Spatial work) noexcept {
+    static const bool enabled=[] {
+        const auto *s=std::getenv("HALO2_RECEIVER_TRANSFER_STATS");
+        return s && *s;
+    }();
+    if(!enabled)return;
+    struct Totals {
+        std::size_t frames{},completed{},fallbacks{},pages{},claimed{},writes{},retained{},pinned{},outputs{},undo{},bytes{};
+        std::size_t reserved_pages{},unused_pages{};
+        Spatial display{},command{};
+        std::size_t watched_chains{},early_accesses{},delayed_chains{},unused_chains{};
+        std::size_t display_delayed{},display_unused{},command_delayed{},command_unused{};
+        ~Totals(){
+            std::fprintf(stderr,"Presented field ownership: render_frames=%zu completed_frames=%zu journal_frames=%zu pages=%zu "
+                "private_bytes=%zu field_writes=%zu retained_writes=%zu pinned_writes=%zu output_bytes=%zu undo_writes=%zu undo_bytes=%zu "
+                "reserved_pages=%zu unused_pages=%zu display_relocations=%llu display_rebuilds=%llu display_matrices=%llu "
+                "command_relocations=%llu command_rebuilds=%llu command_matrices=%llu "
+                "watched_chains=%zu early_accesses=%zu delayed_chains=%zu unused_chains=%zu "
+                "display_delayed_matrices=%zu display_unused_matrices=%zu command_delayed_matrices=%zu command_unused_matrices=%zu\n",
+                frames,completed,fallbacks,pages,claimed,writes,retained,pinned,outputs,undo,bytes,reserved_pages,unused_pages,
+                static_cast<unsigned long long>(display.relocations),static_cast<unsigned long long>(display.rebuilds),
+                static_cast<unsigned long long>(display.matrices),static_cast<unsigned long long>(command.relocations),
+                static_cast<unsigned long long>(command.rebuilds),static_cast<unsigned long long>(command.matrices),
+                watched_chains,early_accesses,delayed_chains,unused_chains,display_delayed,display_unused,
+                command_delayed,command_unused);
+        }
+    };
+    thread_local Totals totals;
+    (detail::RenderVisibilityStats::Command::active?totals.command:totals.display)+=work;
+    if(fields) {
+        if(render)++totals.frames;
+        else ++totals.completed;
+        totals.pages+=fields->pages;totals.claimed+=fields->private_bytes;
+        totals.writes+=fields->render_writes;totals.retained+=fields->retained_writes;
+        totals.pinned+=fields->pinned_writes;totals.outputs+=fields->output_bytes;
+        totals.reserved_pages+=fields->reserved_pages;totals.unused_pages+=fields->unused_pages;
+        totals.watched_chains+=fields->watched_chains;totals.early_accesses+=fields->early_accesses;
+        totals.delayed_chains+=fields->delayed_chains;totals.unused_chains+=fields->unused_chains;
+        const auto command=detail::RenderVisibilityStats::Command::active;
+        (command?totals.command_delayed:totals.display_delayed)+=fields->delayed_matrices;
+        (command?totals.command_unused:totals.display_unused)+=fields->unused_matrices;
+    } else ++totals.fallbacks;
+    totals.undo+=journal_writes;totals.bytes+=journal_bytes;
+}
+bool render_field_storage() {
+    static const bool enabled=[] {
+        for(const auto *name:{"HALO2_REFERENCE_RENDER_FIELDS","HALO2_REFERENCE_POSE_JOURNAL_DISPATCH",
+            "HALO2_REFERENCE_POSE_PREIMAGES","HALO2_REFERENCE_POSE_RESTORE","HALO2_REFERENCE_POSE_FIELDS",
+            "HALO2_REFERENCE_PRESENTED_RELOCATION","HALO2_REFERENCE_PRESENTED_PLACEMENT",
+            "HALO2_EXPERIMENT_RELOCATION_RESTORE","HALO2_RELOCATION_CHANGE_CENSUS",
+            "HALO2_PRESENTED_SCOPE_CENSUS","HALO2_EXPERIMENT_PRESENT_WITHOUT_RELOCATION"})
+            if(std::getenv(name))return false;
+        return true;
+    }();
+    return enabled;
+}
 std::uint32_t word(const SourceRuntimeMemory &m,std::uint32_t p,unsigned n=4) {
     const auto b=m.view(p,n);std::uint32_t v{};
     for(unsigned i=0;i<n;++i)v|=std::to_integer<std::uint32_t>(b[i])<<(i*8);
@@ -79,7 +147,7 @@ bool finite(const Transform &m) {
 // executor thread keeps across frames, so a frame's thousands of observed
 // stores neither allocate nor return heap pages. Restore order and bytes are
 // those of the per-store copies this replaces.
-struct Store {std::uint32_t address;std::size_t offset,size;};
+using Store=detail::SourceRuntimeExcludedWrites::Store;
 std::vector<std::byte> &journal_arena() {
     static thread_local std::vector<std::byte> arena;
     return arena;
@@ -94,7 +162,12 @@ std::vector<Store> &journal_stores() {
     return stores;
 }
 }
-void validate_source_presented_model_poses_tu15(std::span<const SourcePresentedModelPoseTu15> poses) {
+namespace {
+// A sealed render bank validates the complete endpoints and any required
+// interpolation inputs before admission. Check its extent and placement here
+// without requesting a palette for every owner in the map.
+void validate_presented_rows(std::span<const SourcePresentedModelPoseTu15> poses,
+    const SourcePresentedModelFrameTu15* sealed) {
     if(poses.size()>source_presented_model_owner_capacity_tu15)
         throw FormatError("Presented WORLD input exceeds the native2048-object lifetime pool");
     // Exact named-field wire size: sequence length, three datum words,
@@ -106,25 +179,33 @@ void validate_source_presented_model_poses_tu15(std::span<const SourcePresentedM
         const auto &pose=poses[n];
         const auto slot=pose.object%owners.size();
         const auto earlier=poses.first(n);
+        const auto count=sealed?std::size_t(sealed->count(pose)):pose.nodes.size();
         if(pose.object==~0u || pose.definition==~0u || pose.render_model==~0u ||
            (owners.test(slot) && std::ranges::find(earlier,pose.object,&SourcePresentedModelPoseTu15::object)!=earlier.end()) ||
            !finite(pose.root) ||
            !std::isfinite(pose.sphere.center.x) || !std::isfinite(pose.sphere.center.y) ||
            !std::isfinite(pose.sphere.center.z) || !std::isfinite(pose.sphere.radius) || pose.sphere.radius<0 ||
-           pose.nodes.empty() || pose.nodes.size()>source_presented_model_node_capacity_tu15 ||
-           !std::ranges::all_of(pose.nodes,[](const auto &node){return finite(node);}))
+           !count || count>source_presented_model_node_capacity_tu15 ||
+           (sealed?(!pose.nodes.empty() || !finite(sealed->first(pose))):
+               !std::ranges::all_of(pose.nodes,[](const auto &node){return finite(node);})))
             throw FormatError("Presented WORLD input lost its full-salt model/root/pose owner");
         owners.set(slot);
-        if(pose.nodes.size()>(SourceExecutionInputs::maximum_call_bytes-wire_bytes)/sizeof(Transform))
+        if(count>(SourceExecutionInputs::maximum_call_bytes-wire_bytes)/sizeof(Transform))
             throw FormatError("Presented WORLD aggregate node bank exceeds the native typed-call byte budget");
-        wire_bytes+=pose.nodes.size()*sizeof(Transform);
+        wire_bytes+=count*sizeof(Transform);
     }
+}
+}
+void validate_source_presented_model_poses_tu15(std::span<const SourcePresentedModelPoseTu15> poses) {
+    validate_presented_rows(poses,nullptr);
 }
 struct SourcePresentedModelPoseScopeTu15::Impl {
     PhysicsLiveWorldTu15 &world;SourceRuntimeMemory &memory;
     const std::thread::id executor=std::this_thread::get_id();Poses poses;
     std::uint32_t frame{};std::set<std::uint32_t> already_built;
     std::unique_ptr<SourcePresentedModelInputBindingTu15> binding;
+    std::unique_ptr<detail::SourceRuntimeRenderFields> fields;
+    bool retired{};
     const int exceptions=std::uncaught_exceptions();
     // Entries index the executor's shared arena above this scope's base, so a
     // scope that fails while another is live never touches the other's bytes.
@@ -132,12 +213,15 @@ struct SourcePresentedModelPoseScopeTu15::Impl {
     std::size_t bytes{};std::vector<std::byte> &arena=journal_arena();
     std::size_t persistent_writes{},persistent_bytes{}; // relocation stores into resource owners (census)
     std::size_t moved_roots{},unmoved_roots{}; // roots relocated / presented in place (census)
+    Spatial spatial;
     std::vector<std::pair<std::uint32_t,std::vector<std::byte>>> persistent_before; // census only
     const std::size_t arena_base=arena.size();
     explicit Impl(PhysicsLiveWorldTu15 &w):world(w),memory(w.memory()){}
     void record(std::uint32_t address,std::span<const std::byte> before) {
         stores.push_back({address,arena.size(),before.size()});
-        arena.insert(arena.end(),before.begin(),before.end());bytes+=before.size();
+        try {arena.insert(arena.end(),before.begin(),before.end());}
+        catch(...) {stores.pop_back();throw;}
+        bytes+=before.size();
     }
     // HALO2_PRESENTED_SCOPE_CENSUS=1: every 120 frames, what the relocation
     // journal touched — presented bodies by field offset, presented node
@@ -156,7 +240,7 @@ struct SourcePresentedModelPoseScopeTu15::Impl {
                 const auto body=world.source_object_body(owner);
                 bodies.push_back({owner,{body,body+0x200u}});
                 const auto at=body+word(memory,body+0x116u,2);
-                banks.push_back({owner,{at,at+std::uint32_t(pose.nodes.size()*sizeof(Transform))}});
+                banks.push_back({owner,{at,at+std::uint32_t(poses->count(pose)*sizeof(Transform))}});
             }
             std::map<std::uint32_t,std::pair<unsigned,std::size_t>> field,region;
             unsigned physical=0,bank_stores=0,body_stores=0;std::size_t physical_bytes=0,bank_bytes=0,body_bytes=0;
@@ -258,9 +342,18 @@ struct SourcePresentedModelPoseScopeTu15::Impl {
         }
     }
     void restore()noexcept {
+        if(retired)return;
+        retired=true;
+        if(fields) {
+            const auto totals=fields->finish();
+            record_field_ownership(&totals,stores.size()-stores_base,bytes,poses->render_node_inputs(),spatial);
+            fields.reset();
+            return;
+        }
+        if(poses)record_field_ownership(nullptr,stores.size()-stores_base,bytes,poses->render_node_inputs(),spatial);
         census();
-        try{for(auto it=stores.rbegin();it!=stores.rend()-std::ptrdiff_t(stores_base);++it)
-                memory.write(it->address,std::span<const std::byte>(arena).subspan(it->offset,it->size));
+        try{detail::SourceRuntimeExcludedWrites::restore(memory,
+                std::span<const Store>(stores).subspan(stores_base),arena);
             stores.resize(stores_base);arena.resize(arena_base);}
         catch(...){std::terminate();}
     }
@@ -278,60 +371,123 @@ SourcePresentedModelPoseScopeTu15::SourcePresentedModelPoseScopeTu15(PhysicsLive
 }
 void SourcePresentedModelPoseScopeTu15::adopt(PhysicsLiveWorldTu15 &world,
     std::span<const SourcePresentedModelPoseTu15> poses) {
+#ifdef HALO2_ACCOUNT_NATIVE_FRAME
+    execution_accounting::FrameScope measured(execution_accounting::FrameScope::placement);
+#endif
     auto &p=*impl_;
+    // Recording can start between staging and adoption. Its named-field
+    // wire format always carries concrete poses, never a deferred handle.
+    if(p.poses && p.poses->deferred() && source_execution_inputs(p.memory)) {
+        auto rows=std::vector<SourcePresentedModelPoseTu15>(poses.begin(),poses.end());
+        for(auto& row:rows) {
+            const auto nodes=p.poses->nodes(row);
+            if(!row.nodes.empty() || nodes.size()!=p.poses->count(row))
+                throw FormatError("Presented WORLD recording lost its sealed node bank");
+            row.nodes.assign(nodes.begin(),nodes.end());
+        }
+        p.poses=std::make_shared<SourcePresentedModelFrameTu15>(std::move(rows));
+        poses=p.poses->rows();
+    }
     SourceExecutionCallScope journal(&p.memory,SourceExecutionCallKind::BeginPresentedModelPoses,
         [&]{return source_execution_arguments(poses);});
     try {
-    world.require_presentation_boundary();validate_source_presented_model_poses_tu15(poses);
+    world.require_presentation_boundary();
+    validate_presented_rows(poses,p.poses && p.poses->deferred()?p.poses.get():nullptr);
     if(source_has_presented_model_pose_tu15(p.memory))throw FormatError("Native presented WORLD inputs already have a frame owner");
     // A borrowed span (including replay) needs a snapshot before installing
     // a binding. The renderer already owns an immutable frame.
     if(!p.poses)p.poses=std::make_shared<const SourcePresentedModelFrameTu15>(
         std::vector<SourcePresentedModelPoseTu15>(poses.begin(),poses.end()));
     p.frame=word(p.memory,0x4c6854u)&0x3fffffffu;
-    const auto metadata=[&](auto tag) {
-        if(tag==~0u)throw FormatError("Presented WORLD input lacks an authored model owner");
-        return word(p.memory,word(p.memory,0x4f0414u)+(tag&65535u)*16u+8u);
-    };
+    static const bool individual=std::getenv("HALO2_REFERENCE_POSE_INPUT_READS")!=nullptr;
     // Keep the validated addresses local to adoption. No simulation callback
     // occurs while the node journal is assembled. The binding owns its copy.
-    struct Input {
-        const SourcePresentedModelPoseTu15 *pose;
-        std::uint32_t body,nodes;
-    };
-    std::vector<Input> inputs;
+    using Fields=detail::SourceRuntimeRenderFields;
+    std::vector<Fields::NodeClaim> inputs;
     inputs.reserve(poses.size());
-    const SourceRawDatumPoolServices storage{.read=[&](auto at,auto n){return p.memory.view(at,n);}};
+    // Every body receives a sphere. A colliding page hint can only keep
+    // the ordinary eager page copy. It never grants access or ownership.
+    detail::PresentedNodeClaims::SpherePages sphere_pages;
+    const auto input_word=[&](std::uint32_t at,unsigned bytes=4) {
+        if constexpr(std::endian::native==std::endian::little)
+            if(!individual && bytes<=4)if(const auto *page=p.memory.direct_page(at,bytes)) {
+                std::uint32_t value{};
+                std::memcpy(&value,page->bytes+(at&4095u),bytes);
+                return value;
+            }
+        return word(p.memory,at,bytes);
+    };
+    const auto resolve_body=[&](std::uint32_t object) {
+        const auto pool=input_word(0x4ecbd0u);
+        if(!individual)if(const auto direct=detail::try_presented_body(p.memory,pool,object);direct.first)
+            return direct;
+        const auto header=detail::source_runtime_object_header(p.memory,pool,object);
+        if(!header)throw FormatError("TU1.5 body requires a live full source object identity");
+        const auto body=input_word(header+8u);
+        if(!body)throw FormatError("TU1.5 object has no source-created body");
+        return std::pair{header,body};
+    };
     for(const auto &pose:p.poses->rows()) {
-        const auto body=world.source_object_body(pose.object);
-        if(word(p.memory,body)!=pose.definition)
+        // Resolve the full salted header once. Only this read-only part of
+        // adoption can share it. Later relocations can replace other bodies.
+        const auto [header,body]=resolve_body(pose.object);
+        const detail::PresentedReadFields input(p.memory,body,0x118u,individual);
+        if(input(0)!=pose.definition)
             throw FormatError("Presented WORLD input lost its full-salt model/root/pose owner");
-        const auto model=word(p.memory,metadata(word(p.memory,metadata(pose.definition)+0x38u))+4u);
-        const auto bytes=std::bit_cast<std::int16_t>(std::uint16_t(word(p.memory,body+0x114u,2)));
-        const auto offset=std::bit_cast<std::int16_t>(std::uint16_t(word(p.memory,body+0x116u,2)));
-        const auto header=source_raw_datum_lookup(word(p.memory,0x4ecbd0u),pose.object,storage);
-        if(model!=pose.render_model || word(p.memory,metadata(model)+0x48u)!=pose.nodes.size() ||
-           bytes!=pose.nodes.size()*sizeof(Transform) || offset<0 ||
-           std::uint32_t(offset)+std::uint32_t(bytes)>word(p.memory,header+6u,2))
+        const auto table=individual?0u:input_word(0x4f0414u);
+        const auto metadata=[&](auto tag) {
+            if(tag==~0u)throw FormatError("Presented WORLD input lacks an authored model owner");
+            return input_word((individual?input_word(0x4f0414u):table)+(tag&65535u)*16u+8u);
+        };
+        const auto model=input_word(metadata(input_word(metadata(pose.definition)+0x38u))+4u);
+        const auto bytes=std::bit_cast<std::int16_t>(input.half(0x114u));
+        const auto offset=std::bit_cast<std::int16_t>(input.half(0x116u));
+        const auto count=p.poses->count(pose);
+        if(model!=pose.render_model || input_word(metadata(model)+0x48u)!=count ||
+           bytes!=count*sizeof(Transform) || offset<0 ||
+           std::uint32_t(offset)+std::uint32_t(bytes)>input_word(header+6u,2))
             throw FormatError("Presented WORLD bank differs from the actual native model hierarchy");
         p.memory.validate_mutable_view(body+std::uint32_t(offset),std::size_t(bytes));
         p.memory.validate_mutable_view(body+0x30u,16);
-        inputs.push_back({&pose,body,body+std::uint32_t(offset)});
-        const auto token=word(p.memory,body+0xccu);
+        sphere_pages[((body+0x30u)>>12)%sphere_pages.size()]=true;
+        inputs.push_back({body,body+std::uint32_t(offset),std::uint32_t(bytes)});
+        const auto token=input_word(body+0xccu);
         if(token!=~0u && (token&65535u)<256) {
-            const auto pool=word(p.memory,0x515f14u);
-            const auto record=word(p.memory,pool+0x44u)+(token&65535u)*256u;
-            if(word(p.memory,record+4u)==pose.object && word(p.memory,record+0x4cu)!=~0u &&
-               (word(p.memory,record+0x50u)&0x3fffffffu)==p.frame)
+            const auto pool=input_word(0x515f14u);
+            const auto record=input_word(pool+0x44u)+(token&65535u)*256u;
+            const detail::PresentedReadFields cache(p.memory,record,0x54u,individual);
+            if(cache(4u)==pose.object && cache(0x4cu)!=~0u &&
+               (cache(0x50u)&0x3fffffffu)==p.frame)
                 p.already_built.insert(pose.object);
         }
     }
-    // BF640 may publish through the same WORLD array while the temporary root
-    // is installed. Restore that complete simulation input at scope end too.
-    for(const auto index:p.poses->order()) {
+    // Fixed-phase command effects also consume a completed, interpolated
+    // WORLD sample. Give this invocation its own roots and links even
+    // when the caller supplied a concrete node bank. Observed execution
+    // still sees the complete original write sequence.
+    static const detail::PresentedNodeClaims node_claims{
+        std::getenv("HALO2_REFERENCE_NODE_PRECLAIM"),
+        std::getenv("HALO2_REFERENCE_LATE_PLACEMENT_MATRICES"),
+        std::getenv("HALO2_LATE_PLACEMENT_MATRICES")};
+    static const bool reference_initial=std::getenv("HALO2_REFERENCE_INITIAL_NODE_CLAIMS")!=nullptr;
+    if(!inputs.empty() && render_field_storage() && !source_execution_inputs(p.memory) &&
+       Fields::supported(p.memory)) {
+        const bool deferred=p.poses->deferred();
+        if(deferred && node_claims.preclaim && node_claims.minimum && !reference_initial) {
+            for(auto& input:inputs)
+                input.mode=node_claims.select(true,sphere_pages,input.body,input.nodes,input.bytes);
+            p.fields=std::make_unique<Fields>(p.memory,inputs,p.poses->order());
+        } else {
+            p.fields=std::make_unique<Fields>(p.memory);
+            for(const auto index:p.poses->order()) {
+                const auto& input=inputs[index];
+                node_claims.claim(*p.fields,deferred,sphere_pages,input.body,input.nodes,input.bytes);
+            }
+        }
+    } else for(const auto index:p.poses->order()) {
         const auto &input=inputs[index];
         const auto at=input.nodes;
-        const auto original=p.memory.view(at,input.pose->nodes.size()*sizeof(Transform));
+        const auto original=p.memory.view(at,input.bytes);
         if(original.size()>16u*1024u*1024u-p.bytes)
             throw FormatError("Presented WORLD input exceeds its bounded original-node journal");
         p.record(at,original);
@@ -344,11 +500,9 @@ void SourcePresentedModelPoseScopeTu15::adopt(PhysicsLiveWorldTu15 &world,
     source_runtime_register_topology_guard(p.memory,&p,[](auto,auto){
         throw FormatError("Presented WORLD adoption cannot change source memory topology");});
     try {
-        source_runtime_register_write_observer(p.memory,&p,[&p,&resources](auto at,auto n) {
-            // The world's real source caller stack/argument arena is reused
-            // by subsequent render kernels. It is not simulation input and
-            // must retain their later uncleared caller residue at frame end.
-            if(at>=0x60000000u && std::uint64_t(at)+n<=0x60100000ull)return;
+        // Only writes entirely inside the caller stack/argument arena can
+        // skip the journal. Later render kernels own its uncleared residue.
+        detail::SourceRuntimeExcludedWrites journal(0x60000000u,0x60100000u,[&p,&resources](auto at,auto n) {
             // B95D0 can admit/evict animation resources. Later rendering uses
             // the same owners, so an older partial cache rollback is invalid.
             if(resources&&resources->persistent(at,n)){
@@ -357,9 +511,21 @@ void SourcePresentedModelPoseScopeTu15::adopt(PhysicsLiveWorldTu15 &world,
                 if(census){const auto b=p.memory.view(at,n);p.persistent_before.push_back({at,std::vector<std::byte>(b.begin(),b.end())});}
                 return;
             }
+            if(p.fields){p.fields->claim(at,n);return;}
             if(n>16u*1024u*1024u-p.bytes)throw FormatError("Presented WORLD adoption exceeds its bounded store journal");
             p.record(at,p.memory.view(at,n));
         });
+        static const bool reference=[] {
+            const auto* v=std::getenv("HALO2_REFERENCE_POSE_JOURNAL_DISPATCH");return v && *v;
+        }();
+        static const bool separate_lookup=std::getenv("HALO2_REFERENCE_POSE_PREIMAGES")!=nullptr;
+        if(!reference && !separate_lookup && resources) {
+            if(p.fields)journal.capture_into(*p.fields,resources->regions());
+            else journal.capture_into({resources->regions(),p.stores,p.arena,p.bytes,16u*1024u*1024u});
+        }
+        if(reference)source_runtime_register_write_observer(p.memory,&p,
+            [journal](auto at,auto n){journal(at,n);});
+        else source_runtime_register_write_observer(p.memory,&p,std::move(journal));
         try {
             // Diagnostic experiment (off by default): install the presented
             // root position words directly instead of running the original
@@ -397,12 +563,16 @@ void SourcePresentedModelPoseScopeTu15::adopt(PhysicsLiveWorldTu15 &world,
             // A native relocation may refresh other objects. Resolve all
             // subsequent bodies again after handing control to the world.
             bool relocated=false;
+            const auto field_write=[](std::uint32_t at,const auto& value) {
+                return detail::SourceRuntimeExcludedWrites::Field{at,std::as_bytes(std::span(&value,1))};
+            };
             for(const auto index:p.poses->order()) {
                 const auto &input=inputs[index];
-                const auto &pose=*input.pose;
+                const auto &pose=p.poses->rows()[index];
                 const auto owner=pose.object;
-                const auto body=relocated?world.source_object_body(owner):input.body;
-                if(word(p.memory,body+0x14u)==~0u) {
+                const auto body=relocated?resolve_body(owner).second:input.body;
+                const detail::PresentedReadFields placement(p.memory,body,0x11eu,individual);
+                if(placement(0x14u)==~0u) {
                     // A root whose shown placement is bit-identical to its
                     // simulation placement is exactly where TU1.5 renders it
                     // (the original never relocates before rendering); B95D0
@@ -414,9 +584,8 @@ void SourcePresentedModelPoseScopeTu15::adopt(PhysicsLiveWorldTu15 &world,
                     // Borrow just for these comparisons. Relocation can
                     // replace the body, and split or guarded owners still
                     // require the individual field views in source order.
-                    const auto root=p.memory.try_read_view(body+0x64u,0x40u);
                     const auto field=[&](std::uint32_t offset,const auto& value) {
-                        return root?root->data()+(offset-0x64u):p.memory.view(body+offset,sizeof(value)).data();
+                        return placement.field(offset,sizeof(value));
                     };
                     const auto matches=[&](const auto& test) {
                         return test(field(0x64u,pose.root.position),pose.root.position) &&
@@ -440,12 +609,12 @@ void SourcePresentedModelPoseScopeTu15::adopt(PhysicsLiveWorldTu15 &world,
                     // HALO2_REFERENCE_RESTING_ROOT_RELOCATION=1 relocates them again.
                     static const bool reference_resting=[]{
                         const auto *e=std::getenv("HALO2_REFERENCE_RESTING_ROOT_RELOCATION");return e && *e;}();
-                    const auto node_offset=std::bit_cast<std::int16_t>(std::uint16_t(word(p.memory,body+0x116u,2)));
-                    const bool resting=!reference_resting && !pose.nodes.empty() &&
+                    const auto node_offset=std::bit_cast<std::int16_t>(placement.half(0x116u));
+                    const bool resting=!reference_resting &&
                         !std::memcmp(p.memory.view(body+std::uint32_t(node_offset),sizeof(Transform)).data(),
-                            &pose.nodes.front(),sizeof(Transform));
-                    const bool unmoved=!reference_relocation && (exact || ((resting || (word(p.memory,body+0x10u)==~0u &&
-                        word(p.memory,body+0x11cu,2)==0u)) && matches(near)));
+                            &p.poses->first(pose),sizeof(Transform));
+                    const bool unmoved=!reference_relocation && (exact || ((resting || (placement(0x10u)==~0u &&
+                        placement.half(0x11cu)==0u)) && matches(near)));
                     if(unmoved)++p.unmoved_roots;else ++p.moved_roots;
                     // HALO2_RELOCATION_MOVED_DIAGNOSTICS=N prints moved roots from frame N on.
                     static const long explain_from=[]{const auto *e=std::getenv("HALO2_RELOCATION_MOVED_DIAGNOSTICS");return e && *e?std::strtol(e,nullptr,10):-1L;}();
@@ -471,29 +640,40 @@ void SourcePresentedModelPoseScopeTu15::adopt(PhysicsLiveWorldTu15 &world,
                         }
                     }
                     static const bool path_census=[]{const auto *e=std::getenv("HALO2_RELOCATION_PATH_CENSUS");return e && *e;}();
-                    relocated|=!(present_without_relocation || unmoved);
-                    if(present_without_relocation || unmoved)
-                        p.memory.write(body+0x64u,std::as_bytes(std::span(&pose.root.position,1)));
-                    else if(path_census) {
+                    const bool move=!(present_without_relocation || unmoved);
+                    relocated|=move;
+                    const auto publish_position=[&] {
+                        std::optional<detail::RenderVisibilityStats::Placement> metrics;
+                        if(detail::RenderVisibilityStats::enabled()) {
+                            metrics.emplace(static_cast<const SourcePhysicsContactMemory*>(&p.memory),p.spatial);
+                            metrics->add(owner,{.relocations=1});
+                        }
+                        if((p.fields || p.poses->deferred()) && !reference_relocation && !reference)
+                            world.set_presented_object_position(owner,pose.root.position,&p);
+                        else world.set_object_position(owner,pose.root.position);
+                    };
+                    if(move && path_census) {
                         const auto kind=relocation_path_class(p.memory,body);
                         const auto started=std::chrono::steady_clock::now();
-                        world.set_object_position(owner,pose.root.position);
+                        publish_position();
                         relocation_path_record(kind,std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-started).count(),false);
                     }
-                    else world.set_object_position(owner,pose.root.position);
-                    p.memory.write(body+0x70u,std::as_bytes(std::span(&pose.root.basis[0],1)));
-                    p.memory.write(body+0x7cu,std::as_bytes(std::span(&pose.root.basis[2],1)));
-                    p.memory.write(body+0xa0u,std::as_bytes(std::span(&pose.root.scale,1)));
+                    else if(move)publish_position();
+                    const std::array root_fields{
+                        field_write(body+0x64u,pose.root.position),field_write(body+0x70u,pose.root.basis[0]),
+                        field_write(body+0x7cu,pose.root.basis[2]),field_write(body+0xa0u,pose.root.scale)};
+                    detail::SourceRuntimeExcludedWrites::publish(p.memory,std::span(root_fields).subspan(move?1:0));
                 }
             }
+            if(p.fields && node_claims.minimum)p.fields->end_node_claims();
             // Parent movement may refresh descendant spheres. Publish every
             // exact shown sphere afterward, independently of input/salt order.
             for(const auto index:p.poses->order()) {
                 const auto &input=inputs[index];
-                const auto &pose=*input.pose;
-                const auto body=relocated?world.source_object_body(pose.object):input.body;
-                p.memory.write(body+0x30u,std::as_bytes(std::span(&pose.sphere.center,1)));
-                p.memory.write(body+0x3cu,std::as_bytes(std::span(&pose.sphere.radius,1)));
+                const auto &pose=p.poses->rows()[index];
+                const auto body=relocated?resolve_body(pose.object).second:input.body;
+                detail::SourceRuntimeExcludedWrites::publish(p.memory,std::array{
+                    field_write(body+0x30u,pose.sphere.center),field_write(body+0x3cu,pose.sphere.radius)});
             }
         }catch(...){source_runtime_unregister_write_observer(p.memory,&p);throw;}
         source_runtime_unregister_write_observer(p.memory,&p);

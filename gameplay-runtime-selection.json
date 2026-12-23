@@ -2,13 +2,13 @@
   "cache": "assets/imported/mcc-7fde0eefc11d4530beed3cb109781361",
   "default_map": "coagulation.map",
   "eos_worker": {
-    "bytes": 2199272,
+    "bytes": 2200648,
     "name": "eos_sdk_worker",
     "schema": "H2_EOS_SDK_WORKER_V1",
-    "sha256": "3b91b2aaa2dd3066fd925dc43b7d310f828ef5cf00be9f3e8c06e2d64c963e79"
+    "sha256": "f39c40818ea90a9fb2b92f3b83a3701a0bb9ea1f2e1391f7c2575730e90c24f2"
   },
-  "inventory": "bin/engine-builds/916beb43cbee4e2cbfe74731268060f2/runtime-files.json",
-  "inventory_sha256": "8977ae127669b783ec64cb76d80e47f65fcf0a6ea1aa64c23c4be829033fa17f",
+  "inventory": "bin/engine-builds/native67-3f215b8f57ef826a21/runtime-files.json",
+  "inventory_sha256": "7417693a89dcb80844c2a990cc8ba1ce735da493692a3ec61ca4a0ab4f5f8fd1",
   "local_players": 2,
   "maps": {
     "ascension.map": "04cb69156ed247e12e55e46cbf2364ce4dfdde8b1d7bf29c902f5ed0839464e9",
@@ -37,10 +37,10 @@
     "waterworks.map": "be622f7b4b91b65f5c68bbc2860c2fc551ac81c11b9d61c90c80b9e580756044",
     "zanzibar.map": "2751a31d21e01ff516f4a4300602e101579a7df59364716e884f8f7c28bfa080"
   },
-  "qualification": "bin/engine-builds/916beb43cbee4e2cbfe74731268060f2/qualification.json",
-  "qualification_sha256": "bf1a5df71db5686958c7e14f8f90c5292ddf3392d1277de7778a6dde6da891f7",
-  "runtime": "bin/engine-builds/916beb43cbee4e2cbfe74731268060f2/halo2_native",
-  "runtime_sha256": "bfc0d358da16ed24b08feea6133a94b86d91bb5e9283ca8f1d205f82728ad29d",
+  "qualification": "bin/engine-builds/native67-3f215b8f57ef826a21/qualification.json",
+  "qualification_sha256": "53cbe9e04afe07940ab9838f94f4988c00b267dc100dd090a51a8d2ac4a87add",
+  "runtime": "bin/engine-builds/native67-3f215b8f57ef826a21/halo2_native",
+  "runtime_sha256": "7984d1bb957f30bdc444fb54a69d5accb3b1287cbb0d15d0524288e22c76459f",
   "schema": "H2_LOCAL_GAMEPLAY_RUNTIME_SELECTION_V1",
   "video_driver": "x11"
 }

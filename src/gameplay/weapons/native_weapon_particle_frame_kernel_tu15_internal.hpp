@@ -60,17 +60,21 @@ class Frame {
     bool equal() const { return (abi.eflags & 64u) != 0; }
     bool signed_less() const { return bool(abi.eflags & 128u) != bool(abi.eflags & 2048u); }
 
-    void open() {
+    void open(bool transferred) {
         auto &gp = abi.gp;
         gp[4] = iterator_flags(registers, gp[4], 0x10u, 4, true);
-        save(0x177833u, gp[3]);
-        recheck(0x177834u);
-        save(0x177834u, gp[5]);
-        recheck(0x177835u);
-        save(0x177835u, gp[6]);
-        recheck(0x177836u);
-        save(0x177836u, gp[7]);
-        recheck(0x177837u);
+        if (transferred) {
+            gp[4] -= 16u;
+        } else {
+            save(0x177833u, gp[3]);
+            recheck(0x177834u);
+            save(0x177834u, gp[5]);
+            recheck(0x177835u);
+            save(0x177835u, gp[6]);
+            recheck(0x177836u);
+            save(0x177836u, gp[7]);
+            recheck(0x177837u);
+        }
         gp[7] = load(0x177837u, 0x51df74u);
         recheck(0x17783du);
         put(0x17783du, gp[4] + 0x14u, gp[7]);
@@ -109,7 +113,7 @@ class Frame {
         return false;
     }
 
-    void advance_component() {
+    void advance_component(bool transferred) {
         auto &gp = abi.gp;
         gp[3] = load(0x17787fu, gp[7] + 0x24u);
         recheck(0x177882u);
@@ -129,12 +133,16 @@ class Frame {
         recheck(0x177898u);
         if (!equal()) return;
 
-        gp[2] = load(0x17789au, gp[4] + 0x24u);
-        recheck(0x17789eu);
-        save(0x17789eu, gp[2]);
-        recheck(0x17789fu);
-        gp[1] = gp[3];
-        invoke(0x1778a1u, 0x1778d0u);
+        if (transferred && native_frame_effect_transfer::enter(memory, abi, observer, services, 0x1778a1u)) {
+            recheck(0x1778a6u);
+        } else {
+            gp[2] = load(0x17789au, gp[4] + 0x24u);
+            recheck(0x17789eu);
+            save(0x17789eu, gp[2]);
+            recheck(0x17789fu);
+            gp[1] = gp[3];
+            invoke(0x1778a1u, 0x1778d0u);
+        }
         test(gp[0] & 255u, 1);
         if (!equal()) return;
 
@@ -153,8 +161,13 @@ class Frame {
         recheck(0x1778c8u);
     }
 
-    void close() {
+    void close(bool transferred) {
         auto &gp = abi.gp;
+        if (transferred && native_frame_effect_transfer::enter(memory, abi, observer, services, 0x177877u)) {
+            gp[4] = iterator_flags(registers, gp[4], 0x10u, 4, false);
+            gp[4] += 8u;
+            return;
+        }
         gp[7] = restore(0x177870u);
         recheck(0x177871u);
         gp[6] = restore(0x177871u);
@@ -173,10 +186,10 @@ public:
         : memory(memory), abi(abi), observer(observer), services(services),
           cursor(services.instruction ? &services.instruction_cursor : nullptr) {}
 
-    void run() {
-        open();
-        while (find_occupied_slot()) advance_component();
-        close();
+    void run(bool transferred) {
+        open(transferred);
+        while (find_occupied_slot()) advance_component(transferred);
+        close(transferred);
     }
 };
 

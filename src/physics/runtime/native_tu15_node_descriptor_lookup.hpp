@@ -2,6 +2,7 @@
 #include "halo2/native_tu15_node_descriptor_lookup_kernel.hpp"
 #include "physics/runtime/native_tu15_record_lookup.hpp"
 #include "physics/runtime/native_tu15_node_resource_lifecycle.hpp"
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 
 namespace halo2::native_node_descriptor_lookup_detail {
 struct Noop {template<class State>void operator()(State&,std::uint32_t)const{}};
@@ -12,10 +13,7 @@ template<class State,class Call,class Before>struct Adapter {
     std::uint32_t descriptor()const{return s.gp[2];}
     std::uint32_t handle()const{return native_node_resource_value(s.memory,entry_sp+4u);}
     void push(std::uint32_t pc,std::uint32_t value){
-        at(pc);const auto address=s.gp[4]-4u;SourcePhysicsContactRecordStore event{pc,address,{},std::vector<std::byte>(4)};
-        if(s.observe){event.before.resize(4);s.memory.read(address,event.before);}
-        for(unsigned n=0;n<4;++n)event.written[n]=std::byte(value>>(8u*n));
-        s.memory.write(address,event.written);s.gp[4]=address;if(s.observe)s.observe(event);
+        at(pc);s.push(pc,value);
     }
     std::uint32_t pop(std::uint32_t pc){at(pc);const auto value=native_node_resource_value(s.memory,s.gp[4]);s.gp[4]+=4u;return value;}
     std::uint32_t touch(const NativeTu15NodeDescriptorLookup&){
@@ -76,6 +74,8 @@ template<class State,class Call,class Before=Noop>bool bridge(State&s,Call call,
         if((c->first_trace&&*c->first_trace)||(c->second_trace&&*c->second_trace)||(s.observe&&!c->observation_only_stores))return false;
         for(const auto pc:c->service_sites)if(pc>=0x1e3150u&&pc<=0x1e31d3u)return false;
     }
+    if constexpr(std::is_same_v<Before,Noop>)
+        if(native_frame_descriptor_nodes::invoke(s,s.gp,s.flags,{s.gp[2],0,0}))return true;
     Adapter<State,Call,Before>adapter{s,call,before,s.gp[4]};
     native_tu15_node_descriptor_lookup(s.memory,adapter,[&](auto phase,const auto&d){adapter.progress(phase,d);});return true;
 #endif

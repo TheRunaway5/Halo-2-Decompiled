@@ -28,7 +28,7 @@ struct DefaultLighting { __m128 first, second; std::uint16_t status; };
 // overlap those constants; extended sine/cosine and spills retain source order.
 inline DefaultLighting initialize(SourcePhysicsContactMemory& memory, std::uint32_t output,
     std::uint32_t stack, std::uint32_t saved_si, std::uint16_t status,
-    const SourcePhysicsContactRecordObserver& observe) {
+    const auto& observe) {
     const auto get = [&](std::uint32_t at) { return read(memory,at); };
     const auto put = [&](std::uint32_t offset,std::uint32_t bits,std::uint32_t pc,unsigned width=4) {
         store(memory,output+offset,bits,width,pc,observe);
@@ -94,16 +94,19 @@ inline FilteredLookup filtered_lookup(const SourcePhysicsContactMemory& memory,s
     if(out.flag_operand)out.value=read(memory,row+8u);
     return out;
 }
+template<class State> void initialize_frame(State& state,const auto& writes) {
+    const auto stack=state.gp[4],output=state.gp[0];
+    const auto result=initialize(state.memory,output,stack,state.gp[6],state.fp.status,writes);
+    state.gp[1]=output+0x1cu;state.gp[2]=0xffffffffu;
+    state.gp[6]=read(state.memory,stack-4u);
+    state.xmm[0]=result.first;state.xmm[1]=result.second;
+    state.fp.status=(state.fp.status&~0x600u)|(result.status&0x600u);
+    state.flags.logic(0xffffffffu,4);(void)read(state.memory,stack);state.gp[4]=stack+4u;
+}
 template<class State> void bridge(State& state,std::uint32_t entry) {
     const auto stack=state.gp[4];
     if(entry==0x2c390u) {
-        const auto output=state.gp[0];
-        const auto result=initialize(state.memory,output,stack,state.gp[6],state.fp.status,state.observe);
-        state.gp[1]=output+0x1cu;state.gp[2]=0xffffffffu;
-        state.gp[6]=read(state.memory,stack-4u);
-        state.xmm[0]=result.first;state.xmm[1]=result.second;
-        state.fp.status=(state.fp.status&~0x600u)|(result.status&0x600u);
-        state.flags.logic(0xffffffffu,4);(void)read(state.memory,stack);state.gp[4]=stack+4u;
+        initialize_frame(state,state.observe);
     } else if(entry==0xe7bc0u) {
         const auto result=object_flag(state.memory,state.gp[0]);
         state.gp[0]=result.value;state.gp[1]=result.pool;state.gp[2]=result.rows;

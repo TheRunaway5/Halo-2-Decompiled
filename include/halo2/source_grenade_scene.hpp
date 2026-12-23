@@ -5,6 +5,7 @@
 #include <memory>
 
 namespace halo2 {
+namespace detail { class LocalPresentationAdapters; }
 class CollisionWorld;
 // Native high-refresh presentation between completed simulation snapshots.
 // Only the same released full owner/definition/type may share a position
@@ -89,6 +90,8 @@ public:
     const std::vector<SourceGrenadeDraw>& draw_view(std::int32_t render_frame,
                                                   const SourceObjectViewLod&);
 private:
+    friend class detail::LocalPresentationAdapters;
+    void attach_presentation(detail::LocalPresentationAdapters&);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

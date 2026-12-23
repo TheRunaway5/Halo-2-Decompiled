@@ -105,12 +105,21 @@ function(halo2_native_operand_source output source)
         native_particle_observer_lod_replacements.py native_particle_location_emitters_replacements.py native_particle_location_entry_replacements.py native_particle_birth_prefix_replacements.py native_particle_birth_placement_replacements.py native_particle_birth_interface_replacements.py native_emitter_transform_replacements.py native_emitter_emission_replacements.py native_emitter_orientation_replacements.py native_collection_filter_world_replacements.py native_soa_support_world_replacements.py native_swept_support_world_replacements.py
         native_particle_system_update_replacements.py native_particle_system_attachment_replacements.py native_particle_system_selection_replacements.py native_particle_system_contact_basis_replacements.py native_particle_system_velocity_basis_replacements.py native_particle_drain_counts_replacements.py native_particle_contact_walk_replacements.py native_particle_contact_flags_replacements.py native_particle_contact_query_replacements.py native_particle_contact_response_replacements.py native_particle_contact_actions_replacements.py native_particle_location_update_replacements.py
         native_particle_location_prepare_replacements.py
+        native_frame_attachment_lens.py
+        native_frame_move_unit.py native_frame_move_11ece0.py native_frame_move_queries.py
+        native_frame_animation.py native_frame_move_services.py native_frame_update_axes.py
+        native_frame_animation_queries.py native_frame_update_queries.py
+        native_frame_display.py native_frame_player_commands.py native_frame_update_motion.py
+        native_frame_update_common.py native_frame_control_projection.py
+        native_frame_update_actions.py native_frame_world_update.py native_frame_object_fields.py
+        native_frame_prediction.py
         native_particle_velocity_properties_replacements.py
         native_particle_velocity_direction_replacements.py
         native_particle_velocity_angles_replacements.py
         native_particle_velocity_remaining_replacements.py
         native_damage_update_entry_replacements.py native_damage_update_return_replacements.py native_damage_update_sections_replacements.py
         native_live_object_damage_tail_replacements.py
+        native_object_motion_tail_replacements.py
         native_biped_impulse_mass_replacements.py
         native_biped_marker_selection_replacements.py
         native_damage_update_notification_replacements.py native_damage_update_vitality_gate_replacements.py
@@ -148,6 +157,41 @@ function(halo2_native_operand_source output source)
         native_world_shape_properties_replacements.py
         native_gsk_contact_pair_frame_replacements.py
         native_vehicle_x87_dispatch_331ecb_replacements.py
+        native_vehicle_remainder_replacements.py
+        native_world_float_control_replacements.py
+        native_frame_update_support.py
+        native_vehicle_controller_replacements.py
+        native_vehicle_motion_updates.py
+        native_physics_wake_replacements.py
+        native_component_updates_tu15.py
+        native_world_contact_creation_replacements.py
+        native_world_contact_records_replacements.py
+        native_world_contact_pair_replacements.py
+        native_world_contact_speed_replacements.py
+        native_world_contact_surface_replacements.py
+        native_world_contact_response_replacements.py
+        native_world_shape_dispatch_replacements.py
+        native_world_contact_slots_replacements.py
+        native_world_shape_vectors_replacements.py
+        native_world_object_queries_replacements.py
+        native_world_contact_properties_replacements.py
+        native_world_contact_notification_replacements.py
+        native_world_update_queries_replacements.py
+        native_live_hull_update_replacements.py
+        native_live_object_update_replacements.py
+        native_pose_motion_replacements.py
+        native_control_vectors_replacements.py
+        native_model_bitmap_instructions.py
+        native_model_lightmap_queries.py
+        native_model_lightmap_hits.py
+        native_render_records.py
+        native_shadow_frame_table.py
+        native_frame_shadow_culling.py
+        native_seat_candidate_replacements.py
+        native_effect_vectors_replacements.py
+        native_solver_hull_facets_replacements.py
+        native_solver_hull_owner_replacements.py
+        native_body_updates_tu15.py
         native_vehicle_velocity_bc200_replacements.py
         native_vehicle_motion_prologue_20e350_replacements.py
         native_vehicle_wheel_offset_20e414_replacements.py
@@ -172,7 +216,7 @@ function(halo2_native_operand_source output source)
         native_mappack11_crt_replacements.py
         native_mappack11_virtual_alloc_replacements.py
         native_object_function_evaluate_replacements.py
-        native_player_lifetime_replacements.py
+        native_player_lifetime_replacements.py native_frame_multiplayer_tick.py native_frame_multiplayer_rules.py
         native_vehicle_contact_weight_20f209_replacements.py
         native_vehicle_slip_impulse_20f2d7_replacements.py
         native_vehicle_contact_release_call_20f8f4_replacements.py
@@ -188,6 +232,9 @@ function(halo2_native_operand_source output source)
         native_body_destruction_replacements.py
         native_vehicle_marker_emission_1e1200_replacements.py
         native_vehicle_pose_update_b9770_replacements.py
+        native_vehicle_component_update_replacements.py
+        native_vehicle_motion_update_replacements.py
+        native_frame_vehicle_flight.py
         native_vehicle_marker_matrix_bad60_replacements.py
         native_damage_update_flag_route_replacements.py native_damage_update_amounts_replacements.py
         native_damage_update_shield_recovery_replacements.py
@@ -201,6 +248,12 @@ function(halo2_native_operand_source output source)
         native_particle_cleanup_251650_replacements.py
         native_live_support_curve_17f8a0_replacements.py
         native_vehicle_function_opening_replacements.py
+        native_vehicle_function_values.py native_frame_effect_runtime.py
+        native_frame_effect_combat.py
+        native_frame_backwash_effect.py
+        native_frame_backwash_update.py
+        native_frame_backwash_probe.py
+        native_frame_waterworks_damage.py
         native_projectile_timer_fdf59_replacements.py
         native_projectile_ricochet_replacements.py
         native_projectile_material_lookup_replacements.py
@@ -208,6 +261,7 @@ function(halo2_native_operand_source output source)
         native_first_person_activity_replacements.py
         native_weapon_body_activity_replacements.py
         native_weapon_overlay_query_replacements.py
+        native_frame_update_variants.py
         native_weapon_magazine_tick_replacements.py
         native_weapon_clip_lookup_replacements.py
         native_weapon_reserve_spend_replacements.py
@@ -406,6 +460,9 @@ function(halo2_native_operand_source output source)
         native_lens_draw_packet_seam_replacements.py
         native_lens_draw_device_growth_replacements.py
         native_lens_draw_zero_state_replacements.py
+        native_lens_frame_setup.py native_lens_frame_projection.py
+        native_lens_frame_device.py native_lens_frame_draw.py
+        native_lens_frame_texture.py
         native_lens_world_pass_handoff_replacements.py
         native_weapon_owner_107080_replacements.py
         native_weapon_inventory_slot_107020_replacements.py
@@ -441,6 +498,7 @@ function(halo2_native_operand_source output source)
         native_particle_observer_lens_replacements.py
         native_collision_pair_2f88d0_replacements.py
         native_convex_process_prefix_2f8b60_replacements.py
+        native_moving_shape_frame_replacements.py
         native_collision_cache_309060_replacements.py
         native_collision_cache_305560_contact_replacements.py
         native_contrail_vertex_emission_replacements.py
@@ -477,8 +535,22 @@ function(halo2_native_operand_source output source)
         endif()
     endforeach()
     set(preparation_script "${CMAKE_CURRENT_SOURCE_DIR}/tools/specialize_native_operands.py")
+    if(relative STREQUAL "physics/vehicles/physics_vehicle_motion_generated.cpp")
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_vehicle_transforms_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_backwash_motion.py")
+    elseif(relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_WORLD_SOURCE)
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_world_collision_update_replacements.py")
+    endif()
     set(preparation_flags)
-    if(relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_SOURCES)
+    if(relative STREQUAL "physics/vehicles/physics_vehicle_contact_state_tu15_generated.cpp" OR
+       relative STREQUAL "physics/physics_phantom_force_tu15_generated.cpp")
+        # These TU1.5-only providers have no selected() relocation table.
+        set(preparation_script "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_vehicle_contact_updates_tu15.py")
+        set(binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_phantom.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_turf_forces.py")
+    elseif(relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_SOURCES)
         list(APPEND binding_helpers "${preparation_script}")
         set(preparation_script "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_object_lookup_production.py")
         if(HALO2_SPECIALIZE_NATIVE_OPERANDS AND NOT relative IN_LIST HALO2_NATIVE_OBJECT_LOOKUP_RAW_SOURCES)
@@ -511,6 +583,7 @@ function(halo2_native_operand_source output source)
     elseif(relative IN_LIST HALO2_NATIVE_STOCK_HOSTILITY_SOURCES)
         list(APPEND preparation_flags --bind-stock-hostility-children)
         if(relative STREQUAL "gameplay/multiplayer/source_multiplayer_engines_tu15_generated.cpp")
+            list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_world_command.py")
             list(APPEND preparation_flags --bind-file-seek)
         endif()
         if(NOT HALO2_SPECIALIZE_NATIVE_OPERANDS)
@@ -592,8 +665,73 @@ function(halo2_native_operand_source output source)
             list(APPEND preparation_flags --without-operand-specialization)
         endif()
     endif()
+    if(relative STREQUAL "physics/runtime/physics_world_runtime_generated.cpp" OR
+       relative STREQUAL HALO2_NATIVE_MAP_WORLD_CRT_SOURCE)
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_world_command.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_world_queries.py"
+        )
+    endif()
+    if(relative STREQUAL "gameplay/units/source_damage_delivery_runtime_generated.cpp")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_damage_delivery.py")
+    endif()
+    if(relative STREQUAL "gameplay/objects/source_sandbox_special_tu15_generated.cpp")
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_sandbox_aim.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_waterworks_damage.py")
+    endif()
+    if(relative STREQUAL "rendering/renderer/source_scene_device_constructor_tu15_generated.cpp" OR
+       relative STREQUAL "rendering/shadows/source_shadow_frame_tu15_generated.cpp")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_volume_submission.py")
+    endif()
+    if(relative STREQUAL "rendering/effects/source_contrail_geometry_tu15_generated.cpp")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_contrail.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_COMBAT_ACTION_SOURCE OR
+       relative STREQUAL "gameplay/units/death_cycle_runtime_tu15_generated.cpp")
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_effect_update.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/runtime/native_tu15_frame_effect_update_state.hpp")
+    endif()
+    if(relative STREQUAL "gameplay/units/death_cycle_runtime_tu15_generated.cpp")
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_scene_callbacks.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_death_bodies.py")
+    endif()
+    if(relative STREQUAL "rendering/renderer/source_scene_device_constructor_tu15_generated.cpp" OR
+       relative STREQUAL "gameplay/multiplayer/source_multiplayer_engines_tu15_generated.cpp" OR
+       relative STREQUAL "gameplay/objects/source_sandbox_special_tu15_generated.cpp")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_scene_callbacks.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE)
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_scene_callbacks.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_update_callbacks.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_update_bodies.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_backwash_live.py")
+    endif()
+    if(relative STREQUAL "gameplay/multiplayer/source_multiplayer_engines_tu15_generated.cpp" OR
+       relative STREQUAL "gameplay/units/death_cycle_runtime_tu15_generated.cpp" OR
+       relative STREQUAL "gameplay/units/source_combat_action_tu15_generated.cpp" OR
+       relative STREQUAL "rendering/effects/source_effect_particle_draw_tu15_generated.cpp" OR
+       relative STREQUAL "rendering/renderer/source_scene_device_constructor_tu15_generated.cpp" OR
+       relative STREQUAL "runtime/source_map_world_support_tu15_generated.cpp")
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_move_contacts.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_effect_runtime.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_decals.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_map_routes.py")
+    endif()
+    if(relative STREQUAL HALO2_NATIVE_MAP_WORLD_CRT_SOURCE)
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_map_support.py")
+    endif()
     if(relative STREQUAL "physics/runtime/physics_world_runtime_generated.cpp")
         list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_world_contacts.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_world_factory.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_world_setup.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_world_heap.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_world_observed.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_body_property_replacements.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_observed_world_manager_grid_replacements.py")
     endif()
@@ -608,6 +746,16 @@ function(halo2_native_operand_source output source)
        relative STREQUAL "rendering/effects/source_lens_draw_tu15_generated.cpp" OR
        relative STREQUAL "rendering/models/source_model_render_tu15_generated.cpp")
         list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_model_color_production.py")
+    endif()
+    if(relative STREQUAL "rendering/models/source_model_render_tu15_generated.cpp")
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_move_contacts.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_model_render.py")
+    endif()
+    if((relative STREQUAL "rendering/models/source_model_render_tu15_generated.cpp" OR
+        relative STREQUAL HALO2_NATIVE_MAP_WORLD_CRT_SOURCE) AND
+       EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_object_sound.py")
+        list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_object_sound.py")
     endif()
     if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE OR
        relative STREQUAL HALO2_NATIVE_CRT_ALLOCATION_FIXED_SOURCE)
@@ -628,9 +776,17 @@ function(halo2_native_operand_source output source)
        relative STREQUAL "rendering/shadows/source_shadow_frame_tu15_generated.cpp")
         list(APPEND binding_helpers "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_tu15_dominant_axis_replacements.py")
     endif()
+    if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE)
+        list(APPEND binding_helpers
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_vehicle_command.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_impact.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_object_contact.py")
+    endif()
     if(relative STREQUAL HALO2_NATIVE_LIVE_SUPPORT_SOURCE OR relative STREQUAL HALO2_NATIVE_MAP_WORLD_CRT_SOURCE)
         list(APPEND binding_helpers
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_surface_distance_replacements.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_move_contacts.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_frame_decals.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_polygon_clip_replacements.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_surface_unproject_replacements.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/native_bsp_surface_scan_replacements.py"

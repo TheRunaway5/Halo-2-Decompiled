@@ -15,6 +15,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_item_pickup_systems.hpp"
+#include "physics/runtime/native_tu15_frame_object_body.hpp"
 
 namespace halo2::native_item_pickup_detail {
 using native_object_tick_detail::Trace;
@@ -188,7 +189,9 @@ template<class State,class Children,class Dispatch> struct Adapter : Port<State>
     // The equipment.
     std::uint32_t equipment(Kept &kept,std::uint32_t) {                                                  // PUSH 8; CALL BCDF0; MOV EBP,EAX
         auto &gp=this->gp;
-        put(0x153a55u,logic::equipment_mask);routed(0x153a57u,0xbcdf0u,4u,kept);
+        put(0x153a55u,logic::equipment_mask);
+        if(native_frame_object_body::transfer_port(*this,0x153a57u,0x153a5cu)){depth-=4u;refresh(kept);}
+        else routed(0x153a57u,0xbcdf0u,4u,kept);
         return kept.subject=gp[ebp]=gp[eax];
     }
     bool found(std::uint32_t v){this->test32(v);return v!=0u;}                                               // TEST EBP,EBP

@@ -82,9 +82,42 @@ void exercise(const CollisionWorld &composed, const CollisionWorld &flat) {
       }
     }
 }
+void forge_layers() {
+  // Use one face per layer. Different trees can choose either of the
+  // duplicated faces in mesh() when comparing views of different sizes.
+  const auto layer = [](float z) {
+    return std::vector<CollisionTriangle>{{{0, 0, z}, {1, 0, z}, {0, 1, z}, 0, 0, {}, {0, 0, 1}}};
+  };
+  auto placed = layer(1);
+  placed.front().source = {-1, CollisionSurfaceIdentity::forge_record, 0};
+  const auto base = std::make_shared<const CollisionWorld>(layer(0));
+  const auto props = layer(.5f);
+  auto views = CollisionWorld::compose(base, {{}, {}, props, placed}, {});
+  const Vec3 top{.125f, .125f, 2}, down{0, 0, -1};
+  const auto previous = views.fixed;
+  const auto host = views.all->raycast(top, down, 3);
+  check(host && same(host->distance, 1.f) &&
+            host->source.record == CollisionSurfaceIdentity::forge_record,
+        "Placed solids must precede farther props");
+  compare(host, views.fixed->raycast(top, down, 3));
+  const auto editor = views.all->raycast_without_forge(top, down, 3);
+  check(editor && same(editor->distance, 1.5f), "Editor ray must retain prop collision");
+  compare(views.fixed->raycast_without_forge(top, down, 3), base->raycast(top, down, 3));
+  check(!views.all->raycast(host->position, {0, 0, 1}, 3),
+        "A segment leaving a placed surface must not hit that surface");
+  for (auto &face : placed)
+    face.a.z = face.b.z = face.c.z = .25f;
+  views = CollisionWorld::compose(views.bsp, {{}, {}, props, placed},
+                                 {std::move(views.fixed), std::move(views.all), true});
+  const auto moved = views.fixed->raycast(top, down, 3);
+  check(moved && same(moved->distance, 1.75f), "Same-count edit kept stale Forge geometry");
+  compare(editor, views.all->raycast(top, down, 3));
+  compare(host, previous->raycast(top, down, 3));
+}
 } // namespace
 int main() {
   try {
+    forge_layers();
     const auto bsp = mesh(0, 16, 0), scenery = mesh(16, 7, .3f),
                devices = mesh(23, 5, .6f), props = mesh(28, 8, .9f);
     std::vector<CollisionTriangle> fixed = bsp;

@@ -1,5 +1,7 @@
 # TU1.5-only constraint cleanup and force-delivery composition.
-add_library(halo2_physics_vehicle_constraint_cleanup STATIC src/physics/vehicles/physics_vehicle_constraint_cleanup_tu15_generated.cpp)
+include("${CMAKE_CURRENT_LIST_DIR}/NativeFramePhantom.cmake")
+halo2_native_phantom_callbacks(constraint_cleanup_source physics/vehicles/physics_vehicle_constraint_cleanup_tu15_generated.cpp)
+add_library(halo2_physics_vehicle_constraint_cleanup STATIC "${constraint_cleanup_source}")
 target_include_directories(halo2_physics_vehicle_constraint_cleanup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(halo2_physics_vehicle_constraint_cleanup PUBLIC cxx_std_20)
 target_link_libraries(halo2_physics_vehicle_constraint_cleanup PUBLIC halo2_physics_vehicle_contact_state)

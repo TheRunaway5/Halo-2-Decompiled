@@ -19,6 +19,7 @@ template<class F> void eventually(F f,std::source_location location=std::source_
   if(!f())throw std::runtime_error("Account worker timed out at line "+std::to_string(location.line()));
 }
 }
+void check_theater_service(const std::shared_ptr<halo2::DiscordLogin> &);
 int main() {
   try {
     std::string browser;
@@ -38,6 +39,7 @@ int main() {
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, 2000L); curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, discard);
     check(curl_easy_perform(curl.get()) == CURLE_OK, "Discord fixture callback failed");
     eventually([&] { return login->authorization().has_value(); });
+    check_theater_service(login);
     OnlineAccountOptions options; options.endpoint="https://account.example"; options.poll_interval=std::chrono::milliseconds(10);
     const std::string token(43,'s');
     std::atomic<unsigned> posts{}, deletes{}; std::atomic<bool> entered{}, block{}, release{};

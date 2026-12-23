@@ -1,10 +1,13 @@
 #pragma once
 
 #include "gameplay/objects/native_tu15_object_record_ratio_ordered.hpp"
+#include "physics/runtime/native_tu15_collision_ray_arguments.hpp"
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 
 namespace halo2::native_projectile_ray_query {
+using native_collision_ray_detail::Arguments;
+using native_collision_ray_detail::PreparedArguments;
 
 namespace detail {
 using physics_world_runtime_detail::WorldState;
@@ -36,7 +39,8 @@ class Frame {
 public:
     explicit Frame(WorldState &state) : state(state) {}
 
-    void prepare() {
+    Arguments prepare() {
+        Arguments request{};
         at(0x101030u); gp[esp] = flags.minus(gp[esp], 0x34u, 4);
         gp[edx] = read(0x101033u, 0x4ecbd0u);
         gp[edx] = read(0x101039u, gp[edx] + 0x44u);
@@ -56,21 +60,29 @@ public:
         gp[ebp] = read(0x101066u, gp[edx] + gp[eax] + 8u);
         gp[edx] = read(0x10106au, stack(0x44u));
         gp[eax] = read(0x10106eu, gp[ebx] + 0x140u);
-        push(0x101074u, gp[edx]);
-        push(0x101075u, gp[ecx]);
+        request.result = gp[edx];
+        push(0x101074u, request.result);
+        request.ignore_second = gp[ecx];
+        push(0x101075u, request.ignore_second);
         at(0x101076u); gp[esi] = gp[ebx] + 0x64u;
-        push(0x101079u, gp[eax]);
+        request.ignore_first = gp[eax];
+        push(0x101079u, request.ignore_first);
         write_delta(0x10107au, 0x34u);
         xmm[0] = scalar(0x101080u, gp[edi] + 4u);
         xmm[0] = native_tu15_leaves::ordered_difference_ss(xmm[0], scalar(0x101085u, gp[esi] + 4u));
         at(0x10108au); gp[eax] = stack(0x34u);
-        push(0x10108eu, gp[eax]);
+        request.displacement = gp[eax];
+        push(0x10108eu, request.displacement);
         write_delta(0x10108fu, 0x3cu);
         xmm[0] = scalar(0x101095u, gp[edi] + 8u);
         xmm[0] = native_tu15_leaves::ordered_difference_ss(xmm[0], scalar(0x10109au, gp[esi] + 8u));
-        push(0x10109fu, gp[esi]);
-        push(0x1010a0u, 0x2480000fu);
+        request.origin = gp[esi];
+        push(0x10109fu, request.origin);
+        request.mask = 0x2480000fu;
+        push(0x1010a0u, request.mask);
         write_delta(0x1010a5u, 0x48u);
+        request.entry_esp = gp[esp] - 4u;
+        return request;
     }
 
     std::uint32_t route() {
@@ -102,7 +114,7 @@ public:
 };
 } // namespace detail
 
-inline void prepare(physics_world_runtime_detail::WorldState &state) { detail::Frame(state).prepare(); }
+inline Arguments prepare(physics_world_runtime_detail::WorldState &state) { return detail::Frame(state).prepare(); }
 inline std::uint32_t route(physics_world_runtime_detail::WorldState &state) { return detail::Frame(state).route(); }
 
 template<bool Hit>
@@ -113,6 +125,35 @@ void invoke_primary(State &state, Ray ray) {
     state.instruction_literal(0x1010abu);
     native_two_bone_solve::push_word(state, 0x1010abu, 0x1010b0u);
     ray(state);
+}
+
+// 1010AB is an ordinary CALL with a visible return word. Keep the full
+// instruction service and scalar argument reads for traced or untrusted
+// entries. Only an ordinary write can use the callback-free fast path.
+template<class State, class Ray>
+void invoke_prepared(State &state, const Arguments &request, Ray ray) {
+    constexpr std::uint32_t site = 0x1010abu, next = 0x1010b0u;
+    std::uint32_t *cursor{};
+    const auto admitted = [&] {
+        if (state.image != SourcePhysicsContactImage::TitleUpdate15 || state.active_mmx) return false;
+        if (!state.services.instruction) return !state.observe;
+        if (!state.instruction_cursor) return native_census_detail::uncursored(state, site, site);
+        const auto *policy = state.live_instruction_cursor();
+        return policy && State::has_literal_service_sites(*policy) &&
+               native_object_tick_detail::admitted(state, site, site, cursor, false);
+    };
+    if (!admitted()) return invoke_primary(state, ray);
+    if (cursor) *cursor = site;
+    const auto address = state.gp[4] - 4u;
+    if (std::endian::native == std::endian::little && !state.observe &&
+        state.memory.try_callback_free_write(address, std::as_bytes(std::span{&next, 1}))) {
+        state.gp[4] = address;
+    } else {
+        native_two_bone_solve::push_word(state, site, next);
+        // A store observer may have armed a trace or replaced its cursor.
+        if (!admitted()) return ray(state);
+    }
+    PreparedArguments::deliver(state, request, ray);
 }
 
 } // namespace halo2::native_projectile_ray_query

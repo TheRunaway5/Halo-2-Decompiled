@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
+#include "physics/runtime/native_tu15_frame_collision_ray.hpp"
 #include "rendering/effects/native_tu15_particle_contact_walk.hpp"
 
 namespace halo2::native_particle_contact_query_detail {
@@ -105,14 +106,17 @@ struct ContactQuery {
 
     void trace_collision() {
         port.push(call, 0x2c3090u);
-        auto child = [&](State &state) { dispatch(state, query, call); };
-        try {
-            port.call_child(query, child);
-        } catch (...) {
-            gp = port.s.gp;
-            flags = port.s.flags;
-            throw;
-        }
+        auto child = [&](State &state) {
+            // 2C3034 used ESP+B0 before the six arguments and return
+            // word. Origin and displacement remain in EDX and ECX.
+            const auto &g = state.gp;
+            const native_frame_collision_ray::Arguments args{
+                g[esp], g[eax], g[edx], g[ecx], g[ebx], g[ebx], g[esp] + 28 + 0xb0};
+            if (!native_frame_collision_ray::Scope::invoke(state, call, args, port.trace != nullptr))
+                dispatch(state, query, call);
+        };
+        // call_child also publishes the stopped child's GP and flags.
+        port.call_child(query, child);
     }
 
     Resume run() {

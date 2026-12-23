@@ -58,8 +58,13 @@ def hardware_with_input_controls(scratch, *, customize=None):
     default:throw std::runtime_error("Invalid observer register");
    }
   };''')
-    source = replace_once(source, '''  while((std::uint32_t(r.rip)!=boundary&&std::uint32_t(r.rip)!=return_address)||
-        (!fault.is_null()&&!read_fault_observed&&std::uint32_t(r.rip)==fault.at("instruction").get<std::uint32_t>())){
+    # The shared tracer now counts boundary visits. These fixtures supply
+    # their own zero-based before_repeat plus the declared operand fault.
+    source = replace_once(source, '''  for(;;){
+   const auto active_pc=std::uint32_t(r.rip);
+   const bool pending_fault=!fault.is_null()&&!read_fault_observed&&active_pc==fault.at("instruction").get<std::uint32_t>();
+   if(active_pc==boundary&&++boundary_occurrences==stop_occurrence&&!pending_fault)break;
+   if(active_pc==return_address&&!pending_fault)break;
    const auto it=instructions.find''', '''  while(std::uint32_t(r.rip)!=return_address){
    const auto current=std::uint32_t(r.rip);
    if(fault.is_null()&&current==boundary&&hits++==before_repeat)break;

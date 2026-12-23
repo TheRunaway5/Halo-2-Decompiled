@@ -6,11 +6,29 @@ import sys
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
-from native_geometry_request_replacements import install_native_geometry_request,install_native_geometry_publish,PREFIX,PUBLISH_PREFIX,canonical_body
+from native_geometry_request_replacements import (
+    install_native_geometry_request,install_native_geometry_publish,install_geometry_schedule,
+    PREFIX,PUBLISH_PREFIX,PREDICT_PREFIX,REQUEST_EVENT,canonical_body,
+)
 from native_bsp_cluster_replacements import install_native_bsp_cluster_flood
 
 
 class Bindings(unittest.TestCase):
+    def test_geometry_schedule(self):
+        source=(ROOT/'src/physics/physics_live_support_tu15_generated.cpp').read_text()
+        self.assertEqual(source,install_geometry_schedule(source))
+        for address,hook in (('1307c0',PREDICT_PREFIX),('130980',REQUEST_EVENT)):
+            body=re.search(r'static void run_'+address+r'\(WorldState &s\) \{.*?\n\}',source,re.S)[0]
+            self.assertEqual(body.count(hook),1)
+            original=canonical_body(body)
+            self.assertNotIn(hook,original)
+            self.assertEqual(source,install_geometry_schedule(source.replace(body,original)))
+            for selected in (body,original):
+                changed=selected.replace('s.flags.minus','s.flags.plus',1)
+                self.assertNotEqual(selected,changed)
+                with self.assertRaises(ValueError):install_geometry_schedule(source.replace(body,changed))
+            with self.assertRaises(ValueError):install_geometry_schedule(source.replace(body,''))
+
     def test_publication_full_body(self):
         source=(ROOT/'src/physics/physics_live_support_tu15_generated.cpp').read_text()
         self.assertEqual(source,install_native_geometry_publish(source))

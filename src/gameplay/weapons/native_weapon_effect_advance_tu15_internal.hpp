@@ -3,7 +3,8 @@
 // Lower update/selection/retirement owners execute through their actual ABI.
 #include "native_weapon_effect_event_frame_tu15_internal.hpp"
 
-void advance_effect_event(Memory &m,Abi &a,const Observer &o,const Services &s) {
+void advance_effect_event(Memory &m,Abi &a,const Observer &o,const Services &s,
+                          const native_frame_effect_update::Inputs *input = nullptr) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};
     IteratorRegisters r{a.gp,a.eflags};
     const auto low=[&](unsigned reg,std::uint32_t value,unsigned width=1) {
@@ -16,16 +17,13 @@ void advance_effect_event(Memory &m,Abi &a,const Observer &o,const Services &s) 
         a.eflags|=(old>>(bits-1u))&1u;
     };
 
-    static const bool reference = [] {
-        const auto *value = std::getenv("HALO2_REFERENCE_WEAPON_EFFECT_EVENT_ADVANCE");
-        return value && *value;
-    }();
-    if (!reference && (!s.instruction || s.immutable_instruction_cursor.identifies(s)) &&
+    if (!effect_event_advance::reference_mode() && (!s.instruction || s.immutable_instruction_cursor.identifies(s)) &&
         native_model_marker_lookup_detail::protocol(s, o)) {
         try {
-            effect_event_advance::Frame(m, a, o, s).run();
+            effect_event_advance::Frame(m, a, o, s).run(input);
             return;
         } catch (effect_event_advance::Resume next) {
+            if (input) input->finish();
             switch (next.pc) {
             case 0x17c145u: goto resume_17c145;
             case 0x17c148u: goto resume_17c148;
@@ -110,6 +108,7 @@ void advance_effect_event(Memory &m,Abi &a,const Observer &o,const Services &s) 
             throw;
         }
     }
+    if (input) input->finish();
     instruction(0x17c140);a.gp[0]=read(m,0x4f720c);
 resume_17c145:
     instruction(0x17c145);a.gp[1]=read(m,a.gp[0]+0x44);

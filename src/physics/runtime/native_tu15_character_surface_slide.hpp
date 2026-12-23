@@ -7,6 +7,7 @@
 // HALO2_VERIFY_CHARACTER_SURFACE_SLIDE=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "physics/runtime/native_tu15_character_surface_slide_systems.hpp"
+#include "physics/runtime/native_tu15_slide_contacts.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 #include <atomic>
@@ -152,6 +153,15 @@ inline void set_high_byte(std::uint32_t &reg, std::uint32_t v) { reg = (reg & 0x
 template<class State, class Direct>
 struct Adapter : Port<State> {
     Direct &direct;
+    using Contacts=native_slide_contacts::Calls<State>;
+    using Site=native_slide_contacts::Site;
+    bool direct_test(Site site,std::uint32_t radius,std::uint32_t flags,Kept& kept) {
+        const auto* calls=Contacts::available(*this);
+        if(!calls || !calls->test(calls->owner,this->s,this->gp,this->flags,
+                {site,kept.phys_ctx,kept.vel_ctx,kept.contact_ptr,radius,flags}))return false;
+        refresh(kept);
+        return true;
+    }
 
     Adapter(State &state, std::uint32_t *cursor, Trace<State> *trace, Direct &dir)
         : Port<State>(state, cursor, trace, {}), direct(dir) {}
@@ -524,6 +534,7 @@ struct Adapter : Port<State> {
 
     bool call_1fb120_pref(std::uint32_t def_0c, std::uint32_t pflags, Kept &kept) {
         auto &gp = this->gp;
+        if(direct_test(Site::preferred,def_0c,pflags,kept))return test_byte_nz(gp[eax]);
         this->push(0x1fa66eu, def_0c);
         gp[ecx] = kept.phys_ctx + 0x1cu;
         gp[ebx] = this->flags.right(pflags, 1u, 4, false);
@@ -631,6 +642,7 @@ struct Adapter : Port<State> {
 
     bool call_1fb120_slide(std::uint32_t def_0c, std::uint32_t pf_shr1, Kept &kept) {
         auto &gp = this->gp;
+        if(direct_test(Site::scan,def_0c,pf_shr1,kept))return test_byte_nz(gp[eax]);
         (void)this->read1(Access::slide_arg_use_vel, this->slot(0x7cu));
         this->push(0x1fa8deu, def_0c);
         (void)this->read4(Access::reload_scan_contact, this->slot(0x24u));
@@ -755,6 +767,13 @@ struct Adapter : Port<State> {
 
     void call_1fad40(std::uint32_t out_n, std::uint32_t pcnt, Kept &kept) {
         auto &gp = this->gp;
+        if(const auto* calls=Contacts::available(*this);
+           calls && calls->normal(calls->owner,this->s,gp,this->flags,
+                                  {kept.phys_ctx,kept.vel_ctx,pcnt,out_n})) {
+            refresh(kept);
+            this->s.xmm[6]=_mm_setzero_ps();
+            return;
+        }
         this->push(0x1fabadu, out_n);
         this->push(0x1fabaeu, pcnt);
         const std::uint32_t arg1_u32 = this->read4(Access::arg_use_vel_u32, this->slot(0x84u));
@@ -789,6 +808,7 @@ struct Adapter : Port<State> {
 
     bool call_1fb120_final(std::uint32_t def_0c, std::uint32_t pf2, Kept &kept) {
         auto &gp = this->gp;
+        if(direct_test(Site::final,def_0c,pf2,kept))return test_byte_nz(gp[eax]);
         this->push(0x1fac25u, def_0c);
         (void)this->read1(Access::final_arg_use_vel, this->slot(0x80u));
         gp[eax] = kept.phys_ctx + 0x1cu;

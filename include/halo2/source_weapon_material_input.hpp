@@ -11,6 +11,14 @@ public:
     SourceWeaponMaterialNames()=default;
     static SourceWeaponMaterialNames from_cache(const Cache &);
     std::optional<std::uint32_t> builtin(std::uint32_t authored) const;
+    // Object attachment scales use the same cache-local symbols as the
+    // material. Zero selects the slot default. An unknown scale stays unbound.
+    std::optional<std::uint32_t> attachment_scale(std::uint32_t authored,bool has_trigger) const {
+        if(!authored)return 0u;
+        const auto id=builtin(authored);
+        if(id && (source_weapon_shader_input(*id,{}) || (*id==0x0f000574u && has_trigger)))return id;
+        return {};
+    }
 private:
     static constexpr std::array<std::uint32_t,13> original_{
         0x030005a6u,0x040005a7u,0x09000568u,0x04000567u,0x03000577u,

@@ -272,6 +272,118 @@ void retained_object_sections() {
     plan.runs[0].first=0;
     need(reactivated==select(),"Failed selection destroyed its previous publication");
 }
+RenderModel expanded_model(unsigned size) {
+    auto m=model(size);
+    m.bones.resize(4,m.bones[0]);
+    for(unsigned i=0;i<size;++i) {
+        const auto j=i-i%5;
+        auto& v=m.mesh.vertices[i];
+        v.position=m.mesh.vertices[j].position;
+        // Match an expanded corner's deformation inputs, keeping its own
+        // material, UV, source part, original position and incident vector.
+        v.uv.x=float(i)/size;
+        v.incident.x=float(i);
+        m.vertex_origins.push_back({std::uint16_t(j%3),std::uint16_t(j/5)});
+        auto& b=m.skin[i];
+        b.bones={0,1,2,3};
+        switch((j/5)%6) {
+        case 0:b.weights={0,-0.f,0,-0.f};b.bones.fill(65535);break;
+        case 1:b.weights={1,0,0,0};break;
+        case 2:b.weights={.75f,.25f,0,0};break;
+        case 3:b.weights={.75f,0,.25f,0};break;
+        case 4:b.weights={.1f,.2f,.3f,.4f};break;
+        default:b.weights={.2f,.8f,-0.f,0};break;
+        }
+    }
+    // Deliberately collide by section/vertex with non-identical inputs.
+    m.mesh.vertices.at(21).normal.z=-0.f;
+    m.mesh.vertices.at(22).normal.z=0.f;
+    m.mesh.vertices.at(23).binormal.x=-.875f;
+    m.skin.at(24).weights[0]=.12f;
+    return m;
+}
+void streamed_poses() {
+    RestoreFp saved;
+    const auto m=expanded_model(4097);
+    std::array<Transform,4> world{};
+    ModelWorldPoseCache cache;
+    auto first=cache.update(m,world);
+    const auto* storage=first.vertices.data();
+    unsigned count{};
+    for(int round:{FE_TONEAREST,FE_DOWNWARD,FE_UPWARD,FE_TOWARDZERO})
+    for(unsigned mode:{0u,0x40u,0x8000u,0x8040u})
+    for(unsigned flags:{0u,1u,2u,4u,8u,16u,32u,63u}) {
+        saved.original.restore();
+        need(std::fesetround(round)==0,"Cannot select streamed skin rounding mode");
+        world[0].position.x=float(++count)*.3f;
+        world[1].basis[1].x=-.53f;
+        world[2].position.y=.275f;
+        world[3].position.z=std::bit_cast<float>(0x00000001u);
+        std::feclearexcept(FE_ALL_EXCEPT);
+        _mm_setcsr((_mm_getcsr()&~0x8040u&~0x3fu)|mode|flags|0x1f80u);
+        errno=EDOM;
+        const auto initial=Fp::get();
+        const auto fresh=skin_model_world_nodes(m,world);
+        const auto expected=Fp::get();
+        initial.restore();
+        const auto actual=cache.update_preserving_effects(m,world);
+        const auto observed=Fp::get();
+        equal(fresh,actual.vertices);
+        need(expected.same(observed),"Changed pose stream lost arithmetic effects");
+        need(!actual.reused && storage==actual.vertices.data(),"Changed pose replaced the immutable corner bank");
+    }
+    auto output=m.mesh.vertices;
+    auto palette=model_skin_world_palette(m,world);
+    ModelSkinStream stream;
+    need(stream.update(m,palette,output) && stream.unique_inputs()<size_t(m.skin.size()/3),
+         "Duplicate corners still ran duplicate deformation");
+    equal(output,skin_model_world_nodes(m,world));
+    const auto prior=output;
+    palette[1][0]=std::bit_cast<float>(0x7f800001u);
+    const auto state=Fp::get();
+    need(!stream.update(m,palette,output) && state.same(Fp::get()),"Nonfinite stream leaked a partial result");
+    equal(prior,output);
+    auto alternative=expanded_model(4097);
+    need(!stream.update(alternative,palette,output),"Unrelated immutable model inherited a skin stream");
+    alternative.skin[12].weights[1]=std::bit_cast<float>(1u);
+    ModelSkinStream unsupported;
+    need(!unsupported.update(alternative,palette,output),"DAZ-sensitive weight was treated as constant");
+    alternative.skin[12].weights[1]=.75f;
+    alternative.skin[12].bones[1]=65535;
+    need(!unsupported.update(alternative,palette,output),"Invalid skin influence reached a published stream");
+    equal(prior,output);
+    world[0].position.x=std::bit_cast<float>(0x7fc01234u);
+    const auto fallback=skin_model_world_nodes(m,world);
+    equal(fallback,cache.update_preserving_effects(m,world).vertices);
+    std::cout<<"PASS "<<count<<" changing poses on one bank, mixed weights, FP controls and exceptional fallbacks\n";
+}
+void benchmark_stream() {
+    const auto m=expanded_model(43854);
+    std::array<Transform,4> world{};
+    std::vector<double> full,streamed;
+    std::uint64_t checksum{};
+    const auto run=[&](bool compact) {
+        ModelWorldPoseCache cache;
+        for(unsigned i=0;i<3;++i){world[0].position.x=float(i);cache.update(m,world);}
+        const auto start=std::clock();
+        for(unsigned i=0;i<72;++i) {
+            world[0].position.x=.13f*float(i+19);
+            const auto use=[&](std::span<const Vertex> vertices) {
+                checksum+=std::bit_cast<std::uint32_t>(vertices[(i*29+11)%vertices.size()].position.x);
+            };
+            if(compact)use(cache.update(m,world).vertices);
+            else use(skin_model_world_nodes(m,world));
+        }
+        return double(std::clock()-start)/CLOCKS_PER_SEC;
+    };
+    for(unsigned i=0;i<7;++i) {
+        if(i&1){full.push_back(run(false));streamed.push_back(run(true));}
+        else{streamed.push_back(run(true));full.push_back(run(false));}
+    }
+    std::sort(full.begin(),full.end());std::sort(streamed.begin(),streamed.end());
+    std::cout<<"changing_full_cpu_seconds="<<full[3]<<" changing_stream_cpu_seconds="<<streamed[3]
+             <<" changing_pose_speedup="<<full[3]/streamed[3]<<" checksum="<<checksum<<'\n';
+}
 void benchmark() {
     const auto m=model(16384);const auto world=nodes();const std::array sections{2u,0u,2u,1u};
     std::vector<double> fresh,cached;std::uint64_t checksum{};
@@ -300,6 +412,7 @@ int main(int argc,char **argv)try {
     RestoreFp fp;Environment scalar("HALO2_REFERENCE_SCALAR_SKINNING"),verify("HALO2_VERIFY_SIMD_SKINNING");
     fp_contract();adjacent_cpu_frames();identities_and_diagnostics(scalar,verify);world_bank_validation();selection(scalar,verify);
     retained_object_sections();
-    if(argc==2 && std::string(argv[1])=="--require-speedup")benchmark();
+    streamed_poses();
+    if(argc==2 && std::string(argv[1])=="--require-speedup"){benchmark();benchmark_stream();}
     return 0;
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}

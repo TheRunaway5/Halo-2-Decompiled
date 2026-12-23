@@ -9,6 +9,7 @@
 // HALO2_REFERENCE_MATRIX_RESET=1 restores the translated body.
 // HALO2_VERIFY_MATRIX_RESET=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_quaternion_matrix.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_matrix_reset_systems.hpp"
 #include <emmintrin.h>
@@ -73,7 +74,9 @@ template<class State,class Route> struct Reset : Port<State> {
     // LEA EAX,[EDX+4]; CALL 144910; XORPS XMM0; LEA EAX,[EDX+28].
     void rotate(Kept &kept) {
         auto &gp=this->gp;
-        gp[eax]=gp[edx]+logic::rotation;this->call_routed(route,0x144cb3u,0x144cb8u,0x144910u);
+        gp[eax]=gp[edx]+logic::rotation;
+        if(!native_frame_quaternion_matrix::transfer_port(*this,0x144cb3u,0x144cb8u))
+            this->call_routed(route,0x144cb3u,0x144cb8u,0x144910u);
         kept={gp[edx],gp[esi]};this->s.xmm[0]=_mm_setzero_ps();gp[eax]=gp[edx]+logic::position;
         this->reached(Branch::reset);
     }

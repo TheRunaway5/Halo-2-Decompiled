@@ -1,5 +1,6 @@
 #pragma once
 #include "rendering/models/native_tu15_prt_helpers.hpp"
+#include "physics/runtime/native_tu15_frame_resource_resident.hpp"
 
 namespace halo2::prt_cache_detail {
 using prt_helpers_detail::read;
@@ -50,8 +51,10 @@ template<class State> void bridge(State& state) {
         state.gp[6] = array + selector * 0x5cu;
         state.gp[0] = 3; state.gp[1] = state.gp[6] + 0x38u;
         state.flags.plus(selector * 0x5cu, array, 4);
-        state.push(0x2361au, 0x2361fu);
-        state.required(0x2361au, 0x130980u, false);
+        if (!native_frame_resource_resident::transfer_live(state, 0x2361au, 0x2361fu, state.gp[1])) {
+            state.push(0x2361au, 0x2361fu);
+            state.required(0x2361au, 0x130980u, false);
+        }
         state.flags.logic(state.gp[0] & 255u, 1);
         if (state.gp[0] & 255u) {
             state.gp[7] &= 65535u;

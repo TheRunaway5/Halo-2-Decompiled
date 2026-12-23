@@ -2,7 +2,10 @@
 #include "halo2/physics_contact_runtime.hpp"
 #include "physics/runtime/native_tu15_raw_x87_scope.hpp"
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <utility>
 
 namespace halo2::native_mopp_ray_caller_detail {
@@ -27,10 +30,13 @@ template<class Before> struct HostedMemory {
 template<class Before> inline constexpr bool hosted_memory = false;
 template<class Before> inline constexpr bool hosted_memory<HostedMemory<Before>> = true;
 
-// Private TU1.5 caller-frame foundation. It owns physical caller storage and
-// observable ABI publication, not geometry decisions or instruction execution.
-// No production entry uses it yet; admission and the complete ray controller
-// must be qualified together before installing a default prefix.
+inline bool reference_words() noexcept {
+    static const bool enabled=std::getenv("HALO2_REFERENCE_FRAME_WORDS")!=nullptr;
+    return enabled;
+}
+
+// The ray, visibility and submission adapters share the same physical caller
+// storage, instruction cursor and completed-store observer.
 template<class State,class Before,class Io=DirectIo>class Frame {
 protected:
     State&s_;Before&before_;Io io_;
@@ -41,9 +47,28 @@ protected:
         if(!native_raw_x87_detail::skip_hook<Before>())io([&]{before_(s_,pc);});
     }
     std::uint32_t word(std::uint32_t address,unsigned width=4){
+        // The visibility walk repeatedly reads unaligned object fields. Load
+        // only the requested width on a complete ordinary page. Partial owners
+        // and crossing operands retain the provider's ordered access below.
+        if constexpr(std::endian::native==std::endian::little &&
+                     requires{s_.memory.direct_page(address,width);}) {
+            if(!reference_words() && !native_raw_x87_detail::scoped_access_reference())
+                if(const auto* page=s_.memory.direct_page(address,width)) {
+                    const auto* data=page->bytes+(address&4095u);
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+                    if(width==1 || width==2 || width==4)
+                        execution_accounting::RequiredCall::copied(s_.memory,address,width);
+#endif
+                    if(width==4){std::uint32_t v;std::memcpy(&v,data,4);return v;}
+                    if(width==2){std::uint16_t v;std::memcpy(&v,data,2);return v;}
+                    if(width==1)return std::to_integer<unsigned>(*data);
+                }
+        }
         std::array<std::byte,4>bytes{};
         if(!native_raw_x87_detail::direct_read(s_.memory,address,std::span(bytes).first(width)))
             io([&]{s_.memory.read(address,std::span(bytes).first(width));});
+        if constexpr(std::endian::native==std::endian::little)
+            return std::bit_cast<std::uint32_t>(bytes);
         std::uint32_t value{};
         for(unsigned n=0;n<width;++n)value|=std::to_integer<unsigned>(bytes[n])<<(8u*n);
         return value;

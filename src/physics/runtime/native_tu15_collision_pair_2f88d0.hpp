@@ -1,6 +1,11 @@
 #pragma once
 
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_pair_cache.hpp"
+#include "physics/runtime/native_tu15_frame_simplex.hpp"
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+#include "physics/runtime/native_tu15_frame_pair_return_evidence.hpp"
+#endif
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 
 namespace halo2::native_collision_pair_2f88d0_detail {
@@ -122,15 +127,32 @@ struct Pair : Port<State> {
             profile(begin_profile);
         }
     }
-    void pair_transforms() {
+    void seed_pair() {
+        auto &gp = this->gp;
+        guarded([&] { gp[eax] = local(0x2f8950u,0x10u); });
+        if (native_frame_pair_cache::seed(*this))
+            return;
+        guarded([&] {
+            gp[edx] = gp[esp] + 0x20u;
+            this->push(0x2f8958u,gp[edx]);
+            this->push(0x2f8959u,gp[ebx]);
+            this->push(0x2f895au,gp[eax]);
+            gp[ecx] = gp[esp] + 0x20u;
+        });
+        route(0x2f895fu,0x2f8964u,0x309060u);
+    }
+    void relative_transform(const native_frame_pair_cache::Agent *inputs = nullptr) {
         auto &gp = this->gp;
         guarded([&] {
-            gp[edi] = this->read(0x2f8909u,gp[ebp] + 12u,4);
-            gp[esi] = this->read(0x2f890cu,gp[ebp] + 8u,4);
+            gp[edi] = inputs ? inputs->other : this->read(0x2f8909u,gp[ebp] + 12u,4);
+            gp[esi] = inputs ? inputs->body : this->read(0x2f890cu,gp[ebp] + 8u,4);
             gp[edx] = this->read(0x2f890fu,gp[edi] + 8u,4);
             gp[ecx] = this->read(0x2f8912u,gp[esi],4);
             gp[eax] = this->read(0x2f8914u,gp[esi] + 8u,4);
             gp[ebx] = this->read(0x2f8917u,gp[edi],4);
+        });
+        if (native_frame_pair_cache::relative(*this)) return;
+        guarded([&] {
             gp[edx] = this->flags.plus(gp[edx],0x20u,4);
             this->push(0x2f891cu,gp[edx]);
             gp[eax] = this->flags.plus(gp[eax],0x20u,4);
@@ -139,13 +161,22 @@ struct Pair : Port<State> {
             gp[ecx] = gp[esp] + 0x28u;
         });
         route(0x2f8929u,0x2f892eu,0x2e4550u);
+    }
+    void shape_type() {
+        auto &gp = this->gp;
         std::uint32_t type{};
         guarded([&] {
             gp[edx] = this->read(0x2f892eu,gp[ebx],4);
             gp[ecx] = gp[ebx];
             type = this->read(0x2f8932u,gp[edx] + 0x14u,4);
         });
-        route(0x2f8932u,0x2f8935u,type);
+        if (!native_frame_pair_cache::shape_type<0x2f8932u>(*this, type))
+            route(0x2f8932u,0x2f8935u,type);
+    }
+    void pair_transforms(const native_frame_pair_cache::Agent *inputs = nullptr) {
+        auto &gp = this->gp;
+        relative_transform(inputs);
+        shape_type();
         this->compare32(gp[eax],5u);
         if (this->flags.zf) {
             this->reached(1);
@@ -161,15 +192,7 @@ struct Pair : Port<State> {
             this->enter(0x309150u,direct);
         } else {
             this->reached(2);
-            guarded([&] {
-                gp[eax] = local(0x2f8950u,0x10u);
-                gp[edx] = gp[esp] + 0x20u;
-                this->push(0x2f8958u,gp[edx]);
-                this->push(0x2f8959u,gp[ebx]);
-                this->push(0x2f895au,gp[eax]);
-                gp[ecx] = gp[esp] + 0x20u;
-            });
-            route(0x2f895fu,0x2f8964u,0x309060u);
+            seed_pair();
         }
     }
     bool separation_query() {
@@ -177,6 +200,23 @@ struct Pair : Port<State> {
         guarded([&] {
             gp[eax] = this->read(0x2f8964u,gp[edi],4);
             gp[ebx] = this->read(0x2f8966u,gp[esi],4);
+        });
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+        const auto top=gp[esp];
+#endif
+        const bool typed=native_frame_simplex::start_pair(*this);
+        if (!typed) separation_call();
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+        if constexpr(std::is_convertible_v<decltype(&this->s.memory),const SourcePhysicsContactMemory *>)
+            native_pair_return_evidence::record(this->s.memory,top,gp[esp],gp[eax],typed);
+#endif
+        this->test32(gp[eax]);
+        this->reached(this->flags.zf ? 4 : 3);
+        return this->flags.zf;
+    }
+    void separation_call() {
+        auto &gp = this->gp;
+        guarded([&] {
             gp[ecx] = gp[esp] + 0xe0u;
             this->push(0x2f896fu,gp[ecx]);
             gp[edx] = gp[esp] + 0x18u;
@@ -190,11 +230,9 @@ struct Pair : Port<State> {
             save_local(0x2f8987u,0x110u,0u,1);
         });
         route(0x2f898fu,0x2f8994u,0x30e930u);
-        this->test32(gp[eax]);
-        this->reached(this->flags.zf ? 4 : 3);
-        return this->flags.zf;
     }
-    void contact_vectors() {
+    void closest_points() {
+        if (native_frame_pair_cache::contact(*this)) return;
         auto &gp = this->gp;
         guarded([&] {
             gp[edx] = gp[esp] + 0x60u;
@@ -206,8 +244,16 @@ struct Pair : Port<State> {
             gp[ecx] = gp[esp] + 0xfcu;
         });
         route(0x2f89b5u,0x2f89bau,0x30d350u);
+    }
+    void contact_vectors() {
+        closest_points();
+        rotate_contact_normal();
+    }
+    void rotate_contact_normal() {
+        auto &gp = this->gp;
+        guarded([&] { gp[eax] = this->read(0x2f89bau,gp[esi] + 8u,4); });
+        if (native_frame_pair_cache::normal(*this)) return;
         guarded([&] {
-            gp[eax] = this->read(0x2f89bau,gp[esi] + 8u,4);
             gp[edx] = gp[esp] + 0x60u;
             this->push(0x2f89c1u,gp[edx]);
             gp[eax] = this->flags.plus(gp[eax],0x20u,4);
@@ -339,7 +385,12 @@ struct Pair : Port<State> {
     }
     void run() {
         open_frame();
-        pair_transforms();
+        after_open(nullptr);
+    }
+    void after_open(const native_frame_pair_cache::Agent *inputs) {
+        // Later reads at EBP + 16 and + 20 follow mutable children.
+        // Keep those reads at the original contact and output sites.
+        pair_transforms(inputs);
         if (separation_query()) {
             contact_vectors();
             bool output{};

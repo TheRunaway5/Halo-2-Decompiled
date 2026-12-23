@@ -1,5 +1,8 @@
 #pragma once
 #include "halo2/physics_contact_record.hpp"
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+#include "halo2/detail/native_frame_accounting.hpp"
+#endif
 
 #include <array>
 #include <cstddef>
@@ -86,6 +89,28 @@ inline bool equivalent(const Image&a,const Image&b) noexcept {
 inline bool scoped_access_reference() noexcept {
     static const bool value=[]{const auto*p=std::getenv("HALO2_REFERENCE_SCOPED_ACCESS");return p&&*p;}();return value;
 }
+// No logical lanes need copying when all physical tags are empty and TOP
+// is zero. FXSAVE samples the actual tags without disturbing the x87 unit.
+// An empty retained stack alone is insufficient proof about the caller.
+inline bool empty_transfer(Image &image) noexcept {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    static const bool reference=std::getenv("HALO2_REFERENCE_EMPTY_FP_TRANSFER")!=nullptr;
+    if(reference || scoped_access_reference())return false;
+    alignas(16) std::array<std::byte,512> area;
+    asm volatile("fxsave %0":"=m"(area)::"memory");
+    std::uint16_t status;
+    std::memcpy(&status,area.data()+2,2);
+    if(area[4]!=std::byte{} || (status&0x3800u))return false;
+    std::memcpy(image.x87.data(),area.data(),2);
+    image.word(4,status);
+    image.word(8,0xffffu);
+    std::memcpy(&image.mxcsr,area.data()+24,4);
+    return controls_supported(image);
+#else
+    (void)image;
+    return false;
+#endif
+}
 template<class Hook>concept silent_hook=requires{requires Hook::silent_hook;};
 template<class Hook>bool skip_hook() noexcept {
     if constexpr(silent_hook<Hook>)return !scoped_access_reference();
@@ -95,6 +120,9 @@ template<class Memory>bool direct_read(const Memory&memory,std::uint32_t address
     if(scoped_access_reference())return false;
     if constexpr(requires{memory.direct_page(address,output.size());}) {
         if(const auto*page=memory.direct_page(address,output.size())) {
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+            execution_accounting::RequiredCall::copied(memory,address,output.size());
+#endif
             std::memcpy(output.data(),page->bytes+(address&4095u),output.size());return true;
         }
     }
@@ -105,6 +133,9 @@ template<class Memory>bool direct_read(const Memory&memory,std::uint32_t address
     if constexpr(requires{memory.try_read_view(address,output.size());}) {
         if(output.empty())return false;
         if(const auto view=memory.try_read_view(address,output.size());view&&view->size()==output.size()) {
+#ifdef HALO2_ACCOUNT_NATIVE_SCALARS
+            execution_accounting::RequiredCall::copied(memory,address,output.size());
+#endif
             std::memcpy(output.data(),view->data(),output.size());return true;
         }
     }
@@ -154,10 +185,27 @@ template<class State>class Scope {
         returned.word(4,std::uint16_t((source.word(4)&~0x3800u)|(host_.word(4)&0x3800u)));
         returned.mxcsr=source.mxcsr;restore(returned);
     }
+    bool import_empty(Image &host) noexcept {
+        if(state_.fp.count || state_.fp.top || !empty_transfer(host))return false;
+        const auto next=state_.fp.word();
+        if(host.word(4)!=next) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+            auto source=host;
+            source.word(4,next);
+            asm volatile("fldenv %0"::"m"(source.x87):"memory","st","st(1)","st(2)","st(3)","st(4)","st(5)","st(6)","st(7)");
+#endif
+        }
+        return true;
+    }
     void adopt_child() {
         Image image;
         try {
             require(supported(state_),"Raw x87 continuation is outside dense masked ownership");
+            if(import_empty(image)) {
+                state_.fp.status=state_.fp.word();
+                ++generation_;
+                return;
+            }
             image=imported(capture());
         }
         catch(...) {
@@ -172,8 +220,10 @@ public:
     // Restoring entry controls here would lose newly raised source exceptions
     // when State.save subsequently samples the host. Keep source CW/SW/MXCSR,
     // restoring only the caller's register file, tags and coherent host TOP.
-    explicit Scope(State&state):state_(state),host_(capture()) {
+    explicit Scope(State&state):state_(state) {
         require(supported(state_),"Raw x87 input is outside dense masked ownership");
+        if(import_empty(host_))return;
+        host_=capture();
         // Only the host controls and empty lanes come from this snapshot.
         // The retained State supplies the logical stack, tags and status.
         restore(imported(host_));
@@ -181,6 +231,13 @@ public:
     Scope(const Scope&)=delete;Scope&operator=(const Scope&)=delete;
     ~Scope() noexcept {
         if(!live_)return;
+        if(host_.word(8)==0xffffu && !host_.top()) {
+            Image empty;
+            if(empty_transfer(empty)) {
+                publish(empty);
+                return;
+            }
+        }
         const auto source=capture();publish(source);
         return_host(source);
     }
@@ -234,7 +291,11 @@ public:
     }
     template<class Callback>void child(Callback&&callback) {
         static_assert(std::is_void_v<std::invoke_result_t<Callback>>,"FP children return through their retained State ABI");
-        const auto source=capture();park(source);
+        Image empty;
+        if(empty_transfer(empty))publish(empty);
+        else {
+            const auto source=capture();park(source);
+        }
         try {std::forward<Callback>(callback)();}
         catch(...) {
             const auto original=std::current_exception();

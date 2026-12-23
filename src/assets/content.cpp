@@ -3,6 +3,7 @@
 #include "halo2/native_unit_interaction.hpp"
 #include "halo2/source_ai_squad_team.hpp"
 #include "halo2/content.hpp"
+#include "halo2/mcc_cache.hpp"
 #include "halo2/campaign_title.hpp"
 #include "halo2/fp_registration.hpp"
 #include "halo2/math.hpp"
@@ -349,7 +350,8 @@ std::vector<PredictedResource> Cache::structure_resources(std::size_t index,
 LevelContent Cache::load_content(std::size_t index, bool multiplayer) const {
   return load_content(index,multiplayer,source_game_variant_default(0));
 }
-LevelContent Cache::load_content(std::size_t index, bool multiplayer, const SourceGameVariant &variant) const {
+LevelContent Cache::load_content(std::size_t index, bool multiplayer, const SourceGameVariant &variant,
+                                 bool forge) const {
   if (index >= bsps_.size())
     throw FormatError("content BSP index outside scenario");
   LevelContent out;
@@ -1457,33 +1459,43 @@ LevelContent Cache::load_content(std::size_t index, bool multiplayer, const Sour
 
   // Model variant child objects use their authored parent/child attachment markers.
   // Keep their cold templates resident for both automatic and script-created vehicles.
-  const auto initial_placements=out.objects.size();
-  for(std::size_t i=0;i<out.objects.size();++i) {
-    const auto parent=out.objects[i];
-    // BF0F0 rejects palette index NONE before object/model construction.
-    // Preserve unused scenario rows without treating them as templates.
-    if(parent.type!=1 || parent.definition==null_datum)continue;
-    unsigned depth=0;for(auto a=parent.model_attachment;a;){if(++depth>8)throw FormatError("Cyclic vehicle model attachments");a=out.objects.at(a->parent).model_attachment;}
-    const auto t=load_source_tag_metadata(parent.definition);const Bytes b(t.bytes_at(t.source_address(),t.size()));
-    if(b.u32(0x38)==null_datum)continue;const auto model=load_source_tag_metadata(b.u32(0x38));const Bytes m(model.bytes_at(model.source_address(),model.size()));
-    const auto variants=m.u32(0x50);if(!variants)continue;
-    const auto name=parent.variant?parent.variant:b.u32(0x30);const Bytes vs(model.bytes_at(m.u32(0x54),variants*0x38));
-    unsigned selected=0;if(name)for(unsigned v=0;v<variants;++v)if(vs.u32(v*0x38)==name){selected=v;break;}
-    const auto count=vs.u32(selected*0x38+0x1c);if(!count)continue;
-    // MCC can deduplicate a variant's child bank into another model's
-    // resident allocation (Forge's Warthog shares the golden Warthog bank).
-    // Follow the authored pointer through the cache's checked metadata owner;
-    // the literal SourceTagMetadata payload remains confined to its own tag.
-    if(count>65536u)throw FormatError("Excessive model variant child bank");
-    const Bytes children(read_tag_bytes(vs.u32(selected*0x38+0x20),std::size_t(count)*0x10));
-    for(unsigned n=0;n<count;++n){const auto at=n*0x10;if(children.u32(at+8)!=0x76656869u || children.u32(at+12)==null_datum)continue;
-      ScenarioObject child;child.type=1;child.placement=int(out.objects.size());child.definition=children.u32(at+12);child.flags=1;child.source=-1;
-      child.model_attachment=ScenarioObject::ModelAttachment{i,children.u32(at),children.u32(at+4)};
-      child.position=parent.position;child.rotation=parent.rotation;
-      const auto ct=load_source_tag_metadata(child.definition);const Bytes cb(ct.bytes_at(ct.source_address(),ct.size()));
-      child.bounding_radius=cb.f32(4);child.bounding_offset={cb.f32(8),cb.f32(12),cb.f32(16)};out.objects.push_back(std::move(child));
+  const auto append_children = [&](std::size_t first) {
+    const auto initial_placements=out.objects.size();
+    for(std::size_t i=first;i<out.objects.size();++i) {
+      const auto parent=out.objects[i];
+      // BF0F0 rejects palette index NONE before object/model construction.
+      // Preserve unused scenario rows without treating them as templates.
+      if(parent.type!=1 || parent.definition==null_datum)continue;
+      unsigned depth=0;for(auto a=parent.model_attachment;a;){if(++depth>8)throw FormatError("Cyclic vehicle model attachments");a=out.objects.at(a->parent).model_attachment;}
+      const auto t=load_source_tag_metadata(parent.definition);const Bytes b(t.bytes_at(t.source_address(),t.size()));
+      if(b.u32(0x38)==null_datum)continue;const auto model=load_source_tag_metadata(b.u32(0x38));const Bytes m(model.bytes_at(model.source_address(),model.size()));
+      const auto variants=m.u32(0x50);if(!variants)continue;
+      const auto name=parent.variant?parent.variant:b.u32(0x30);const Bytes vs(model.bytes_at(m.u32(0x54),variants*0x38));
+      unsigned selected=0;if(name)for(unsigned v=0;v<variants;++v)if(vs.u32(v*0x38)==name){selected=v;break;}
+      const auto count=vs.u32(selected*0x38+0x1c);if(!count)continue;
+      // MCC can deduplicate a variant's child bank into another model's
+      // resident allocation (Forge's Warthog shares the golden Warthog bank).
+      // Follow the authored pointer through the cache's checked metadata owner;
+      // the literal SourceTagMetadata payload remains confined to its own tag.
+      if(count>65536u)throw FormatError("Excessive model variant child bank");
+      const Bytes children(read_tag_bytes(vs.u32(selected*0x38+0x20),std::size_t(count)*0x10));
+      for(unsigned n=0;n<count;++n){const auto at=n*0x10;if(children.u32(at+8)!=0x76656869u || children.u32(at+12)==null_datum)continue;
+        ScenarioObject child;child.type=1;child.placement=int(out.objects.size());child.definition=children.u32(at+12);child.flags=1;child.source=-1;
+        child.model_attachment=ScenarioObject::ModelAttachment{i,children.u32(at),children.u32(at+4)};
+        child.position=parent.position;child.rotation=parent.rotation;
+        const auto ct=load_source_tag_metadata(child.definition);const Bytes cb(ct.bytes_at(ct.source_address(),ct.size()));
+        child.bounding_radius=cb.f32(4);child.bounding_offset={cb.f32(8),cb.f32(12),cb.f32(16)};out.objects.push_back(std::move(child));
+      }
+      if(out.objects.size()>initial_placements+2048)throw FormatError("Vehicle attachment capacity exceeded");
     }
-    if(out.objects.size()>initial_placements+2048)throw FormatError("Vehicle attachment capacity exceeded");
+  };
+  append_children(0);
+  if (forge && multiplayer && mcc_ && !custom_mcc_) {
+    // Existing saves refer to exact placement indices, including the
+    // original model children. Append imports after that whole bank.
+    const auto first = out.objects.size();
+    append_mcc_forge_templates(*this, out);
+    append_children(first);
   }
   out.unit_interactions=load_native_unit_interaction_assets(*this,out);
   return out;

@@ -79,8 +79,8 @@ void box(State &s) {
     p.ret(0x30672eu, 0);
 }
 
-template<bool Literal, class State, class Box>
-void convex_box(State &s, Box project) {
+template<bool Literal, class State, class Box, class Arguments = std::nullptr_t>
+void convex_box(State &s, Box project, Arguments args = nullptr) {
     using namespace native_object_tick_detail::boundary;
     Port<State, true, Literal> p{s, nullptr, nullptr, {}};
     auto &g = p.gp;
@@ -91,7 +91,9 @@ void convex_box(State &s, Box project) {
         native_crt_stack::push(s, pc, value);
     };
 
-    g[eax] = p.read(0x306760u, stack + 0xcu, 4u);
+    constexpr bool forwarded = !std::is_same_v<Arguments, std::nullptr_t>;
+    if constexpr (forwarded) { p.at(0x306760u); g[eax] = args.output; }
+    else g[eax] = p.read(0x306760u, stack + 0xcu, 4u);
     {
         native_raw_x87_detail::Scope fp{s};
         const auto read = [&](std::uint32_t pc, std::uint32_t address) {
@@ -99,20 +101,35 @@ void convex_box(State &s, Box project) {
             fp.io([&] { value = p.read(pc, address, 4u); });
             return value;
         };
-        const auto margin = read(0x306764u, stack + 8u);
+        std::uint32_t margin{};
+        if constexpr (forwarded) { p.at(0x306764u); margin = args.margin; }
+        else margin = read(0x306764u, stack + 8u);
         fp.require_capacity(1);
         asm volatile("flds %0" :: "m"(margin) : "memory", "st");
         const auto radius = read(0x306768u, g[ecx] + 0xcu);
         asm volatile("fadds %0" :: "m"(radius) : "memory", "st");
-        fp.io([&] { push(0x30676bu, g[eax]); });
-        fp.io([&] { push(0x30676cu, g[ecx]); });
-        fp.io([&] { p.at(0x30676du); });
-        g[ecx] = flags.plus(g[ecx], 0x10u, 4u);
-        fp.io([&] { p.at(0x306770u); });
+        if constexpr (forwarded) {
+            // Neither save can invoke a callback on the admitted frame.
+            // Keep both pushes before FSTP overwrites the second word.
+            fp.io([&] {
+                push(0x30676bu, g[eax]);
+                push(0x30676cu, g[ecx]);
+                p.at(0x30676du);
+                g[ecx] = flags.plus(g[ecx], 0x10u, 4u);
+                p.at(0x306770u);
+            });
+        } else {
+            fp.io([&] { push(0x30676bu, g[eax]); });
+            fp.io([&] { push(0x30676cu, g[ecx]); });
+            fp.io([&] { p.at(0x30676du); });
+            g[ecx] = flags.plus(g[ecx], 0x10u, 4u);
+            fp.io([&] { p.at(0x306770u); });
+        }
         fp.store_single(0x306770u, stack);
     }
     push(0x306773u, g[ecx]);
-    g[ecx] = p.read(0x306774u, stack + 0x10u, 4u);
+    if constexpr (forwarded) { p.at(0x306774u); g[ecx] = args.transform; }
+    else g[ecx] = p.read(0x306774u, stack + 0x10u, 4u);
     push(0x306778u, g[ecx]);
     push(0x306779u, 0x30677eu);
     project(s);

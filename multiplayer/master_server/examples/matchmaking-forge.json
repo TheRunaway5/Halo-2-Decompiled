@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "playlists": [
+    {
+      "id": "forge-lockout",
+      "revision": "forge-1",
+      "name": "Forge Lockout",
+      "description": "Build together on Lockout. The host's slot supplies the layout. Save your own copy from Forge Tools.",
+      "ranked": false,
+      "quickmatch": false,
+      "team_size": 0,
+      "minimum_players": 2,
+      "maximum_players": 2,
+      "maximum_party": 2,
+      "skill": { "kind": "custom", "radius": 0 },
+      "stages": [
+        { "after_seconds": 0, "rank_numerator": 1, "rank_denominator": 1, "minimum_connection": 50 }
+      ],
+      "required_compatibility": "halo2-native-queue-v12",
+      "games": [
+        { "id": "slayer", "map": "lockout", "variant": "Slayer", "weight": 1 }
+      ],
+      "rank_configuration": "title-update-1.5-defaults",
+      "provenance": "Native Forge. Two players edit a shared layout over a direct ONLINE session."
+    },
+    {
+      "id": "forge-play-lockout",
+      "revision": "forge-1",
+      "name": "Play Lockout",
+      "description": "Play Slayer on the host's Lockout Forge layout. Choose the slot you want to use if you host.",
+      "ranked": false,
+      "quickmatch": false,
+      "team_size": 0,
+      "minimum_players": 2,
+      "maximum_players": 2,
+      "maximum_party": 2,
+      "skill": { "kind": "custom", "radius": 0 },
+      "stages": [
+        { "after_seconds": 0, "rank_numerator": 1, "rank_denominator": 1, "minimum_connection": 50 }
+      ],
+      "required_compatibility": "halo2-native-queue-v12",
+      "games": [
+        { "id": "slayer", "map": "lockout", "variant": "Slayer", "weight": 1 }
+      ],
+      "rank_configuration": "title-update-1.5-defaults",
+      "provenance": "Native Forge. Two players play the host's map variant over a direct ONLINE session."
+    },
+    {
+      "id": "forge-headlong",
+      "revision": "forge-1",
+      "name": "Forge Headlong",
+      "description": "Build together on Headlong. The host's slot supplies the layout. Save your own copy from Forge Tools.",
+      "ranked": false,
+      "quickmatch": false,
+      "team_size": 0,
+      "minimum_players": 2,
+      "maximum_players": 2,
+      "maximum_party": 2,
+      "skill": { "kind": "custom", "radius": 0 },
+      "stages": [
+        { "after_seconds": 0, "rank_numerator": 1, "rank_denominator": 1, "minimum_connection": 50 }
+      ],
+      "required_compatibility": "halo2-native-queue-v12",
+      "games": [
+        { "id": "slayer", "map": "headlong", "variant": "Slayer", "weight": 1 }
+      ],
+      "rank_configuration": "title-update-1.5-defaults",
+      "provenance": "Native Forge. Two players edit a shared layout over a direct ONLINE session."
+    },
+    {
+      "id": "forge-play-headlong",
+      "revision": "forge-1",
+      "name": "Play Headlong",
+      "description": "Play Slayer on the host's Headlong Forge layout. Choose the slot you want to use if you host.",
+      "ranked": false,
+      "quickmatch": false,
+      "team_size": 0,
+      "minimum_players": 2,
+      "maximum_players": 2,
+      "maximum_party": 2,
+      "skill": { "kind": "custom", "radius": 0 },
+      "stages": [
+        { "after_seconds": 0, "rank_numerator": 1, "rank_denominator": 1, "minimum_connection": 50 }
+      ],
+      "required_compatibility": "halo2-native-queue-v12",
+      "games": [
+        { "id": "slayer", "map": "headlong", "variant": "Slayer", "weight": 1 }
+      ],
+      "rank_configuration": "title-update-1.5-defaults",
+      "provenance": "Native Forge. Two players play the host's map variant over a direct ONLINE session."
+    }
+  ]
+}

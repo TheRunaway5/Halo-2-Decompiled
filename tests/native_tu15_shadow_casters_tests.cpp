@@ -20,6 +20,19 @@
 using namespace frame_misc_harness;
 namespace casters=halo2::native_shadow_casters_detail;
 namespace {
+void check_projection_operands() {
+    // 33535 MULSS XMM1,XMM2 and 33539 MULSS XMM1,m32 keep the destination
+    // NaN payload and the inactive lanes. A commuted multiply loses both.
+    const std::array<std::uint32_t,4> original{0x7fc12345u,3,5,9};
+    __m128 x;
+    std::memcpy(&x,original.data(),16);
+    const auto y=_mm_set_ss(std::bit_cast<float>(0x7fc00001u));
+    const auto value=halo2::native_tu15_leaves::ordered_mul_ss(x,y);
+    if(std::memcmp(&value,original.data(),16) ||
+       halo2::native_shadow_casters::sse::multiply(original[0],0x7fc00001u)!=original[0])
+        throw std::runtime_error("Shadow projection lost the MULSS destination");
+}
+
 constexpr std::uint32_t candidates=0x10000000u,handles=0x10010000u,flag_table=0x10020000u,headers=0x10100000u,
     rows=0x10110000u,objects=0x10200000u,records=0x10400000u,scratch=0x10600000u;
 constexpr std::uint32_t object_count=48u,object_stride=0x40u;
@@ -137,6 +150,7 @@ int main(int argc,char **argv)try {
     for(unsigned n=0;n<cases;++n)
         if(!compare(n,author(rng,n),native,reference,t))return 1;
     if(!census_mode)check_refusals(author(rng,1),native);
+    check_projection_operands();
     report(cases,t,casters::coverage().load(),unsigned(casters::branch_count),mode);
     return 0;
 }catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}

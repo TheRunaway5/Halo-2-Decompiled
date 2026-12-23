@@ -1244,6 +1244,9 @@ void source_run_physics_live_support_tu15(M &m,std::uint32_t entry,
     if 0x130980 in ENTRIES:
         from native_geometry_request_replacements import install_native_geometry_request
         generated=install_native_geometry_request(generated)
+    if 0x1307c0 in ENTRIES and 0x130980 in ENTRIES:
+        from native_geometry_request_replacements import install_geometry_schedule
+        generated=install_geometry_schedule(generated)
     if 0x22a680 in ENTRIES:
         from native_geometry_request_replacements import install_native_geometry_publish
         generated=install_native_geometry_publish(generated)

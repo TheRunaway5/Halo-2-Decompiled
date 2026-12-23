@@ -16,6 +16,8 @@ template<class View>void submit_model(View&view){
             if(view.skip_section())continue;
             if(view.owned()&&view.unit_owner()&&view.shadowed())view.copy_record();
             if(view.parts()){
+                if constexpr(requires{view.try_native_parts();})
+                    if(view.try_native_parts())continue;
                 view.begin_parts();
                 do view.submit();while(view.next_part());
             }

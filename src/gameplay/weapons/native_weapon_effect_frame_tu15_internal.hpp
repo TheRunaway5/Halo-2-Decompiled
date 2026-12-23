@@ -13,6 +13,7 @@ std::uint32_t effect_frame_increment(IteratorRegisters &a,std::uint32_t value) {
     const auto carry=a.eflags&1u;const auto result=iterator_flags(a,value,1u,4,false);
     a.eflags=(a.eflags&~1u)|carry;return result;
 }
+void advance_particle_frame(Memory &, Abi &, const Observer &, const Services &, bool = false);
 #include "native_weapon_effect_frame_kernel_tu15_internal.hpp"
 
 // TU1.5 179DF0: occupied effect slots, actual component chains, then the
@@ -272,7 +273,7 @@ resume_16ea98:
 
 // 177830 owns the occupied component walk and the actual update/release/free
 // calls. Its saved pool pointer and low-byte return test retain original order.
-void advance_particle_frame(Memory &m,Abi &a,const Observer &o,const Services &s) {
+void advance_particle_frame(Memory &m,Abi &a,const Observer &o,const Services &s,bool transferred) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};
     IteratorRegisters r{a.gp,a.eflags};
     const auto compare=[&](auto x,auto y){iterator_flags(r,x,y,4,true);};
@@ -282,10 +283,10 @@ void advance_particle_frame(Memory &m,Abi &a,const Observer &o,const Services &s
         const auto *value = std::getenv("HALO2_REFERENCE_WEAPON_PARTICLE_FRAME");
         return value && *value;
     }();
-    if (!reference && (!s.instruction || s.immutable_instruction_cursor.identifies(s)) &&
-        native_model_marker_lookup_detail::protocol(s, o)) {
+    if (transferred || (!reference && (!s.instruction || s.immutable_instruction_cursor.identifies(s)) &&
+        native_model_marker_lookup_detail::protocol(s, o))) {
         try {
-            particle_frame_update::Frame(m, a, o, s).run();
+            particle_frame_update::Frame(m, a, o, s).run(transferred);
             return;
         } catch (particle_frame_update::Resume next) {
             switch (next.pc) {

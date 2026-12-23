@@ -16,6 +16,11 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/vehicles/native_tu15_director_aim_systems.hpp"
+#include "physics/runtime/native_tu15_frame_basis_matrix.hpp"
+#include "physics/runtime/native_tu15_frame_object_body.hpp"
+#include "physics/runtime/native_tu15_frame_object_position.hpp"
+#include "physics/runtime/native_tu15_frame_object_velocity.hpp"
+#include "physics/runtime/native_tu15_frame_perpendicular.hpp"
 
 namespace halo2::native_director_aim_detail {
 using native_object_tick_detail::Trace;
@@ -107,7 +112,9 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     void completed(Kept &kept,unsigned n) {                                                              // (MOV ECX,EDI; LEA EDX,[EBP+38]); CALL 11FA50
         auto &gp=this->gp;
         if(n==1u){gp[ecx]=kept.forward;gp[edx]=kept.record_address+logic::record::up;}
-        child(0x11fa50u,n?0x245293u:0x2450c8u,n?0x245298u:0x2450cdu,kept);
+        const std::uint32_t pc=n?0x245293u:0x2450c8u,next=n?0x245298u:0x2450cdu;
+        if(native_frame_perpendicular::transfer_port(*this,pc,next))refresh(kept);
+        else child(0x11fa50u,pc,next,kept);
     }
     bool unit_compared(std::uint32_t handle) {                                                           // CMP EBX,-1
         this->compare32(handle,logic::none);
@@ -127,13 +134,17 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     void lit(Kept &kept) {                                                                               // PUSH 0; LEA ECX,[EBP+44]; MOV EAX,EBX; CALL BC200
         auto &gp=this->gp;
         put(0x2450fdu,0u);gp[ecx]=kept.record_address+logic::record::lights;gp[eax]=kept.unit_handle;
-        child(0xbc200u,0x245104u,0x245109u,kept);depth-=4u;
+        if(!native_frame_object_velocity::transfer_port(*this,0x245104u,0x245109u))
+            child(0xbc200u,0x245104u,0x245109u,kept);
+        depth-=4u;
     }
     bool parent_compared(std::uint32_t parent){this->compare32(parent,logic::none);return parent!=logic::none;}   // CMP EBX,-1
     std::uint32_t armed(Kept &kept) {                                                                    // PUSH 2; MOV EAX,EBX; CALL BCDF0; TEST EAX,EAX
         auto &gp=this->gp;
         put(0x245119u,logic::weapon_slot);gp[eax]=kept.unit_handle;
-        child(0xbcdf0u,0x24511du,0x245122u,kept);depth-=4u;
+        if(native_frame_object_body::transfer_port(*this,0x24511du,0x245122u))refresh(kept);
+        else child(0xbcdf0u,0x24511du,0x245122u,kept);
+        depth-=4u;
         this->test32(gp[eax]);
         if(gp[eax])this->reached(Branch::armed);
         return gp[eax];
@@ -161,13 +172,15 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     void parent_positioned(Kept &kept) {                                                                 // LEA ESI,[ESP+4C]; MOV EAX,EBX; CALL BBE00
         auto &gp=this->gp;
         gp[esi]=local(logic::local::position);gp[eax]=kept.unit_handle;
-        child(0xbbe00u,0x2451e2u,0x2451e7u,kept);
+        if(native_frame_object_position::transfer_port(*this,0x2451e2u,0x2451e7u,kept.unit_handle,gp[esi]))refresh(kept);
+        else child(0xbbe00u,0x2451e2u,0x2451e7u,kept);
     }
     void node_matrix(std::uint32_t weapon_address,Kept &kept) {                                         // LEA EAX,[ECX+7C]; ADD ECX,70; LEA EDX,[ESP+18]; CALL 144BF0
         auto &gp=this->gp;
         gp[eax]=weapon_address+logic::weapon::node_extra;gp[ecx]=this->flags.plus(weapon_address,logic::weapon::node,4);
         gp[edx]=local(logic::local::matrix);
-        child(0x144bf0u,0x2451f5u,0x2451fau,kept);
+        if(native_frame_basis_matrix::transfer_port(*this,0x2451f5u,0x2451fau))refresh(kept);
+        else child(0x144bf0u,0x2451f5u,0x2451fau,kept);
         this->reached(Branch::matrix);
     }
     void rotated(std::uint32_t vx,std::uint32_t up_x_term,std::uint32_t up_y_term,std::uint32_t tz,std::uint32_t left_x_term,const logic::Rows &m) {

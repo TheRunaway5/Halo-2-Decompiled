@@ -4,6 +4,7 @@
 #include "physics/runtime/native_tu15_mopp_ray_scale_tail.hpp"
 #include "physics/runtime/native_tu15_mopp_ray_setup_frame.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
+#include "physics/runtime/native_tu15_frame_mopp_ray.hpp"
 
 namespace halo2::native_mopp_ray_setup_detail {
 
@@ -65,7 +66,7 @@ public:
     // A refused read or changed provider policy returns the first unretired
     // source instruction. The caller keeps every completed write and the
     // original stack and x87 state, including during exceptions.
-    template<class Child,class Spill>
+    template<bool Live = false, class Child, class Spill>
     std::uint32_t run(Child child,Spill spill) {
         using namespace physics_step_detail;
         using native_tu15_leaves::ordered_mul_ps;
@@ -132,6 +133,11 @@ public:
         if(!scalar(0x30b932u,g[4]+0x20u,g[2]))return 0x30b936u;
         if(!scalar(0x30b936u,g[4]+0x2cu,g[2]))return 0x30b93au;
         g[2]=g[4]+0x30u;
+        if constexpr (Live) {
+            const auto *binding = native_frame_mopp_ray::Provider::current;
+            if (binding && binding->launch && binding->launch(binding->context, s_))
+                return finish();
+        }
         if(!push(0x30b93eu,g[2]))return 0x30b93fu;
         if(!push(0x30b93fu,g[6]))return 0x30b940u;
         g[0]=g[4]+0x18u;
@@ -144,6 +150,12 @@ public:
         // write changes policy. The child admits its entry independently.
         push(0x30b952u,0x30b957u);
         child();
+        return finish();
+    }
+private:
+    std::uint32_t finish() {
+        auto &g = s_.gp;
+        std::uint32_t word;
         if(!native_mopp_ray_scale_tail_detail::provider_continuation(s_,cursor_) || !pop(g[7]))
             return 0x30b957u;
         if(!pop(g[6]))return 0x30b958u;
@@ -178,14 +190,14 @@ bool observed_setup_provider(State &s,Dispatch dispatch) {
 #endif
 }
 
-template<class State,class Child,class Spill>
+template<bool Live = false, class State, class Child, class Spill>
 std::uint32_t setup_provider(State &s,Child child,Spill spill) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     if(reference_setup() || s.image!=SourcePhysicsContactImage::TitleUpdate15 ||
        s.observe || s.fp.count>=8u || !native_raw_x87_detail::supported(s))return 0;
     const auto *cursor=native_mopp_ray_scale_tail_detail::admitted_cursor(s);
     if(s.services.instruction ? !cursor : s.instruction_cursor!=nullptr)return 0;
-    return SetupProvider<State>{s,cursor}.run(child,spill);
+    return SetupProvider<State>{s,cursor}.template run<Live>(child,spill);
 #else
     (void)s;(void)child;(void)spill;
     return 0;

@@ -150,7 +150,9 @@ def main():
     remap_sites = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(remap_sites)
     remap_sites.write(scratch, 'world_sites')
-    sources = [UNIT, HEADER, SYSTEMS, TEST, args.helper.resolve(), Path(__file__).resolve()] + remap_sites.SOURCES
+    sources = [UNIT, HEADER, SYSTEMS, TEST, args.helper.resolve(), Path(__file__).resolve(),
+               HEADER.with_name('native_tu15_collection_exchange.hpp'),
+               HEADER.with_name('native_tu15_collection_polygon.hpp')] + remap_sites.SOURCES
     before = {(str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)): digest(path) for path in sources}
     text = UNIT.read_text()
     module = helper(args.helper)
@@ -165,8 +167,20 @@ def main():
     # Production binding: installs, idempotent, refuses a changed body or a
     # changed operand binding.
     output, installed = module.install(text, text)
-    if installed != [module.PINS[name][1] for name in OWNERS] or any(module.prefix(name) not in output for name in OWNERS):
+    expected = [module.PINS[name][1] for name in OWNERS] + ['1f7000']
+    if installed != expected or any(module.prefix(name) not in output for name in OWNERS):
         raise ValueError('World leaf binding did not install')
+    # The same installer authenticates 1F7000. Its independent physical
+    # execution comparison lives in validate_native_bsp_collision_bounds_tu15.
+    bounds = module.body(text, module.BSP_BOUNDS_NAME)
+    owner = module.body(output, module.BSP_BOUNDS_NAME)
+    if (not bounds or not owner or module.digest(bounds) != module.BSP_BOUNDS_PIN or
+            owner[0].count(module.BSP_BOUNDS_PREFIX) != 1 or output.count(module.BSP_BOUNDS_INCLUDE) != 1):
+        raise ValueError('World BSP bounds binding did not install')
+    changed = text.replace(bounds[0], bounds[0].replace('0x18u,4),4,0);', '0x1cu,4),4,0);', 1), 1)
+    declined, remaining = module.install(changed, changed)
+    if changed == text or remaining != expected[:-1] or module.BSP_BOUNDS_PREFIX in declined:
+        raise ValueError('World BSP bounds binding accepted a changed 1F7000 body')
     if module.install(text, output)[1]:
         raise ValueError('World leaf binding is not idempotent')
     original = module.body(text, '1f16f0')[0]
@@ -176,7 +190,8 @@ def main():
     remapped = text.replace('case 0x486570u:return 0x48b880u;', 'case 0x486570u:return 0x48b884u;', 1)
     if remapped == text or '1f5fe0' in module.install(remapped, remapped)[1]:
         raise ValueError('World leaf binding accepted a changed operand mapping')
-    report = dict(passed=False, unit=str(UNIT.relative_to(ROOT)), pins={k: v[0] for k, v in module.PINS.items()})
+    report = dict(passed=False, unit=str(UNIT.relative_to(ROOT)), pins={k: v[0] for k, v in module.PINS.items()},
+                  bsp_bounds_binding=dict(entry='1f7000', body=module.BSP_BOUNDS_PIN, changed_body_refused=True))
     release = compile_harness(scratch, 'world-release', [])
     result = run(release, args.cases)
     census = run(release, max(args.cases // 4, 1000), 'census')

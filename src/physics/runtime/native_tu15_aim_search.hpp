@@ -24,6 +24,7 @@
 #include "gameplay/native_tu15_x87_helpers.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_aim_search_systems.hpp"
+#include "physics/runtime/native_tu15_frame_aim_targets.hpp"
 #include <emmintrin.h>
 
 namespace halo2::native_aim_search_detail {
@@ -254,7 +255,9 @@ template<class State,class Route,class Flood,class Query,class Next,class Chain>
     std::uint32_t next_player(Kept &kept) {
         auto &gp=this->gp;
         gp[edx]=gp[ebx]+1u;gp[ecx]=gp[esi];
-        this->call(0x1ae1b6u,0x1ae1bbu,0x16ea60u,next);returned(kept);
+        if(!native_frame_slots::next(*this,0x1ae1bbu))
+            this->call(0x1ae1b6u,0x1ae1bbu,0x16ea60u,next);
+        returned(kept);
         this->compare32(gp[eax],logic::none);
         return gp[eax];
     }
@@ -476,7 +479,8 @@ class ObservedSearch : Port<State, true, LiteralCallbacks> {
             gp[edx] = gp[ebx] + 1u;
             this->at(0x1ae1b4u);
             gp[ecx] = gp[esi];
-            this->call(0x1ae1b6u, 0x1ae1bbu, 0x16ea60u, next);
+            if (!native_frame_slots::next(static_cast<Base &>(*this), 0x1ae1bbu))
+                this->call(0x1ae1b6u, 0x1ae1bbu, 0x16ea60u, next);
             this->at(0x1ae1bbu);
             this->compare32(gp[eax], logic::none);
             this->at(0x1ae1beu);
@@ -532,26 +536,38 @@ class ObservedSearch : Port<State, true, LiteralCallbacks> {
         gp[ebx] = word(0x1ae236u, stack(0x18u));
         this->at(0x1ae23au);
         do {
-            gp[eax] = word(0x1ae240u, stack(0x243cu));
-            gp[ecx] = word(0x1ae247u, stack(0x2438u));
-            gp[edx] = word(0x1ae24eu, stack(0x2434u));
-            this->push(0x1ae255u, gp[eax]);
-            gp[eax] = word(0x1ae256u, stack(0x20u));
-            this->push(0x1ae25au, gp[edi]);
-            this->push(0x1ae25bu, gp[ecx]);
-            gp[ecx] = word(0x1ae25cu, stack(0x20u));
-            this->push(0x1ae260u, gp[edx]);
-            gp[edx] = word(0x1ae261u, stack(0x2440u));
-            this->push(0x1ae268u, gp[ebx]);
-            this->push(0x1ae269u, gp[eax]);
-            gp[eax] = word(0x1ae26au, stack(0x2444u));
-            this->push(0x1ae271u, gp[ecx]);
-            gp[ecx] = word(0x1ae272u, stack(0x43cu) + gp[esi] * 4u);
-            this->push(0x1ae279u, gp[edx]);
-            this->push(0x1ae27au, gp[eax]);
-            this->push(0x1ae27bu, gp[ecx]);
-            this->push(0x1ae27cu, gp[ebp]);
-            this->call(0x1ae27du, 0x1ae282u, 0x1ae2b0u, chain);
+            using Action = native_frame_aim_targets::Action;
+            auto action = Action::scalar;
+            if constexpr (LiteralCallbacks &&
+                          std::is_convertible_v<State *, physics_world_runtime_detail::WorldState *>) {
+                const auto *provider = native_frame_aim_targets::Provider::current;
+                if (provider) action = provider->prepare(provider->context, this->s);
+            }
+            if (action == Action::finished) return;
+            if (action == Action::entered) {
+                this->enter(0x1ae2b0u, chain);
+            } else {
+                gp[eax] = word(0x1ae240u, stack(0x243cu));
+                gp[ecx] = word(0x1ae247u, stack(0x2438u));
+                gp[edx] = word(0x1ae24eu, stack(0x2434u));
+                this->push(0x1ae255u, gp[eax]);
+                gp[eax] = word(0x1ae256u, stack(0x20u));
+                this->push(0x1ae25au, gp[edi]);
+                this->push(0x1ae25bu, gp[ecx]);
+                gp[ecx] = word(0x1ae25cu, stack(0x20u));
+                this->push(0x1ae260u, gp[edx]);
+                gp[edx] = word(0x1ae261u, stack(0x2440u));
+                this->push(0x1ae268u, gp[ebx]);
+                this->push(0x1ae269u, gp[eax]);
+                gp[eax] = word(0x1ae26au, stack(0x2444u));
+                this->push(0x1ae271u, gp[ecx]);
+                gp[ecx] = word(0x1ae272u, stack(0x43cu) + gp[esi] * 4u);
+                this->push(0x1ae279u, gp[edx]);
+                this->push(0x1ae27au, gp[eax]);
+                this->push(0x1ae27bu, gp[ecx]);
+                this->push(0x1ae27cu, gp[ebp]);
+                this->call(0x1ae27du, 0x1ae282u, 0x1ae2b0u, chain);
+            }
             this->at(0x1ae282u);
             gp[edi] = gp[eax];
             this->at(0x1ae284u);

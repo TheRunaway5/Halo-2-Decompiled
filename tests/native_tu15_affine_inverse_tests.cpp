@@ -82,6 +82,88 @@ struct Memory:SourcePhysicsContactMemory {
         return out;
     }
 };
+// Drive the callback-free path with the original store addresses. Allocate
+// the log before entry so a successful grant only copies bytes. The mixed
+// case forces an ordinary provider write to install an observer at word 2
+// and remove it at word 8, exercising both sides of the write boundary.
+struct GrantedMemory final:Memory {
+    struct Slot {
+        std::uint32_t address{},site{};
+        std::byte* target{};
+        std::array<std::byte,4> before{},written{};
+    };
+    std::array<Slot,14> slots{};
+    unsigned count{},granted{};
+    bool mixed{};
+    void prepare(const J&row){
+        for(const auto&bank:row.at("banks"))banks.emplace(bank.at("address"),bytes(bank.at("before")));
+        check(row.at("writes").size()==slots.size(),"Unexpected inverse store count");
+        unsigned n{};
+        for(const auto&event:row.at("writes")){
+            auto&slot=slots[n++];slot.address=event.at("address");
+            auto base=at(slot.address,4)->first;
+            slot.target=banks.at(base).data()+(slot.address-base);
+        }
+    }
+    void record(std::span<const std::byte>data) noexcept {
+        auto&slot=slots[count++];
+        slot.site=pc;
+        std::memcpy(slot.before.data(),slot.target,4);
+        std::memcpy(slot.written.data(),data.data(),4);
+    }
+    bool try_callback_free_write(std::uint32_t address,std::span<const std::byte>data) noexcept override {
+        if(count>=slots.size()||data.size()!=4||slots[count].address!=address||(mixed&&count==2))return false;
+        record(data);
+        std::memcpy(slots[count-1].target,data.data(),4);
+        ++granted;
+        return true;
+    }
+    void write(std::uint32_t address,std::span<const std::byte>data) override {
+        check(count<slots.size()&&data.size()==4&&slots[count].address==address,"Inverse fallback address/order");
+        record(data);
+        Memory::write(address,data);
+    }
+};
+
+unsigned granted_stores(const J&row,const SourcePhysicsWorldRuntimeAbi&incoming,bool legacy,const J&expected,bool mixed){
+    GrantedMemory memory;
+    memory.mixed=mixed;memory.prepare(row);memory.hostile_fp=true;
+    SourcePhysicsWorldRuntimeServices services;
+    SourcePhysicsContactRecordObserver observer;
+    bool first{},second{};
+    constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
+    services.instruction=[](std::uint32_t){throw std::runtime_error("Unexpected inverse service");};
+    services.instruction_cursor={&memory.pc,&first,&second,sites,std::this_thread::get_id(),&services.instruction.target_type(),true,true};
+    unsigned events{};
+    if(mixed)memory.before_write=[&]{
+        if(memory.count==3)observer=[&](const auto&event){
+            const auto&slot=memory.slots[memory.count-1];
+            check(memory.count==3+events++&&event.address==slot.address&&event.instruction==slot.site&&
+                  hex(event.written)==hex(slot.written)&&(memory.count==3?event.before.empty():hex(event.before)==hex(slot.before)),
+                  "Changed inverse observer event");
+            clobber_fp();
+        };
+        if(memory.count==9)observer={};
+    };
+    InstrumentedState state{memory,observer,services,legacy?SourcePhysicsContactImage::MapPack11:SourcePhysicsContactImage::TitleUpdate15};
+    state.load(incoming);
+    using namespace native_affine_inverse_detail;
+    run_private(state,Noop{},legacy?Observation::canonical:Observation::actual);
+    check(events==(mixed?6u:0u)&&memory.count==14,"Changed inverse publication count");
+    check(memory.granted==(native_raw_x87_detail::scoped_access_reference()?0u:mixed?7u:14u),"Wrong callback-free inverse count");
+    check(packet(state,memory.pc)==expected,"Callback-free inverse ABI differs");
+    unsigned n{};
+    for(const auto&slot:memory.slots){
+        const auto&event=row.at("writes").at(n++);
+        check(slot.site==event.at("instruction")&&hex(slot.before)==event.at("before").get<std::string>()&&
+              hex(slot.written)==event.at("written").get<std::string>(),
+              "Callback-free inverse store differs");
+    }
+    for(const auto&bank:row.at("banks"))
+        check(hex(memory.banks.at(bank.at("address")))==bank.at("after").get<std::string>(),"Callback-free inverse bank differs");
+    return memory.granted;
+}
+
 unsigned guards(bool legacy){
     using namespace native_affine_inverse_detail;
     unsigned checks{};
@@ -133,6 +215,7 @@ int main(int argc,char**argv)try{
     check(fixture.at("image_sha256")== (legacy?"aaea4c9c58ac02cf5f9cc97a16d688318c59b652e92301078e2547a2a5ea5377":"21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd"),"Wrong affine inverse original/profile");
     const auto sites=fixture.at("io_sites").get<std::set<std::uint32_t>>();unsigned comparisons{},packets{},observer_events{},public_checks{},default_calls{},reference_calls{},reference_callbacks{},reference_literals{},reference_precommit_packets{};
     const bool forced=native_affine_inverse_detail::reference();const unsigned guard_checks=forced?0:guards(legacy);
+    unsigned granted_cases{},granted_words{};
 #ifdef HALO2_AFFINE_INVERSE_ANIMATION_PROOF
     constexpr unsigned reference_first_route=0u;
 #else
@@ -199,6 +282,12 @@ int main(int argc,char**argv)try{
         check(memory.architectural_reads()==row.at("reads")&&memory.writes==row.at("writes"),name+": affine inverse ordered IO differs");
         for(const auto&bank:row.at("banks"))check(hex(memory.banks.at(bank.at("address")))==bank.at("after").get<std::string>(),name+": affine inverse bank differs");
         ++comparisons;packets+=observed_packets.size();
+        if(!forced&&route==1&&!observed&&!hostile&&phase=="normal"){
+            for(bool mixed:{false,true}){
+                granted_words+=granted_stores(row,incoming,legacy,expected,mixed);
+                ++granted_cases;
+            }
+        }
 
 #ifdef HALO2_AFFINE_INVERSE_VALUES
         if(route==0&&phase=="normal"&&!hostile&&!observed&&!row.contains("active_mmx")){
@@ -219,6 +308,6 @@ int main(int argc,char**argv)try{
 #endif
 
     }
-    const auto report=J{{"passed",true},{"comparisons",comparisons},{"complete_pre_io_packets",packets},{"physical_pre_io_packet_parity",!forced},{"retained_source_push_precommit_packets",reference_precommit_packets},{"observer_events",observer_events},{"public_value_regressions",public_checks},{"guard_checks",guard_checks},{"default_calls",default_calls},{"reference_calls",reference_calls},{"reference_callbacks",reference_callbacks},{"reference_literals",reference_literals}};
+    const auto report=J{{"passed",true},{"comparisons",comparisons},{"complete_pre_io_packets",packets},{"physical_pre_io_packet_parity",!forced},{"retained_source_push_precommit_packets",reference_precommit_packets},{"observer_events",observer_events},{"public_value_regressions",public_checks},{"guard_checks",guard_checks},{"grant_cases",granted_cases},{"granted_words",granted_words},{"default_calls",default_calls},{"reference_calls",reference_calls},{"reference_callbacks",reference_callbacks},{"reference_literals",reference_literals}};
     std::cout<<report.dump()<<'\n';if(argc==3){std::ofstream out(argv[2]);out<<report.dump()<<'\n';check(bool(out),"Affine inverse report failed");}return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

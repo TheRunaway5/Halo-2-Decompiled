@@ -12,6 +12,8 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_player_relation_systems.hpp"
+#include "physics/runtime/native_tu15_player_relation_transfer.hpp"
+#include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 
 namespace halo2::native_player_relation_detail {
 using native_object_tick_detail::Trace;
@@ -46,7 +48,7 @@ inline constexpr Edge relation_edges[]{
     {0x19035eu,0x190384u,within},{0x19036bu,0x190384u,contains},
     {0x19036bu,0x190315u,unrelated},{0x19036bu,0x19037du,unrelated},
 };
-template<class State,class Route> struct Relation : Port<State> {
+template<class State,class Route,bool MapWorld=false> struct Relation : Port<State> {
     using Access=logic::player_relation::Access;
     using Local=logic::player_relation::Local;
     using Kept=logic::player_relation::Kept;
@@ -122,16 +124,40 @@ template<class State,class Route> struct Relation : Port<State> {
         if(gp[edx]&0xffu&logic::related_types)this->test8(gp[ebx]);
         return gp[eax];
     }
+    native_player_relation_transfer::Result ancestry(Kept &kept,std::uint32_t object,
+                                                     std::uint32_t ancestor,std::uint32_t site) {
+        auto &gp=this->gp;
+        if constexpr(MapWorld) {
+            if(!this->trace) {
+                const auto result=native_player_relation_transfer::attempt(this->s,this->cursor,
+                    {object,ancestor,kept.slot,gp[esp],site});
+                if(result.admitted) {
+                    // The callee's final compare flags die at TEST AL,AL.
+                    // Preserve the call edge and every live register residue.
+                    this->previous=site;
+                    gp[eax]=result.within;
+                    gp[ecx]=result.visited;
+                    if(object!=logic::none)gp[edx]=result.headers;
+                    gp[esi]=ancestor;
+                    refresh(kept);this->test8(gp[eax]);
+                    return result;
+                }
+            }
+        }
+        return {};
+    }
     // MOV EAX,EBX; CALL BCFE0; TEST AL,AL.
-    std::uint32_t within(Kept &kept,std::uint32_t,std::uint32_t) {
+    std::uint32_t within(Kept &kept,std::uint32_t object,std::uint32_t unit) {
+        if(const auto result=ancestry(kept,object,unit,0x19035eu);result.admitted)return result.within;
         auto &gp=this->gp;
         gp[eax]=gp[ebx];
         this->call_routed(route,0x19035eu,0x190363u,0xbcfe0u);
         refresh(kept);this->test8(gp[eax]);
         return gp[eax]&0xffu;
     }
-    // MOV EAX,ESI; MOV ESI,EBX; CALL BCFE0; TEST AL,AL.
+    // Reload both arguments from the first child's returned state.
     std::uint32_t contains(Kept &kept) {
+        if(const auto result=ancestry(kept,kept.player,kept.present,0x19036bu);result.admitted)return result.within;
         auto &gp=this->gp;
         gp[eax]=gp[esi];gp[esi]=gp[ebx];
         this->call_routed(route,0x19036bu,0x190370u,0xbcfe0u);
@@ -148,7 +174,11 @@ template<class State,class Route> struct Relation : Port<State> {
     void run() {
         auto &gp=this->gp;
         frame=gp[esp];
-        Memory<Relation> memory{*this};
+        auto memory=[&] {
+            if constexpr(MapWorld && requires {this->s.initial_relation;})
+                return this->s.initial_relation.memory(Memory<Relation>{*this});
+            else return Memory<Relation>{*this};
+        }();
         const auto exit=logic::player_relation::find(memory,*this);
         if(exit==logic::player_relation::Exit::unrelated) {
             gp[esi]=this->pop(0x19037du);gp[ebx]=this->pop(0x19037eu);gp[edi]=this->pop(0x19037fu);gp[ebp]=this->pop(0x190380u);
@@ -166,5 +196,49 @@ template<class State,class Reference,class Route> bool bridge(State &s,Reference
     native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Relation<State,Route>(v,c,t,route);});
     return true;
+}
+
+// Births can reach this lookup while their color collector is borrowed.
+// Reuse the relation itself, including all flag and index stores, without
+// giving unrelated observers permission to elide instruction callbacks.
+// Each child returns on the live state. If it enabled a trace or replaced
+// a service, continue at its actual return PC with those registers.
+template<bool MapWorld=false, class State, class Reference, class Route>
+std::uint32_t route(State &s, Reference reference, Route invoke) {
+    if constexpr (requires { s.active_mmx; }) if (s.active_mmx) return logic::none;
+    const bool borrowed = native_particle_birth_observer_detail::active(s);
+    // The diagnostic replay remains available on its original observation
+    // domain. A borrowed observer must not receive a second set of writes.
+    if (verify_mode()) return !borrowed && bridge(s, reference, invoke) ? 0u : logic::none;
+    std::uint32_t *cursor = nullptr;
+    const auto eligible = [&] {
+        if (s.instruction_cursor && !s.live_instruction_cursor()) return false;
+        return native_object_tick_detail::admitted(s, 0x1902e0u, 0x190399u, cursor, reference_mode(), borrowed);
+    };
+    if (!eligible()) return logic::none;
+    struct Resume { std::uint32_t next; };
+    bool in_child = false;
+    auto child = [&](State &state, std::uint32_t target, std::uint32_t site) {
+        in_child = true;
+        invoke(state, target, site);
+        in_child = false;
+        auto *before = cursor;
+        if ((borrowed && !native_particle_birth_observer_detail::active(state)) || !eligible() || cursor != before)
+            throw Resume{site + 5};
+        if constexpr (requires { state.active_mmx; }) if (state.active_mmx) throw Resume{site + 5};
+    };
+    Relation<State, decltype(child), MapWorld> frame(s, cursor, nullptr, child);
+    frame.load();
+    try { frame.run(); }
+    catch (Resume resume) { return resume.next; }
+    catch (...) {
+        if (!in_child) {
+            s.gp = frame.gp;
+            s.flags = frame.flags;
+        }
+        throw;
+    }
+    coverage().fetch_or(frame.hit, std::memory_order_relaxed);
+    return 0;
 }
 } // namespace halo2::native_player_relation_detail

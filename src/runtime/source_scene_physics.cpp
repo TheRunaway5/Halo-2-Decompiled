@@ -1,9 +1,11 @@
 #include "halo2/source_scene_physics.hpp"
+#include "source_runtime_object_lookup.hpp"
 #include "halo2/source_runtime_memory.hpp"
 #include "halo2/raw_datum_pool.hpp"
 #include "halo2/scene.hpp"
 #include "halo2/source_shadow.hpp"
 #include <bit>
+#include <cstring>
 
 namespace halo2 {
 namespace {
@@ -62,6 +64,41 @@ std::vector<Transform> nodes_from_body(std::span<const std::byte> current) {
     for(unsigned n=0;n<unsigned(bytes);n+=0x34u)result.push_back(matrix(current.subspan(unsigned(offset)+n,0x34u)));
     return result;
 }
+}
+SourceScenePhysicsView::SourceScenePhysicsView(const SourceRuntimeMemory &memory,
+    std::uint32_t pool,std::uint32_t object):memory_(memory),pool_(pool) {
+    header_=detail::source_runtime_object_header(memory,pool,object);
+    if(!header_)throw FormatError("TU1.5 body requires a live full source object identity");
+    const auto body=word(memory.view(header_+8u,4));
+    if(!body)throw FormatError("TU1.5 object has no source-created body");
+    definition_=word(memory.view(body,4));
+}
+Transform SourceScenePhysicsView::transform() const {
+    const SourceRawDatumPoolServices storage{.read=[this](auto p,auto n){return memory_.view(p,n);}};
+    return transform_from_body(memory_,pool_,storage,source_body(memory_,header_,0xa4u));
+}
+Transform SourceScenePhysicsView::transform(RootCache& cache) const {
+    const auto body=source_body(memory_,header_,0xa4u);
+    // Parent nodes can change on every view. Re-resolve their full datum,
+    // attachment index, mirroring and WORLD storage in the ordinary path.
+    if(word(body.subspan(0x14u,4))!=0xffffffffu) {
+        cache.valid_=false;
+        const SourceRawDatumPoolServices storage{.read=[this](auto p,auto n){return memory_.view(p,n);}};
+        return transform_from_body(memory_,pool_,storage,body);
+    }
+    const auto mirrored=(word(body.subspan(4,4))&0x400u)!=0;
+    const auto scale=word(body.subspan(0xa0u,4));
+    const auto pose=body.subspan(0x64u,cache.basis_position_.size());
+    if(cache.valid_ && cache.mirrored_==mirrored && cache.scale_==scale &&
+       !std::memcmp(cache.basis_position_.data(),pose.data(),pose.size())) {
+        ++cache.hits_;
+        return cache.value_;
+    }
+    cache.value_=source_object_transform(vector(body,0x64u),vector(body,0x70u),
+        vector(body,0x7cu),std::bit_cast<float>(scale),mirrored,nullptr,false);
+    std::memcpy(cache.basis_position_.data(),pose.data(),pose.size());
+    cache.scale_=scale;cache.mirrored_=mirrored;cache.valid_=true;
+    return cache.value_;
 }
 Transform source_scene_physics_transform(const SourceRuntimeMemory &memory,
     std::uint32_t pool,std::uint32_t object) {

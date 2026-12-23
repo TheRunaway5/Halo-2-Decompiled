@@ -4,6 +4,7 @@
 #include "halo2/source_world_pose.hpp"
 #include <span>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -53,6 +54,9 @@ public:
     void refresh(std::uint64_t tick,std::span<const SourceWorldPose>,
         std::span<const std::uint32_t> discontinuities={});
     std::vector<Transform> sample(std::uint32_t object,float fraction)const;
+    // The same independent WORLD sample as above for node-zero consumers.
+    // Never substitute a parent-space model sample for this transform.
+    Transform sample_node0(std::uint32_t object,float fraction)const;
     // Native model-order sampling. Known attachments retain their source
     // parent-node anchors and recompose into the shown parent's same-fraction
     // frame. An unavailable legacy binding keeps its completed WORLD bank.
@@ -84,13 +88,38 @@ public:
     // empty list restores ordinary sampling exactly. Presentation only.
     void predict(std::span<const SourceWorldPredictedRoot> roots);
 private:
+    friend class LocalRenderPublication;
+    friend class LocalRenderWorldFrame;
+    // A submitted sample can outlive any number of capture/refresh calls.
+    // The simulation publishes a new sorted bank instead of editing an
+    // endpoint that a render executor or a saved checkpoint may still own.
+    using Poses=std::vector<SourceWorldPose>;
+    using Endpoint=std::shared_ptr<const Poses>;
+    static const Poses& rows(const Endpoint& bank) {
+        static const Poses empty;
+        return bank?*bank:empty;
+    }
+    const Poses& current_rows() const {return rows(current_);}
+    const Poses& previous_rows() const {return rows(previous_);}
+    static Endpoint endpoint(std::span<const SourceWorldPose>);
+    static Endpoint without(Endpoint,std::span<const std::uint32_t> cuts,
+        const Poses* surviving=nullptr);
+    const SourceWorldPose* paired_pose(const SourceWorldPose&)const;
+    std::span<const Transform> unframed_previous(const SourceWorldPose&)const;
+    // The render frame retains only parent indices, never a model pointer.
+    static std::vector<Transform> sample_hierarchy(std::span<const int> parents,
+        std::span<const Transform> before,std::span<const Transform> after,float fraction);
+    // A publication can copy a completed endpoint directly. Its row hints
+    // are indices only, and are checked against both current full datums.
+    std::span<const Transform> completed_nodes(std::uint32_t object,const RenderModel&,float fraction,
+        std::size_t& current_index,std::size_t& previous_index)const;
     std::vector<Transform> sample_ordinary(std::uint32_t object,float fraction)const;
     std::vector<Transform> sample_ordinary(std::uint32_t object,const RenderModel&,float fraction,
         std::optional<Transform> shown_parent_frame)const;
     std::optional<Vec3> predicted_offset(std::uint32_t object,float fraction,bool model_order)const;
-    std::uint64_t tick_{},previous_tick_{};
-    bool initialized_{},paired_{},native_pair_{};
-    std::vector<SourceWorldPose> previous_,current_;
+    std::uint64_t tick_{};
+    bool initialized_{},paired_{};
+    Endpoint previous_,current_;
     std::vector<std::pair<std::uint32_t,Transform>> presented_;
     std::vector<SourceWorldPredictedRoot> predicted_;
 };
@@ -104,6 +133,10 @@ public:
     void refresh(std::uint64_t tick,std::span<const SceneObjects::Object>);
     Transform sample(const SceneObjects::Object &,float fraction)const;
     std::vector<Transform> sample_nodes(const SceneObjects::Object &,float fraction)const;
+    // Publish into a scene owner's existing storage. No reference to a
+    // mutable scene, interpolation history or temporary survives the call.
+    void sample_nodes_into(const SceneObjects::Object &,float fraction,
+        std::optional<std::vector<Transform>>& destination)const;
     // Same presentation-only motion for replicated scene roots, by handle.
     void present(std::span<const std::pair<std::uint32_t,Transform>> motions);
 private:

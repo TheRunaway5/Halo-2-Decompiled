@@ -52,6 +52,7 @@ struct Kept {std::uint32_t headers,index,count,object;};
 // Frame:
 //   argument(), found(k)                the player's slot, the found list's entry k, now
 //   framed()                            SUB ESP,40 (after the player's reads)
+//   transfer(unit, radius, kept)         complete BD080 call when the live World owns its frame
 //   querying(radius)                    the query's count, list and radius slot pushed (the radius stored there)
 //   radius_slot()                       the pushed slot the radius is stored into
 //   query(origin, center, kept) -> AX   BD080(none, the types, origin, center; then the pushed), refreshes kept
@@ -71,9 +72,11 @@ template<class Memory,class Frame> Outcome run(Memory &memory,Frame &frame) {
     if(memory.load32(unit_parent,at(unit_address,object::parent))!=none)return Outcome::riding;
     const auto radius_value=memory.load32(unit_radius,at(unit_address,object::radius));
     const auto radius=sse::add(radius_value,memory.load32(Access::margin,globals::margin));
-    frame.querying(radius);
-    memory.store32(radius_store,frame.radius_slot(),radius);
-    kept.count=widen16(frame.query(at(unit_address,object::origin),at(unit_address,object::center),kept));
+    if(!frame.transfer(unit_address,radius,kept)) {
+        frame.querying(radius);
+        memory.store32(radius_store,frame.radius_slot(),radius);
+        kept.count=widen16(frame.query(at(unit_address,object::origin),at(unit_address,object::center),kept));
+    }
     kept.index=0u;
     if(signed_value(kept.count)<=0)return Outcome::searched;
     frame.saving_edi();

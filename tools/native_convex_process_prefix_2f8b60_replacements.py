@@ -1,10 +1,10 @@
-"""Bind the live TU1.5 convex contact setup and keep its authored child routes."""
+"""Bind the live TU1.5 convex contact process and its original child routes."""
 import re
 
 from native_model_marker_lookup_replacements import digest, function
 
 
-INCLUDE = '#include "physics/runtime/native_tu15_convex_process_prefix.hpp"\n'
+INCLUDE = '#include "physics/runtime/native_tu15_convex_process_frame.hpp"\n'
 NAMESPACE = 'halo2::native_convex_process_prefix_detail'
 CONTINUATION = NAMESPACE + '::Continuation'
 REFERENCE = 'native_convex_process_reference_2f8b60'
@@ -24,11 +24,9 @@ MULTIPLY = 's.xmm[0]=_mm_mul_ps(s.xmm[0],s.xmm[1]);'
 ORDERED_MULTIPLY = MULTIPLY.replace('_mm_mul_ps', 'halo2::native_tu15_leaves::ordered_mul_ps')
 ORIGINAL_CLOCK = ('if(!s.services.timestamp_counter)throw std::runtime_error("Required original contact RDTSC owner unavailable");'
                   '{const auto x=s.services.timestamp_counter();')
-HOOK = (f'\n    switch ({NAMESPACE}::prefix(s,{REFERENCE})) {{\n'
-        f'    case {CONTINUATION}::compose_transforms: goto L2f8c8e;\n'
-        f'    case {CONTINUATION}::remove_cached: goto L2f8e64;\n'
-        f'    case {CONTINUATION}::retained: break;\n'
-        '    }\n')
+WRAPPER = (SIGNATURE + ' {\n'
+           f'    {NAMESPACE}::Contact<WorldState>{{{{s}}}}.run(dispatch,{REFERENCE});\n}}')
+FIXED_IMAGE = '    constexpr auto image=SourcePhysicsContactImage::TitleUpdate15;'
 
 
 def replace_once(source, before, after):
@@ -51,8 +49,9 @@ def reference(prepared, replay=True):
         raise ValueError('2F8B60 profiling or continuation changed')
     head = replace_once(head, 'goto L2f8e64;', f'return {CONTINUATION}::remove_cached;')
     head = replace_once(head, MULTIPLY, ORDERED_MULTIPLY)
+    head = head.replace('_mm_add_ss(', 'halo2::native_tu15_leaves::ordered_add_ss(')
     if replay:
-        head = head.replace(ORIGINAL_CLOCK, '{const auto x=clocks.read();')
+        head = head.replace(ORIGINAL_CLOCK, '{const auto x=clocks.read(s);')
         signature = f'{CONTINUATION} {REFERENCE}(WorldState &s,{NAMESPACE}::ClockSamples &clocks)'
     else:
         signature = f'static {CONTINUATION} fixture_convex_process_live_prefix(WorldState &s)'
@@ -69,11 +68,15 @@ def install(canonical, emitted):
     check_routes(canonical)
     check_routes(emitted)
     current = function(emitted, NAME)
-    if HOOK in current:
-        original = replace_once(current, HOOK, '\n')
-        original = replace_once(original, 'L2f8c8e: ' + COMPOSE, COMPOSE)
-        original = replace_once(original, 's.instruction_literal(0x2f8c13u); ' + ORDERED_MULTIPLY, 's.instruction_literal(0x2f8c13u); ' + MULTIPLY)
-        if digest(original) != PREPARED_PIN or emitted.count(INCLUDE) != 1 or emitted.count(reference(original)) != 1:
+    if canonical.count(FIXED_IMAGE) != 1 or emitted.count(FIXED_IMAGE) != 1:
+        raise ValueError('Expected the fixed TU1.5 live convex process')
+    # The reference switch and replay check cover only the original prefix.
+    # The continuation always uses the typed frame and the real child dispatch.
+    if current == WRAPPER:
+        from specialize_native_operands import INSTRUCTION, group_literal_stack_pops
+        original, _ = group_literal_stack_pops(INSTRUCTION.sub(r's.instruction_literal(\1);', raw))
+        if (digest(original) != PREPARED_PIN or emitted.count(INCLUDE) != 1 or
+                emitted.count(reference(original)) != 1):
             raise ValueError('Installed 2F8B60 staging changed')
         return emitted, True
     if digest(current) != PREPARED_PIN or INCLUDE in emitted or REFERENCE in emitted:
@@ -81,12 +84,8 @@ def install(canonical, emitted):
     if COMPOSE_ROUTE not in current or REMOVE_ROUTE not in current or REMOVE not in current:
         raise ValueError('2F8B60 stage lost a required original child')
     oracle = reference(current)
-    prefix, tail = current.split(COMPOSE, 1)
-    prefix = replace_once(prefix, MULTIPLY, ORDERED_MULTIPLY)
-    hooked = prefix.replace(SIGNATURE + ' {\n', SIGNATURE + ' {' + HOOK, 1)
-    hooked += 'L2f8c8e: ' + COMPOSE + tail
-    first = FIRST_BODY.search(emitted)
+    output = emitted.replace(current, WRAPPER, 1)
+    first = FIRST_BODY.search(output)
     if not first:
         raise ValueError('Missing shared WorldState partition for the convex process replay')
-    output = emitted.replace(current, hooked, 1)
     return INCLUDE + output[:first.start()] + oracle + '\n\n' + output[first.start():], True

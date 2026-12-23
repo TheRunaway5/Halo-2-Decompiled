@@ -33,9 +33,14 @@ int main(int argc,char** argv)try{
       check(owned.datum()==tag.datum&&owned.group()==tag.group&&owned.source_address()==tag.address&&owned.size()==payload.size(),"Canonical directory definition changed");
       check(index_address(tag.handle().index())==tag.address&&provider.address(tag.datum)==tag.address,"Canonical index/address callback changed");
       check(equal(owned.bytes_at(tag.address,payload.size()),payload)&&equal(provider.read(tag.address,payload.size()),payload),"Canonical payload bytes changed");
+      const auto last=tag.address+std::uint32_t(payload.size()-1);
+      check(equal(provider.read(last,1),payload.last(1)),"Indexed read lost the last byte of a canonical allocation");
+      check(provider.read(last,0).empty(),"Empty reads inside a valid allocation must be accepted");
       ++canonical_count;
     }
     check(store.tag_count()==canonical_count,"Retained allocations changed canonical tag count");
+    rejects([&]{(void)provider.read(0xfffffffeu,3);});
+    rejects([&]{(void)provider.read(1,std::numeric_limits<std::size_t>::max());});
     for(const auto& tag:cache->retained_tag_allocations())if(tag.address&&tag.size){
       const auto* current=cache->find_tag(tag.handle());
       if(!selected(tag.group)){

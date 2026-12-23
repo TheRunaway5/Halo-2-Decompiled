@@ -14,6 +14,7 @@
 // CALL does. Retail .rdata constants (0x45xxxx/0x46xxxx) are read from the
 // game image like any other float the original loads.
 #include "audio/native_tu15_sound_object_loop.hpp"
+#include "audio/native_tu15_frame_audio_root.hpp"
 
 namespace halo2::native_tu15_sound {
 namespace {
@@ -119,6 +120,19 @@ inline void ext_call(LoopContext &c,Abi &a,__m128 xm[8],std::uint32_t ret,std::u
     for(int i=0;i<8;++i) xm[i]=xmm(a,i);
 }
 
+// Keep the caller's live XMM7 across the distance evaluation. The previous
+// listener can have changed both the point data and the active services.
+inline void distance_call(LoopContext &c, Abi &a, native_frame_audio_root::Vectors &xm, std::uint32_t ret) {
+    const auto *p = native_frame_audio_root::Provider::current;
+    if (p && p->distance && !c.o &&
+        p->distance(p->context, c.m, c.services, a, xm, {ret, a.gp[0], a.gp[1], a.gp[2]})) {
+        for (int i = 0; i < 8; ++i) set_xmm(a, i, xm[i]);
+        fp_out(a);
+        return;
+    }
+    ext_call(c, a, xm, ret, 0x14dd70u);
+}
+
 // =====================================================================
 // 18D960  real_sound_looping_update_pan_azimuth
 // EAX: global looping-sound state G2=[4ECC18]; ECX: source index (-1 none);
@@ -154,7 +168,7 @@ void r_18d960(LoopContext &c,Abi &a){
     xm[0]=_mm_sub_ss(xm[0],ld_ss(m,0x10u+g[7]));
     g[1]=g[7];
     store(m,o,0x18d9a6u,g[4]+0x18u,fb(xm[0]));
-    ext_call(c,a,xm,0x18d9b1u,0x14dd70u);
+    distance_call(c,a,xm,0x18d9b1u);
     xm[4]=ld_ss(m,g[4]+0x18u);
     xm[5]=ld_ss(m,g[4]+0x10u);
     xm[1]=ld_ss(m,0x14u+g[6]);
@@ -637,7 +651,7 @@ L190b30:
     g[7]=u32(m,0x43cu+g[4]);
     g[0]=g[7];
     xm[7]=xm[0];
-    ext_call(c,a,xm,0x190bb7u,0x14dd70u);
+    distance_call(c,a,xm,0x190bb7u);
     xm[1]=ld_ss(m,0x1cu+g[4]);
     xm[0]=_mm_add_ss(xm[0],xm[7]);
     fl=comi(xm[1],xm[0]);
@@ -1266,6 +1280,9 @@ void r_18dc40(LoopContext &c,Abi &a){
     const __m128 value=ld_ss(m,g[0]+g[1]*4u);
     set_xmm(a,0,value);
     const auto compared=comi(value,ld_ss(m,g[0]+g[2]*4u));
+    // 18DC51 can raise invalid or denormal. The caller reloads this
+    // packet on return, so retain the sticky bits set by COMISS.
+    if(a.floating_point)a.floating_point->mxcsr=_mm_getcsr();
     g[0]=(!compared.cf && !compared.zf)?1u:0u;
     pop_return(m,a,12);
 }
@@ -1398,7 +1415,7 @@ L18ddff:
     g[2]=u32(m,0x60u+g[0]);
     g[1]=0x0u+g[2]+g[1]*4u;
     g[2]=u32(m,0x4fcu+g[4]);
-    ext_call(c,a,xm,0x18de27u,0x14dd70u);
+    distance_call(c,a,xm,0x18de27u);
     store(m,o,0x18de27u,0x0u+g[6],fb(xm[0]));
     g[6]=u32(m,0x34u+g[4]);
     goto L18de42;

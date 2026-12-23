@@ -19,6 +19,7 @@ TRANSITIVE_WIRE_OWNERS = (
     'include/halo2/native_weapon_zoom_audio_tu15.hpp',
     'src/gameplay/weapons/native_weapon_zoom_audio_tu15.cpp',
     'include/halo2/source_first_person_context_tu15.hpp',
+    'include/halo2/source_geometry_prediction_tu15.hpp',
     'include/halo2/source_runtime_resources.hpp',
     'include/halo2/transform.hpp',
     'rust/online_protocol/src/native_requests.rs',

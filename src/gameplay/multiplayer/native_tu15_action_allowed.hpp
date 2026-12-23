@@ -16,6 +16,11 @@
 // HALO2_VERIFY_ACTION_ALLOWED=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_charge_gate.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
+#include "physics/runtime/native_tu15_frame_object_body.hpp"
+#include "physics/runtime/native_tu15_frame_unit_chain.hpp"
+#include "physics/runtime/native_tu15_frame_variant_option.hpp"
 #include "gameplay/multiplayer/native_tu15_action_allowed_systems.hpp"
 
 namespace halo2::native_action_allowed_detail {
@@ -89,7 +94,17 @@ template<class State,class Children,class Dispatch> struct Adapter : Port<State>
         this->call(pc,pc+5u,target,child);depth-=popped;refresh(kept);
     }
     void routed(std::uint32_t pc,std::uint32_t target,std::uint32_t popped,Kept &kept) {
-        auto route=[&](State &v){dispatch(v,target,pc);};
+        if((target==0xbcdf0u && native_frame_object_body::transfer_port(*this,pc,pc+5u)) ||
+           (target==0xd2b00u && native_frame_unit_chain::transfer_port(*this,pc,pc+5u)) ||
+           (target==0x161530u && native_frame_variant_option::transfer_port(*this,pc,pc+5u)) ||
+           (target==0x105fd0u && native_frame_charge_gate::transfer_port(*this,pc,pc+5u))) {
+            depth-=popped;refresh(kept);return;
+        }
+        auto route=[&](State &v){
+            if((pc!=0x1f041au && target!=0x13f620u) || this->trace ||
+               !native_frame_integer_queries::complete(v,pc,target))
+                dispatch(v,target,pc);
+        };
         this->call(pc,pc+5u,target,route);depth-=popped;refresh(kept);
     }
     bool answered(){this->test8(this->gp[eax]);return low_byte(this->gp[eax])!=0u;}                       // TEST AL,AL

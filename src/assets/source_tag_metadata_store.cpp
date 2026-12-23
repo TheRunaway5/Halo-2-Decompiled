@@ -43,6 +43,20 @@ struct SourceTagMetadataStore::State {
       retained.emplace_back(tag.datum, tag.group, tag.address,
                             cache->read_tag_bytes(tag.address, tag.size));
     }
+    // Both containers are now immutable. Keep the canonical and forwarded
+    // allocations in one address index, including all aliases and overlaps.
+    ranges.reserve(tags.size()+retained.size());
+    const auto index = [&](const SourceTagMetadata &tag) {
+      ranges.push_back({tag.source_address(),std::uint64_t(tag.source_address())+tag.size(),&tag});
+    };
+    for (const auto &[_,tag] : tags) index(tag);
+    for (const auto &tag : retained) index(tag);
+    std::sort(ranges.begin(),ranges.end(),[](const auto &a,const auto &b) { return a.start<b.start; });
+    std::uint64_t maximum=0;
+    for (auto &range : ranges) {
+      maximum=std::max(maximum,range.maximum_end);
+      range.maximum_end=maximum;
+    }
   }
   const SourceTagMetadata &definition(std::uint32_t datum) const {
     const auto found = tags.find(datum);
@@ -69,10 +83,21 @@ struct SourceTagMetadataStore::State {
         throw FormatError("Ambiguous resident source tag backing");
       owner = &tag;
     };
-    for (const auto &[_, tag] : tags)
-      consider(tag);
-    for (const auto &tag : retained)
-      consider(tag);
+    if (!bytes) {
+      // A zero-length read at an allocation boundary keeps the original
+      // last owner's data pointer, even when two ranges are adjacent.
+      for (const auto &[_,tag] : tags) consider(tag);
+      for (const auto &tag : retained) consider(tag);
+    } else if (bytes <= (std::uint64_t{1}<<32)-address) {
+      const auto end=std::uint64_t(address)+bytes;
+      auto at=std::upper_bound(ranges.begin(),ranges.end(),address,
+          [](std::uint32_t value,const Range &r) { return value<r.start; });
+      while (at!=ranges.begin()) {
+        --at;
+        if (at->maximum_end<end) break;
+        consider(*at->tag);
+      }
+    }
     if (!owner)
       throw FormatError("Source tag pointer escapes explicitly owned payloads");
     return owner->bytes_at(address, bytes);
@@ -80,6 +105,12 @@ struct SourceTagMetadataStore::State {
   std::shared_ptr<const Cache> cache;
   std::map<std::uint32_t, SourceTagMetadata> tags;
   std::vector<SourceTagMetadata> retained;
+  struct Range {
+    std::uint32_t start;
+    std::uint64_t maximum_end;
+    const SourceTagMetadata *tag;
+  };
+  std::vector<Range> ranges;
 };
 
 SourceTagMetadataStore::SourceTagMetadataStore(

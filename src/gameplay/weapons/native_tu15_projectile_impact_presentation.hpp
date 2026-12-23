@@ -114,6 +114,14 @@ public:
         gp[ebp] = load(0x1027d2u, slot(0x1cu));
         push(0x1027d6u, gp[esi]);
         gp[esi] = load(0x1027d7u, slot(0x14u));
+        present(emit);
+    }
+
+    // The direct frame caller supplies both arguments as values. The
+    // emitter can alter the caller's residue, so the normal exit still
+    // restores its saved words from the live frame.
+    template<class Emit>
+    void present(Emit &emit) {
         gp[ebx] = load(0x1027dbu, gp[esi] + 0x58u);
         at(0x1027deu); flags.minus(gp[ebx], absent, 4);
         at(0x1027e1u);

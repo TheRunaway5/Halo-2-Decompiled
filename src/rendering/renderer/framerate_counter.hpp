@@ -13,8 +13,7 @@ namespace halo2 {
 
 class FramerateCounter {
 public:
-    void presented() {
-        const auto now = Clock::now();
+    void presented(std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now()) {
         if (sample_start_ == Clock::time_point{}) {
             sample_start_ = now;
             return;

@@ -98,8 +98,11 @@ std::unique_ptr<FrontendSession> launch_from_owned_assets(
                                      {"two.film", "11:30", "Campaign", "01b_spacestation.map"}};
     state.set_theater_scanner([&] { return library; });
     choose(state, 4, 206);
+    choose(state, 0, 206);
     const auto browser = state.frame().instance;
-    state.select(1);
+    choose(state, 1, 206);
+    require(state.frame().theater(TheaterPage::lobby) && !state.launch,
+            "Selecting a film bypassed the Theater lobby");
     state.accept();
     require(state.launch && state.launch->theater_film == "two.film" && state.launch->map.empty() &&
             !state.launch->multiplayer && !state.launch->campaign && !state.launch->online_match,
@@ -114,6 +117,8 @@ std::unique_ptr<FrontendSession> launch_from_owned_assets(
     require(state.frame().screen == 8 && !state.launch, "Theater playback error was lost");
     state.accept();
     require(state.frame().theater(), "Dismissing a playback error left the browser");
+    state.back();
+    require(state.frame().theater(TheaterPage::library), "Film category did not return to the library");
     state.back();
     require(state.frame().screen == 6 && state.frame().selected == 4 &&
             state.signed_in_profile() == "Retained Pilot", "Theater return lost home selection or profile");

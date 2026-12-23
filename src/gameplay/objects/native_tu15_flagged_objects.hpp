@@ -11,6 +11,7 @@
 // HALO2_VERIFY_FLAGGED_OBJECTS=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_iterator.hpp"
 #include "gameplay/objects/native_tu15_flagged_objects_systems.hpp"
 
 namespace halo2::native_flagged_objects_detail {
@@ -67,10 +68,14 @@ template<class State,class Route> struct FlaggedObjects : Port<State> {
     std::uint32_t next() {
         auto &gp=this->gp;
         if(nexts==0) {
-            this->call_routed(route,0x10293cu,0x102941u,0xbcee0u);
+            if(!native_frame_iterator::advance(*this,local(logic::local::mask),0x102941u,true))
+                this->call_routed(route,0x10293cu,0x102941u,0xbcee0u);
         } else {
-            gp[edx]=gp[esp]+logic::local::mask;this->push(0x102967u,gp[edx]);
-            this->call_routed(route,0x102968u,0x10296du,0xbcee0u);
+            gp[edx]=gp[esp]+logic::local::mask;
+            if(!native_frame_iterator::advance(*this,gp[edx],0x10296du)) {
+                this->push(0x102967u,gp[edx]);
+                this->call_routed(route,0x102968u,0x10296du,0xbcee0u);
+            }
         }
         ++nexts;depth=0u;this->test32(gp[eax]);
         return gp[eax];

@@ -258,6 +258,21 @@ int main(int argc,char**argv)try{
             }
         }
         const auto image=plan.tag_image();std::vector<SourceRuntimeCacheBspImage> bsps;
+        const auto borrowed=plan.tag_view();
+        check(borrowed.regions.size()==image.regions.size() && borrowed.index==image.index &&
+            borrowed.table==image.table && borrowed.count==image.count &&
+            borrowed.scenario==image.scenario && borrowed.globals==image.globals &&
+            borrowed.reservation_bytes==image.reservation_bytes,"Borrowed delivery changed canonical table identity");
+        check(borrowed.regions[0].bytes.data()==plan.index().region.bytes.data(),
+            "Borrowed canonical index was copied");
+        for(std::size_t n=0;n<image.regions.size();++n) {
+            const auto& part=borrowed.regions[n];
+            check(image.regions[n].address==part.address && std::ranges::equal(image.regions[n].bytes,part.bytes),
+                "Borrowed canonical delivery bytes differ from the owned image");
+            check(plan.tag_view().regions[n].bytes.data()==part.bytes.data() &&
+                (part.bytes.empty() || part.bytes.data()!=image.regions[n].bytes.data()),
+                "Borrowed canonical delivery does not retain its own immutable storage");
+        }
         for(std::size_t n=0;n<cache.bsps().size();++n)bsps.push_back(plan.bsp_image(n));
         for(std::size_t n=0;n<bsps.size();++n) {
             const auto &region=bsps[n].region;

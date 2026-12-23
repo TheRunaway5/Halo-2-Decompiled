@@ -40,6 +40,8 @@ vec4 traceTriangleColorGuide(TraceTriangle triangle,vec3 barycentric,TraceMateri
     return tracePrimaryColorGuide(material,image,uv,vec3(0));
 }
 vec3 traceStaticColor(vec3 incoming,vec4 guide){
+    // Keep the actual color of daylight and its intervening surfaces.
+    if(traceWindowGI())return incoming;
     float brightness=traceSourceBrightness(guide.rgb);
     return guide.a>0.0 && brightness>0.0?guide.rgb*(traceSourceBrightness(incoming)/brightness):incoming;
 }

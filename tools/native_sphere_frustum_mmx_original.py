@@ -56,7 +56,9 @@ def physical_original_mmx(*args,**kwargs):
  marker="    private_observer = directory / 'observer.cpp'"
  assert source.count(marker)==1
  seed_marker='request(PTRACE_SETFPREGS,child.pid,nullptr,&fp);'
- snapshot_marker='  std::vector<std::byte>stack(12);'
+ # The observer now supports additional stack words. Take the entry
+ # snapshot before it constructs the same return, matrix and source prefix.
+ snapshot_marker='  std::vector<std::uint32_t>args{c.value("return_pc",stop),c.at("matrix").get<std::uint32_t>(),c.at("source").get<std::uint32_t>()};'
  trace_marker='observed["xmm"]=std::move(lanes);'
  boundary_marker='if(c.contains("stop_before_entries"))result.back()["stopped_at"]=std::uint32_t(regs.rip);'
  addition=''

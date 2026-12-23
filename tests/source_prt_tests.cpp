@@ -84,6 +84,16 @@ int main(int argc,char**argv){try{
    for(const auto& section:d.lods.front().sections){const auto stream=cache.load_source_prt_vertex_stream(t.datum,5,section.section);
     if(!stream)throw std::runtime_error("source PRT section stream missing");
     const auto nodes=cache.source_prt_section_nodes(t.datum,section.section);if(nodes.empty())throw std::runtime_error("source PRT section node list empty");
+    auto edited=cache.source_prt_section_nodes(t.datum,section.section);
+    if(edited!=nodes)throw std::runtime_error("Retained PRT node mapping differs");
+    edited.front()^=0xff;
+    if(cache.source_prt_section_nodes(t.datum,section.section)!=nodes)
+     throw std::runtime_error("Caller edits escaped a PRT section node lookup");
+    for(unsigned attempt=0;attempt<2;++attempt){
+     bool rejected=false;
+     try{cache.source_prt_section_nodes(t.datum,~0u);}catch(const FormatError&){rejected=true;}
+     if(!rejected)throw std::runtime_error("PRT section outside the model was admitted");
+    }
     for(const auto&v:*stream){if(v.cluster<0 || v.cluster>=d.clusters*2)throw std::runtime_error("source PRT cluster outside bank");
      for(auto w:v.weights)if(w< -1 || w>1)throw std::runtime_error("source PRT weight decode");}++streams;vertices+=stream->size();}
    const auto sh=source_prt_sample(lighting.records,lighting.records.empty()?Vec3{}:lighting.records.front().position);

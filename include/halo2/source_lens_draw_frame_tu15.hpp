@@ -2,7 +2,9 @@
 #include "halo2/source_lens_draw_geometry_tu15.hpp"
 #include "halo2/source_view_projection.hpp"
 #include "halo2/source_lens_frame_world_tu15.hpp"
+#include "halo2/renderer_device_lease.hpp"
 #include <memory>
+#include <thread>
 namespace halo2 {
 class Renderer;
 class PhysicsLiveWorldTu15;
@@ -62,6 +64,8 @@ private:
     friend class SourceLensPresentationHandoffTu15;
     friend class NativeLensPresentationTu15;
     Renderer *renderer_owner() const noexcept;
+    RendererDeviceLease::Use acquire_initial_display() const;
+    void publish_initial_display(std::thread::id) noexcept;
     bool accepts_source(const SourceRuntimeMemory &)const noexcept;
     // Private paired-owner path after authentic full native Boundary binding;
     // validates local presentation identity only, never native ring storage.

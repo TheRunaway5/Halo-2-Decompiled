@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_node_rebuild_transfer.hpp"
 
 namespace halo2::native_object_motion_update_detail {
 using namespace native_object_tick_detail::boundary;
@@ -195,9 +196,12 @@ struct Adapter : Port<State> {
         if (!this->flags.zf) {
             this->reached(Branch::rebuild_nodes);
             gp[ecx] = this->read(0xb9597u, gp[esp] + 0x18u, 4);
-            this->push(0xb959bu, gp[ecx]);
-            this->call(0xb959cu, 0xb95a1u, 0xbf050u,
-                       [](State &s) { s.required(0xb959cu, 0xbf050u, false); });
+            const auto object = gp[ecx];
+            this->push(0xb959bu, object);
+            this->call(0xb959cu, 0xb95a1u, 0xbf050u, [this, object](State &s) {
+                if (!native_node_rebuild_transfer::rebuild(*this, object))
+                    s.required(0xb959cu, 0xbf050u, false);
+            });
         }
 
         gp[edi] = this->pop(0xb95a1u);

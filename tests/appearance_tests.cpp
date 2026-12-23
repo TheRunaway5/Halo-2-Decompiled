@@ -2,9 +2,13 @@
 #include "halo2/math.hpp"
 #include "halo2/model.hpp"
 #include "halo2/sky.hpp"
+#include "halo2/transform.hpp"
+#include "rendering/world/retained_sky_pose.hpp"
 #include "halo2/texture.hpp"
 #include "halo2/vertex_program.hpp"
 #include "halo2/sampler.hpp"
+#include <cfenv>
+#include <cstring>
 #include <iostream>
 
 namespace {
@@ -12,6 +16,62 @@ using namespace halo2;
 void check(bool value, const char *message) {
   if (!value)
     throw std::runtime_error(message);
+}
+void retained_sky(const RenderModel &model,const SkyDefinition &sky) {
+  const auto error=errno;
+  std::fenv_t start;
+  check(std::feholdexcept(&start)==0,"save sky FP environment");
+  auto alternate=sky;
+  alternate.yaw=.33f;alternate.scale=13.25f;alternate.movement=-.75f;
+  RetainedSkyPose main,reflection;
+  RetainedSkyPose::Stats stats;
+  const auto verify=[&](RetainedSkyPose &pose,const SkyDefinition &definition,Vec3 eye,unsigned material) {
+    // Compare an old-style multiplayer append starting in the exact same
+    // environment, including identity placement after parallax.
+    const auto before=ModelPoseEffects::capture();
+    std::fenv_t env;
+    check(std::fegetenv(&env)==0,"read sky FP state");
+    auto expected=pose_sky(model,definition,eye);
+    const Transform placement{};
+    const auto rotate=[&](Vec3 v) {
+      return placement.basis[0]*v.x+placement.basis[1]*v.y+placement.basis[2]*v.z;
+    };
+    for(auto &v:expected) {
+      v.position=placement.position+rotate(v.position)*placement.scale;
+      v.normal=rotate(v.normal);v.tangent=rotate(v.tangent);v.binormal=rotate(v.binormal);
+      v.material+=material;
+    }
+    const auto reference=ModelPoseEffects::capture();
+    check(std::fesetenv(&env)==0,"restore sky FP state");
+    errno=before.error;
+    const auto actual=pose.update(model,definition,eye,material,&stats);
+    const auto result=ModelPoseEffects::capture();
+    check(reference.mxcsr==result.mxcsr && reference.control==result.control &&
+          reference.status==result.status && reference.error==result.error,"sky changed FP/errno effects");
+    check(!expected.empty() && expected.size()==actual.size() &&
+          !std::memcmp(expected.data(),actual.data(),actual.size_bytes()),"retained sky changed vertex bytes");
+    return actual;
+  };
+  const Vec3 eye{10,-0.f,13.5f};
+  const auto first=verify(main,sky,eye,9);
+  auto copy=std::vector<Vertex>(first.begin(),first.end());
+  verify(reflection,sky,{10,-0.f,-30},9);
+  check(!std::memcmp(first.data(),copy.data(),first.size_bytes()),"reflection invalidated main sky");
+  verify(main,sky,eye,9);
+  verify(main,sky,{10,+0.f,13.5f},9);
+  verify(main,sky,{5000,-127,1},9);
+  verify(main,sky,eye,9);
+  verify(main,alternate,eye,9);
+  verify(main,alternate,eye,88);
+  verify(main,alternate,{1,2,3},88);
+  const auto state=ModelPoseEffects::capture();
+  if(state.available && state.normal)
+    check(stats.hits && stats.translations && stats.builds>=4,"sky missed reuse or bank invalidation");
+  const auto builds=stats.builds;
+  check(std::fesetround(FE_DOWNWARD)==0,"set sky rounding mode");
+  verify(main,alternate,{1,2,3},88);
+  check(stats.builds==builds+1,"sky reused across changed arithmetic controls");
+  check(std::fesetenv(&start)==0,"restore sky FP environment");errno=error;
 }
 void retail(const std::filesystem::path &directory) {
   Cache cache(directory / "01b_spacestation.map");
@@ -30,6 +90,7 @@ void retail(const std::filesystem::path &directory) {
                 }),
         "Cairo sky must retain its authored transparency programs");
   const Vec3 eye{10, 20, 30};
+  retained_sky(sky_model,*sky);
   const auto sky_pose = pose_sky(sky_model, *sky, eye);
   check(length(sky_pose.front().position -
                (pose_model(sky_model).front().position * 400 + eye)) < 1e-4f,
@@ -226,6 +287,9 @@ void skinning() {
   v.normal = {1, 0, 0};
   v.tangent = {0, 1, 0};
   v.binormal = {0, 0, 1};
+  SkyDefinition sky;
+  sky.scale=400;sky.movement=1;
+  retained_sky(model,sky);
   const auto posed = pose_model(model);
   check(length(posed[0].normal - Vec3{0, 1, 0}) < 1e-6f &&
             length(posed[0].tangent - Vec3{-1, 0, 0}) < 1e-6f &&
@@ -251,7 +315,7 @@ int main(int argc, char **argv) {
   try {
     skinning();
     if (argc > 1)
-      retail(argv[1]);
+      retail(std::filesystem::canonical(argv[1]));
     std::cout << "appearance input tests passed\n";
     return 0;
   } catch (const std::exception &e) {

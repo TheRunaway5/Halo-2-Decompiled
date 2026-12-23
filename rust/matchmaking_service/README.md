@@ -72,6 +72,29 @@ Cache plans publish after COMMIT and are retired on failure. The existing
 250-entry roster uses bounded SQL pages; HTTP cannot supply private owners or
 replace a party context.
 
+`POST /v1/theater` accepts a current account grant. Install the corresponding
+service build before enabling sharing on a public endpoint. Proxies must
+allow 704 KiB JSON request bodies on this route. It uses a separate account
+budget of 600 requests per minute. File data lives in the service SQLite
+database, so include it in capacity planning and backups.
+
+* `begin` reserves a file, then `put` accepts ordered 512 KiB blocks with a
+  shorter final block. The service exposes a file only after the last block
+  commits. Each account can reserve 12 files and 256 MiB total, with a limit
+  of 64 MiB per file. Stalled uploads expire after ten minutes.
+* `list` returns up to 128 visible public entries, prioritizing the caller's
+  files and recommendations. `get` downloads a block. Only the owner can
+  `delete` a file. `recommend` checks the accepted friendship and block lists.
+* A private upload belongs to the current party leader. `join`, `get` and
+  `sync` check current membership. Only the leader publishes play state,
+  tick and speed. The client chooses its own camera. `leave` ends a host's
+  screening or removes a viewer. If the host disconnects, private access
+  expires after 90 seconds. Maintenance removes expired rows every 30 seconds.
+
+The service checks size and format signatures. Clients validate film and
+image contents before adding them to the local library. See the
+[Theater guide](../../docs/THEATER_MODE.md) for the player-facing controls.
+
 `GET /v1/online/status` accepts no filters and reports anonymous user/guest and
 playlist counters from admitted Rust account, matching-session and room owners.
 It deduplicates signed accounts and retains transient guests separately. The

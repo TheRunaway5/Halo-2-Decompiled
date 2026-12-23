@@ -1,6 +1,8 @@
 #pragma once
 #include "halo2/source_bsp_shader_scene.hpp"
+#include <array>
 #include <compare>
+#include <memory>
 #include <optional>
 
 namespace halo2 {
@@ -73,7 +75,36 @@ struct SourceBspMergedDrawPlan {
 // Immutable BSP geometry and draw planning. The Cache constructors also
 // import the authored shader LOD bindings used by select().
 class SourceBspResidentPlan {
+    friend class SourceWorldDepthInput;
+    // Copies have the same immutable catalogue. A replacement at the
+    // same address must not inherit the previous map's choices.
+    struct Catalogue {};
+    std::shared_ptr<const Catalogue> catalogue_=std::make_shared<Catalogue>();
 public:
+    // Private to one view of an immutable resident catalogue. A changed
+    // eye invalidates visibility, but many parts keep the same coverage
+    // byte. Retain only the shader decision at that byte, never the alpha,
+    // visible queue, or accepted draw order.
+    class ViewHistory {
+        friend class SourceBspResidentPlan;
+        struct Choice {
+            unsigned part=~0u;
+            std::int32_t lod{};
+            std::uint8_t coverage{};
+            bool accepted{};
+        };
+        std::shared_ptr<const Catalogue> catalogue_;
+        std::vector<Choice> choices_;
+        std::array<std::uint32_t,7> scales_{};
+        std::uint32_t detail_{};
+        bool modifier_{},surfaces_valid_{};
+        std::vector<std::byte> surfaces_;
+        std::vector<unsigned> hidden_;
+    public:
+        std::uint64_t lookups{},hits{},surface_scans{};
+    };
+    void select_into(SourceBspResidentViewPlan&,const SourceBspShaderView&,ViewHistory&) const;
+    bool same_surfaces(const ViewHistory&,std::span<const std::byte>) const;
     // Store an existing BSP submission without importing or selecting shader LODs.
     explicit SourceBspResidentPlan(std::span<const Vertex> vertices);
     SourceBspResidentPlan(const Cache &,Mesh &,std::size_t bsp,
@@ -107,14 +138,23 @@ public:
         std::span<const Vertex> dynamic_objects,unsigned material_count,unsigned lightmap_count,
         std::uint32_t dynamic_first=0,std::uint32_t logical_first=0,bool borrow_objects=false) const;
 private:
+    void select_into(SourceBspResidentViewPlan&,const SourceBspShaderView&,
+        SourceBspShaderLodAuxiliary,ViewHistory*) const;
     void build_resident_geometry();
     std::size_t bsp_index_{};
     SourceBspAdmissionBsp geometry_;
     SourceTransparentBspParts parts_;
-    std::map<std::uint32_t,SourceShaderLodDefinition> shaders_;
+    std::vector<SourceShaderLodDefinition> shaders_;
+    std::vector<unsigned> shader_index_;
     std::vector<std::vector<unsigned>> materials_;
     std::vector<std::uint32_t> source_shaders_;
-    std::map<std::pair<int,unsigned>,unsigned> source_materials_;
+    // One source (geometry, ordinal) may fan out to several resident
+    // lightmap/section draws. Indices survive copies and moves of this plan.
+    struct PartIndex {unsigned source,first;};
+    using SectionIndex=std::vector<PartIndex>;
+    std::vector<SectionIndex> cluster_parts_,instance_parts_;
+    std::vector<unsigned> next_part_;
+    void index_sections();
     std::vector<Vertex> raw_vertices_,packed_vertices_;
     std::vector<unsigned> raw_part_;
     std::vector<SourceBspResidentPart> resident_parts_;

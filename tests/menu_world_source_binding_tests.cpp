@@ -140,6 +140,23 @@ void compare_viewport_binding(const Cache &cache,const MenuWorldSourceBinding &s
   const auto base=menu_world_source_binding_class(cache,source.owner(),source.draw(),source.vertex_shader(),
       source.declaration().class_index,caller);
   const auto stable_bank=base.constants();
+  // Replace the lighting bank after the draw has been bound. Palette and
+  // compression must win exactly as they do during an ordinary binding.
+  auto changed=caller;
+  for(unsigned i:{18u,31u,39u,50u,51u,52u,170u,171u})
+    changed[i]={float(i),-0.f,std::bit_cast<float>(0x7fc12345u),1.f};
+  const auto rebound=base.with_constants(changed);
+  const auto fresh=menu_world_source_binding_class(cache,base.owner(),base.draw(),base.vertex_shader(),
+      base.declaration().class_index,changed);
+  require(!std::memcmp(rebound.constants().data(),fresh.constants().data(),sizeof(changed)) &&
+          &rebound.program()==&base.program() && &rebound.inputs()==&base.inputs() &&
+          rebound.draw().index_range()==base.draw().index_range() &&
+          !std::memcmp(base.constants().data(),stable_bank.data(),sizeof(stable_bank)),
+          "light completion changed the binding or lost original constant bits");
+  auto transient=base;
+  const auto retained=std::move(transient);
+  rejected(counts,[&]{(void)transient.with_constants(changed);});
+  require(&retained.constants()==&base.constants(),"moving the binding lost its constants");
   const auto identity=menu_world_source_resized_viewport(base,{1.f,1.f});
   require(&identity.constants()==&base.constants(),"identity viewport scaling detached the constant bank");
   const auto twice=menu_world_source_scaled_viewport(base,2);
@@ -237,6 +254,7 @@ void compare_resident_input_reuse(const Cache &cache,Counts &counts) {
   second[159]={std::bit_cast<float>(0x7fa12345u),std::bit_cast<float>(0x80000000u),3,4};
   const auto previous=bindings.bind(owner(a),draw(a),shader,1,first);
   const auto current=bindings.bind(owner(b),draw(b),shader,1,second);
+  compare_viewport_binding(cache,current,counts);
   const auto ordinary_a=menu_world_source_binding(cache,owner(a),draw(a),shader,first);
   const auto ordinary_b=menu_world_source_binding(cache,owner(b),draw(b),shader,second);
   require(&previous.program()==&current.program() && &previous.inputs()==&current.inputs() &&

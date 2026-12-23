@@ -3,12 +3,48 @@
 #include "halo2/source_player_departure.hpp"
 #include "halo2/raw_datum_pool.hpp"
 #include "halo2/source_game_variant.hpp"
+#include "halo2/forge_variant.hpp"
+#include "runtime/world_continuation_bindings.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
 
 namespace halo2 {
 namespace {
+// A presentation workspace is double-buffered and can be several editor
+// revisions behind either peer. Its collision belongs to this exact host
+// cut, never to the guest's live prediction world. Keep the ordinary
+// authority restore's independent layout comparison for gameplay owners.
+void stage_presentation_solids(Simulation &workspace, const Simulation::AuthorityCheckpoint &saved) {
+  const auto fixed = saved.fixed_collision ? std::span<const CollisionTriangle>(saved.fixed_collision->triangles)
+                                           : std::span<const CollisionTriangle>{};
+  std::size_t first = fixed.size();
+  while (first && fixed[first - 1].source.record == CollisionSurfaceIdentity::forge_record)
+    --first;
+  const auto solids = fixed.subspan(first);
+  const auto *prior = workspace.forge_collision();
+  if (solids.empty()) {
+    if (prior) workspace.set_forge_collision({});
+    return;
+  }
+  // The largest building piece is the bridge (nine boxes). A forged
+  // surface index identifies its row within the independent solid bank.
+  if (solids.size() > forge_object_limit * 108u || first < saved.bsp_collision.triangles.size())
+    throw FormatError("Native presentation has an invalid Forge surface count");
+  for (std::size_t i = 0; i < solids.size(); ++i) {
+    const auto &t = solids[i];
+    if (t.source.bsp != -1 || t.source.instance != -1 || t.source.plane != 0xffff ||
+        t.source.surface != std::int32_t(i) || t.flags || t.material ||
+        !world_continuation::finite(t.a) || !world_continuation::finite(t.b) ||
+        !world_continuation::finite(t.c) || !world_continuation::finite(t.source_normal))
+      throw FormatError("Native presentation has invalid Forge surface identity or geometry");
+  }
+  if (prior && prior->size() == solids.size() &&
+      world_continuation::triangles(prior->triangles()) == world_continuation::triangles(solids))
+    return;
+  workspace.set_forge_collision(std::make_shared<const CollisionWorld>(
+      std::vector<CollisionTriangle>(solids.begin(), solids.end())));
+}
 std::uint32_t word(const SourceRuntimeMemory &bank,std::uint32_t at) {
   const auto bytes=bank.view(at,4);std::uint32_t value{};
   for(unsigned i=0;i<4;++i)value|=std::to_integer<std::uint32_t>(bytes[i])<<(i*8);
@@ -311,6 +347,7 @@ void SourceMatchAuthority::import_presentation(const Checkpoint &saved,Authority
   // the displayed bank and its caller leases remain untouched on failure.
   calls_.fault=true;match_.authority_calls_.fault=true;
   match_.first_person_players_.assign(producer_views.begin(),producer_views.end());
+  stage_presentation_solids(match_.simulation_, saved.match.simulation);
   auto prepared=prepare(saved,binding,roster,presentation_progress);
   prepared.retain_live_multiplayer_render_history_from(displayed);
   if(!commit(std::move(prepared)))

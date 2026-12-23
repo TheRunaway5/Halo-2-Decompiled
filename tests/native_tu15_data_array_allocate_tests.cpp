@@ -23,6 +23,19 @@ std::string hex(std::span<const std::byte> data) {
 struct Prefix {};
 struct Memory final:SourcePhysicsContactMemory {
     std::map<std::uint32_t,std::vector<std::byte>> banks;
+    SourceDirectPageIndex pages;
+    void publish(unsigned stride) {
+        for(auto& [base,bank]:banks) {
+            check((base&4095u)==0,"Unaligned fixture bank");
+            for(std::size_t offset=0;offset+4096<=bank.size();offset+=4096u*stride) {
+                const auto at=std::uint32_t(base+offset);
+                auto& block=pages.blocks[at>>22];
+                if(!block)block=std::make_unique<SourceDirectPageIndex::Block>();
+                (*block)[(at>>12)&1023u]={bank.data()+offset,false};
+            }
+        }
+        direct_pages_=&pages;
+    }
     std::string phase;unsigned ordinal{};
     mutable unsigned read_attempts{};unsigned write_attempts{};
     mutable Json reads=Json::array();Json writes=Json::array();
@@ -41,6 +54,7 @@ struct Memory final:SourcePhysicsContactMemory {
         const auto previous=std::span(found->second).subspan(at-found->first,input.size());
         writes.push_back(Json::object({{"address",at},{"before",hex(previous)},{"written",hex(input)}}));
         std::copy(input.begin(),input.end(),banks.at(found->first).begin()+at-found->first);
+        if(phase=="revoke")direct_pages_=nullptr;
         if(phase=="after_write" && write_attempts++==ordinal)throw Prefix{};
         if(phase!="after_write")++write_attempts;
     }
@@ -52,12 +66,31 @@ int main(int argc,char **argv)try {
     check(fixture.at("image_sha256")=="21b207e7efdacaf6124a0822837f8be570766a42505057f7fd2d2ba8f409c4fd","Different original allocation image");
     check(fixture.at("instruction_patches").empty() && !fixture.at("supplied_original_outcomes").get<bool>(),"Allocation fixture supplies original instructions/results");
     unsigned count{},read_count{},store_count{};
-    for(const auto &row:fixture.at("cases")) {
+    bool revoked{};
+    for(unsigned direct:{0u,1u,2u})for(const auto &row:fixture.at("cases")) {
         const auto name=row.at("name").get<std::string>();
         check(row.at("physical_verified").get<bool>(),"Allocation input lacks physical evidence");
         Memory memory;
         for(const auto &bank:row.at("banks"))memory.banks.emplace(bank.at("address"),bytes(bank.at("before")));
         const auto fault=row.value("fault",Json::object());memory.phase=fault.value("phase",std::string{});memory.ordinal=fault.value("ordinal",0u);
+        // Read fault injection deliberately has no ordinary direct pages.
+        // Both partial and full read admission must keep every write boundary.
+        if(direct && memory.phase=="before_read")continue;
+        if(!revoked && direct==1 && memory.phase.empty() && row.at("writes").size()>1) {
+            // A write observer can withdraw the entire direct-page index.
+            // The very next access (the pool used count) must see that change.
+            Memory changed;
+            changed.banks=memory.banks;
+            changed.phase="revoke";
+            changed.publish(1);
+            const auto pool=row.at("gp").at(2).get<std::uint32_t>();
+            const auto handle=native_tu15_data_array_allocate(changed,pool);
+            check(handle==row.at("boundary_gp").at(0) && !changed.reads.empty() &&
+                  changed.reads.front()==Json::array({pool+0x3cu,4u}),
+                  name+": allocation kept an operand across page revocation");
+            revoked=true;
+        }
+        if(direct)memory.publish(direct);
         const auto mxcsr=_mm_getcsr();std::uint16_t control{},status{};
         asm volatile("fnstcw %0\n\tfnstsw %1":"=m"(control),"=m"(status));
         bool stopped{};std::uint32_t value{};
@@ -75,7 +108,10 @@ int main(int argc,char **argv)try {
         // but before its write. Compare reads at true read/committed boundaries.
         if(memory.phase!="before_write") {
             Json expected=Json::array();
-            for(const auto &event:row.at("reads"))expected.push_back(Json::array({event.at("address"),event.at("bytes")}));
+            for(const auto &event:row.at("reads")) {
+                if(memory.direct_page(event.at("address"),event.at("bytes")))continue;
+                expected.push_back(Json::array({event.at("address"),event.at("bytes")}));
+            }
             if(memory.reads!=expected)throw std::runtime_error(name+": original allocation read order differs; actual="+memory.reads.dump()+" expected="+expected.dump());
         }
         Json expected=Json::array();
@@ -85,6 +121,7 @@ int main(int argc,char **argv)try {
         check(row.at("live_x87_unchanged").get<bool>() && row.at("before_fp").at(2)==row.at("after_fp").at(2),name+": original FP contract differs");
         ++count;read_count+=memory.reads.size();store_count+=memory.writes.size();
     }
+    check(revoked,"No allocating row exercised page revocation");
     std::cout<<count<<" original allocation comparisons, "<<read_count<<" reads, "<<store_count<<" stores\n";
     return 0;
 }catch(const std::exception &error){std::cerr<<error.what()<<'\n';return 1;}

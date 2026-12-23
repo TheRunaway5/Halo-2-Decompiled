@@ -1,5 +1,7 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_channel_position.hpp"
 
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_animation_fraction_systems.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
@@ -71,10 +73,12 @@ struct Adapter : Port<State> {
 
     std::uint32_t lookup_animation(std::uint32_t graph, std::uint32_t key) {
         this->reached(lookup);
-        this->gp[edx] = graph;
-        this->push(0x1ce8f0u, key);
-        this->call(0x1ce8f1u, 0x1ce8f6u, 0x1e3150u,
-            [&](State &v) { dispatch(v, 0x1e3150u, 0x1ce8f1u, false); });
+        if (!native_frame_descriptor_nodes::lookup(*this, graph, key, 0x1ce8f6u)) {
+            this->gp[edx] = graph;
+            this->push(0x1ce8f0u, key);
+            this->call(0x1ce8f1u, 0x1ce8f6u, 0x1e3150u,
+                [&](State &v) { dispatch(v, 0x1e3150u, 0x1ce8f1u, false); });
+        }
         return this->gp[eax];
     }
     void convert_count(std::uint32_t count) {
@@ -110,6 +114,7 @@ struct Adapter : Port<State> {
         return fits;
     }
     void run() {
+        if (native_frame_channel_position::prepare(*this, native_frame_channel_position::Entry::fraction)) return;
         this->gp[eax] = this->flags.logic(0u, 4);
         Memory<Adapter> memory{*this};
         const auto result = logic::position(memory, *this, this->gp[esi]);

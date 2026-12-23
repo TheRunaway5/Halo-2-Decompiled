@@ -4,6 +4,7 @@
 #include "physics/runtime/native_tu15_live_support_systems.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
+#include "rendering/effects/native_tu15_particle_curve.hpp"
 #include "rendering/effects/native_tu15_particle_property_systems.hpp"
 
 namespace halo2::native_particle_property_detail {
@@ -49,6 +50,8 @@ template<class State, class Dispatch>
 struct Adapter : Port<State> {
     Dispatch &dispatch;
     std::uint32_t exit_pc{0x250082u};
+    std::uint32_t saved_edi{};
+    bool sampled{};
 
     Adapter(State &state, std::uint32_t *cursor, Trace<State> *trace, Dispatch &route)
         : Port<State>(state, cursor, trace, {}), dispatch(route) {}
@@ -100,6 +103,29 @@ struct Adapter : Port<State> {
     void evaluate_curve(std::uint32_t upper, std::uint32_t lower) {
         auto &gp = this->gp;
         auto &fp = this->s.fp;
+        if constexpr (std::is_convertible_v<State *, native_particle_curve::State *>) {
+            const auto *owner = native_particle_curve::Provider::current;
+            if (owner && !this->trace) {
+                const native_particle_curve::Request args{
+                    property(), gp[ebx], sx16(lower), sx16(upper), gp[esp], gp[edi]};
+                native_particle_curve::Result result{};
+                if (owner->sample(owner->context, this->s, args, result)) {
+                    // Publish exactly the post-call registers. The remaining
+                    // range and modifier code can still fault on a real load.
+                    sampled = true;
+                    saved_edi = args.saved_edi;
+                    gp[edi] = property() + logic::curve_reference;
+                    gp[eax] = result.accumulator;
+                    gp[ecx] = result.index;
+                    gp[edx] = result.upper;
+                    this->flags.plus(gp[esp] - 32u, 16u, 4);
+                    gp[esp] -= 4u;
+                    this->s.gp = gp;
+                    this->s.flags = this->flags;
+                    return;
+                }
+            }
+        }
         fp.push(load_operand(this->read(0x24ffeau, input_address(upper), 4)));
         spill(0x24ffedu, gp[esp]);
         gp[edx] = this->read(0x24fff0u, gp[esp], 4);
@@ -110,7 +136,15 @@ struct Adapter : Port<State> {
         gp[eax] = this->read(0x24fffcu, gp[esp] + 0xcu, 4);
         gp[edi] = property() + logic::curve_reference;
         this->push(0x250003u, gp[eax]);
-        this->call_routed(dispatch, 0x250004u, 0x250009u, 0x13de70u);
+        // The CALL's push belongs to this frame. Only after it succeeds
+        // can the child own the faulting registers and instruction.
+        this->push(0x250004u, 0x250009u);
+        try {
+            this->enter(0x13de70u, [&](State &child) { dispatch(child, 0x13de70u, 0x250004u); });
+        } catch (...) {
+            this->load();
+            throw;
+        }
     }
 
     bool has_range(std::uint32_t flags) {
@@ -145,7 +179,10 @@ struct Adapter : Port<State> {
     }
     bool restore_and_check_modifier(std::uint32_t index) {
         this->flags.minus(index, 0xffffu, 2);
-        this->gp[edi] = this->pop(0x25004bu);
+        if (sampled) {
+            this->gp[edi] = saved_edi;
+            this->gp[esp] += 4u;
+        } else this->gp[edi] = this->pop(0x25004bu);
         if (this->flags.zf) {
             this->reached(absent);
             return false;
@@ -176,7 +213,7 @@ struct Adapter : Port<State> {
         }
         x[0] = x[1];
     }
-    void run() {
+    void run() try {
         auto &stack = this->gp[esp];
         stack = this->flags.minus(stack, 8u, 4);
         Memory<Adapter> memory{*this};
@@ -184,6 +221,12 @@ struct Adapter : Port<State> {
         stack = this->flags.plus(stack, 8u, 4);
         this->ret(exit_pc, 0u);
         this->publish(exit_pc);
+    } catch (...) {
+        // The data access already published its PC. Keep that position
+        // and expose only the instructions completed up to the fault.
+        this->s.gp = this->gp;
+        this->s.flags = this->flags;
+        throw;
     }
 };
 

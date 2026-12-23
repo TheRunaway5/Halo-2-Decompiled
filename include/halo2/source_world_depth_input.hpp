@@ -37,6 +37,7 @@ struct SourceWorldDepthImageUpload {
 };
 class Renderer;
 class SourceWorldDepthInput;
+class SourceWorldDepthPlanCache;
 // One view's completed main camera, checked inside its read-only render
 // borrow on the borrow's executor and then kept as a fixed value. It holds no
 // borrow or World, so its depth input can be completed afterwards on another
@@ -48,7 +49,7 @@ private:
         SourceMainCameraRasterUseTu15,const RendererTargets::Use&);
     friend SourceWorldDepthInput source_world_depth_input_sealed_main_tu15(
         const SourceWorldDepthSealedCameraTu15&,const RendererTargets::Use&,const Cache&,
-        const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&);
+        const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&,SourceWorldDepthPlanCache*);
     friend SourceWorldDepthInput source_world_depth_input_completed_main_tu15(
         SourceMainCameraRasterUseTu15,const RendererTargets::Use&,const Cache&,
         const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&);
@@ -164,6 +165,7 @@ public:
     std::span<const Vertex> selected_geometry() const;
     const Cache& cache_owner()const {return *cache_;}
 private:
+    friend class SourceWorldDepthPlanCache;
     void validate_lifetime(const RendererTargets::Use&) const;
     explicit SourceWorldDepthInput(SourceLiveShadowPhaseInputsTu15 camera_owner)
         :camera_owner_(std::move(camera_owner)){}
@@ -175,16 +177,17 @@ private:
     std::array<ShaderVector,12> camera(const RendererTargets::Use&) const;
     static SourceWorldDepthInput complete_owners(SourceWorldDepthInput,
         const RendererTargets::Use&,const Cache&,const Mesh&,
-        const SourceBspResidentPlan&,const SourceBspResidentViewPlan&);
+        const SourceBspResidentPlan&,const SourceBspResidentViewPlan&,SourceWorldDepthPlanCache* = nullptr);
     friend SourceWorldDepthInput source_world_depth_input_completed_main_tu15(
         SourceMainCameraRasterUseTu15,const RendererTargets::Use&,const Cache&,
         const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&);
     friend SourceWorldDepthInput source_world_depth_input_sealed_main_tu15(
         const SourceWorldDepthSealedCameraTu15&,const RendererTargets::Use&,const Cache&,
-        const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&);
+        const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&,SourceWorldDepthPlanCache*);
     friend SourceWorldDepthInput source_world_depth_input_tu15(
         const SourceRuntimeMemory&,const RendererTargets::Use&,const Cache&,
-        const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&,std::array<std::uint32_t,2>);
+        const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&,std::array<std::uint32_t,2>,
+        SourceWorldDepthPlanCache*);
     // The textual identity keeps its original sort order. This separate
     // location resolves that same child in the live mesh without parsing it.
     struct MaterialLocation {
@@ -227,15 +230,8 @@ private:
     std::shared_ptr<const std::vector<Vertex>> owned_atlas_;
     struct Selection;
     std::shared_ptr<Selection> selection_;
-    std::vector<SourceBspPartBinding> bindings_;
-    SourceBspMergedDrawPlan expected_bsp_;
-    std::vector<SourceBspDrawKey> selected_draws_;
-    std::vector<SourceBspDrawKey> independent_draws_;
-    struct DrawGeometry {
-        SourceBspDrawKey key;
-        std::size_t part{};
-    };
-    std::vector<DrawGeometry> draw_geometry_;
+    struct BspProof;
+    std::shared_ptr<const BspProof> bsp_;
     struct WaterOwner {
         unsigned root{};
         const Material* material{};
@@ -251,6 +247,21 @@ private:
     std::vector<MaterialOwner> materials_;
     std::vector<Texture> lightmaps_;
 };
+// One serial producer per view. Completed inputs can outlive a replacement
+// and be read independently. Only immutable, object-free BSP data is retained.
+class SourceWorldDepthPlanCache {
+    friend class SourceWorldDepthInput;
+public:
+    struct Stats {std::uint64_t merge_hits{},merge_misses{},proof_hits{},proof_misses{},bypasses{};};
+    SourceWorldDepthPlanCache()=default;
+    SourceWorldDepthPlanCache(const SourceWorldDepthPlanCache&)=delete;
+    SourceWorldDepthPlanCache& operator=(const SourceWorldDepthPlanCache&)=delete;
+    ~SourceWorldDepthPlanCache();
+    Stats stats()const {return stats_;}
+private:
+    std::shared_ptr<const SourceWorldDepthInput::BspProof> previous_;
+    Stats stats_;
+};
 // The production caller obtains use from its actual initialized
 // NativeTu15GraphicsDevice::target_resources(). A standalone diagnostic may
 // bind retained source camera bytes to a genuine Renderer lease explicitly;
@@ -258,7 +269,7 @@ private:
 SourceWorldDepthInput source_world_depth_input_tu15(const SourceRuntimeMemory&,
     const RendererTargets::Use&,const Cache&,const Mesh&,
     const SourceBspResidentPlan&,const SourceBspResidentViewPlan& actual_selection,
-    std::array<std::uint32_t,2> logical_surface={});
+    std::array<std::uint32_t,2> logical_surface={},SourceWorldDepthPlanCache* = nullptr);
 // The capability is issued by a completed actual main call, and bound only
 // inside a genuine same-World/same-frame read-only borrow. A copy cannot extend
 // that callback lifetime. This branch never rereads or republishes late source
@@ -273,5 +284,5 @@ SourceWorldDepthSealedCameraTu15 source_world_depth_sealed_camera_tu15(
 // same camera, target, Cache, Mesh and selection; no borrow is needed.
 SourceWorldDepthInput source_world_depth_input_sealed_main_tu15(
     const SourceWorldDepthSealedCameraTu15&,const RendererTargets::Use&,const Cache&,
-    const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&);
+    const Mesh&,const SourceBspResidentPlan&,const SourceBspResidentViewPlan&,SourceWorldDepthPlanCache* = nullptr);
 } // namespace halo2

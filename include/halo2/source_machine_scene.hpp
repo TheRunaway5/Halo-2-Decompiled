@@ -9,6 +9,8 @@
 #include <vector>
 
 namespace halo2 {
+namespace detail { class LocalPresentationAdapters; }
+class SourceSceneVertexStream;
 class CollisionWorld;
 class SceneObjects;
 class SourceDeviceWorld;
@@ -137,7 +139,7 @@ public:
     // Unbound diagnostic scenes retain the discrete private gear controller.
     void update(std::uint64_t tick,std::int32_t render_frame,Vec3 first_submitting_eye,
                 float source_lighting_distance_scale,Mesh &);
-    void update_pose(std::uint64_t tick,std::int32_t render_frame,Mesh &);
+    void update_pose(std::uint64_t tick,std::int32_t render_frame,Mesh &,bool defer_unused_skins=false);
     std::vector<SourceSceneEffectOwner> effect_owners() const;
     // Render-only channels; portal/collision snapshots retain the current state.
     void interpolate(const struct SourceDeviceWorldSnapshot &previous,float fraction);
@@ -145,7 +147,8 @@ public:
     void interpolate(const SceneObjects &,const class SceneInterpolation &,float fraction);
     void append(std::vector<Vertex> &,std::vector<ObjectLightingBinding> &) const;
     void append_view(std::vector<Vertex> &,std::vector<ObjectLightingBinding> &,
-                     const SourceObjectViewLod &,std::vector<SourceObjectViewSelection> * = nullptr);
+                     const SourceObjectViewLod &,std::vector<SourceObjectViewSelection> * = nullptr,
+                     SourceSceneVertexStream * = nullptr);
     std::vector<std::uint32_t> source_render_models()const;
     void begin_source_frame();
     bool retain_source_view(unsigned,std::span<const SourceLiveModelBaseDrawTu15>,
@@ -156,11 +159,15 @@ public:
     // diagnostics retain explicit initialization/private gear state. This
     // snapshot does not bind/step a mask or run HS scripts.
     std::vector<SourceMachinePortalState> portal_owners() const;
+    // Sample the completed device bank before any view interpolation.
+    std::vector<SourceMachinePortalState> command_portal_owners(const SourceDeviceWorld&) const;
     const SourceMachineSceneStats &stats() const;
     std::span<const SourceMachineResourceBoundary> deferred_resource_owners() const;
     // Live controls keep independent slots for their native screen functions.
     std::optional<SourceControlMaterialOwner> control_material_owner(unsigned material)const;
 private:
+    friend class detail::LocalPresentationAdapters;
+    void attach_presentation(detail::LocalPresentationAdapters&);
     struct Impl;
     explicit SourceMachineScene(std::unique_ptr<Impl>);
     std::shared_ptr<Impl> impl_;

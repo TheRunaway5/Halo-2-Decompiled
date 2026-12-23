@@ -18,8 +18,11 @@
 // HALO2_REFERENCE_NODE_GATHER=1 restores the translated body.
 // HALO2_VERIFY_NODE_GATHER=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_transform_product.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "gameplay/objects/native_tu15_frame_gather.hpp"
 #include "gameplay/objects/native_tu15_node_gather_systems.hpp"
+#include <type_traits>
 
 namespace halo2::native_node_gather_detail {
 using native_object_tick_detail::Trace;
@@ -138,7 +141,8 @@ template<class State,class Transform> struct Gather : Port<State> {
     void copy_started(){this->push(0x16b2a1u,logic::matrix_words);this->gp[ecx]=this->pop(0x16b2a3u);}   // PUSH D; POP ECX
     // CALL 145560 (through the unit's route).
     std::uint32_t transform(std::uint32_t) {
-        this->call_routed(transform_child,0x16b28fu,0x16b294u,0x145560u);
+        if(!native_frame_transform_product::transfer_port(*this,0x16b28fu,0x16b294u))
+            this->call_routed(transform_child,0x16b28fu,0x16b294u,0x145560u);
         return this->gp[ebx];
     }
     void run() {
@@ -158,6 +162,19 @@ template<class State,class Reference,class Route> bool bridge(State &s,Reference
     if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
     std::uint32_t *cursor;
     if(!native_object_tick_detail::admitted(s,0x16b240u,0x16b2b6u,cursor,reference_mode()))return false;
+    if constexpr(std::is_convertible_v<State*,native_frame_gather::State*>) {
+        if(const auto *owner=native_frame_gather::Provider::current;owner && cursor && !verify_mode()) {
+            const auto result=owner->gather(owner->context,s);
+            if(result.mapped) {
+                constexpr auto bit=[](Branch b){return std::uint64_t{1}<<b;};
+                auto mask=bit(nodes)|bit(mapped)|bit(transformed)|bit(last_node);
+                if(result.mapped<result.count)mask|=bit(skipped);
+                if(result.count>1u)mask|=bit(more_nodes);
+                coverage().fetch_or(mask,std::memory_order_relaxed);
+                return true;
+            }
+        }
+    }
     native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return Gather<State,Route>(v,c,t,route);});
     return true;

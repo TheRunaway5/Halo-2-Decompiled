@@ -92,21 +92,21 @@ struct Projection {
 };
 // Complete23C80 row/component traversal. Stack scratch remains published so
 // output aliases and ordered-store observers see the original transaction.
-inline Projection project(SourcePhysicsContactMemory& memory, const Caller& caller,
-    const SourcePhysicsContactRecordObserver& observe) {
-    const auto order = signed_word(memory, caller.descriptor);
+template<class Descriptor, class Read, class Store, class Dot>
+inline Projection project_with(const Caller& caller, Descriptor descriptor,
+    Read frame_read, Store put, Dot dot) {
+    const auto order = descriptor(0u);
     const auto coefficients = order * order;
-    store(memory, caller.stack - 0x48u, caller.saved_bx, 4, 0x23c89u, observe);
-    const auto components = signed_word(memory, caller.descriptor + 4u);
-    store(memory, caller.stack - 0x4cu, caller.saved_si, 4, 0x23c8eu, observe);
-    store(memory, caller.stack - 0x50u, caller.saved_di, 4, 0x23c90u, observe);
+    put(caller.stack - 0x48u, caller.saved_bx, 0x23c89u);
+    const auto components = descriptor(4u);
+    put(caller.stack - 0x4cu, caller.saved_si, 0x23c8eu);
+    put(caller.stack - 0x50u, caller.saved_di, 0x23c90u);
     Projection result{coefficients, caller.source, {}, false};
-    if (std::int32_t(signed_word(memory, caller.descriptor + 2u)) <= 0) return result;
-    store(memory, caller.stack - 0x54u, caller.saved_bp, 4, 0x23ca3u, observe);
+    if (std::int32_t(descriptor(2u)) <= 0) return result;
+    put(caller.stack - 0x54u, caller.saved_bp, 0x23ca3u);
     const auto frame = caller.stack - 0x54u;
-    const auto frame_read = [&](std::uint32_t offset) { return read(memory, frame + offset); };
     const auto frame_store = [&](std::uint32_t offset, std::uint32_t value, std::uint32_t site) {
-        store(memory, frame + offset, value, 4, site, observe);
+        put(frame + offset, value, site);
     };
     const auto channel_bytes = coefficients * 4u;
     const auto component_bytes = channel_bytes * 3u;
@@ -126,20 +126,20 @@ inline Projection project(SourcePhysicsContactMemory& memory, const Caller& call
             frame_store(0x18, frame_read(left_slots[channel]), prepare_sites[channel]);
             const auto left = frame_read(0x18);
             const auto right = frame_read(0x58 + channel * 4);
-            result.last_dot = dot9(memory, left, right);
+            result.last_dot = dot(left, right);
             frame_store(0x34 + channel * 4, bits(result.last_dot.sum), dot_sites[channel]);
         }
-        auto current_components = signed_word(memory, caller.descriptor + 4u);
+        auto current_components = descriptor(4u);
         auto output = frame_read(0x64);
         constexpr std::array main_sites{0x23e02u, 0x23e18u, 0x23e2fu};
         for (unsigned channel = 0; channel < 3; ++channel) {
-            if (channel) current_components = signed_word(memory, caller.descriptor + 4u);
+            if (channel) current_components = descriptor(4u);
             const auto sample = scalar(frame_read(0x34 + channel * 4));
             result.last_scalar = bits(sample);
-            store(memory, output + ((3u * current_components + 4u) * row) * 4u + channel * 4u,
-                bits(sample), 4, main_sites[channel], observe);
+            put(output + ((3u * current_components + 4u) * row) * 4u + channel * 4u,
+                bits(sample), main_sites[channel]);
         }
-        current_components = signed_word(memory, caller.descriptor + 4u);
+        current_components = descriptor(4u);
         output += ((3u * current_components + 4u) * row) * 4u + 16u;
         if (std::int32_t(current_components) > 0) {
             const auto initial_red = frame_read(0x2c);
@@ -156,23 +156,23 @@ inline Projection project(SourcePhysicsContactMemory& memory, const Caller& call
                     frame_store(0x40, frame_read(component_left[channel]), component_prepare[channel]);
                     const auto left = frame_read(0x40);
                     const auto right = frame_read(0x58 + channel * 4);
-                    result.last_dot = dot9(memory, left, right);
+                    result.last_dot = dot(left, right);
                     frame_store(0x44 + channel * 4, bits(result.last_dot.sum), component_dots[channel]);
                 }
-                store(memory, output + component * 4u, frame_read(0x44), 4, 0x23f81u, observe);
-                current_components = signed_word(memory, caller.descriptor + 4u);
-                store(memory, output + (current_components + component) * 4u,
-                    frame_read(0x48), 4, 0x23f92u, observe);
-                current_components = signed_word(memory, caller.descriptor + 4u);
+                put(output + component * 4u, frame_read(0x44), 0x23f81u);
+                current_components = descriptor(4u);
+                put(output + (current_components + component) * 4u,
+                    frame_read(0x48), 0x23f92u);
+                current_components = descriptor(4u);
                 const auto last_value = frame_read(0x4c);
                 result.last_scalar = last_value;
                 const auto advance = frame_read(0x50);
-                store(memory, output + (component + 2u * current_components) * 4u,
-                    last_value, 4, 0x23fa8u, observe);
+                put(output + (component + 2u * current_components) * 4u,
+                    last_value, 0x23fa8u);
                 frame_store(0x10, frame_read(0x10) + advance, 0x23fadu);
                 frame_store(0x14, frame_read(0x14) + advance, 0x23fb1u);
                 const auto next_blue = frame_read(0x18) + advance;
-                current_components = signed_word(memory, caller.descriptor + 4u);
+                current_components = descriptor(4u);
                 ++component;
                 frame_store(0x18, next_blue, 0x23fc2u);
                 if (std::int32_t(component) >= std::int32_t(current_components)) break;
@@ -187,7 +187,7 @@ inline Projection project(SourcePhysicsContactMemory& memory, const Caller& call
         frame_store(0x1c, current_red + row_bytes, 0x23feau);
         const auto current_component_red = frame_read(0x2c);
         frame_store(0x30, current_component_green + row_bytes, 0x23ff2u);
-        result.last_rows = signed_word(memory, caller.descriptor + 2u);
+        result.last_rows = descriptor(2u);
         ++row;
         result.last_source = current_blue + row_bytes;
         frame_store(0x24, result.last_source, 0x24003u);
@@ -198,10 +198,22 @@ inline Projection project(SourcePhysicsContactMemory& memory, const Caller& call
     result.projected = true;
     return result;
 }
+inline Projection project(SourcePhysicsContactMemory& memory, const Caller& caller,
+    const SourcePhysicsContactRecordObserver& observe) {
+    return project_with(caller,
+        [&](auto offset) { return signed_word(memory,caller.descriptor+offset); },
+        [&](auto offset) { return read(memory,caller.stack-0x54u+offset); },
+        [&](auto at,auto value,auto site) { store(memory,at,value,4,site,observe); },
+        [&](auto left,auto right) { return dot9(memory,left,right); });
+}
 
 template<class State> void bridge(State& state) {
     const Caller caller{state.gp[0], state.gp[2], state.gp[4], state.gp[3], state.gp[6], state.gp[7], state.gp[5]};
-    const auto result = project(state.memory, caller, state.observe);
+    Projection result;
+    if constexpr (requires { state.memory.try_projection(caller,result); }) {
+        if (state.observe || !state.memory.try_projection(caller,result))
+            result = project(state.memory, caller, state.observe);
+    } else result = project(state.memory, caller, state.observe);
     state.gp[1] = result.last_source;
     state.gp[2] = result.last_rows;
     if (result.projected) {

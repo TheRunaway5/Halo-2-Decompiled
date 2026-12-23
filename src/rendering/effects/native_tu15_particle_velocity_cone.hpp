@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_unit_direction_table.hpp"
 #include "rendering/effects/native_tu15_particle_velocity_angles.hpp"
 
 namespace halo2::native_particle_velocity_cone_detail {
@@ -160,8 +161,10 @@ struct Cone {
         fp.st(0) = fp_math::mul(fp.st(0), angle.load(0x252872u, gp[esp] + 0x14u));
         angle.store_extended(0x252876u, gp[edi] + angles::velocity + 8u);
         fp.pop();
-        auto child = [&](State &s) { dispatch(s, random_direction, 0x252879u); };
-        frame.calls.call(random_direction, 0x252879u, 0x25287eu, child);
+        if (!native_frame_unit_direction_table::transfer_port(port, 0x252879u, 0x25287eu)) {
+            auto child = [&](State &s) { dispatch(s, random_direction, 0x252879u); };
+            frame.calls.call(random_direction, 0x252879u, 0x25287eu, child);
+        }
         x[1] = ordered_mul_ss(frame.scalar(0x25287eu, gp[esp] + 0x1cu), x[0]);
         frame.store(0x252888u, gp[edi] + angles::position, x[1]);
         x[1] = ordered_mul_ss(frame.scalar(0x25288du, gp[esp] + 0x20u), x[0]);

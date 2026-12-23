@@ -33,7 +33,9 @@ bool initialize(State& state,Publish&& publish) {
     first_color = frame.read(0xc0280u,tag_pool);
     frame.at(0xc0286u); channels = flags.logic(channels & 0xffffu,4);
     frame.at(0xc028bu); channels *= object_stride / 4u;
-    frame.push(0xc028eu,body);
+    // This owner uses the source push ABI. An interrupted write already
+    // exposes the decremented stack pointer in the retained TU1.5 body.
+    frame.at(0xc028eu); state.push(0xc028eu,body);
     body = frame.read(0xc028fu,definition + channels * 4u + row_body);
     channels = frame.read(0xc0293u,body);
     frame.at(0xc0295u); channels = flags.logic(channels & 0xffffu,4);
@@ -62,9 +64,10 @@ bool initialize(State& state,Publish&& publish) {
     if (si(channels) > 0) return false;
 
     channels = frame.read(0xc0667u,stack + 0x5cu);
-    frame.push(0xc066bu,1u);
-    frame.push(0xc066du,channels);
-    frame.child(0xc066eu,0xc0673u,publish);
+    frame.at(0xc066bu); state.push(0xc066bu,1u);
+    frame.at(0xc066du); state.push(0xc066du,channels);
+    frame.at(0xc066eu); state.push(0xc066eu,0xc0673u);
+    publish(state);
     frame.pop(0xc0673u,edi);
     frame.at(0xc0674u); stack = flags.plus(stack,0x54u,4);
     frame.finish(0xc0677u,12);

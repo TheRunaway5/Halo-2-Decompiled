@@ -41,11 +41,12 @@ const std::vector<SharedLightMaterials::Entry>& SharedLightMaterials::preload(
     EffectLightState state;state.size=state.brightness=1;
     const auto uniforms=source_effect_light_view_uniforms(definition,state,{},
         {1,0,0},{0,0,1},{1,1,1,1,1},1,{});
-    auto prepared=prepare_effect_light_diffuse_material(i.cache,*selected,definition,uniforms);
+    std::vector<ResidentSpherePass> resident;
+    auto prepared=preload_sphere_passes(i.cache,*selected,definition,uniforms,resident);
     std::vector<Entry> entries;entries.reserve(prepared.size());
     for(unsigned pass=0;pass<prepared.size();++pass)
         entries.push_back({unsigned(i.mesh.materials.size())+pass,selected,
-            load_menu_world_source_pass(i.cache,shader,{lod,12,pass,1})});
+            load_menu_world_source_pass(i.cache,shader,{lod,12,pass,1}),resident.at(pass)});
     for(auto& material:prepared)i.mesh.materials.push_back(std::move(material));
     return i.entries.emplace(key,std::move(entries)).first->second;
 }

@@ -11,6 +11,7 @@
 // HALO2_VERIFY_FILTERED_ITERATOR=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_slots.hpp"
 #include "physics/runtime/native_tu15_filtered_iterator_systems.hpp"
 
 namespace halo2::native_filtered_iterator_detail {
@@ -121,7 +122,8 @@ template<class State,class Route> struct Iteration : Port<State> {
     // CALL 16EA60; CMP EAX,-1.
     std::uint32_t first(Kept &kept,std::uint32_t) {
         auto &gp=this->gp;
-        this->call_routed(route,0x1a8e5bu,0x1a8e60u,0x16ea60u);
+        if(!native_frame_slots::next(*this,0x1a8e60u))
+            this->call_routed(route,0x1a8e5bu,0x1a8e60u,0x16ea60u);
         this->compare32(gp[eax],logic::none);
         kept={gp[esi],gp[edi]};
         return gp[eax];

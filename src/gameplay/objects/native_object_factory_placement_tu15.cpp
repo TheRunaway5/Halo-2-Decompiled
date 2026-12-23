@@ -4,6 +4,7 @@
 // operation under the live control words. Oracle cases are in
 // tools/native_object_factory_cases_placement.py.
 #include "halo2/native_object_factory_placement_tu15.hpp"
+#include "halo2/source_runtime_memory.hpp"
 #include "halo2/detail/native_bsp_contact_ring.hpp"
 #include "halo2/detail/native_bsp_point_leaf.hpp"
 #include "halo2/detail/native_bsp_sphere_walk_layout.hpp"
@@ -26,6 +27,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <optional>
 #include <vector>
 
@@ -60,6 +64,25 @@ float plane_distance(const M& m,std::uint32_t plane,std::uint32_t c,std::uint32_
   }
   return sub(add(add(z,y,mxcsr),x,mxcsr),rf(m,plane+0xcu),mxcsr);
 }
+#if HALO2_NATIVE_SCRIPT_X86_FP
+// 14CDCE..14CDF6 have no observable boundary on ordinary pages. Keep
+// SSE operand order, round each original MULSS/ADDSS and restore the host
+// before COMISS. In particular, a partial walk can still take the original
+// first missing read, with its original arithmetic state.
+float point_distance(const std::array<float,3>& point,const std::byte *plane,std::uint32_t mxcsr) {
+  std::array<float,4> p;
+  std::memcpy(p.data(),plane,sizeof p);
+  const auto mode=fp::sse_control(mxcsr);
+  std::uint32_t host;
+  asm volatile("stmxcsr %[saved]\n\tldmxcsr %[mode]\n\t"
+               "mulss %[z],%[pz]\n\tmulss %[y],%[py]\n\taddss %[py],%[pz]\n\t"
+               "mulss %[x],%[px]\n\taddss %[px],%[pz]\n\tsubss %[w],%[pz]\n\tldmxcsr %[saved]"
+      :[saved]"=&m"(host),[pz]"+&x"(p[2]),[py]"+&x"(p[1]),[px]"+&x"(p[0])
+      :[mode]"m"(mode),[z]"x"(point[2]),[y]"x"(point[1]),[x]"x"(point[0]),[w]"x"(p[3]):"memory");
+  return p[2];
+}
+#endif
+
 // The cluster of leaf `leaf` of the current structure BSP (sign-extended).
 std::uint32_t leaf_cluster(const M& m,std::uint32_t leaf){return sx16(r16(m,r32(m,r32(m,structure_bsp)+0x30u)+leaf*8u));}
 
@@ -106,6 +129,29 @@ struct SphereLeaves {
 std::uint32_t bsp3d_leaf_from_point(const M& m,std::uint32_t bsp,std::uint32_t node,std::uint32_t point,std::uint32_t mxcsr) {
   namespace layout=native_bsp_point_leaf;
   const auto nodes=r32(m,bsp+layout::nodes_offset),planes=r32(m,bsp+layout::planes_offset);
+#if HALO2_NATIVE_SCRIPT_X86_FP
+  static const bool reference=std::getenv("HALO2_REFERENCE_PLACEMENT_POINT_LEAF")!=nullptr;
+  if(const auto *center=reference?nullptr:m.direct_page(point,12)) {
+    std::array<float,3> p;
+    std::memcpy(p.data(),center->bytes+(point&4095u),sizeof p);
+    for(;;) {
+      const auto at=nodes+(node&layout::index_mask)*layout::node_size;
+      const auto *record=m.direct_page(at,layout::node_size);
+      if(!record)break;
+      const auto *bytes=record->bytes+(at&4095u);
+      std::uint16_t index;
+      std::memcpy(&index,bytes,sizeof index);
+      const auto plane=planes+sx16(index)*layout::plane_size;
+      const auto *coefficients=m.direct_page(plane,layout::plane_size);
+      if(!coefficients)break;
+      const auto d=point_distance(p,coefficients->bytes+(plane&4095u),mxcsr);
+      std::uint32_t branch;
+      std::memcpy(&branch,bytes+layout::child_offset(above_or_equal(d,0.f,mxcsr)),sizeof branch);
+      node=std::uint32_t(s32(branch)>>8);
+      if(node&layout::branch_bit)return layout::leaf_index(node);
+    }
+  }
+#endif
   const auto leaf=layout::descend(node,[&](std::uint32_t reference) {
     const auto at=nodes+(reference&layout::index_mask)*layout::node_size;
     const auto plane=sx16(r16(m,at))*layout::plane_size+planes;
@@ -228,7 +274,7 @@ float x87_abs(float value) {
 #endif
 
 // 243450: the circle (pt, r) lies inside every edge of the projected polygon.
-bool circle_inside_polygon(const std::vector<std::array<float,2>>& vt,std::array<float,2> pt,float r,
+bool circle_inside_polygon(std::span<const std::array<float,2>> vt,std::array<float,2> pt,float r,
     std::int16_t count,std::uint32_t mxcsr) {
   const auto r2=mul(r,r,mxcsr);
   if(count<=0)return true;
@@ -245,12 +291,15 @@ bool circle_inside_polygon(const std::vector<std::array<float,2>>& vt,std::array
   }
   return true;
 }
+std::uint16_t absolute_axis(float x,float y,float z,std::uint32_t mxcsr) {
+  if(z>=y && above_or_equal(z,x,mxcsr))return 2;  // FCOMIP (exact), then COMISS
+  return above_or_equal(y,x,mxcsr)?1:0;
+}
 }
 
 std::uint16_t dominant_axis(const M& m,std::uint32_t vector,std::uint32_t mxcsr) {
   const auto x=x87_abs(rf(m,vector)),y=x87_abs(rf(m,vector+4u)),z=x87_abs(rf(m,vector+8u));
-  if(z>=y && above_or_equal(z,x,mxcsr))return 2;  // FCOMIP (exact), then COMISS
-  return above_or_equal(y,x,mxcsr)?1:0;
+  return absolute_axis(x,y,z,mxcsr);
 }
 
 bool circle_inside_portal(const M& m,std::uint32_t vertices,std::uint32_t point,float radius,std::uint16_t count,
@@ -260,21 +309,143 @@ bool circle_inside_portal(const M& m,std::uint32_t vertices,std::uint32_t point,
   return circle_inside_polygon(vt,{rf(m,point),rf(m,point+4u)},radius,std::int16_t(count),mxcsr);
 }
 
-bool portal_intersects_sphere(const M& m,std::uint16_t portal_index,std::uint32_t center,std::uint32_t sbsp,
-    float radius,const PlacementFp& fpu) {
-  const auto mxcsr=fpu.mxcsr;
-  const auto portal=r32(m,sbsp+0x60u)+sx16(portal_index)*0x24u;
-  const auto offset=r32(m,portal+4u)<<4;
-  const auto plane=r32(m,r32(m,sbsp+0x18u)+0xcu)+offset;
-  const std::array<float,4> p{rf(m,plane),rf(m,plane+4u),rf(m,plane+8u),rf(m,plane+0xcu)};
-  const std::array<float,3> c{rf(m,center),rf(m,center+4u),rf(m,center+8u)};
-  float dist{};
-  if(!x87_portal_plane(p,c,radius,fpu.control_word,dist))return false;
-  const auto dz=sub(rf(m,portal+0x10u),c[2],mxcsr),dx=sub(rf(m,portal+8u),c[0],mxcsr),dy=sub(rf(m,portal+0xcu),c[1],mxcsr);
-  const auto rr=add(rf(m,portal+0x14u),radius,mxcsr);
-  const auto d2=add(add(mul(dz,dz,mxcsr),mul(dx,dx,mxcsr),mxcsr),mul(dy,dy,mxcsr),mxcsr);
-  if(!above(mul(rr,rr,mxcsr),d2,mxcsr))return false;
+namespace {
+// 14CEF0. Once the entire sphere is on one ordinary page no read can
+// interrupt the ten scalar operations. Preserve the z, x, y addition
+// order, round each operand and restore the host before the comparison.
+bool portal_bounds(const std::byte *bytes,const std::array<float,3>& center,float radius,
+    std::uint32_t mxcsr) {
+  std::array<float,4> p;
+  std::memcpy(p.data(),bytes,sizeof p);
+  const auto mode=fp::sse_control(mxcsr);
+  std::uint32_t host;
+  asm volatile("stmxcsr %[saved]\n\tldmxcsr %[mode]\n\t"
+               "subss %[cz],%[z]\n\tsubss %[cx],%[x]\n\tsubss %[cy],%[y]\n\taddss %[r],%[rr]\n\t"
+               "mulss %[z],%[z]\n\tmulss %[x],%[x]\n\taddss %[x],%[z]\n\t"
+               "mulss %[y],%[y]\n\taddss %[y],%[z]\n\tmulss %[rr],%[rr]\n\tldmxcsr %[saved]"
+      :[saved]"=&m"(host),[z]"+&x"(p[2]),[x]"+&x"(p[0]),[y]"+&x"(p[1]),[rr]"+&x"(p[3])
+      :[mode]"m"(mode),[cz]"x"(center[2]),[cx]"x"(center[0]),[cy]"x"(center[1]),[r]"x"(radius):"memory");
+  return above(p[3],p[2],mxcsr);
+}
+
+// 14CF8A..14D05E and 243450 operate on local values once the plane,
+// portal header and the complete vertex list have ordinary backing. Keep
+// FST/FSQRT under x87 and round every single-precision instruction. No
+// borrow or temporary FP mode can escape to a callback.
+struct PortalDiskStats {
+  unsigned long long direct{},vertices{},fallback{},exceptional{};
+  ~PortalDiskStats() {
+    if(direct || fallback)std::fprintf(stderr,
+        "Placement portal disks: direct=%llu vertices=%llu fallback=%llu exceptional=%llu\n",
+        direct,vertices,fallback,exceptional);
+  }
+};
+bool reference_reconnect() {
+  static const bool enabled=std::getenv("HALO2_REFERENCE_PLACEMENT_RECONNECT")!=nullptr;
+  return enabled;
+}
+PortalDiskStats* disk_stats() {
+  static const bool enabled=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+  if(!enabled)return nullptr;
+  static thread_local PortalDiskStats stats;
+  return &stats;
+}
+
+struct DiskArithmetic {
+  std::uint32_t saved;
+  explicit DiskArithmetic(std::uint32_t mxcsr) {
+    const auto mode=fp::sse_control(mxcsr);
+    asm volatile("stmxcsr %0\n\tldmxcsr %1":"=&m"(saved):"m"(mode):"memory");
+  }
+  ~DiskArithmetic(){asm volatile("ldmxcsr %0"::"m"(saved):"memory");}
+  static float times(float a,float b){asm volatile("mulss %1,%0":"+x"(a):"x"(b));return a;}
+  static float plus(float a,float b){asm volatile("addss %1,%0":"+x"(a):"x"(b));return a;}
+  static float minus(float a,float b){asm volatile("subss %1,%0":"+x"(a):"x"(b));return a;}
+  // Scalar helpers compare in the caller's environment after applying
+  // guest DAZ. Normal numbers and signed zero compare identically with no
+  // status bits. Re-run the local polygon in that original environment
+  // before any NaN, infinity or subnormal comparison can become visible.
+  static bool ordinary(float value) {
+    const auto a=bits(value)&0x7fffffffu;
+    return !a || a-0x00800000u<0x7f000000u;
+  }
+};
+
+using DiskVertex=std::array<float,2>;
+std::optional<bool> disk_edges(std::span<const DiskVertex> vertices,DiskVertex point,
+    float disk,std::uint32_t mxcsr) {
+  const DiskArithmetic fp(mxcsr);
+  const float r2=fp.times(disk,disk);
+  for(std::size_t i=0;i<vertices.size();++i) {
+    const auto& a=vertices[i];
+    const auto& b=vertices[i+1==vertices.size()?0:i+1];
+    const auto px=fp.minus(point[0],a[0]),py=fp.minus(point[1],a[1]);
+    const auto ex=fp.minus(b[0],a[0]),ey=fp.minus(b[1],a[1]);
+    const auto xx=fp.times(ex,ex),yy=fp.times(ey,ey);
+    const float len2=fp.plus(xx,yy);
+    if(!fp.ordinary(len2))return std::nullopt;
+    if(len2==0.f)continue;
+    const auto x=fp.times(px,ey),y=fp.times(py,ex);
+    const float cross=fp.minus(x,y);
+    if(!fp.ordinary(cross))return std::nullopt;
+    if(cross<=0.f)continue;
+    const auto left=fp.times(cross,cross),right=fp.times(len2,r2);
+    if(!fp.ordinary(left) || !fp.ordinary(right))return std::nullopt;
+    if(left>right)return false;
+  }
+  return true;
+}
+
+const std::byte* portal_bytes(const M& m,std::uint32_t at,std::size_t n) {
+  if(const auto *p=m.direct_page(at,n))return p->bytes+(at&4095u);
+  if(const auto view=m.try_read_view(at,n);view && view->size()==n)return view->data();
+  return nullptr;
+}
+
+std::optional<bool> direct_portal_disk(const M& m,std::uint32_t portal,std::uint32_t plane,
+    const std::array<float,3>& center,float dist,float radius,std::uint32_t mxcsr,
+    const PlacementFp& fpu,PortalDiskStats* stats) {
+  if(reference_reconnect() || std::endian::native!=std::endian::little)return std::nullopt;
+  const auto *header=portal_bytes(m,portal+0x1cu,8);
+  if(!header)return std::nullopt;
+  std::uint32_t count,base;
+  std::memcpy(&count,header,4);std::memcpy(&base,header+4,4);
+  if(!count || count>128)return std::nullopt;
+  const auto *normal=portal_bytes(m,plane,12);
+  const auto *points=portal_bytes(m,base,count*12);
+  if(!normal || !points)return std::nullopt;
+  std::array<float,3> p;
+  std::memcpy(p.data(),normal,sizeof p);
+  const auto x=x87_abs(p[0]),y=x87_abs(p[1]),z=x87_abs(p[2]);
+  const auto axis=absolute_axis(x,y,z,mxcsr);
+  const unsigned positive=above(p[axis],0.f,mxcsr);
+  const auto& projection=projection_rows[axis*2u+positive];
+  const auto u=projection[0],v=projection[1];
+  {
+    const DiskArithmetic arithmetic(mxcsr);
+    const auto negated=arithmetic.minus(0.f,dist);
+    for(unsigned k=0;k<3;++k)p[k]=arithmetic.plus(arithmetic.times(p[k],negated),center[k]);
+  }
+  const DiskVertex point{p[u],p[v]};
+  std::array<DiskVertex,128> local;
+  for(unsigned i=0;i<count;++i) {
+    std::memcpy(&local[i][0],points+i*12+u*4,4);
+    std::memcpy(&local[i][1],points+i*12+v*4,4);
+  }
+  const auto disk=x87_portal_disk(radius,dist,fpu.control_word);
+  const auto vertices=std::span(local).first(count);
+  if(stats){++stats->direct;stats->vertices+=count;}
+  if(const auto result=disk_edges(vertices,point,disk,mxcsr))return result;
+  if(stats)++stats->exceptional;
+  return circle_inside_polygon(vertices,point,disk,std::int16_t(count),mxcsr);
+}
+
+bool portal_disk_intersects(const M& m,std::uint32_t portal,std::uint32_t offset,
+    const std::array<float,3>& c,float dist,float radius,std::uint32_t mxcsr,const PlacementFp& fpu) {
   const auto plane2=r32(m,r32(m,collision_bsp)+0xcu)+offset;
+  auto *stats=disk_stats();
+  if(const auto result=direct_portal_disk(m,portal,plane2,c,dist,radius,mxcsr,fpu,stats))return *result;
+  if(stats)++stats->fallback;
   const auto axis=sx16(dominant_axis(m,plane2,mxcsr));
   const auto positive=above(rf(m,plane2+axis*4u),0.f,mxcsr)?1u:0u;
   const auto negated=sub(0.f,dist,mxcsr);
@@ -295,6 +466,101 @@ bool portal_intersects_sphere(const M& m,std::uint16_t portal_index,std::uint32_
   return circle_inside_polygon(vt,pt,disk,std::int16_t(r16(m,portal+0x1cu)),mxcsr);
 }
 
+// After the x87 plane crossing, resume at the first potentially observed
+// read, including partial page bounds. FST has already rounded dist.
+bool portal_after_plane(const M& m,std::uint32_t portal,std::uint32_t offset,
+    const std::array<float,3>& c,float dist,float radius,std::uint32_t mxcsr,const PlacementFp& fpu) {
+  const auto dz=sub(rf(m,portal+0x10u),c[2],mxcsr),dx=sub(rf(m,portal+8u),c[0],mxcsr),dy=sub(rf(m,portal+0xcu),c[1],mxcsr);
+  const auto rr=add(rf(m,portal+0x14u),radius,mxcsr);
+  const auto d2=add(add(mul(dz,dz,mxcsr),mul(dx,dx,mxcsr),mxcsr),mul(dy,dy,mxcsr),mxcsr);
+  if(!above(mul(rr,rr,mxcsr),d2,mxcsr))return false;
+  return portal_disk_intersects(m,portal,offset,c,dist,radius,mxcsr,fpu);
+}
+
+struct PortalCrossing {
+  std::uint32_t portal,offset;
+  std::uint16_t next;
+  std::array<float,3> center;
+  float distance;
+};
+enum class PortalStep { scalar, crossing, within_bounds, passed, done };
+
+// 1D2F10 can walk consecutive plane and sphere rejections without changing the
+// world. The first unavailable operand resumes that portal in order.
+// No borrowed pointer survives a hit, a read callback or a recursive walk.
+PortalStep scan_portals(const M& m,std::uint32_t sbsp,std::uint32_t record,std::uint16_t cluster,
+    std::uint32_t center,float radius,const PlacementFp& fpu,std::int16_t& i,PortalCrossing& hit) {
+  using Word=std::uint32_t;
+  static const bool reference=std::getenv("HALO2_REFERENCE_PLACEMENT_PORTALS")!=nullptr;
+  static const bool scalar_bounds=std::getenv("HALO2_REFERENCE_PLACEMENT_PORTAL_BOUNDS")!=nullptr;
+  if(reference || i<0 || std::endian::native!=std::endian::little)return PortalStep::scalar;
+  const auto read=[&](Word at,auto& value) {
+    const auto *p=portal_bytes(m,at,sizeof value);
+    if(!p)return false;
+    std::memcpy(&value,p,sizeof value);
+    return true;
+  };
+  std::array<Word,2> list;
+  if(!read(record+0x8cu,list) || list[0]>0x7fffu || Word(i)>=list[0])return PortalStep::scalar;
+  const auto *indices=portal_bytes(m,list[1]+Word(i)*2u,(list[0]-Word(i))*2u);
+  Word portals,stamp,collision,planes;
+  if(!indices || !read(sbsp+0x60u,portals) || !read(flood_stamp,stamp) ||
+     !read(sbsp+0x18u,collision) || !read(collision+0xcu,planes) || !read(center,hit.center))
+    return PortalStep::scalar;
+  // The 512 visit words span two pages. Borrow only the first page's
+  // ordinary portion here. Later indices, signed/invalid cluster numbers
+  // and partial banks keep their original individual reads. A successful
+  // crossing returns before the sink or child can change the stamps.
+  constexpr Word mark_count=(4096u-(flood_marks&4095u))/4u;
+  const auto* marks=!reference_reconnect() && list[0]-Word(i)>1?
+      portal_bytes(m,flood_marks,mark_count*4u):nullptr;
+  for(;Word(i)<list[0];++i,indices+=2) {
+    std::uint16_t index;
+    std::memcpy(&index,indices,2);
+    hit.portal=portals+sx16(index)*0x24u;
+    std::array<Word,2> link;
+    if(!read(hit.portal,link))return PortalStep::scalar;
+    const auto first=std::uint16_t(link[0]);
+    hit.next=first==cluster?std::uint16_t(link[0]>>16):first;
+    Word mark;
+    if(marks && hit.next<mark_count)std::memcpy(&mark,marks+4u*hit.next,4);
+    else if(!read(flood_marks+sx16(hit.next)*4u,mark))return PortalStep::scalar;
+    if(mark==stamp)continue;
+    hit.offset=link[1]<<4;
+    std::array<float,4> p;
+    if(!read(planes+hit.offset,p))return PortalStep::scalar;
+    if(!x87_portal_plane(p,hit.center,radius,fpu.control_word,hit.distance))continue;
+    const auto *bounds=m.direct_page(hit.portal,0x18u);
+    if(!bounds || scalar_bounds)return PortalStep::crossing;
+    if(!portal_bounds(bounds->bytes+(hit.portal&4095u)+8u,hit.center,radius,fpu.mxcsr))continue;
+    if(reference_reconnect())return PortalStep::within_bounds;
+    // 14CF4E re-resolves the active collision BSP, which can differ
+    // from the structure's plane owner. Continue scanning rejected
+    // disks only if the whole projection is callback-free.
+    Word current,active_planes;
+    if(!read(collision_bsp,current) || !read(current+0xcu,active_planes))return PortalStep::within_bounds;
+    const auto disk=direct_portal_disk(m,hit.portal,active_planes+hit.offset,hit.center,
+                                      hit.distance,radius,fpu.mxcsr,fpu,disk_stats());
+    if(!disk)return PortalStep::within_bounds;
+    if(*disk)return PortalStep::passed;
+  }
+  return PortalStep::done;
+}
+}
+
+bool portal_intersects_sphere(const M& m,std::uint16_t portal_index,std::uint32_t center,std::uint32_t sbsp,
+    float radius,const PlacementFp& fpu) {
+  const auto mxcsr=fpu.mxcsr;
+  const auto portal=r32(m,sbsp+0x60u)+sx16(portal_index)*0x24u;
+  const auto offset=r32(m,portal+4u)<<4;
+  const auto plane=r32(m,r32(m,sbsp+0x18u)+0xcu)+offset;
+  const std::array<float,4> p{rf(m,plane),rf(m,plane+4u),rf(m,plane+8u),rf(m,plane+0xcu)};
+  const std::array<float,3> c{rf(m,center),rf(m,center+4u),rf(m,center+8u)};
+  float dist{};
+  if(!x87_portal_plane(p,c,radius,fpu.control_word,dist))return false;
+  return portal_after_plane(m,portal,offset,c,dist,radius,mxcsr,fpu);
+}
+
 std::uint32_t cluster_portal_flood(M& m,std::uint16_t cluster,std::uint32_t center,float radius,std::uint32_t maximum,
     const ClusterSink& out,std::uint32_t slot,const PlacementFp& fpu) {
   const auto sbsp=r32(m,structure_bsp);
@@ -306,12 +572,24 @@ std::uint32_t cluster_portal_flood(M& m,std::uint16_t cluster,std::uint32_t cent
   if(s32(r32(m,record+0x8cu))<=0)return 1;
   std::uint32_t count=1;
   for(std::int16_t i=0;s32(sx16(std::uint16_t(i)))<s32(r32(m,record+0x8cu));++i) {
-    const auto index=r16(m,r32(m,record+0x90u)+sx16(std::uint16_t(i))*2u);
-    const auto portal=r32(m,sbsp+0x60u)+sx16(index)*0x24u;
-    const auto a=r16(m,portal);
-    const auto next=a==cluster?r16(m,portal+2u):a;
-    if(r32(m,flood_marks+sx16(next)*4u)==r32(m,flood_stamp))continue;
-    if(!portal_intersects_sphere(m,index,center,sbsp,radius,fpu))continue;
+    PortalCrossing hit;
+    const auto step=scan_portals(m,sbsp,record,cluster,center,radius,fpu,i,hit);
+    if(step==PortalStep::done)break;
+    std::uint16_t next;
+    if(step!=PortalStep::scalar) {
+      next=hit.next;
+      if(step==PortalStep::within_bounds) {
+        if(!portal_disk_intersects(m,hit.portal,hit.offset,hit.center,hit.distance,radius,fpu.mxcsr,fpu))continue;
+      } else if(step==PortalStep::crossing &&
+                !portal_after_plane(m,hit.portal,hit.offset,hit.center,hit.distance,radius,fpu.mxcsr,fpu))continue;
+    } else {
+      const auto index=r16(m,r32(m,record+0x90u)+sx16(std::uint16_t(i))*2u);
+      const auto portal=r32(m,sbsp+0x60u)+sx16(index)*0x24u;
+      const auto a=r16(m,portal);
+      next=a==cluster?r16(m,portal+2u):a;
+      if(r32(m,flood_marks+sx16(next)*4u)==r32(m,flood_stamp))continue;
+      if(!portal_intersects_sphere(m,index,center,sbsp,radius,fpu))continue;
+    }
     const auto n=cluster_portal_flood(m,next,center,radius,remaining,out,slot,fpu)&0xffffu;
     slot+=sx16(std::uint16_t(n));count+=n;remaining-=n;
   }
@@ -562,7 +840,36 @@ void object_create_physics_tree(M& m,std::uint32_t root,std::uint32_t object,Pla
   }
 }
 
-void object_reconnect_to_map(M& m,std::uint32_t object,std::uint32_t location,PlacementFp& fpu) {
+namespace {
+struct LocationCounts {
+  unsigned long long checks{},secondary{},inactive{},reused{},stale{},walks_saved{};
+  ~LocationCounts() {
+    if(checks)std::fprintf(stderr,"Native presented locations: checks=%llu secondary=%llu inactive=%llu "
+                          "reused=%llu stale=%llu walks_saved=%llu\n",
+                          checks,secondary,inactive,reused,stale,walks_saved);
+  }
+};
+LocationCounts *location_counts() {
+  static const bool enabled=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+  if(!enabled)return nullptr;
+  thread_local LocationCounts counts;
+  return &counts;
+}
+// Only the immediately preceding, callback-free predicate in this file
+// can provide a result. No pointer or lookup is retained across a store.
+struct PresentedLocation {
+  std::uint32_t header,body;
+  Location value;
+  bool secondary;
+  LocationCounts *counts;
+};
+Location object_location(const M& m,std::uint32_t body,std::uint32_t mxcsr,bool *secondary=nullptr) {
+  const auto first=location_of_point(m,body+0x40u,mxcsr);
+  if(secondary)*secondary=first.cluster==0xffffu;
+  return first.cluster==0xffffu?location_of_point(m,body+0x64u,mxcsr):first;
+}
+void reconnect(M& m,std::uint32_t object,std::uint32_t location,PlacementFp& fpu,
+               const PresentedLocation *prior) {
   const auto header=object_row(m,object),body=r32(m,header+8u);
   const bool unclustered=r16(m,header+4u)==0xffffu;
   std::uint32_t flags;
@@ -575,8 +882,15 @@ void object_reconnect_to_map(M& m,std::uint32_t object,std::uint32_t location,Pl
       w32(m,body+0x2cu,second);w16(m,header+4u,std::uint16_t(second));
     }
   } else {
-    auto local=location_of_point(m,body+0x40u,fpu.mxcsr);
-    if(local.cluster==0xffffu)local=location_of_point(m,body+0x64u,fpu.mxcsr);
+    // A node callback can have replaced the row before the predicate.
+    // Keep BA630's own table and header reads, even on the admitted path.
+    const bool same=prior && prior->header==header && prior->body==body;
+    if(prior && prior->counts) {
+      prior->counts->reused+=same;
+      prior->counts->stale+=!same;
+      if(same)prior->counts->walks_saved+=1u+unsigned(prior->secondary);
+    }
+    const auto local=same?prior->value:object_location(m,body,fpu.mxcsr);
     clustered=local.cluster!=0xffffu;
     if(clustered) {
       w32(m,body+0x28u,local.leaf);
@@ -615,6 +929,32 @@ void object_reconnect_to_map(M& m,std::uint32_t object,std::uint32_t location,Pl
     process_dirty_islands(m,fpu);
     physics_memory_reserve(m,fpu.mxcsr);
   }
+}
+}
+
+void object_reconnect_to_map(M& m,std::uint32_t object,std::uint32_t location,PlacementFp& fpu) {
+  reconnect(m,object,location,fpu,nullptr);
+}
+
+bool reconnect_presented_if_active(SourceRuntimeMemory& m,std::uint32_t object,std::uint32_t header,
+                                   std::uint32_t body,std::uint32_t active_bits,PlacementFp& fpu) {
+  // SourceRuntimeMemory is final. These synchronous reads cannot invoke a
+  // device or a store callback between this walk and BA630's first write.
+  // Retain the original distinction between a missing location and a
+  // usable previous header cluster. Only the predicate uses that cluster.
+  static const bool reference=std::getenv("HALO2_REFERENCE_PRESENTED_LOCATION")!=nullptr;
+  auto *counts=reference?nullptr:location_counts();
+  bool secondary;
+  const auto local=object_location(m,body,fpu.mxcsr,&secondary);
+  if(counts){++counts->checks;counts->secondary+=secondary;}
+  const auto cluster=local.cluster==0xffffu?r16(m,header+4u):local.cluster;
+  if(cluster>=512u || !(r32(m,active_bits+4u*(cluster>>5))&(1u<<(cluster&31u)))) {
+    if(counts)++counts->inactive;
+    return false;
+  }
+  const PresentedLocation prior{header,body,local,secondary,counts};
+  reconnect(m,object,0,fpu,reference?nullptr:&prior);
+  return true;
 }
 }
 

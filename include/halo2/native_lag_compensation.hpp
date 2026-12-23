@@ -91,6 +91,9 @@ public:
     const std::set<std::uint32_t> &projectiles()const noexcept{return projectiles_;}
     // Read-only diagnostics after each considered query's final result.
     void observe(QueryObserver observer){observer_=std::move(observer);}
+    // Balanced mode checks current cover after replaying the viewed pose.
+    // Keep the same immutable solids used by the live world's segment owner.
+    void set_forge_collision(std::shared_ptr<const CollisionWorld> solids){forge_=std::move(solids);}
     // Continuation (Match authority checkpoint): exactly the retained frames.
     NativeLagCompensationHistory history()const;
     using StagedHistory=std::deque<NativeLagCompensationHistory::Frame>;
@@ -116,6 +119,7 @@ private:
     std::set<std::uint32_t> projectiles_;
     std::size_t cluster_count_{};
     std::optional<BspSurfaceLighting> structure_;
+    std::shared_ptr<const CollisionWorld> forge_;
     unsigned cap_ticks_{},veto_ticks_{};
     std::deque<Frame> history_;
     Slots slots_{};

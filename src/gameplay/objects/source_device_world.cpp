@@ -70,6 +70,15 @@ void validate_source_device_world_snapshot(const SourceDeviceWorldSnapshot &s){
     }
 }
 SourceDeviceWorld::SourceDeviceWorld(const LevelContent &c):content_(&c),groups_(c.device_groups){}
+SourceDeviceWorld SourceDeviceWorld::presentation_copy() const {
+    if(authority_.staging || authority_.depth || authority_.fault)
+        throw FormatError("Device display requires a completed native step");
+    SourceDeviceWorld result(*content_);
+    result.groups_=groups_;
+    result.owners_=owners_;
+    result.replica_tick_=replica_tick_;
+    return result;
+}
 SourceDeviceGroup &SourceDeviceWorld::group(SourceDeviceWorldOwner &owner,bool power){
     const auto&d=content_->devices.at(owner.placement)->placement;
     const auto index=power?d.power_group:d.position_group;

@@ -32,6 +32,13 @@
 #include "physics/runtime/native_tu15_census_admission.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_world_leaves_systems.hpp"
+#include "physics/runtime/native_tu15_collection_exchange.hpp"
+#include "physics/runtime/native_tu15_frame_local_shape_types.hpp"
+#include "physics/runtime/native_tu15_collection_closest.hpp"
+#include "physics/runtime/native_tu15_frame_weld.hpp"
+#include "physics/runtime/native_tu15_collection_polygon.hpp"
+#include "physics/runtime/native_tu15_frame_instance_polygon.hpp"
+#include "physics/runtime/native_tu15_frame_instance_query.hpp"
 #include <algorithm>
 #include <array>
 #include <iterator>
@@ -210,7 +217,10 @@ template<class State> struct Port {
     template<class Child> void call_child(std::uint32_t target,Child &child) {
         s.gp=gp;s.flags=flags;
         if(trace)trace->calls.push_back({target,trace->events.size(),Registers<State>::capture(s),{}});
-        child(s);
+        // A stopped child already published its fault prefix. The caller's
+        // abandon() must preserve that state, including a partially adjusted ESP.
+        try { child(s); }
+        catch(...) { gp=s.gp;flags=s.flags;throw; }
         if(trace)trace->calls.back().exit=Registers<State>::capture(s);
         gp=s.gp;flags=s.flags;
     }
@@ -366,6 +376,13 @@ template<class P> struct PolygonFrame {
         return key;
     }
 };
+template<class P> void publish_polygon(P &port,const logic::surface_polygon::Residue &residue) {
+    port.set_xmm(0,scalar(residue.last_z));port.set_xmm(1,scalar(residue.last_y));
+    port.set_xmm(3,scalar(residue.unit_scale));port.set_xmm(4,_mm_setzero_ps());
+    if(const auto &t=residue.transformed) {
+        port.set_xmm(2,scalar(t->left_z_times_y));port.set_xmm(5,scalar(t->world_z));port.set_xmm(6,scalar(t->forward_y_times_x));
+    }
+}
 template<class State> void kernel_1f5fe0(Port<State> &port) {
     auto &gp=port.gp;
     const auto entry=gp[esp],shape=gp[ecx],matrix=gp[edi];
@@ -378,11 +395,7 @@ template<class State> void kernel_1f5fe0(Port<State> &port) {
     gp[eax]=shape;gp[edx]=frame.key;
     gp[ebx]=port.pop(0x1f61a2u);
     gp[esp]=port.flags.plus(gp[esp],0xcu,4);
-    port.set_xmm(0,scalar(residue.last_z));port.set_xmm(1,scalar(residue.last_y));
-    port.set_xmm(3,scalar(residue.unit_scale));port.set_xmm(4,_mm_setzero_ps());
-    if(const auto &t=residue.transformed) {
-        port.set_xmm(2,scalar(t->left_z_times_y));port.set_xmm(5,scalar(t->world_z));port.set_xmm(6,scalar(t->forward_y_times_x));
-    }
+    publish_polygon(port,residue);
     port.ret(0x1f61a6u,0x14u);port.publish(0x1f61a6u);
 }
 
@@ -413,7 +426,7 @@ template<class P> struct MultiplySchedule {
 };
 template<class P> struct MultiplyFrame {
     P &port;std::uint32_t entry;std::uint32_t a{};
-    std::uint32_t first(){return a=port.read(0x2e4559u,entry+0x4u,4);}
+    std::uint32_t first(){return a=port.gp[edx]=port.read(0x2e4559u,entry+0x4u,4);}
     std::uint32_t second() {
         const auto b=port.read(0x2e4567u,entry+0x8u,4);
         port.push(0x2e457fu,port.gp[esi]);port.push(0x2e4591u,port.gp[edi]);
@@ -424,7 +437,8 @@ template<class State> void kernel_2e4550(Port<State> &port) {
     auto &gp=port.gp;
     const auto entry=gp[esp],out=gp[ecx];
     port.push(0x2e4550u,gp[ebp]);gp[ebp]=gp[esp];
-    gp[esp]=(gp[esp]&0xfffffff0u)-8u;  // AND ESP,-16; SUB ESP,8 (flags overwritten by the loop)
+    // SUB's flags are live if the first matrix column faults before the loop.
+    gp[esp]=port.flags.minus(port.flags.logic(gp[esp]&0xfffffff0u,4),8u,4);
     MultiplyFrame<Port<State>> frame{port,entry};
     MultiplySchedule<Port<State>> schedule{port};
     Memory<Port<State>,MultiplySchedule<Port<State>>> memory{port,schedule};
@@ -946,6 +960,23 @@ template<class State,class Children> struct CollectionAgentAbi {
     void fstp_check(){port.s.require_x87();port.s.fp.st(0);}
     void fstp(){port.s.fp.pop();}
     void discard(){port.s.require_x87();port.s.fp.st(0)=port.s.fp.st(0);port.s.fp.pop();}
+    // With one x87 distance live, the exchange cannot overflow or underflow
+    // the x87 stack. Keep the ABI schedule (including FXCH and both FSTPs)
+    // while grouping its 41 stores. No child runs inside the write window.
+    template<class Window>
+    std::uint32_t exchange(Window &window,std::uint32_t first,std::uint32_t best) {
+        native_collection_exchange::Port<Window> direct{port.s.memory,window};
+        Memory<decltype(direct),CollectionAgentAbi> memory{direct,*this};
+        const auto offset=logic::collection_agent::swap_records(memory,local,first,best);
+        port.at(0x30484eu);
+        return offset;
+    }
+    std::optional<std::uint32_t> try_exchange(std::uint32_t first,std::uint32_t best) {
+        std::optional<std::uint32_t> offset;
+        native_collection_exchange::Scope::exchange(port,first,best,local.swapped_key,local.sort_offset,
+            [&](auto &window){offset=exchange(window,first,best);});
+        return offset;
+    }
     // A genuine child: EBX, ESI, EDI and EBP come back, and its RET pops what
     // the ABI says.
     template<class Call> void genuine(std::uint32_t esp_after,Call &&call) {
@@ -954,10 +985,15 @@ template<class State,class Children> struct CollectionAgentAbi {
         if(kept!=std::array<std::uint32_t,4>{reg(ebx),reg(esi),reg(edi),reg(ebp)} || reg(esp)!=esp_after)
             throw std::runtime_error("Native 304350 child broke the callee-saved registers or its stack cleanup");
     }
+    template<bool ShapeType=false>
     std::uint32_t virtual_call(std::uint32_t pc,std::uint32_t slot_address,std::uint32_t return_to,std::uint32_t site,std::uint32_t esp_after) {
         const auto target=port.read(pc,slot_address,4);
         port.push(pc,return_to);
-        genuine(esp_after,[&]{call_dispatch(port,target,site,children.dispatch);});
+        genuine(esp_after,[&]{
+            if constexpr(ShapeType)
+                if(native_frame_local_shape_types::complete(port,pc,target))return;
+            call_dispatch(port,target,site,children.dispatch);
+        });
         return reg(eax);
     }
 
@@ -1223,6 +1259,21 @@ template<class State,class Children> struct CollectionAgentAbi {
         reg(eax)=std::uint32_t(counter);reg(edx)=std::uint32_t(counter>>32u);
         return reg(eax);
     }
+    std::optional<std::uint32_t> try_update_children() {
+        const auto *a=native_collection_exchange::Scope::prepare_update(port,frame_base,local);
+        if(!a)return {};
+        // 3043A9..3043DB do not affect the flags, XMM or x87 files. All
+        // nine writes have completed. Enter the same original child with
+        // the register image it sees immediately after CALL.
+        reg(edi)=a->body_b;
+        reg(edx)=body_a=a->body_a;
+        reg(eax)=a->input;
+        reg(ecx)=reg(esi);
+        reg(esp)=frame_base-20u;
+        port.at(0x3043dbu);
+        genuine(frame_base,[&]{port.call_child(0x2f36f0u,children.update);});
+        return a->body_b;
+    }
     // 2F36F0(this, body A, &wrapper body, input, 2F3140): stdcall, RET 10.
     void update_child_agents(std::uint32_t body,std::uint32_t wrapper,std::uint32_t) {
         port.push(0x3043d7u,wrapper);port.push(0x3043d8u,body);
@@ -1259,7 +1310,7 @@ template<class State,class Children> struct CollectionAgentAbi {
     // argument).
     std::uint32_t child_shape_type(std::uint32_t shape) {
         reg(edx)=port.read(0x30448eu,shape,4);reg(ecx)=shape;
-        const auto type=virtual_call(0x304492u,reg(edx)+std::uint32_t(logic::collection_agent::Virtual::shape_type),0x304495u,
+        const auto type=virtual_call<true>(0x304492u,reg(edx)+std::uint32_t(logic::collection_agent::Virtual::shape_type),0x304495u,
             child_type_site,frame_base);
         port.push(0x304495u,type);
         return type;
@@ -1267,7 +1318,7 @@ template<class State,class Children> struct CollectionAgentAbi {
     // bodyA.shape->getType()
     std::uint32_t body_shape_type(std::uint32_t shape) {
         reg(eax)=port.read(0x304496u,shape,4);reg(ecx)=shape;
-        return virtual_call(0x30449au,reg(eax)+std::uint32_t(logic::collection_agent::Virtual::shape_type),0x30449du,
+        return virtual_call<true>(0x30449au,reg(eax)+std::uint32_t(logic::collection_agent::Virtual::shape_type),0x30449du,
             body_type_site,frame_base-4u);
     }
     // (*[46E46C])(&verdict, dispatcher, type A, type B): cdecl; returns the
@@ -1291,8 +1342,35 @@ template<class State,class Children> struct CollectionAgentAbi {
         virtual_call(0x3044ddu,reg(eax)+std::uint32_t(logic::collection_agent::Virtual::closest_contact),0x3044e0u,
             closest_site,frame_base);
     }
+    // 303EE0 and 303BA0 with spare capacity. Keep the exact call residues
+    // in S's scratch, including the local record's uninitialized lanes and
+    // the two cleared bytes. No simulated returns or argument reloads are
+    // needed when the complete stack is ordinary and the output disjoint.
+    template<class Window>
+    void append_inline(Window &window,const native_collection_exchange::Append &plan) {
+        native_collection_exchange::Port<Window> direct{port.s.memory,window};
+        const auto base=frame_base,source=base-0x90u;
+        direct.store(0x3044e7u,base-4u,4,0x3044ecu);
+        direct.store(0x303ee0u,base-8u,4,reg(ebp));
+        direct.store(0x303eeeu,base-0xa0u,4,reg(esi));
+        direct.store(0x303ef4u,source+offsetof(logic::contact_record::ContactRecord,byte_7d),1,0);
+        direct.store(0x303efbu,source+offsetof(logic::contact_record::ContactRecord,state),1,0);
+        direct.store(0x303f2du,base-0xa4u,4,source);
+        direct.store(0x303f2eu,local.records+offsetof(logic::contact_array::HavokArray,size),4,plan.index+1u);
+        direct.store(0x303f31u,base-0xa8u,4,0x303f36u);
+        CopySchedule schedule;
+        Memory<decltype(direct),CopySchedule> memory{direct,schedule};
+        const auto residue=logic::contact_record::copy(memory,plan.record,source);
+        reg(eax)=plan.record;reg(ecx)=plan.data;reg(edx)=(residue.word_78&~0xffu)|residue.state;
+        port.set_xmm(0,residue.last_vector);
+        port.flags.increment(plan.index,4,false);port.flags.shift(plan.index+1u,7u,4);
+        port.reached(c_copy);port.reached(e_room);
+        port.publish(0x303f46u);
+    }
     // 303EE0 on the records (inline).
     void append_record() {
+        if(reg(esp)==frame_base && native_collection_exchange::Scope::append(port,frame_base,
+            [&](auto &window,const auto &plan){append_inline(window,plan);}))return;
         reg(ecx)=local.records;
         port.push(0x3044e7u,0x3044ecu);
         kernel_303ee0(port,children.reserve);
@@ -1842,6 +1920,14 @@ template<class State,class Dispatch> struct WeldAbi {
 
     // ---- Frame
     const logic::contact_weld::Locals &locals()const{return local;}
+    std::optional<bool> try_verdict(std::uint32_t contact,std::uint32_t second,std::uint32_t parameter) {
+        auto result=native_frame_weld::verdict(port,frame_base,contact,second,parameter);
+        if(result) {
+            port.at(0x30418bu);
+            loaded(Access::verdict,std::uint32_t(*result));
+        }
+        return result;
+    }
     // this->test(&verdict, contact, &record.second_contact, parameter): the
     // three arguments were pushed before this was re-read.
     std::uint32_t test(std::uint32_t self,std::uint32_t verdict_address,std::uint32_t,std::uint32_t,std::uint32_t) {
@@ -1973,16 +2059,16 @@ template<class State> void SortAbi<State>::sort_part(std::uint32_t keys,std::uin
 
 // ---- 1F76A0 shape key filter ----------------------------------------------
 // EDX = the shape key; the result in AL (BL holds it: MOV BL,1, XOR BL,BL on
-// the paths that fail). EBX and ESI are pushed, EDI around kind 1's reads.
+// the paths that fail). EBX and ESI are pushed, EDI around the instance reads.
 // The kind selects a target of the jump table at 1F77AC (read at 1F76BA): the
 // four known targets are the four cases; any other entry throws the
 // translated route's message (the unit's canonical_branch(): unknown values
 // are "Unbound TU1.5 contact dispatch target", other labels and 0 "Required
-// original solver dispatch target unavailable"). Kind 1's 185AA0 is entered
+// original solver dispatch target unavailable"). The instance path's 185AA0 is entered
 // through the unit's dispatch with EAX = the breakable index (canonical site
 // 1F2E0D) and returns AL. Each path leaves its own EAX upper bytes, ECX, EDX
-// and flags (the hooks mirror them); the exits are 1F770A (kind 1 fails),
-// 1F7754 (kind 2 fails) and 1F77A5/1F77A7 (the rest).
+// and flags (the hooks mirror them); the exits are 1F770A (instance fails),
+// 1F7754 (structure fails) and 1F77A5/1F77A7 (the rest).
 inline constexpr std::uint32_t filter_table=0x1f77acu,filter_breakable_target=0x186e70u,filter_breakable_site=0x1f2e0du;
 constexpr std::uint32_t filter_instruction(logic::shape_key_filter::Access a) {
     using enum logic::shape_key_filter::Access;
@@ -2282,6 +2368,7 @@ template<class State,class Children> struct ClosestPointAbi {
     std::uint32_t frame_base;  // T
     logic::closest_point::Locals local{};
     bool search_timer{};
+    const native_collection_closest::Transfer *transfer{};
     ClosestPointAbi(Port<State> &p,Children &c,std::uint32_t t,std::uint32_t ebp):port(p),children(c),frame_base(t) {
         local={.result=ebp+8u,.body_a=ebp+0xcu,.body_b=ebp+0x10u,.input=ebp+0x14u,.output=ebp+0x18u,
             .time_stamp=t+0x14u,.closing=t+0x14u,.world_normal=t+0x14u,.negated=t+0x14u,.shape_a=t+0x18u,.gap=t+0x18u,
@@ -2306,7 +2393,10 @@ template<class State,class Children> struct ClosestPointAbi {
         auto &flags=port.flags;
         const auto pc=closest_point_instruction(a);
         switch(a) {
-        case plane_distance:port.push(0x2f8642u,reg(esi));port.push(0x2f8643u,reg(edi));reg(edi)=reg(ecx);break;
+        case plane_distance:
+            if(transfer)reg(esp)-=8;
+            else {port.push(0x2f8642u,reg(esi));port.push(0x2f8643u,reg(edi));}
+            reg(edi)=reg(ecx);break;
         case plane_name:search_timer=false;port.reached(p_timer_written);break;
         case search_name:search_timer=true;port.reached(p_timer_written);break;
         case plane_advance:case search_advance:reg(esi)=flags.plus(reg(esi),0xcu,4);break;
@@ -2460,16 +2550,38 @@ template<class State,class Children> struct ClosestPointAbi {
         }
     }
 };
-template<class State,class Children> void kernel_2f8630(Port<State> &port,Children &children) {
+// The checked argument group runs only up to the first timer boundary.
+// Every later role, including pointers a child can change, uses the same
+// in-place load as the separately callable owner.
+template<class State,class Children> struct ClosestMemory : Memory<Port<State>,ClosestPointAbi<State,Children>> {
+    using Base=Memory<Port<State>,ClosestPointAbi<State,Children>>;
+    using Access=logic::closest_point::Access;
+    std::uint32_t load32(Access role,std::uint32_t address) {
+        using enum Access;
+        const auto *transfer=this->schedule.transfer;
+        if(!transfer || (role!=body_a_argument && role!=body_b_argument && role!=body_a_shape))
+            return Base::load32(role,address);
+        this->port.at(this->schedule.instruction(role,address));
+        const auto word=role==body_a_argument?transfer->args.body_a:
+            role==body_b_argument?transfer->args.body_b:transfer->shape_a;
+        if(transfer->stats && role!=body_a_shape)++transfer->stats->loads;
+        this->schedule.loaded(role,word);
+        return word;
+    }
+};
+template<class State,class Children> void kernel_2f8630(Port<State> &port,Children &children,
+    const native_collection_closest::Transfer *transfer=nullptr) {
     using enum logic::closest_point::Outcome;
     auto &gp=port.gp;auto &flags=port.flags;
     const auto entry=gp[esp],agent=gp[ecx];
-    port.push(0x2f8630u,gp[ebp]);gp[ebp]=gp[esp];
+    if(transfer)gp[esp]-=4;else port.push(0x2f8630u,gp[ebp]);
+    gp[ebp]=gp[esp];
     gp[esp]=flags.logic(gp[esp]&0xfffffff0u,4);  // AND ESP,-16
     gp[esp]=flags.minus(gp[esp],0x1d4u,4);       // SUB ESP,1D4
-    port.push(0x2f863cu,gp[ebx]);
+    if(transfer)gp[esp]-=4;else port.push(0x2f863cu,gp[ebx]);
     ClosestPointAbi<State,Children> abi(port,children,gp[esp]-8u,gp[ebp]);  // ESI and EDI follow
-    Memory<Port<State>,ClosestPointAbi<State,Children>> memory{port,abi};
+    abi.transfer=transfer;
+    ClosestMemory<State,Children> memory{{port,abi}};
     const auto result=logic::closest_point::find(memory,abi,agent);
     abi.publish(result);
     switch(result.outcome) {
@@ -2486,7 +2598,9 @@ template<class State,class Children> void kernel_2f8630(Port<State> &port,Childr
         gp[esp]=gp[ebp];gp[ebp]=port.pop(0x2f88c3u);exit=0x2f88c4u;
     }
     if(gp[esp]!=entry)throw std::logic_error("Native 2F8630 frame is unbalanced");
-    port.ret(exit,0x14u);port.publish(exit);
+    if(transfer && transfer->retire(port,entry))gp[esp]+=0x18u;
+    else port.ret(exit,0x14u);
+    port.publish(exit);
 }
 
 // ---- 2E4FE0 swept pair -----------------------------------------------------
@@ -2677,7 +2791,10 @@ template<class State,class Children> struct SweptPairAbi {
         const auto target=port.read(pc,vtable+std::uint32_t(logic::collection_agent::Virtual::shape_type),4);
         const auto esp_after=reg(esp);
         port.push(pc,pc+3u);
-        genuine_child(port,esp_after,"2E4FE0",[&]{call_dispatch(port,target,site,children.dispatch);});
+        genuine_child(port,esp_after,"2E4FE0",[&]{
+            if(native_frame_local_shape_types::complete(port,pc,target))return;
+            call_dispatch(port,target,site,children.dispatch);
+        });
         const auto type=reg(eax);
         if(query==cache_b) {
             port.flags.minus(type,logic::convex_pair::cache_type_5,4);
@@ -2705,12 +2822,14 @@ template<class State,class Children> struct SweptPairAbi {
     }
     // The speed's horizontal sum: XMM0 the squares, XMM1 and XMM2 the two
     // ADDSS (their upper lanes the broadcast y and z).
-    void measured(Side side,const logic::swept_pair::Speed &speed) {
+    void measured(const logic::swept_pair::Speed &speed) {
         using logic::lanes;using logic::vector;
         const auto squared=lanes(speed.squared);
         port.set_xmm(0,speed.squared);
         port.set_xmm(1,vector({std::bit_cast<std::uint32_t>(speed.yx),squared[1],squared[1],squared[1]}));
         port.set_xmm(2,vector({std::bit_cast<std::uint32_t>(speed.value),squared[2],squared[2],squared[2]}));
+    }
+    void classified(Side side) {
         // TEST AH,41 / JNZ: the shape sweeps only when the speed is greater.
         if(port.flags.zf==false)port.reached(side==Side::a?s_slow_a:s_slow_b);
     }
@@ -2750,6 +2869,16 @@ template<class State,class Children> struct SweptPairAbi {
     // 2F8630: PUSH EDX (the output), EAX (the input), EDI, EBX; LEA
     // ECX,[ESP+2B]; PUSH ECX; MOV ECX,ESI.
     void closest_point(std::uint32_t self,std::uint32_t found,std::uint32_t a,std::uint32_t b,std::uint32_t input,std::uint32_t output) {
+        if constexpr(!std::is_same_v<decltype(children.linked),std::nullptr_t>) {
+            native_collection_closest::Transfer request{{self,found,a,b,input,output}};
+            if(reg(esp)==frame_base && reg(esi)==self && reg(ebx)==a && reg(edi)==b &&
+               reg(eax)==input && reg(edx)==output && request.publish(port,frame_base)) {
+                reg(ecx)=self;reg(esp)=frame_base-0x18u;
+                port.publish(0x2e52e8u);
+                genuine_child(port,frame_base,"2E4FE0",[&]{kernel_2f8630(port,children.linked,&request);});
+                return;
+            }
+        }
         port.push(0x2e52ddu,reg(edx));port.push(0x2e52deu,reg(eax));port.push(0x2e52dfu,reg(edi));port.push(0x2e52e0u,reg(ebx));
         reg(ecx)=frame_base+0x1bu;port.push(0x2e52e5u,reg(ecx));
         reg(ecx)=reg(esi);
@@ -2917,14 +3046,27 @@ template<class State,class Children> struct ChildShapeAbi {
         port.push(0x1f7c43u,reg(edi));
         return true;
     }
+    // Only a sealed, closed ring can cross both returns without another
+    // service. Leave the caller's later EDI, ESI, ECX and RET reads intact.
+    bool polygon(native_frame_surface_polygon::Arguments a) {
+        logic::surface_polygon::Residue residue;
+        if (!native_frame_surface_polygon::Grant::submit(port,a,residue)) return false;
+        if (!a.instance) reg(edi)=0;
+        reg(eax)=a.buffer;reg(edx)=a.key;reg(esp)=a.top;
+        port.flags.plus(a.entry()-12u,12u,4);
+        publish_polygon(port,residue);
+        port.publish(a.instance?0x1f67d9u:0x1f61a6u);
+        return true;
+    }
     // 1F5FE0 (the key and index are collision_bsp's pushes): PUSH -1; PUSH
     // EDX; PUSH EAX; XOR EDI,EDI.
     std::uint32_t surface_polygon(std::uint32_t buffer,std::uint32_t bsp,std::uint32_t kind,std::uint32_t owner,std::uint32_t index,
         std::uint32_t key) {
-        port.push(0x1f7c55u,owner);port.push(0x1f7c57u,reg(edx));port.push(0x1f7c58u,reg(eax));
-        reg(edi)=port.flags.logic(0u,4);
         if(reg(ecx)!=buffer || reg(eax)!=bsp || reg(edx)!=kind || reg(esi)!=key || (key&0xffffu)!=index)
             throw std::logic_error("Native 1F7C10 polygon arguments differ from the registers");
+        if(polygon({accepted_esp(),buffer,bsp,index,key,0u,false,kind,owner}))return reg(eax);
+        port.push(0x1f7c55u,owner);port.push(0x1f7c57u,reg(edx));port.push(0x1f7c58u,reg(eax));
+        reg(edi)=port.flags.logic(0u,4);
         port.push(0x1f7c5bu,0x1f7c60u);
         genuine_child(port,accepted_esp(),"1F7C10",[&]{port.call_child(0x1f5fe0u,children.polygon);});
         return reg(eax);
@@ -2973,11 +3115,12 @@ template<class State,class Children> struct ChildShapeAbi {
         reg(eax)=reg(ebx);
     }
     // 1F67C0 (the secondary index is surface_buffer_5's push): MOV EDX,ESI.
-    std::uint32_t instance_surface_polygon(std::uint32_t buffer,std::uint32_t collision,std::uint32_t,std::uint32_t key,
+    std::uint32_t instance_surface_polygon(std::uint32_t buffer,std::uint32_t collision,std::uint32_t secondary,std::uint32_t key,
         std::uint32_t instance) {
         reg(edx)=reg(esi);
         if(reg(ecx)!=buffer || reg(eax)!=collision || reg(edx)!=key || reg(edi)!=instance)
             throw std::logic_error("Native 1F7C10 instance surface arguments differ from the registers");
+        if(polygon({accepted_esp(),buffer,collision,secondary,key,instance,true}))return reg(eax);
         port.push(0x1f7d39u,0x1f7d3eu);
         genuine_child(port,accepted_esp(),"1F7C10",[&]{call_dispatch(port,child_shape_instance_surface_target,0x1f3449u,children.dispatch);});
         return reg(eax);
@@ -2990,14 +3133,23 @@ template<class State,class Children> struct ChildShapeAbi {
         return reg(eax);
     }
 };
-template<class State,class Children> void kernel_1f7c10(Port<State> &port,Children &children) {
+template<class State,class Children>
+void kernel_1f7c10(Port<State> &port,Children &children,const std::uint32_t *bound_key=nullptr) {
     using Exit=typename ChildShapeAbi<State,Children>::Exit;
     auto &gp=port.gp;auto &flags=port.flags;
     const auto entry=gp[esp];
-    port.push(0x1f7c10u,gp[ecx]);port.push(0x1f7c11u,gp[esi]);
+    if(!bound_key){port.push(0x1f7c10u,gp[ecx]);port.push(0x1f7c11u,gp[esi]);}
+    else gp[esp]-=8;
     ChildShapeAbi<State,Children> abi(port,children,entry);
     Memory<Port<State>,ChildShapeAbi<State,Children>> memory{port,abi};
-    const auto result=logic::bsp_child_shape::child_shape(memory,abi);
+    // The key can arrive by value. The buffer is read only after 1F76A0,
+    // which may have changed it. Preserve each path's real buffer read.
+    if(bound_key) {
+        port.at(0x1f7c12u);
+        abi.loaded(logic::bsp_child_shape::Access::key_argument,*bound_key);
+    }
+    const auto result=bound_key ? logic::bsp_child_shape::child_shape_with_key(memory,abi,*bound_key)
+                                : logic::bsp_child_shape::child_shape(memory,abi);
     // The exits: the pushes popped back (POP EBX, EDI, ESI, ECX as pushed),
     // XOR EAX,EAX where there is no shape.
     std::uint32_t pc{};
@@ -3114,6 +3266,7 @@ template<class State,class Children> struct AabbQueryAbi {
     std::uint32_t t;  // ESP after the saves
     logic::structure_aabb_query::Locals local{};
     std::uint32_t instance{},pushed_a{},pushed_b{};bool kept{};
+    unsigned matrix_xmm{};
     AabbQueryAbi(Port<State> &p,Children &c,std::uint32_t ebp,std::uint32_t base):port(p),children(c),t(base) {
         local={.aabb_argument=ebp+8u,.hits_argument=ebp+0xcu,.shape=t+0x14u,.instance_index=t+0x18u,.resume_index=t+0x1cu,
             .collision=t+0x10u,.position=t+0x20u,.instance_transform=t+0x30u,.box_transform=t+0x70u,.half_extents=t+0xb0u,
@@ -3139,8 +3292,14 @@ template<class State,class Children> struct AabbQueryAbi {
         case instances:reg(eax)=flags.product(reg(eax),logic::structure_aabb_query::instance_size);break;
         case definition_index:instance=address-logic::structure_aabb_query::instance_definition;break;
         case definitions:reg(ecx)=flags.product(reg(ecx),logic::structure_aabb_query::definition_size);break;
-        case matrix_field:return aabb_query_matrix_instruction(address-instance);
-        case transform_field:case zero_field:return aabb_query_frame_instruction(address-t);
+        case matrix_field:
+            // MOVSS keeps forward in XMM0 and the remaining columns in
+            // XMM1. A replaced box can fault before the first matrix store.
+            matrix_xmm=address-instance<0x10u?0u:1u;
+            return aabb_query_matrix_instruction(address-instance);
+        case transform_field:case zero_field:
+            if(address-t==0x28u)port.s.xmm[0]=_mm_setzero_ps();  // 1F6E29
+            return aabb_query_frame_instruction(address-t);
         case box_column_store:reg(edx)=t+0x70u;return aabb_query_box_instruction(address-t);  // LEA EDX,[ESP+70] first
         case collision_store:pushed_b=reg(edx);port.push(0x1f6e93u,pushed_b);reg(eax)=t+0x30u;break;  // PUSH EDX; LEA EAX,[ESP+34]
         case half_extents_store:pushed_a=reg(eax);port.push(0x1f6e9fu,pushed_a);reg(ecx)=t+0xc0u;break;  // PUSH EAX; LEA ECX,[ESP+C8]
@@ -3154,12 +3313,7 @@ template<class State,class Children> struct AabbQueryAbi {
             port.reached(a==expanded_shift_store?q_expanded_shift:q_rejected_shift);
             break;
         case resume_store:
-            // PUSH ESI; PUSH tolerance; LEA EDX,[ESP+B8]; PUSH EDX; ADD ECX,50;
-            // LEA EDX,[ESP+CC]; DEC EDI; PUSH EDX
-            port.push(0x1f6f00u,reg(esi));port.push(0x1f6f01u,logic::structure_aabb_query::query_tolerance);
-            reg(edx)=t+0xb0u;port.push(0x1f6f0du,reg(edx));
-            reg(ecx)=flags.plus(reg(ecx),logic::structure_aabb_query::instance_query_shape,4);
-            reg(edx)=t+0xc0u;reg(edi)=flags.increment(reg(edi),4,true);port.push(0x1f6f19u,reg(edx));
+            send_query([&](std::uint32_t pc,std::uint32_t value){port.push(pc,value);});
             break;
         case subobject_store:reg(eax)=flags.plus(reg(eax),logic::structure_aabb_query::filter_subobject,4);break;
         case rejected_size_store:  // DEC EDI; MOV ECX,EDI; CMP EBX,ECX; ...; MOV EAX,EBX
@@ -3190,6 +3344,8 @@ template<class State,class Children> struct AabbQueryAbi {
             flags.minus(value,std::uint32_t(logic::structure_aabb_query::expandable_surfaces),4);
             if(std::int32_t(value)>logic::structure_aabb_query::expandable_surfaces)port.reached(q_too_many);
             break;
+        case matrix_field:port.s.xmm[matrix_xmm]=_mm_set_ss(std::bit_cast<float>(value));break;
+        case half:port.s.xmm[1]=_mm_set_ss(std::bit_cast<float>(value));break;
         case collision_pointer:reg(ecx)=value;break;
         case expanded_size:reg(ebx)=value;break;
         case rejected_size:reg(edi)=value;break;
@@ -3221,6 +3377,13 @@ template<class State,class Children> struct AabbQueryAbi {
         }
     }
 
+    void loaded_vector(Access a,__m128 value) {
+        using enum logic::structure_aabb_query::Access;
+        if(a==box_maximum)port.s.xmm[2]=value;
+        if(a==position_staged){port.s.xmm[0]=value;port.s.xmm[3]=port.s.xmm[1];}
+        if(a==box_minimum)port.s.xmm[0]=value;
+    }
+
     // ---- Frame
     const logic::structure_aabb_query::Locals &locals()const{return local;}
     // 2E9670: the arguments were pushed before the shape's store.
@@ -3245,11 +3408,27 @@ template<class State,class Children> struct AabbQueryAbi {
         kernel_2e4550(port);
         if(reg(esp)!=t)throw std::logic_error("Native 1F6D10 frame is unbalanced after 2E4550");
     }
+    template<class Push> void send_query(Push push) {
+        auto &flags=port.flags;
+        // PUSH ESI; PUSH tolerance; LEA EDX,[ESP+B8]; PUSH EDX; ADD ECX,50;
+        // LEA EDX,[ESP+CC]; DEC EDI; PUSH EDX
+        push(0x1f6f00u,reg(esi));push(0x1f6f01u,logic::structure_aabb_query::query_tolerance);
+        reg(edx)=t+0xb0u;push(0x1f6f0du,reg(edx));
+        reg(ecx)=flags.plus(reg(ecx),logic::structure_aabb_query::instance_query_shape,4);
+        reg(edx)=t+0xc0u;reg(edi)=flags.increment(reg(edi),4,true);push(0x1f6f19u,reg(edx));
+    }
+    bool try_instance_query(std::uint32_t table,std::uint32_t shape,std::uint32_t hits,std::uint32_t resume) {
+        return native_frame_instance_query::submit(*this,{t,table,shape,local.query_transform,local.half_extents,
+            logic::structure_aabb_query::query_tolerance,hits,resume});
+    }
+    void check_query(std::uint32_t shape,std::uint32_t transform,std::uint32_t extents,std::uint32_t hits) {
+        if(reg(ecx)!=shape || reg(edx)!=transform || reg(esi)!=hits || t+0xb0u!=extents)
+            throw std::logic_error("Native 1F6D10 instance query arguments differ from the registers");
+    }
     // The definition's queryObb (resume_store pushed its arguments).
     void query_instance(std::uint32_t function,std::uint32_t shape,std::uint32_t transform,std::uint32_t extents,std::uint32_t,
         std::uint32_t hits) {
-        if(reg(ecx)!=shape || reg(edx)!=transform || reg(esi)!=hits || t+0xb0u!=extents)
-            throw std::logic_error("Native 1F6D10 instance query arguments differ from the registers");
+        check_query(shape,transform,extents,hits);
         port.push(0x1f6f1eu,0x1f6f21u);
         genuine_child(port,t,"1F6D10",[&]{call_dispatch(port,function,aabb_query_site,children.dispatch);});
     }
@@ -3269,15 +3448,25 @@ template<class State,class Children> struct AabbQueryAbi {
         return kept;
     }
 };
-template<class State,class Children> void kernel_1f6d10(Port<State> &port,Children &children) {
+struct AabbQueryInputs {std::uint32_t aabb,hits;};
+template<class State,class Children> void kernel_1f6d10(Port<State> &port,Children &children,
+    const AabbQueryInputs *inputs=nullptr) {
     auto &gp=port.gp;auto &flags=port.flags;
     const auto entry=gp[esp],shape=gp[ecx];
-    port.push(0x1f6d10u,gp[ebp]);gp[ebp]=gp[esp];
+    if(inputs)gp[esp]-=4u;
+    else port.push(0x1f6d10u,gp[ebp]);
+    gp[ebp]=gp[esp];
     gp[esp]=flags.logic(gp[esp]&0xfffffff0u,4);  // AND ESP,-16
     gp[esp]=flags.minus(gp[esp],0xf4u,4);        // SUB ESP,F4
     AabbQueryAbi<State,Children> abi(port,children,gp[ebp],gp[esp]-0xcu);  // EBX, ESI and EDI follow
     Memory<Port<State>,AabbQueryAbi<State,Children>> memory{port,abi};
-    logic::structure_aabb_query::query_aabb(memory,abi,shape);
+    if(inputs) {
+        // 2F4A56 already published EBP, EBX and ESI. Only the initial
+        // 1F6D1D/1F6D21 loads can consume the native arguments.
+        gp[esp]-=8u;
+        gp[ebx]=inputs->aabb;gp[esi]=inputs->hits;
+        logic::structure_aabb_query::query_aabb(memory,abi,shape,inputs->aabb,inputs->hits);
+    } else logic::structure_aabb_query::query_aabb(memory,abi,shape);
     if(gp[esp]!=abi.t)throw std::logic_error("Native 1F6D10 frame is unbalanced");
     gp[edi]=port.pop(0x1f6f92u);gp[esi]=port.pop(0x1f6f93u);gp[ebx]=port.pop(0x1f6f94u);
     gp[esp]=gp[ebp];gp[ebp]=port.pop(0x1f6f97u);
@@ -4353,18 +4542,19 @@ template<class State> bool admitted(const State &s,std::span<const Function> fun
     return true;
 }
 // Run a leaf; in verify mode record it and replay the translated body.
+template<class State,class Kernel> void run_kernel(State &s,const Publication &publication,
+    Kernel &kernel,Trace<State> *trace=nullptr) {
+    Port<State> port(s,publication,trace);
+    const auto record=[&]{for(unsigned w=0;w<coverage_words;++w)coverage(w).fetch_or(port.hit[w],std::memory_order_relaxed);};
+    try {kernel(port);} catch(...) {port.abandon();record();throw;}
+    record();
+}
 template<class State,class Reference,class Kernel> void execute(State &s,const Publication &publication,
     std::atomic<std::uint64_t> &calls,Reference reference,Kernel kernel) {
-    const auto run=[&](Trace<State> *trace) {
-        Port<State> port(s,publication,trace);
-        const auto record=[&]{for(unsigned w=0;w<coverage_words;++w)coverage(w).fetch_or(port.hit[w],std::memory_order_relaxed);};
-        try {kernel(port);} catch(...) {port.abandon();record();throw;}
-        record();
-    };
-    if(!verify_mode()){run(nullptr);return;}
+    if(!verify_mode()){run_kernel(s,publication,kernel);return;}
     const auto entry=Registers<State>::capture(s);
     Trace<State> trace;
-    run(&trace);
+    run_kernel(s,publication,kernel,&trace);
     const auto final=Registers<State>::capture(s);
     Replay<State> bank{trace};
     std::uint32_t mismatched_pc=0;bool pc_mismatch=false;
@@ -4405,6 +4595,34 @@ template<class State,class Reference,class Kernel> void execute(State &s,const P
 
 template<class State,class Reference> bool bridge_1f5fe0(State &s,Reference reference) {
     Publication publication;if(!admitted(s,std::span<const Function>(published::f_1f5fe0),publication))return false;
+    if(!verify_mode() && publication.remapped.empty() && (_mm_getcsr()&0x1f80u)==0x1f80u) {
+        if(const auto *scope=native_collection_exchange::Scope::for_child(s);
+           scope && publication.cursor==s.instruction_cursor->position) {
+            // Refuse before any effect so an irregular ring or protected page
+            // still runs at the original cursor with its precise fault state.
+            native_collection_polygon::Plan plan{s.gp[esp],s.gp[ecx],s.gp[edi]};
+            if(!plan.prepare(s.memory)) {
+                if(auto *stats=native_collection_polygon::counts())++stats->invalid;
+                return false;
+            }
+            logic::surface_polygon::Residue residue;
+            if(!plan.build(*scope,s.gp,residue))return false;
+            execute(s,publication,summary().calls[0],reference,[&](Port<State> &port) {
+                if(plan.left)port.reached(a_first_side);
+                if(plan.right)port.reached(a_second_side);
+                if(plan.length>1)port.reached(a_next);
+                if(!plan.matrix)port.reached(a_identity);
+                else port.reached(plan.scaled?a_scaled:a_unit_scale);
+                port.reached(a_closed);
+                port.gp[eax]=plan.shape;port.gp[edx]=plan.frame.key;
+                port.flags.plus(plan.entry-12u,12u,4);
+                port.gp[esp]=plan.entry+24u;
+                publish_polygon(port,residue);
+                port.publish(0x1f61a6u);
+            });
+            return true;
+        }
+    }
     execute(s,publication,summary().calls[0],reference,[](Port<State> &port){kernel_1f5fe0(port);});
     return true;
 }
@@ -4517,13 +4735,14 @@ bool bridge_2f8630(State &s,Reference reference,Features features,Points points)
 // closest_point (2F8630), each through the unit's route, and dispatch (the
 // shapes' getType() and 309150); 2E4550 runs inline. reference: the
 // translated body with each routed to replay_child.
-template<class MaySweep,class SetUpCache,class Query,class Dispatch> struct SweptPairChildren {
-    MaySweep may_sweep;SetUpCache set_up_cache;Query closest_point;Dispatch dispatch;
+template<class MaySweep,class SetUpCache,class Query,class Dispatch,class Linked> struct SweptPairChildren {
+    MaySweep may_sweep;SetUpCache set_up_cache;Query closest_point;Dispatch dispatch;Linked linked;
 };
-template<class State,class Reference,class MaySweep,class SetUpCache,class Query,class Dispatch>
-bool bridge_2e4fe0(State &s,Reference reference,MaySweep may_sweep,SetUpCache set_up_cache,Query query,Dispatch dispatch) {
+template<class State,class Reference,class MaySweep,class SetUpCache,class Query,class Dispatch,class Linked=std::nullptr_t>
+bool bridge_2e4fe0(State &s,Reference reference,MaySweep may_sweep,SetUpCache set_up_cache,Query query,Dispatch dispatch,
+    Linked linked=nullptr) {
     Publication publication;if(!admitted(s,std::span<const Function>(published::f_2e4fe0),publication))return false;
-    SweptPairChildren<MaySweep,SetUpCache,Query,Dispatch> children{may_sweep,set_up_cache,query,dispatch};
+    SweptPairChildren<MaySweep,SetUpCache,Query,Dispatch,Linked> children{may_sweep,set_up_cache,query,dispatch,linked};
     execute(s,publication,summary().calls[13],reference,[&](Port<State> &port){kernel_2e4fe0(port,children);});
     return true;
 }

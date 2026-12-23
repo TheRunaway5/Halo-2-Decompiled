@@ -1,4 +1,5 @@
 #include "halo2/source_model_admission.hpp"
+#include "model_page_reads.hpp"
 #include "halo2/source_geometry_lod.hpp"
 #include <bit>
 #include <cstring>
@@ -7,13 +8,11 @@
 namespace halo2 {
 namespace {
 template<class T>T read(const SourceModelResourceWorld& w,std::uint32_t at) {
-    if(!w.banks.read)throw FormatError("source model admission reader absent");
-    const auto bytes=w.banks.read(at,sizeof(T));
-    if(bytes.size()!=sizeof(T))throw FormatError("source model admission bank truncated");
-    T value;std::memcpy(&value,bytes.data(),sizeof(T));return value;
+    return model_page_reads::read<T>(w,at,"source model admission reader absent","source model admission bank truncated");
 }
 template<class T>void put(const SourceModelResourceWorld& w,std::uint32_t at,T value) {
     if(!w.write)throw FormatError("source model admission writer absent");
+    if(model_page_reads::ScalarStores::store(w,at,value))return;
     auto bytes=w.write(at,sizeof(T));
     if(bytes.size()!=sizeof(T))throw FormatError("source model admission output truncated");
     std::memcpy(bytes.data(),&value,sizeof(T));
@@ -49,20 +48,24 @@ SourceGeometryLodDefinition lod_definition(const SourceModelResourceWorld& w,std
 }
 }
 bool source_model_owner_hidden(std::uint32_t owner,const SourceModelResourceWorld& w) {
-    const auto headers=read<std::uint32_t>(w,w.banks.objects+0x44);std::set<std::uint32_t> seen;
-    do {
-        if(!seen.insert(owner).second)throw FormatError("source model admission parent cycle");
+    const auto headers=read<std::uint32_t>(w,w.banks.objects+0x44);
+    // Track the starting owner separately. A root has no parents to insert.
+    const auto first=owner;
+    std::set<std::uint32_t> parents;
+    for(;;) {
         const auto header=headers+(owner&65535u)*12;
         // Source fetches the body pointer even when the header flag rejects.
         const auto header_flags=read<std::uint8_t>(w,header+2);
         const auto object=read<std::uint32_t>(w,header+8);
         if((header_flags&16) || (read<std::uint8_t>(w,object+4)&1))return true;
         owner=read<std::uint32_t>(w,object+0x14);
-    } while(owner!=0xffffffffu);
-    return false;
+        if(owner==0xffffffffu)return false;
+        if(owner==first || !parents.insert(owner).second)throw FormatError("source model admission parent cycle");
+    }
 }
-void source_model_sort_orders(std::uint32_t owner,std::uint32_t out,std::int32_t models,
-    const SourceModelResourceWorld& w) {
+namespace {
+void sort_orders(std::uint32_t owner,std::uint32_t out,std::int32_t models,
+    const SourceModelResourceWorld& w,const SourceModelAdmissionWorld* world) {
     const auto object=body(w,owner),m=model(w,owner);
     if(read<std::uint8_t>(w,object+0xb1)!=255 && models==1) {
         auto count=read<std::int32_t>(w,m+0x70);
@@ -75,7 +78,19 @@ void source_model_sort_orders(std::uint32_t owner,std::uint32_t out,std::int32_t
                 std::uint32_t(std::int32_t(index))*20+0x10);
             put(w,out+0xc2+i*2,order);count=read<std::int32_t>(w,m+0x70);
         }
-    } else for(std::uint32_t i=0;i<40;++i)put<std::uint32_t>(w,out+0xc2+i*4,0);
+    } else {
+        // Keep every store (including writes of already-zero words) and
+        // its serial increment. A watched collector uses the ordinary path.
+        const auto at=out+0xc2u;
+        static constexpr std::array<std::uint32_t,40> zero{};
+        if(w.write && world && world->reset_sort_orders && world->reset_sort_orders(at,zero))return;
+        for(std::uint32_t i=0;i<zero.size();++i)put(w,at+i*4,zero[i]);
+    }
+}
+}
+void source_model_sort_orders(std::uint32_t owner,std::uint32_t out,std::int32_t models,
+    const SourceModelResourceWorld& w) {
+    sort_orders(owner,out,models,w,nullptr);
 }
 std::int16_t source_model_render_admission(std::uint32_t owner,float metric,
     std::uint32_t caller_mode,std::uint32_t first_person,std::uint32_t force_world,
@@ -116,9 +131,9 @@ std::int16_t source_model_render_admission(std::uint32_t owner,float metric,
                 const auto definition=lod_definition(w,current_model);
                 // Source computes the threshold/fraction before acquiring its
                 // actual prior LOD. The initializer does not change this bank.
-                (void)source_geometry_lod_choice(definition,metric);
+                const auto threshold=source_geometry_lod_choice(definition,metric);
                 const auto prior=source_model_prior_lod(owner,w);
-                const auto choice=source_geometry_lod_choice(definition,metric,prior);
+                const auto choice=source_geometry_lod_hysteresis(threshold,prior);
                 const auto raw=std::bit_cast<std::int8_t>(std::uint8_t(choice.lod));
                 put(w,lod,std::uint8_t(choice.lod));
                 const auto maximum=(read<std::uint8_t>(w,out+0x16c)&0x40)?4:world.ordinary_maximum;
@@ -170,6 +185,6 @@ std::int16_t source_model_render_admission(std::uint32_t owner,float metric,
             }
         }
     }
-    source_model_sort_orders(owner,out,models,w);return models;
+    sort_orders(owner,out,models,w,&world);return models;
 }
 }

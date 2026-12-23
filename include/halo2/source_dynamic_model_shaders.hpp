@@ -38,6 +38,7 @@ public:
                 unsigned material_base = 0,std::optional<SelectedOrdinals> ordinals = {})const;
 private:
     friend struct RetainedModelDraws;
+    friend struct RetainedForegroundSkin;
     // Resolve shader and material identities once. Bank indices remain valid
     // when an owning model copies or moves its resident shader state.
     using PartIdentity=std::pair<unsigned,unsigned>;

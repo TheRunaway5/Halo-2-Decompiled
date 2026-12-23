@@ -143,10 +143,22 @@ public:
     }
 
     void rotate_direction() {
+        rotate(*this, xmm, gp[0], gp[1]);
+    }
+
+    // The live path reads and writes in source order, including when
+    // direction and axis alias. The checked caller can instead supply a
+    // private copy of this exact contiguous two-vector layout.
+    template<class Access, class Registers>
+    static void rotate(Access &access, Registers &xmm, std::uint32_t direction, std::uint32_t axis) {
         using native_tu15_leaves::ordered_mul_ss;
         using native_world_leaves_detail::ordered_add_ss;
-        const auto direction = gp[0];
-        const auto axis = gp[1];
+        const auto slot = [&](unsigned offset) { return access.slot(offset); };
+        const auto at = [&](unsigned pc) { access.at(pc); };
+        const auto read_lane = [&](unsigned pc, unsigned address) { return access.read_lane(pc, address); };
+        const auto write_lane = [&](unsigned pc, unsigned address, __m128 value) {
+            access.write_lane(pc, address, value);
+        };
 
         xmm[1] = read_lane(0x10a727u, axis + 8u);
         xmm[1] = ordered_mul_ss(xmm[1], read_lane(0x10a72cu, direction + 8u));

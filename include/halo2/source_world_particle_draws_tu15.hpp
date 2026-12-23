@@ -73,17 +73,55 @@ public:
     void prepare_view(PhysicsLiveWorldTu15 &,const SourcePortalVisibilitySet &,
         const MuzzleEffectView &,unsigned local_view,float projection_angle,float lighting_scale,
         std::optional<std::int32_t> actual_local_user = {});
+    // Publish only the 1770C0 location marks for a completed command.
+    void command_visibility(PhysicsLiveWorldTu15 &,const SourcePortalVisibilitySet &,
+        const MuzzleEffectView &,unsigned local_view,float angle,float lighting_scale,bool foreground);
     std::vector<ParticleDraw> draw(PhysicsLiveWorldTu15 &,
         const SourcePortalVisibilitySet &,const MuzzleEffectView &,
         unsigned local_view,float projection_angle,float lighting_scale,
         bool lens_gates_prepared=false,bool main_commands_prepared=false);
     std::vector<ParticleDraw> draw_first_person(PhysicsLiveWorldTu15 &,
         const SourcePortalVisibilitySet &,const MuzzleEffectView &,
+        unsigned local_view,float projection_angle,float lighting_scale,
+        std::span<const FirstPersonParticlePose> poses={});
+    // Admission completes the real queue and location writes on the World
+    // owner. The two passes share the same 176B30 shader inputs, but only
+    // the foreground can apply an interpolated hand pose. Finishing needs
+    // neither a live queue nor a Cache.
+    class DrawInputs {
+    public:
+        DrawInputs(DrawInputs &&)noexcept;
+        DrawInputs &operator=(DrawInputs &&)noexcept;
+        ~DrawInputs();
+        std::size_t size() const noexcept;
+    private:
+        friend class SourceWorldParticleDrawsTu15;
+        DrawInputs();
+        struct Command;
+        std::vector<Command> commands_;
+        std::shared_ptr<const ShaderFunctionTables> tables_;
+        MuzzleEffectView view_{};
+        bool hide_{};
+    };
+    using FirstPersonInputs=DrawInputs;
+    [[nodiscard]] DrawInputs admit_world(PhysicsLiveWorldTu15 &,
+        const SourcePortalVisibilitySet &,const MuzzleEffectView &,
+        unsigned local_view,float projection_angle,float lighting_scale,
+        bool lens_gates_prepared,bool main_commands_prepared);
+    static std::vector<ParticleDraw> finish_world(DrawInputs);
+    // The WORLD path has no first-person emitter poses. It can evaluate
+    // the same sealed queue again without consuming or changing commands.
+    static std::vector<ParticleDraw> replay_world(const DrawInputs&);
+    [[nodiscard]] FirstPersonInputs admit_first_person(PhysicsLiveWorldTu15 &,
+        const SourcePortalVisibilitySet &,const MuzzleEffectView &,
         unsigned local_view,float projection_angle,float lighting_scale);
+    static std::vector<ParticleDraw> finish_first_person(FirstPersonInputs,
+        std::span<const FirstPersonParticlePose> poses={});
 private:
     std::vector<ParticleDraw> draw_pass(PhysicsLiveWorldTu15 &,
         const SourcePortalVisibilitySet &,const MuzzleEffectView &,
-        unsigned,float,float,bool first_person,bool lens_gates_prepared,bool main_commands_prepared);
+        unsigned,float,float,bool first_person,bool lens_gates_prepared,bool main_commands_prepared,
+        std::span<const FirstPersonParticlePose> poses={},DrawInputs *deferred=nullptr);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

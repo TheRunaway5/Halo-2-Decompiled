@@ -12,7 +12,11 @@
 // HALO2_VERIFY_EFFECT_ACTIVITY=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
+#include "gameplay/objects/native_tu15_indexed_gate_transfer.hpp"
 #include "gameplay/units/native_tu15_effect_activity_systems.hpp"
+#include "physics/runtime/native_tu15_frame_effect_update.hpp"
 #include "halo2/multiplayer_sound_listeners_tu15.hpp"
 
 namespace halo2::native_effect_activity_detail {
@@ -41,12 +45,12 @@ struct VerifySummary : native_object_tick_detail::Tally {
     }
 };
 inline VerifySummary &summary(){static VerifySummary value;return value;}
-template<class State,class Route> struct Activity : Port<State> {
+template<class State,class Route,bool DeathCycle=false> struct Activity : native_observed_effect::EffectPort<State> {
     using Access=logic::effect_activity::Access;
     using Test=logic::effect_activity::Test;
     using Kept=logic::effect_activity::Kept;
     Route &route;
-    Activity(State &s,std::uint32_t *c,Trace<State> *t,Route &r):Port<State>(s,c,t,{}),route(r){}
+    Activity(State &s,std::uint32_t *c,Trace<State> *t,Route &r):native_observed_effect::EffectPort<State>(s,c,t,{}),route(r){}
     std::uint32_t al()const{return this->gp[eax]&0xffu;}
     std::uint32_t instruction(Access a,std::uint32_t) {
         using enum Access;
@@ -95,6 +99,10 @@ template<class State,class Route> struct Activity : Port<State> {
             gp[eax]=gp[esi]+logic::effect::position;break;
         // MOV CL,[ESI+2]; SHR CL,3; AND CL,1.
         case flags_read:set_low_byte(gp[ecx],fl.logic(fl.right(v&0xffu,logic::effect::active_bit,1,false)&1u,1));break;
+        // OR/AND updates the flags after reading the operand, before the
+        // observed store takes its own snapshot of the old byte.
+        case flags_set:fl.logic((v|8u)&0xffu,1);break;
+        case flags_clear:fl.logic(v&0xf7u,1);break;
         // MOV AX,[ESI+2]; MOV DL,AL; SHR DL,1; TEST DL,1; (SHR EAX,9; TEST AL,1).
         case flags_word: {
             gp[eax]=(gp[eax]&0xffff0000u)|(v&0xffffu);
@@ -105,19 +113,26 @@ template<class State,class Route> struct Activity : Port<State> {
         default:break;
         }
     }
-    // OR/AND byte [ESI+2]: the flags of the result.
-    void stored(Access a,std::uint32_t,std::uint32_t v) {
-        if(a==Access::flags_set||a==Access::flags_clear)(void)this->flags.logic(v&0xffu,1);
-    }
+    void stored(Access,std::uint32_t,std::uint32_t){}
     std::uint32_t test(Kept &kept,Test t,std::uint32_t argument) {
         auto &gp=this->gp;
         switch(t) {
         case Test::location:
+            if constexpr(DeathCycle) {
+                const auto datum=std::uint32_t(std::int32_t(std::int16_t(argument)));
+                if(native_indexed_gate_transfer::attempt<0x17c5ffu>(*this,datum).admitted) {
+                    this->test8(al());
+                    break;
+                }
+            }
             gp[edx]=std::uint32_t(std::int32_t(std::int16_t(argument)));                           // MOVSX EDX,CX
             this->call_routed(route,0x17c5ffu,0x17c604u,0x3eb10u);this->test8(al());break;      // TEST AL,AL
         case Test::flagged_position:this->call_routed(route,0x17c62au,0x17c62fu,0x11e7b0u);break;
-        case Test::position:
-            this->call_routed(route,0x17c637u,0x17c63cu,0x11e780u);
+        case Test::position: {
+            auto visible=[&](State &s,auto target,auto pc) {
+                if(this->trace || !native_frame_integer_queries::complete(s,pc,target))route(s,target,pc);
+            };
+            this->call_routed(visible,0x17c637u,0x17c63cu,0x11e780u);
             // 13B6F0 also computed the visibility set for all players.
             // Consult it only for an authority with a remote listener.
             if(!al() && !MultiplayerSoundListenersTu15::remote(this->s.memory).empty()) {
@@ -127,6 +142,7 @@ template<class State,class Route> struct Activity : Port<State> {
                 }))set_low_byte(gp[eax],1u);
             }
             break;
+        }
         case Test::retire:
             gp[eax]=argument;this->call_routed(route,0x17c673u,0x17c678u,0x17a4a0u);this->test8(al());break;   // MOV EAX,EBX
         }
@@ -149,10 +165,17 @@ template<class State,class Route> struct Activity : Port<State> {
         if(active!=flag)this->test8(al());
     }
     void retired(Kept &kept){this->gp[esi]=this->flags.logic(0u,4);kept.effect=0u;}              // XOR ESI,ESI
-    void run() {
+    void run() try {
         auto &gp=this->gp;
         Memory<Activity> memory{*this};
-        const auto result=logic::effect_activity::update(memory,*this,gp[ebx]);
+        auto handle=gp[ebx];
+        if constexpr(DeathCycle) {
+            if(const auto *input=native_frame_effect_update::take(this->s)) {
+                input->finish();
+                handle=input->handle; // EBX as returned by the attachment owner.
+            }
+        }
+        const auto result=logic::effect_activity::update(memory,*this,handle);
         using logic::effect_activity::Result;
         static constexpr Branch results[]{Branch::unchanged,Branch::deactivated,Branch::activated,Branch::kept,Branch::retired};
         this->reached(results[unsigned(result)]);
@@ -162,14 +185,19 @@ template<class State,class Route> struct Activity : Port<State> {
         gp[edi]=this->pop(second?0x17c690u:0x17c682u);gp[eax]=zero?1u:0u;gp[esi]=this->pop(second?0x17c694u:0x17c686u);
         const auto exit=second?0x17c695u:0x17c687u;
         this->ret(exit,0);this->publish(exit);
+    } catch (...) {
+        // The gate's return state is live until the next instruction
+        // overwrites it. Keep the exact local prefix on a later fault.
+        if (!this->in_child) {
+            this->s.gp = this->gp;
+            this->s.flags = this->flags;
+        }
+        throw;
     }
 };
-template<class State,class Reference,class Route> bool bridge(State &s,Reference reference,Route route) {
-    if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
-    std::uint32_t *cursor;
-    if(!native_object_tick_detail::admitted(s,0x17c5c0u,0x17c695u,cursor,reference_mode()))return false;
-    native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
-        [&](State &v,std::uint32_t *c,Trace<State> *t){return Activity<State,Route>(v,c,t,route);});
-    return true;
+template<bool DeathCycle=false,class State,class Reference,class Route> bool bridge(State &s,Reference reference,Route route,bool resumable=false) {
+    return native_observed_effect::run(s,resumable,0x17c5c0u,0x17c695u,reference_mode(),verify_mode(),
+        coverage(),summary(),reference,
+        [&](State &v,std::uint32_t *c,Trace<State> *t){return Activity<State,Route,DeathCycle>(v,c,t,route);});
 }
 } // namespace halo2::native_effect_activity_detail

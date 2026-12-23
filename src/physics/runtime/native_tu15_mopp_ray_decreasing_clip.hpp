@@ -30,7 +30,7 @@ void reverse_divide(State &s,std::uint32_t bits) {
     auto &value=s.fp.st(0);
     std::uint16_t status;
     asm volatile("fldt %1; fdivrs %2; fnstsw %0; fstpt %1"
-        :"=a"(status),"+m"(value):"m"(bits):"st");
+        :"=&a"(status),"+m"(value):"m"(bits):"st");
     s.fp.status=(s.fp.status&~0x200u)|(status&0x200u);
 #else
     using namespace physics_step_detail;

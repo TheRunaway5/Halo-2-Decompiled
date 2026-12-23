@@ -9,12 +9,30 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <cstring>
+#include <future>
 #include <set>
+#include <type_traits>
 #include "halo2/fixed_effect_event.hpp"
 
 using namespace halo2;
 namespace {
 void check(bool value,const char *why){if(!value)throw FormatError(why);}
+using PresentationInput=NativeMuzzleEffects::PresentationInput;
+static_assert(std::is_nothrow_move_constructible_v<PresentationInput> &&
+    std::is_nothrow_move_assignable_v<PresentationInput> &&
+    !std::is_copy_constructible_v<PresentationInput> && !std::is_copy_assignable_v<PresentationInput>);
+void equal_particles(const std::vector<ParticleDraw>& expected,const std::vector<ParticleDraw>& actual) {
+  static_assert(sizeof(ParticleVertexState)==210*sizeof(ShaderVector) &&
+      sizeof(ParticleDepthState)==2*sizeof(ShaderVector));
+  check(expected.size()==actual.size(),"Published particle count changed");
+  for(std::size_t i=0;i<expected.size();++i) {
+    const auto& a=expected[i];const auto& b=actual[i];
+    check(a.effect_owner==b.effect_owner && a.effect_definition==b.effect_definition && a.material==b.material &&
+        !std::memcmp(&a.vertex,&b.vertex,sizeof(a.vertex)) && !std::memcmp(&a.depth,&b.depth,sizeof(a.depth)),
+        "Published particle order, source identity, material or exact GPU inputs changed");
+  }
+}
 }
 int main(int argc,char **argv) {
   try {
@@ -188,6 +206,30 @@ int main(int argc,char **argv) {
       const auto draws=owner.draw(0x10000u+shot,markers[0].world,view,tick,0,tick_seconds);
       check(!draws.empty() && owner.particle_count()>0,"Actual muzzle event failed to birth particles");
       if(shot==0) {
+        // No active owner, Cache, collision closure or caller view survives
+        // the acquisition. The packet alone retains the resident material.
+        std::weak_ptr<const ParticleMaterial> pinned;
+        {
+          std::vector<ParticleDraw> direct;
+          auto input=[&] {
+            Cache transient(argv[1],std::filesystem::path(argv[1]).parent_path(),original_data);
+            NativeMuzzleEffects local(transient,0x12345678);
+            auto camera=view;camera.camera[1]={1,2,3,4};camera.fog[0]={.5f,.25f,.125f,1};
+            local.advance(tick,tick_seconds);
+            local.request({effect,0x10000u,previous,0x3f800000,0x3f800000},tick);
+            local.pose(0x10000u,[&](auto){return markers[0].world;},camera,tick,tick_seconds);
+            direct=local.draw(0x10000u,camera,tick,.5f,tick_seconds);
+            check(!direct.empty(),"No authored muzzle particles available to publish");
+            pinned=direct.front().material;
+            return local.acquire_presentation(0x10000u,camera,tick,.5f,tick_seconds);
+          }();
+          equal_particles(direct,input.draw());
+          direct.clear();
+          const auto replay=input.draw();
+          check(!replay.empty() && !pinned.expired() && replay.front().material==pinned.lock(),
+              "Published particle lost its authored material after owner teardown");
+        }
+        check(pinned.expired(),"Released muzzle presentation retained an obsolete material");
         shared_owner.advance(tick,tick_seconds);
         shared_owner.request({effect,0x10000u+shot,previous,0x3f800000,0x3f800000},tick);
         shared_owner.pose(0x10000u+shot,[&](auto){return markers[0].world;},view,tick,tick_seconds);
@@ -362,6 +404,12 @@ int main(int argc,char **argv) {
     const auto *blade=cache.query_tag({.group=tag_groups::effect,
         .name="effects\\objects\\weapons\\melee\\energy_blade\\blade_on"});
     check(blade,"Original persistent blade attachment is absent");
+    const auto weapon_tag=cache.load_source_tag_metadata(sword->first);
+    const Bytes weapon_root(weapon_tag.bytes_at(weapon_tag.source_address(),0x9c));
+    const Bytes attachment(weapon_tag.bytes_at(weapon_root.u32(0x98),0x18));
+    check(weapon_root.u32(0x94)>0 && attachment.u32(4)==blade->datum &&
+        cache.string_id(attachment.u32(8))=="glow_1","Sword lost the authored blade_on attachment");
+    const auto blade_alias=attachment.u32(8);
     const NativeMuzzleEffects::Markers blade_placement=[&](std::uint32_t name) {
       const auto selected=pose_model_markers(source_model_markers(cache.load_source_tag_metadata(sword->second.first_person_model),name),sword_nodes);
       check(!selected.empty(),"Blade location has no actual authored marker bank");
@@ -370,7 +418,7 @@ int main(int argc,char **argv) {
     NativeMuzzleEffects attached(cache,0x12345678);std::uint32_t retained=null_datum;
     unsigned blade_draws{};std::size_t blade_locations{};
     for(unsigned t=0;t<600;++t) {
-      const auto handle=attached.attachment(blade->datum,0x60000,t,{1,1});
+      const auto handle=attached.attachment(blade->datum,0x60000,t,{1,1},true,blade_alias);
       check(handle!=null_datum && (retained==null_datum || handle==retained),"Blade attachment lost its retained lifetime");
       retained=handle;attached.pose(0x60000,blade_placement,view,t,tick_seconds);
       attached.advance(t,tick_seconds);
@@ -379,21 +427,49 @@ int main(int argc,char **argv) {
       const auto second=attached.draw(0x60000,placement,view,t,0,tick_seconds);
       check(second.size()==draws.size(),"Drawing another view changed the blade population");
     }
+    std::cout<<"Blade locations with weapon attachment marker: "<<blade_locations<<'\n';
     check(blade_locations==17,"Blade attachment omitted authored glow/flare marker locations");
     check(blade_draws>600 && attached.particle_count()>0,"Blade attachment stopped at its first event");
     for(unsigned t=600;t<900;++t) {
-      attached.attachment(blade->datum,0x60000,t,{0,1},false);
+      attached.attachment(blade->datum,0x60000,t,{0,1},false,blade_alias);
       attached.pose(0x60000,blade_placement,view,t,tick_seconds);attached.advance(t,tick_seconds);
     }
     check(!attached.particle_count(),"Disabled source blade function continued emission");
-    check(attached.attachment(blade->datum,0x60000,900,{1,1},true)==retained,
+    check(attached.attachment(blade->datum,0x60000,900,{1,1},true,blade_alias)==retained,
         "Blade reactivation allocated a second attachment owner");
     for(unsigned t=900;t<930;++t) {
       attached.pose(0x60000,blade_placement,view,t,tick_seconds);attached.advance(t,tick_seconds);
     }
     check(attached.particle_count()>0,"Blade function did not restart the original event");
+    const auto random_before=attached.checkpoint().random();
+    Transform camera{},moved{};moved.position.z=.25f;
+    const std::array poses{
+        FirstPersonParticlePose::sample(0x70000,blade->datum,camera,camera,camera),
+        FirstPersonParticlePose::sample(0x60000,blade->datum,camera,camera,moved)};
+    const auto stationary=attached.draw(0x60000,view,929,.5f,tick_seconds);
+    const auto shifted=attached.draw(0x60000,view,929,.5f,tick_seconds,poses);
+    check(!stationary.empty() && shifted.size()==stationary.size() &&
+        !std::equal(stationary.begin(),stationary.end(),shifted.begin(),
+            [](const auto& a,const auto& b){return a.vertex.attributes==b.vertex.attributes;}),
+        "The authored local emitter did not exercise first-person pose correction");
+    auto active=attached.acquire_presentation(0x60000,view,929,.5f,tick_seconds);
+    check(attached.acquire_presentation(0x70000,view,929,.5f,tick_seconds).draw(poses).empty(),
+        "A different salt claimed an existing emitter chain");
+    check(attached.checkpoint().random()==random_before,"Presentation acquisition advanced effect RNG");
     attached.retire_attachments_except({});
+    const auto detached=attached.acquire_presentation(0x60000,view,929,.5f,tick_seconds);
+    equal_particles(stationary,attached.draw(0x60000,view,929,.5f,tick_seconds,poses));
+    auto display=std::async(std::launch::async,[&,packet=std::move(active)] {
+      for(unsigned n=0;n<4;++n) {
+        equal_particles(shifted,packet.draw(poses));
+        equal_particles(stationary,packet.draw());
+        equal_particles(stationary,detached.draw(poses));
+      }
+    });
     for(unsigned t=930;t<1230;++t)attached.advance(t,tick_seconds);
+    display.get();
+    equal_particles(stationary,detached.draw(poses));
+    std::cout<<"PASS independent muzzle publication, retained material, repeated poses and detached owner retirement\n";
     check(!attached.particle_count(),"Retired blade attachment retained expired particles");
     std::cout<<"Persistent blade: "<<blade_draws<<" draws across 600 ticks, retained handle and complete retirement\n";
     const auto *charge=cache.query_tag({.group=tag_groups::effect,

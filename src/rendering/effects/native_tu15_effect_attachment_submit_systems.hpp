@@ -201,7 +201,7 @@ void submit_effect_attachments(Boundary &b) {
 
     const std::uint32_t tags_base = b.read4(tags_base_1, tags_global);
     b.save_ebp();
-    kept.effect = b.read4(arg_effect_datum, b.slot(0x9cu));
+    kept.effect = b.effect_datum();
     const std::uint32_t tag_datum = b.read4(effect_tag_datum, kept.effect + 4u);
     b.save_esi_edi();
     const std::uint32_t ev_idx = b.read2(effect_event_idx, kept.effect + 0x5cu);

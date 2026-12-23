@@ -22,6 +22,10 @@ POLICY = dict(button_pixels='port-authored-only', mcc_button_fallback=False,
 
 def contract(root):
     """The required source cohort is independent of the map delivery catalog."""
+    return _contract_and_maps(root)[0]
+
+
+def _contract_and_maps(root):
     from custom_map_assets import source_maps
     from native_variant_assets import DEFINITIONS
     source = resource_root(root)
@@ -29,14 +33,15 @@ def contract(root):
     if not path.is_file() or path.stat().st_size > 65536:
         raise FormatError('Required custom asset bundle contract is missing')
     value = json.loads(path.read_bytes())
+    map_rows = source_maps(root)
     if (not isinstance(value, dict) or value.get('schema') != 'H2_PORT_CUSTOM_ASSET_BUNDLE_V1' or
             not isinstance(value.get('version'), str) or not value['version'] or
-            value.get('maps') != [row['id'] for row in source_maps(root)] or
+            value.get('maps') != [row['id'] for row in map_rows] or
             value.get('game_modes') != list(DEFINITIONS) or
             value.get('controller_families') != ['xbox','playstation'] or
             value.get('celestial_slots') != list(range(43,50)) or value.get('policy') != POLICY):
         raise FormatError('Custom asset bundle contract differs from required maps, modes or artwork policy')
-    return value
+    return value, map_rows
 
 
 def _pin(path):
@@ -51,16 +56,16 @@ def _pin(path):
 
 
 def expected(root, report):
-    contract(root)
+    # Use the exact catalog checked against the contract, including its content scan.
+    _, map_rows = _contract_and_maps(root)
     from controller_prompt_assets import runtime_sources as prompts
     from custom_ui_assets import runtime_sources as ranks
-    from custom_map_assets import source_maps, RECEIPT, BINDINGS
+    from custom_map_assets import RECEIPT, BINDINGS
     from native_variant_assets import source_bundle, DEFINITIONS, MANIFEST as VARIANTS, SCHEMA as VARIANT_SCHEMA
     prompt_entry = prompts(root)[0]
     rank_entry = ranks(root)[0]
     if report.get('controller_prompts') != prompt_entry or report.get('custom_ui_assets') != rank_entry:
         raise FormatError('Custom buttons or celestial ranks need Rebuild Cache')
-    map_rows = source_maps(root)
     maps = [row['id'] for row in map_rows]
     declaration = report.get('bundled_custom_maps', {})
     if maps and (declaration.get('complete') is not True or declaration.get('maps') != maps):

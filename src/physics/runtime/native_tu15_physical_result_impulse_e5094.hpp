@@ -1,6 +1,8 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_physical_result_activity.hpp"
+#include "physics/runtime/native_tu15_frame_wake_tree.hpp"
+#include "physics/runtime/native_tu15_frame_component_velocities.hpp"
 
 namespace halo2::native_physical_result_impulse {
 using namespace native_object_tick_detail::boundary;
@@ -136,7 +138,8 @@ template<class State, class Route> class ImpulseFrame {
         }
         at(0xe5192u);
         g[eax] = g[esi];
-        call(0xe5194u, 0xe5199u, 0xbda50u);
+        if (!native_frame_wake_tree::transfer_live(s, 0xe5194u, 0xe5199u, g[eax]))
+            call(0xe5194u, 0xe5199u, 0xbda50u);
         g[edx] = read(0xe5199u, 0x4ecbd0u);
         g[ebx] = read(0xe519fu, 0x474d04u);
         at(0xe51a5u);
@@ -171,7 +174,8 @@ public:
         at(0xe51cdu);
         g[eax] = g[esi];
         push(0xe51cfu, 0u);
-        call(0xe51d1u, 0xe51d6u, 0x1cd6a0u);
+        if (!native_frame_component_velocities::transfer_live(s, 0xe51d1u, 0xe51d6u, g[eax]))
+            call(0xe51d1u, 0xe51d6u, 0x1cd6a0u);
     }
 };
 

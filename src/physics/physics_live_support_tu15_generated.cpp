@@ -50,6 +50,7 @@
 #include "rendering/models/native_tu15_model_color_publish.hpp"
 #include "rendering/models/native_tu15_model_light_source.hpp"
 #include "rendering/native_tu15_geometry_publish_abi.hpp"
+#include "halo2/source_geometry_schedule_tu15.hpp"
 #include "rendering/native_tu15_geometry_request_abi.hpp"
 #include "physics/runtime/native_tu15_bsp_cluster_flood.hpp"
 #include "physics/runtime/native_tu15_normalize_vector_bridge.hpp"
@@ -74827,6 +74828,7 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_1307c0(WorldState &s) {
+    SourceGeometryScheduleTu15::Prediction prediction(s.memory,s.gp[6]);
 if(s.services.instruction){s.services.instruction(0x1307c0u);} s.push(0x1307c0u,s.reg(1,4,0));
 if(s.services.instruction){s.services.instruction(0x1307c1u);} s.set(1,s.flags.logic((s.reg(1,4,0))^(s.reg(1,4,0)),4),4,0);
 if(s.services.instruction){s.services.instruction(0x1307c3u);} s.flags.minus(s.reg(6,4,0),s.reg(1,4,0),4);
@@ -74892,6 +74894,7 @@ throw std::runtime_error("Original solver fell outside authenticated CFG");
 }
 
 static void run_130980(WorldState &s) {
+    SourceGeometryScheduleTu15::request(s.memory,s.gp[1],s.gp[0]);
     if(native_geometry_request_detail::run(s,[](auto &v,std::uint32_t target,std::uint32_t site){
         dispatch(v,target,site,false);}))return;
 

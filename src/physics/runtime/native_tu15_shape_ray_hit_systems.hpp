@@ -49,17 +49,8 @@ struct Rotated {__m128 x_component,z_term,y_term,normal;};
 // Frame: framing(); saving(); argument(n) EBP-relative; local(offset) on the aligned frame; output_pushed(); input_pushed(input);
 // cast(slot, kept) [the shape's cast]; byte_compared(hit); rotation(motion); rotated(rotated); hit_pushed(body, collector);
 // reported(slot, kept) [the collector]; restoring().
-template<class Memory,class Frame> Outcome cast(Memory &memory,Frame &frame,std::uint32_t shape_address,Kept kept) {
+template<class Memory,class Frame> Outcome cast_prepared(Memory &memory,Frame &frame,std::uint32_t vtable,Kept kept) {
     using enum Access;
-    frame.framing();
-    const auto vtable=memory.load32(shape_vtable,at(shape_address,shape::vtable));
-    frame.saving();
-    kept.collector=memory.load32(collector_argument,frame.argument(argument::collector));
-    const auto early_out_value=memory.load32(early_out,at(kept.collector,collector::early_out));
-    memory.store32(fraction_store,frame.local(local::output+output::fraction),early_out_value);
-    frame.output_pushed();
-    const auto input=memory.load32(input_argument,frame.argument(argument::input));
-    frame.input_pushed(input);
     const auto cast_target=memory.load32(cast_slot,at(vtable,shape::cast));
     const auto hit_flag=frame.cast(cast_target,kept);
     const auto hit_value=memory.load8(hit,hit_flag);
@@ -88,6 +79,19 @@ template<class Memory,class Frame> Outcome cast(Memory &memory,Frame &frame,std:
     frame.reported(add_hit_target,kept);
     frame.restoring();
     return Outcome::reported;
+}
+template<class Memory,class Frame> Outcome cast(Memory &memory,Frame &frame,std::uint32_t shape_address,Kept kept) {
+    using enum Access;
+    frame.framing();
+    const auto vtable=memory.load32(shape_vtable,at(shape_address,shape::vtable));
+    frame.saving();
+    kept.collector=memory.load32(collector_argument,frame.argument(argument::collector));
+    const auto early_out_value=memory.load32(early_out,at(kept.collector,collector::early_out));
+    memory.store32(fraction_store,frame.local(local::output+output::fraction),early_out_value);
+    frame.output_pushed();
+    const auto input=memory.load32(input_argument,frame.argument(argument::input));
+    frame.input_pushed(input);
+    return cast_prepared(memory,frame,vtable,kept);
 }
 } // namespace shape_ray_hit
 } // namespace halo2::native_shape_ray_hit

@@ -1,4 +1,6 @@
 #include "halo2/frontend.hpp"
+#include "halo2/forge_storage.hpp"
+#include "halo2/forge_variant.hpp"
 #include "halo2-online-protocol-bridge/src/lib.rs.h"
 #include "ui/frontend_multiplayer_rules.hpp"
 #include "ui/frontend_custom_variant_settings.hpp"
@@ -75,7 +77,18 @@ constexpr std::array<const char *, 15> campaign_files{
     "04b_floodlab",      "05a_deltaapproach",  "05b_deltatowers",
     "06a_sentinelwalls", "06b_floodzone",      "07a_highcharity",
     "08a_deltacliffs",   "07b_forerunnership", "08b_deltacontrol"};
-constexpr int browse_films = -125, play_film = -126;
+constexpr int browse_films = -125, theater_option = -126, theater_choose = -127,
+              theater_confirm = -128, theater_page = -129, theater_send = -130;
+constexpr int browse_forge = -131, forge_empty = -132, forge_saved = -133,
+              forge_create = -134, forge_edit = -135, forge_play = -136, forge_split = -137;
+constexpr unsigned theater_name_keyboard = 12, theater_description_keyboard = 13;
+void add_local_profile(FrontendLaunch &result, const FrontendLocalPlayer &player) {
+  result.selected_profiles.push_back(native_selected_player_configuration(
+      player.name, std::span<const std::uint8_t, 9>(
+          reinterpret_cast<const std::uint8_t *>(&player.appearance), 9), player.team));
+  native_player_configuration_name(result.selected_profiles.back());
+  result.input_instances.push_back(player.input_instance);
+}
 std::string_view scenario_leaf(std::string_view path) {
   path.remove_prefix(path.find_last_of("/\\") + 1);
   if (path.ends_with(".map")) path.remove_suffix(4);
@@ -535,6 +548,7 @@ MenuFrame MenuState::build(unsigned id, unsigned context) const {
     add(0x286, 19);
     f.entries.push_back({"MODS", -120, 0});
     f.entries.push_back({"THEATER MODE", browse_films, 0});
+    f.entries.push_back({"FORGE", browse_forge, 0});
     f.entries.push_back({"EXIT GAME", -19, 0});
     break;
   case 218:
@@ -569,27 +583,24 @@ MenuFrame MenuState::build(unsigned id, unsigned context) const {
   case 17:
   case 206: {
     if (f.theater()) {
-      f.title = "THEATER MODE";
-      for (const auto &film : films_) {
-        const auto *map = film_map(content_, film);
-        auto name = map && !map->name.empty() ? map->name : std::string(scenario_leaf(film.map));
-        if (!name.empty()) name += "  ";
-        f.entries.push_back({name + film.title, play_film, int(f.entries.size())});
-      }
-      if (f.entries.empty()) {
-        f.description = "No saved films yet.\nPlay a campaign mission or a local match to record a film.";
-        f.entries.push_back({"Refresh", browse_films, 0});
-      }
+      build_theater(f);
       break;
     }
+    if (f.forge() && !f.forge(ForgePage::maps)) {
+      build_forge(f);
+      break;
+    }
+    if (f.forge()) f.title = "FORGE";
     // Native profiles have no imported campaign-completion keys. Original
     // new-profile keys are zero/NONE; Foundation's literal unlock flag applies.
     const auto list = frontend_lobby_maps(content_.multiplayer_maps, content_.campaign_maps,
                                          frontend_lobby_new_profile_map_progress);
     for (const auto index : list.catalog_indices) {
       const auto &map = content_.multiplayer_maps[index];
+      if (f.forge() && !map.cache_file.empty()) continue;
       f.entries.push_back({map.name, -2, int(index)});
     }
+    if (f.forge() && f.entries.empty()) f.description = "No multiplayer maps found.";
     break;
   }
   case 60: {
@@ -663,6 +674,10 @@ MenuFrame MenuState::build(unsigned id, unsigned context) const {
     }
     break;
   case 30:
+    if (f.forge(ForgePage::sign_in)) {
+      build_forge(f);
+      break;
+    }
     f.entries = {{profile_name(), 14, 0}, {by_index(content_, s, 0x28a), 10, 1}};
     break;
   case 20: {
@@ -792,7 +807,7 @@ MenuFrame MenuState::build(unsigned id, unsigned context) const {
         f.entries.push_back({content_.localized(s, button.text.string), -4, 0});
     }
   }
-  if (!f.entries.empty() && id != 167 && !f.theater()) {
+  if (!f.entries.empty() && id != 167 && !f.theater() && (!f.forge() || f.forge(ForgePage::maps))) {
     int selected_value = 0;
     if (id == 223 && f.parameter) {
       const auto parameter=variant_parameter(f.parameter);
@@ -1130,11 +1145,7 @@ FrontendLaunch MenuState::selected_multiplayer_configuration() const {
     throw FormatError("Increase the player limit or remove a local player before starting this match.");
   if(mode_==1 && rules.custom==CustomSlayer::infection && players.size()<2)throw FormatError("Infection requires at least two local players or a System Link/ONLINE match.");
   for(const auto& player:players) {
-    result.selected_profiles.push_back(native_selected_player_configuration(
-        player.name,std::span<const std::uint8_t,9>(
-            reinterpret_cast<const std::uint8_t*>(&player.appearance),9),player.team));
-    native_player_configuration_name(result.selected_profiles.back());
-    result.input_instances.push_back(player.input_instance);
+    add_local_profile(result, player);
     if(rules.team_mode) {
       const auto team=source_local_profile_team(player.team);
       if(team<0 || team>7)throw FormatError("The native multiplayer session requires a selected playing team 0..7.");
@@ -1249,40 +1260,9 @@ void MenuState::unavailable(const std::string &description) {
   stack_.back().description = description;
   if(content_.gameplay_overlay)stack_.back().entries={{"OK",-104,0}};
 }
-const TheaterEntry *MenuState::focused_film(const MenuFrame &f) const {
-  if (!f.theater() || f.selected >= films_.size()) return nullptr;
-  return &films_[f.selected];
-}
-void MenuState::open_theater(bool returning) {
-  const auto *selected = focused_film(frame());
-  const auto path = selected ? selected->path : std::filesystem::path{};
-  std::string error;
-  films_.clear();
-  try {
-    if (theater_scanner_) films_ = theater_scanner_();
-  } catch (const std::exception &failure) {
-    error = failure.what();
-  }
-  if (returning) {
-    // Allocate both screens again after the game world releases the renderer.
-    // Preserve only the selected file identity across a rescan or clip save.
-    launch.reset();
-    quit = false;
-    auto home = build(6, 0);
-    const auto row = std::ranges::find(home.entries, browse_films, &MenuEntry::destination);
-    home.selected = unsigned(row - home.entries.begin());
-    stack_.clear();
-    stack_.push_back(std::move(home));
-  } else if (frame().theater()) {
-    stack_.pop_back();
-  }
-  open(206, theater_menu_context);
-  if (!error.empty()) stack_.back().description = std::move(error);
-  if (!path.empty()) {
-    const auto row = std::ranges::find(films_, path, &TheaterEntry::path);
-    if (row != films_.end()) select(unsigned(row - films_.begin()));
-  }
-}
+#include "frontend_theater.inc"
+#include "frontend_forge.inc"
+
 void MenuState::return_from_campaign() {
   if (!launch || !launch->campaign)
     throw FormatError("Campaign return requires a campaign launch");
@@ -1407,6 +1387,15 @@ void MenuState::accept() {
       lobby_session_action_(f.selected?FrontendLobbySessionAction::Setup:FrontendLobbySessionAction::Start))return;
   if (f.screen == 210) return;
   if ((f.screen == 219 || f.screen == 237) && f.context == 0) {
+    if (f.selected < matchmaking_.playlists.size()) {
+      const auto &row = matchmaking_.playlists[f.selected];
+      if (row.eligible && row.id.starts_with(ForgePlaylist::edit_prefix)) {
+        try { open(206, unsigned(ForgePage::online_slots)); }
+        catch (const std::exception &error) { unavailable(error.what()); }
+        return;
+      }
+      if (row.eligible) online_forge_.reset();
+    }
     search_drive(FrontendSearchAction::Select,f.selected);
     return;
   }
@@ -1423,6 +1412,7 @@ void MenuState::accept() {
   if (f.screen == 186 && f.selected == 0) {
     // 230F92 Quickmatch creates party A mode3/49A4=2 with its saved hopper;
     // lifecycle19B1C9 presents pregame14 before a new search can begin.
+    online_forge_.reset();
     prepare_online_matchmaking_lobby(true);return;
   }
   if (f.screen == 9) {
@@ -1467,19 +1457,17 @@ void MenuState::accept() {
     return;
   }
   const auto entry = f.entries.at(f.selected);
+  if (entry.destination == browse_forge || f.forge() || f.forge(ForgePage::sign_in)) {
+    try { accept_forge(entry); }
+    catch (const std::exception &error) { unavailable(error.what()); }
+    return;
+  }
   if (entry.destination == browse_films) {
     open_theater();
     return;
   }
-  if (entry.destination == play_film) {
-    const auto *film = focused_film(f);
-    if (!film || film->path.empty()) {
-      unavailable("This film is no longer available. Refresh the film list.");
-      return;
-    }
-    launch.emplace();
-    launch->theater_film = film->path;
-    ++revision;
+  if (f.theater() || entry.destination == theater_confirm) {
+    accept_theater(entry);
     return;
   }
   if (entry.destination == -120) {
@@ -1790,6 +1778,20 @@ void MenuState::accept() {
 }
 void MenuState::back() {
   if (workshop_preparing_) return;
+  if (frame().theater(TheaterPage::shared)) {
+    // A download can finish asynchronously while the remote list is open.
+    stack_.pop_back();
+    open_theater();
+    return;
+  }
+  if (frame().theater(TheaterPage::party) && theater_session_.busy) {
+    // Avoid losing the only way to leave a party while its join/host request
+    // is still establishing the screening.
+    back_refused_ = true;
+    return;
+  }
+  if (frame().theater(TheaterPage::party) && theater_session_.watching &&
+      !theater_command(TheaterAction::leave, {})) return;
   if(online_lobby_.leave_pending())return; //199E3C's leave task owns completion.
   if(couch_back())return;
   if(content_.gameplay_overlay && stack_.size()==1 && game_pause_action_) {
@@ -1842,7 +1844,7 @@ void MenuState::back() {
     dialog(0x30, -10);
     return;
   }
-  if (frame().screen == 14 || frame().screen == 30) {
+  if (frame().screen == 14 || (frame().screen == 30 && !frame().forge(ForgePage::sign_in))) {
     if(online_lobby_input(1))return;
     dialog(frame().screen == 14 ? 0x8b : 0x37, -11);
     return;
@@ -1882,7 +1884,11 @@ void MenuState::back() {
   ++revision;
 }
 void MenuState::auxiliary() {
-  if (frame().theater()) { open_theater(); return; }
+  if (frame().theater()) {
+    if (frame().theater(TheaterPage::shared)) theater_command(TheaterAction::refresh, {});
+    else if (TheaterPage(frame().context) <= TheaterPage::screenshots) open_theater();
+    return;
+  }
   if(frame().vista_pcr)return; // Source details is component3/Y, not X.
   if(frame().screen==14 && lobby_session_action_ &&
       lobby_session_action_(FrontendLobbySessionAction::Auxiliary))return;
@@ -1946,6 +1952,13 @@ void MenuState::auxiliary() {
     erase_text();
 }
 void MenuState::players() {
+  if (frame().theater() && TheaterPage(frame().context) <= TheaterPage::clips) {
+    const auto *film = focused_film(frame());
+    if (film && film->recent) {
+      accept_theater({"", theater_option, int(Option::save)});
+      return;
+    }
+  }
   if(frame().vista_pcr){vista_pcr_event(3);return;}
   // c_matchmaking_screen::v10 (0x251AFA) consumes Y (param3) from pane2 on.
   if(frame().screen==210 && matchmaking_progress_consumes_y(online_matchmaking_progress_pane()))return;
@@ -1997,6 +2010,23 @@ bool MenuState::activate_pointer(FrontendPointerTarget target) {
   return true;
 }
 void MenuState::commit_text() {
+  if (frame().screen == 167 && theater_item_ &&
+      (keyboard_purpose_ == theater_name_keyboard || keyboard_purpose_ == theater_description_keyboard)) {
+    auto item = *theater_item_;
+    if (keyboard_purpose_ == theater_name_keyboard) {
+      if (keyboard_text.find_first_not_of(" ") == std::string::npos) {
+        unavailable("Enter a name first.");
+        return;
+      }
+      item.name = keyboard_text;
+    } else item.description = keyboard_text;
+    if (theater_command(TheaterAction::edit, item)) {
+      back();
+      theater_item_ = std::move(item);
+      open_theater();
+    }
+    return;
+  }
   if(frame().screen==167 && keyboard_purpose_==10) {
     auto tag=keyboard_text;
     for(auto &c:tag)if(c>='a' && c<='z')c=char(c-'a'+'A');
@@ -2132,12 +2162,14 @@ bool MenuState::keyboard_key_visible(unsigned key) const {
   // 237998 and g_44A9F8: flags1/4 expose the original symbol keys43/44
   // and hide inactive45/46. Native friend tags require this unrestricted
   // branch: their '#' is the original extra-symbol page's key35 (string516).
-  if(keyboard_purpose_==7 || keyboard_purpose_==9 || keyboard_purpose_==11)return key<45;
+  if(keyboard_purpose_==7 || keyboard_purpose_==9 || keyboard_purpose_==11 ||
+     keyboard_purpose_==theater_name_keyboard || keyboard_purpose_==theater_description_keyboard)return key<45;
   // Profile/variant purposes retain flags2/8's restricted branch.
   return key < 47 && key != 43 && key != 44;
 }
 bool MenuState::keyboard_key_enabled(unsigned key) const {
-  if(keyboard_purpose_==7 || keyboard_purpose_==9 || keyboard_purpose_==11)return key<45;
+  if(keyboard_purpose_==7 || keyboard_purpose_==9 || keyboard_purpose_==11 ||
+     keyboard_purpose_==theater_name_keyboard || keyboard_purpose_==theater_description_keyboard)return key<45;
   return key < 43;
 }
 bool MenuState::keyboard_key_active(unsigned key) const {
@@ -2215,7 +2247,11 @@ void MenuState::text(const std::string &value) {
     keyboard_cursor_ = 0;
     keyboard_selected_ = false;
   }
-  if (count(keyboard_text) + count(value) > (keyboard_purpose_==10 ? 4 : keyboard_purpose_ == 4 ? 15 : keyboard_purpose_ == 7 || keyboard_purpose_==9 || keyboard_purpose_==11 ? 73 : keyboard_purpose_ == 8 ? 128 : 16))
+  const bool theater_field = keyboard_purpose_ == theater_name_keyboard ||
+                             keyboard_purpose_ == theater_description_keyboard;
+  if (theater_field && keyboard_text.size() + value.size() > (keyboard_purpose_ == theater_name_keyboard ? 48u : 160u))
+    return;
+  if (!theater_field && count(keyboard_text) + count(value) > (keyboard_purpose_==10 ? 4 : keyboard_purpose_ == 4 ? 15 : keyboard_purpose_ == 7 || keyboard_purpose_==9 || keyboard_purpose_==11 ? 73 : keyboard_purpose_ == 8 ? 128 : 16))
     return;
   keyboard_text.insert(keyboard_cursor_, value);
   keyboard_cursor_ += value.size();
@@ -2321,6 +2357,8 @@ void MenuState::save() const {
 const UiLobbyMap *MenuState::focused_lobby_map(const MenuFrame &frame) const {
   if (const auto *film = focused_film(frame)) return film_map(content_, *film);
   if (frame.screen != 206 || frame.selected >= frame.entries.size()) return nullptr;
+  if (frame.forge() && !frame.forge(ForgePage::maps))
+    return frontend_multiplayer_map(content_.multiplayer_maps, frame.parameter);
   const auto &entry = frame.entries[frame.selected];
   return entry.destination == -2 && entry.value >= 0
       ? frontend_multiplayer_map(content_.multiplayer_maps,unsigned(entry.value)) : nullptr;
@@ -2432,8 +2470,11 @@ std::string MenuState::expand(const std::string &source) const {
           // 22D52E/22D566 retain party A's selected hopper. The service
           // catalog supplies its actual public name/description.
           if(const auto hopper=std::find_if(matchmaking_.playlists.begin(),matchmaking_.playlists.end(),
-              [&](const auto &p){return p.id==matchmaking_search_.selected();});hopper!=matchmaking_.playlists.end())
+              [&](const auto &p){return p.id==matchmaking_search_.selected();});hopper!=matchmaking_.playlists.end()) {
             result += code==0xe43a?hopper->name:hopper->description;
+            if (code == 0xe43a && online_forge_ && online_forge_->matches(*hopper))
+              result += " - Slot " + std::to_string(online_forge_->slot);
+          }
           break;
         default:
           break;

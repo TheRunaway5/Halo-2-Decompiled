@@ -12,6 +12,7 @@
 // HALO2_VERIFY_RECORD_FRAME=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_body_matrix.hpp"
 #include "gameplay/objects/native_tu15_record_frame_systems.hpp"
 
 namespace halo2::native_record_frame_detail {
@@ -76,7 +77,7 @@ template<class State,class Route,class Take> struct RecordFrame : Port<State> {
         this->flags.minus(marker_value&0xffffu,0xffffu,2);
         this->push(0x1dc62eu,gp[esi]);
         gp[eax]=marker_value;gp[esi]=gp[esp]+4u;gp[ecx]=record_address;
-        this->call_routed(route,0x1dc638u,0x1dc63du,0x1d8b90u);
+        native_frame_body_matrix::call<native_frame_body_matrix::marker>(*this,route);
         return gp[edi];
     }
     // LEA EDX,[ESP]; PUSH EDX; CALL BC190.

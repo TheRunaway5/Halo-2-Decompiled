@@ -74,6 +74,21 @@ bool TagQuery::matches(const Tag& tag) const {
 TagRange::Iterator::Iterator(std::span<const Tag> entries, TagQuery query, std::size_t index)
     : entries_(entries), query_(query), index_(index) { advance(); }
 void TagRange::Iterator::advance() {
+    // First-person geometry and animation prediction revisit entire groups
+    // on every publication. Compare the four authored bytes directly, keeping
+    // directory order and the address/extent rules for zero-sized aliases.
+    if (query_.group && !query_.handle && !query_.name && !query_.address && !query_.contains) {
+        const auto code=query_.group->value;
+        const char bytes[]{char(code>>24),char(code>>16),char(code>>8),char(code)};
+        const std::string_view group(bytes,4);
+        while (index_ < entries_.size()) {
+            const auto &tag=entries_[index_];
+            if (tag.group==group && (!query_.require_address || tag.address) &&
+                tag.size>=query_.minimum_size) return;
+            ++index_;
+        }
+        return;
+    }
     // Metadata readers repeatedly ask which allocation contains an address.
     // Hoist the inactive directory filters out of that scan; retain the full
     // query predicate for every other selection and the original table order.

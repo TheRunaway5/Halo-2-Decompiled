@@ -28,6 +28,22 @@ inline constexpr std::uint32_t canonical_sites[]{
 };
 } // namespace vehicle_marker_matrix_instruction_detail
 
+// The original B9C20 adapter forwards to the motion runtime's statically
+// bound B9B90 entry. Keep the adapter's capture available for validation.
+// An arbitrary replacement must still receive its actual call.
+struct VehicleMarkerMatrixCall {
+    const SourcePhysicsContactRuntimeServices& source;
+    const SourcePhysicsContactRecordObserver& observer;
+    void operator()(SourcePhysicsContactMemory& memory,const SourcePhysicsContactRuntimeCall& call,
+                    SourcePhysicsContactRuntimeAbi& state,const SourcePhysicsContactRecordObserver&) const {
+        using namespace vehicle_marker_matrix_instruction_detail;
+        auto canonical=call;
+        if (canonical.instruction>=actual_first && canonical.instruction<=actual_last)
+            canonical.instruction-=image_delta;
+        source.required_owner(memory,canonical,state,observer);
+    }
+};
+
 // Translate only BAD60's own literal PCs. The child call and store adapters
 // continue to use their existing vehicle ownership boundaries.
 class VehicleMarkerMatrixInstruction {
@@ -35,6 +51,24 @@ class VehicleMarkerMatrixInstruction {
 
 public:
     explicit VehicleMarkerMatrixInstruction(const SourcePhysicsContactRuntimeServices &source) : source(source) {}
+
+    // The parent has a separate canonical-PC range. Account for every
+    // mapping before replacing the call, including the final RET site.
+    bool parent_route(const SourcePhysicsContactRuntimeServices& services,std::uint32_t* cursor) const {
+        static constexpr std::uint32_t sites[]{
+            0xb9b90u,0xb9b96u,0xb9b99u,0xb9b9au,0xb9b9bu,0xb9b9fu,0xb9ba1u,0xb9ba6u,
+            0xb9ba9u,0xb9badu,0xb9bb0u,0xb9bb3u,0xb9bb5u,0xb9bb7u,0xb9bbdu,0xb9bc3u,
+            0xb9bc6u,0xb9bcau,0xb9bcdu,0xb9bd0u,0xb9bd3u,0xb9bd5u,0xb9bd6u,0xb9bd7u,
+            0xb9bdbu,0xb9be0u,0xb9be4u,0xb9be6u,0xb9becu,0xb9bf1u,0xb9bf3u,0xb9bf5u,
+            0xb9bf7u,0xb9bf9u,0xb9bfeu,0xb9c00u,0xb9c02u,0xb9c08u,0xb9c09u,0xb9c0au,
+            0xb9c0du,0xb9c0fu,0xb9c10u,0xb9c11u};
+        const auto* call=services.required_owner.target<VehicleMarkerMatrixCall>();
+        std::uint32_t* position{};
+        return call && &call->source==&source && !call->observer && source.required_owner &&
+            vehicle_marker_emission_instruction_detail::native_marker_position(
+                source,sites,vehicle_marker_matrix_instruction_detail::image_delta,position) &&
+            position && position==cursor;
+    }
 
     void operator()(std::uint32_t pc) const {
         using namespace vehicle_marker_matrix_instruction_detail;

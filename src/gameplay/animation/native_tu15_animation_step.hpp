@@ -13,6 +13,8 @@
 // HALO2_REFERENCE_ANIMATION_STEP=1 restores the translated body.
 // HALO2_VERIFY_ANIMATION_STEP=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
+#include "physics/runtime/native_tu15_frame_countdown_step.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/animation/native_tu15_animation_step_systems.hpp"
 
@@ -93,7 +95,9 @@ template<class State,class CountDown,class Record,class Report,class Switch,clas
     void count_down(std::uint32_t last,std::uint32_t step,Kept &kept) {                                 // PUSH EAX, ECX, ESI; MOV EAX,EDI; CALL 1CEB70
         auto &gp=this->gp;
         put(0x1d39f6u,last);put(0x1d39f7u,step);put(0x1d39f8u,kept.state);gp[eax]=kept.channel;
-        this->call(0x1d39fbu,0x1d3a00u,0x1ceb70u,count_down_child);depth-=12u;
+        if(!native_frame_countdown_step::transfer_port(*this,0x1d39fbu,0x1d3a00u,gp[eax]))
+            this->call(0x1d39fbu,0x1d3a00u,0x1ceb70u,count_down_child);
+        depth-=12u;
         refresh(kept);
         this->reached(Branch::counted_down);
     }
@@ -114,8 +118,10 @@ template<class State,class CountDown,class Record,class Report,class Switch,clas
         auto &gp=this->gp;
         static constexpr std::uint32_t pushes[3]{0x1d3a51u,0x1d3b29u,0x1d3b8eu},calls[3]{0x1d3a54u,0x1d3b2au,0x1d3b8fu},
             returns[3]{0x1d3a59u,0x1d3b2fu,0x1d3b94u};
-        put(pushes[n],sub);gp[edx]=definition;
-        this->call(calls[n],returns[n],0x1e3150u,record_child);depth-=4u;
+        if (!native_frame_descriptor_nodes::lookup(*this, definition, sub, returns[n])) {
+            put(pushes[n],sub);gp[edx]=definition;
+            this->call(calls[n],returns[n],0x1e3150u,record_child);depth-=4u;
+        }
         refresh(kept);
         return gp[eax];
     }

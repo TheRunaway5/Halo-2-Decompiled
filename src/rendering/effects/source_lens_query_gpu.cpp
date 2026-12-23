@@ -186,5 +186,6 @@ void SourceLensQueryGpu::submitted() {
 void SourceLensQueryGpu::discard_unsubmitted() {
     auto &s=*impl_;s.staged.clear();s.prepared.clear();s.first.clear();s.reset_recorded=false;
 }
+bool SourceLensQueryGpu::pending()const noexcept{return !impl_->pending.empty();}
 std::vector<SourceLensQueryResult> SourceLensQueryGpu::completed(){return impl_->completed();}
 }

@@ -1,5 +1,6 @@
 # TU1.5-only contact-state delivery and reference-release composition.
-add_library(halo2_physics_vehicle_contact_state STATIC src/physics/vehicles/physics_vehicle_contact_state_tu15_generated.cpp)
+halo2_native_operand_source(halo2_contact_state_input src/physics/vehicles/physics_vehicle_contact_state_tu15_generated.cpp)
+add_library(halo2_physics_vehicle_contact_state STATIC "${halo2_contact_state_input}")
 target_include_directories(halo2_physics_vehicle_contact_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(halo2_physics_vehicle_contact_state PUBLIC cxx_std_20)
 target_link_libraries(halo2_physics_vehicle_contact_state PUBLIC halo2_physics_vehicle_motion_math)

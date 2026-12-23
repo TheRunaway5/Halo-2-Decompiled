@@ -1,5 +1,7 @@
 #define SDL_MAIN_HANDLED
 #include "halo2/frontend.hpp"
+#include "halo2/forge_storage.hpp"
+#include "halo2/forge_variant.hpp"
 #include "halo2/gameplay_font_source.hpp"
 #include "halo2/multiplayer_kbm.hpp"
 #include <SDL.h>
@@ -319,6 +321,83 @@ int main(int argc, char **argv) try {
     return selected_hit;
   };
   {
+    MenuState forge(content);
+    local_profile(forge);
+    forge.select(5);
+    const auto click = [&] {
+      const auto target = *draw(forge, true);
+      require(forge.activate_pointer(target), "Forge row lost pointer ownership");
+      return target;
+    };
+    click();
+    const auto *map = forge.focused_lobby_map(forge.frame());
+    require(forge.frame().forge(ForgePage::maps) && map && map->map_id == 50 &&
+            !forge.launch && !forge.frame().theater(), "Forge lost its stock Lockout preview");
+    click();
+    require(forge.frame().forge(ForgePage::slots) && forge.frame().entries.size() == forge_slot_count &&
+            forge.focused_lobby_map(forge.frame()) == map, "Forge map did not expose local slots");
+    forge.mouse_wheel(1);
+    click();
+    require(forge.frame().forge(ForgePage::actions) && forge.frame().entries.size() == 1 &&
+            forge.frame().entries.front().label == "Create Variant", "Empty Forge slot allowed play");
+    const auto create = click();
+    require(forge.launch && forge.launch->forge_edit && forge.launch->forge_slot == forge_slot_count &&
+            forge.launch->map == "lockout.map" && forge.launch->multiplayer &&
+            forge.launch->local_players == 1 && forge.launch->selected_profiles.size() == 1 &&
+            forge.launch->variant.name == "Slayer" && forge.launch->variant.values == GameVariantSettings{{10,0}} &&
+            !forge.launch->host_port &&
+            !forge.launch->online_match && !forge.launch->campaign, "Forge editor launch lost its solo profile or map");
+    save_forge_variant(maps / forge.launch->map, forge.launch->forge_slot, {});
+    forge.return_to_forge();
+    require(!forge.launch && !forge.activate_pointer(create) && forge.frame().forge(ForgePage::slots) &&
+            forge.frame().selected == forge_slot_count - 1 &&
+            forge.frame().entries.back().label.ends_with("Saved"), "Forge return did not rescan the selected slot");
+    click();
+    require(forge.frame().entries.size() == 3 && forge.frame().entries[0].label == "Edit Variant" &&
+            forge.frame().description.find(std::to_string(forge_budget) + " credits left") != std::string::npos,
+            "Saved slot did not offer editing and local play");
+    forge.select(1);
+    click();
+    require(forge.launch && !forge.launch->forge_edit && forge.launch->forge_slot == forge_slot_count &&
+            forge.launch->local_players == 1 && forge.launch->variant.values.empty(),
+            "Solo play did not restore stock Slayer rules");
+    forge.return_to_forge();
+    click();
+    forge.select(2);
+    click();
+    require(forge.frame().forge(ForgePage::sign_in) && !forge.launch,
+            "Split screen bypassed local player selection");
+    forge.back();
+    require(forge.frame().forge(ForgePage::actions) && forge.frame().selected == 2,
+            "Leaving Forge sign-in lost the selected variant");
+    click();
+    require(forge.controller_slot(61, true) == 0 && forge.controller_slot(62, true) == 1 &&
+            forge.frame().screen == 10, "Forge did not accept a second local controller");
+    choose(forge, 0, 167);
+    forge.text("Forge Two");
+    forge.commit_text();
+    forge.back();
+    require(forge.frame().forge(ForgePage::sign_in) && forge.local_players().size() == 2,
+            "Forge lost the second profile");
+    forge.accept();
+    require(forge.launch && !forge.launch->forge_edit && forge.launch->forge_slot == forge_slot_count &&
+            forge.launch->local_players == 2 && forge.launch->selected_profiles.size() == 2 &&
+            forge.launch->input_instances == std::vector<std::int32_t>{61,62} && !forge.launch->host_port &&
+            !forge.launch->online_match, "Forge split-screen launch lost its local inputs");
+    forge.return_to_forge();
+    click();
+    click();
+    require(forge.launch && forge.launch->forge_edit && forge.launch->local_players == 1 &&
+            forge.launch->input_instances == std::vector<std::int32_t>{61},
+            "The editor inherited additional players from split screen");
+    forge.return_to_forge();
+    forge.back();
+    require(forge.frame().forge(ForgePage::maps) && forge.focused_lobby_map(forge.frame()) == map,
+            "Forge Back changed the base map");
+    forge.back();
+    require(forge.frame().screen == 6 && forge.frame().selected == 5, "Forge Back lost the main menu");
+  }
+  {
     MenuState theater(content);
     local_profile(theater);
     std::vector<TheaterEntry> library;
@@ -333,7 +412,8 @@ int main(int argc, char **argv) try {
     for (unsigned i = 0; i < 25; ++i)
       library.push_back({std::to_string(i) + ".film", "15:26",
           "Local Multiplayer\nSlayer   2 players\nRecent   05:34\nDec 12, 2026  15:26", "lockout.map"});
-    require(theater.activate_pointer(*draw(theater, true)) && scans == 2 &&
+    require(theater.activate_pointer(*draw(theater, true, FrontendPointerAction::Auxiliary)) &&
+            theater.activate_pointer(*draw(theater, true)) && scans == 2 &&
             theater.frame().entries.size() == library.size() && theater.frame().selected == 0 &&
             theater.frame().entries.front().label == "Lockout  15:26",
             "Refreshing Theater did not populate the local film list");
@@ -354,7 +434,10 @@ int main(int argc, char **argv) try {
     require(theater.frame().selected == 24 && theater.frame().first_visible > 0,
             "Theater list did not scroll and wrap");
     const auto selected = *draw(theater, true);
-    require(theater.activate_pointer(selected) && theater.launch &&
+    require(theater.activate_pointer(selected) && theater.frame().theater(TheaterPage::lobby) &&
+            theater.frame().entries.front().label == "Start Film" && !theater.launch,
+            "Selecting a film bypassed the Theater lobby");
+    require(theater.activate_pointer(*draw(theater, true)) && theater.launch &&
             theater.launch->theater_film == "24.film" && !theater.launch->campaign &&
             !theater.launch->multiplayer && theater.launch->map.empty(),
             "Scrolled pointer target launched the wrong film");
@@ -370,8 +453,116 @@ int main(int argc, char **argv) try {
     require(theater.frame().description == "Read failed" && !theater.launch,
             "Library error did not leave an actionable browser");
     theater.back();
+    require(theater.frame().theater(TheaterPage::library), "Refresh did not return to categories");
+    theater.back();
     require(theater.frame().screen == 6 && theater.frame().selected == 4,
             "Refresh added duplicate Theater history");
+
+    library = {{"mission.film", "12:15", "Campaign", "01b_spacestation.map"},
+               {"game.film", "13:20", "Multiplayer", "lockout.map"},
+               {"clip.film", "14:36", "Clip", "lockout.map"},
+               {"picture.png", "15:47", "Screenshot", ""}};
+    library[0].campaign = library[0].recent = true;
+    library[2].clip = library[3].screenshot = true;
+    theater.set_theater_scanner([&] { return library; });
+    TheaterSocialState social;
+    social.online = true;
+    std::vector<TheaterAction> commands;
+    theater.set_theater_services([&](TheaterAction action, const TheaterEntry &item) {
+      commands.push_back(action);
+      auto file = std::ranges::find(library, item.path, &TheaterEntry::path);
+      if (action == TheaterAction::edit) *file = item;
+      if (action == TheaterAction::remove && !item.shared) library.erase(file);
+      if (action == TheaterAction::host) social.watching = social.leader = true;
+      if (action == TheaterAction::start) {
+        social.playing = true;
+        social.playing_path = "party.film";
+      }
+      if (action == TheaterAction::share) {
+        auto remote = item;
+        remote.path.clear();
+        remote.id = "server-id";
+        remote.shared = remote.mine = true;
+        social.shared.push_back(remote);
+      }
+      if (action == TheaterAction::download) require(item.id == "server-id", "Download lost server ID");
+      if (action == TheaterAction::remove && item.shared) social.shared.clear();
+    }, [&](std::shared_ptr<OnlineAccount>) { return social; });
+    const auto pick = [&](std::string_view label) {
+      const auto &rows = theater.frame().entries;
+      const auto row = std::ranges::find(rows, label, &MenuEntry::label);
+      require(row != rows.end(), "Missing Theater action " + std::string(label));
+      theater.select(unsigned(row - rows.begin()));
+      require(theater.activate_pointer(*draw(theater, true)), "Theater row was not clickable");
+    };
+    theater.accept();
+    for (const auto category : {"Recent Films", "Campaign", "Saved Films", "Multiplayer", "Film Clips", "Screenshots"}) {
+      pick(category);
+      require(theater.frame().entries.size() == 1 && theater.focused_film(theater.frame()),
+              "Theater category included the wrong entries");
+      theater.back();
+    }
+    pick("Recent Films");
+    require(theater.activate_pointer(*draw(theater, true, FrontendPointerAction::Players)) &&
+            !commands.empty() && commands.back() == TheaterAction::save && theater.frame().screen == 8,
+            "Recent film could not be saved from the browser");
+    theater.accept();
+    theater.accept();
+    pick("Save Film");
+    require(commands.back() == TheaterAction::save && theater.frame().screen == 8,
+            "Save Film did not save from the lobby");
+    theater.accept();
+    pick("Rename");
+    theater.text("Cairo landing");
+    theater.commit_text();
+    pick("Edit Description");
+    theater.text("First run");
+    theater.commit_text();
+    require(theater.frame().theater(TheaterPage::lobby) && library.front().name == "Cairo landing" &&
+            library.front().description == "First run", "Film edits lost their target or metadata");
+    pick("Upload to File Share");
+    require(theater.frame().screen == 7 && theater.frame().selected == 1 &&
+            theater.frame().description.find("profiles") != std::string::npos, "Missing film upload warning");
+    theater.accept();
+    require(commands.back() == TheaterAction::edit, "Upload confirmation defaulted to acceptance");
+    pick("Upload to File Share");
+    pick("Upload");
+    require(theater.frame().theater(TheaterPage::shared) && commands.back() == TheaterAction::share,
+            "Confirmed upload failed to refresh File Share");
+    theater.accept();
+    pick("Download");
+    pick("Remove from File Share");
+    pick("Delete");
+    require(social.shared.empty() && library.size() == 4, "Remote delete touched a local film");
+    theater.back();
+    pick("Host Watch Party");
+    pick("Host");
+    require(theater.frame().theater(TheaterPage::party) && social.watching && !theater.launch,
+            "Hosting launched without a start command");
+    pick("Start Film");
+    require(theater.launch && theater.launch->theater_film == "party.film", "Party did not launch the shared film");
+    social = {};
+    theater.return_to_theater();
+    theater.back();
+    pick("Screenshots");
+    painter.theater_preview(0, 1920, 1080);
+    theater.accept();
+    pick("View Screenshot");
+    require(theater.frame().theater(TheaterPage::viewer) &&
+            theater.activate_pointer(*draw(theater, true, FrontendPointerAction::Back)),
+            "Theater screenshot viewer could not be closed by a click");
+    painter.theater_preview(0, 0, 0);
+    pick("Rename");
+    theater.text("Still");
+    theater.commit_text();
+    require(library.back().name == "Still", "Screenshot rename failed");
+    pick("Delete");
+    theater.accept();
+    require(library.size() == 4, "Delete confirmation did not default to Cancel");
+    pick("Delete");
+    pick("Delete");
+    require(library.size() == 3 && theater.frame().theater(TheaterPage::screenshots) &&
+            !theater.focused_film(theater.frame()), "Deleting the last screenshot left stale selection");
   }
   // Independently use the authored bitmap extent and sprite fraction. A PC
   // screen projects source pixels once at480/1200, even when its fonts are
@@ -640,15 +831,16 @@ int main(int argc, char **argv) try {
             return mesh.materials.at(v.material).name.ends_with("/original-role/10");
           }), "Main-menu text lost original logical font role");
           branding(visual, output, viewport);
-          require(visual.frame().entries.size() == 6 &&
+          require(visual.frame().entries.size() == 7 &&
                   visual.frame().entries.front().destination == 218 &&
                   visual.frame().entries.at(4).label == "THEATER MODE" &&
+                  visual.frame().entries.at(5).label == "FORGE" &&
                   visual.frame().entries.back().label == "EXIT GAME",
-                  "Main menu lost Campaign, Theater Mode or Exit Game");
+                  "Main menu lost Campaign, Theater Mode, Forge or Exit Game");
           visual.select(unsigned(visual.frame().entries.size() - 1));
           const auto selected_exit = painter.draw(visual, 5.f, -1, 20000, viewport);
           branding(visual, selected_exit, viewport);
-          std::array<bool, 6> visible_entries{};
+          std::array<bool, 7> visible_entries{};
           for (int y = 0; y < 480; ++y)
             for (int x = 0; x < 640; x += 2)
               if (const auto hit = painter.pointer_hit(float(x), float(y));

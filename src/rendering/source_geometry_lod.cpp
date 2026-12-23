@@ -40,12 +40,15 @@ SourceGeometryLodChoice source_geometry_lod_choice(const SourceGeometryLodDefini
         fraction=(upper-draw_metric)/(upper-thresholds[lod]);
         if(fraction<0.f)fraction=0.f;else if(fraction>maximum)fraction=maximum;
     }
+    return source_geometry_lod_hysteresis({lod,fraction},previous_lod);
+}
+SourceGeometryLodChoice source_geometry_lod_hysteresis(SourceGeometryLodChoice choice,std::int8_t previous_lod) {
     if(previous_lod!=-1){
-        const int difference=int(previous_lod)-lod;
-        if(difference==1 && .8f>fraction)++lod;
-        else if(difference==-1 && fraction>.2f)--lod;
+        const int difference=int(previous_lod)-choice.lod;
+        if(difference==1 && .8f>choice.transition)++choice.lod;
+        else if(difference==-1 && choice.transition>.2f)--choice.lod;
     }
-    return {lod,fraction};
+    return choice;
 }
 SourceGeometryLodPolicy source_geometry_lod_policy(unsigned players) {
     if(players==2 || players==3)return {3,.8f,.5f,.3f,{0,1,0,0,0,0}};

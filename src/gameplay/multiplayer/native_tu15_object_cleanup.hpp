@@ -19,6 +19,8 @@
 // HALO2_VERIFY_OBJECT_CLEANUP=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_charge_gate.hpp"
+#include "physics/runtime/native_tu15_frame_iterator.hpp"
 #include "gameplay/multiplayer/native_tu15_object_cleanup_systems.hpp"
 #include <emmintrin.h>
 
@@ -235,11 +237,15 @@ template<class State,class Route,class Free> struct Cleanup : Port<State> {
         auto &gp=this->gp;
         if(first) {
             first=false;
-            this->call_routed(route,0x15c53cu,0x15c541u,0xbcee0u);
+            if(!native_frame_iterator::advance(*this,local(Local::iterator),0x15c541u,true))
+                this->call_routed(route,0x15c53cu,0x15c541u,0xbcee0u);
             gp[esi]=gp[eax];this->test32(gp[esi]);refresh(kept,0x24u);
         } else {
-            gp[eax]=local(Local::iterator);this->push(0x15c739u,gp[eax]);
-            this->call_routed(route,0x15c73au,0x15c73fu,0xbcee0u);
+            gp[eax]=local(Local::iterator);
+            if(!native_frame_iterator::advance(*this,gp[eax],0x15c73fu)) {
+                this->push(0x15c739u,gp[eax]);
+                this->call_routed(route,0x15c73au,0x15c73fu,0xbcee0u);
+            }
             gp[esi]=gp[eax];this->test32(gp[esi]);refresh(kept,0x2cu);
         }
         return gp[esi];
@@ -247,7 +253,8 @@ template<class State,class Route,class Free> struct Cleanup : Port<State> {
     // CALL 105FD0; TEST EDI,EDI; MOV BL,AL.
     std::uint32_t holder_check(Kept &kept) {
         auto &gp=this->gp;
-        this->call_routed(route,0x15c5ceu,0x15c5d3u,0x105fd0u);
+        if(!native_frame_charge_gate::transfer_port(*this,0x15c5ceu,0x15c5d3u))
+            this->call_routed(route,0x15c5ceu,0x15c5d3u,0x105fd0u);
         this->test32(gp[edi]);gp[ebx]=(gp[ebx]&0xffffff00u)|(gp[eax]&0xffu);refresh(kept,0x2cu);
         return gp[eax]&0xffu;
     }

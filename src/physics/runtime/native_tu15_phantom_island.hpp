@@ -66,21 +66,34 @@ bool admit(const State &state, std::span<const std::uint32_t> sites, Instruction
 // 315C90 receives a body in ECX and writes the byte to the caller's out
 // pointer. Only the present-island branch changes CL. AL is the activity
 // result in the surrounding component query, not in this leaf.
+template<class State, class Mark, class Read>
+bool body_activity(State &state, std::uint32_t &active, Mark &&mark, Read read) {
+    auto &registers = state.gp;
+    mark(0x315c90u);
+    if (!read(registers[1] + body_island, 4, registers[0])) return false;
+    const auto island = registers[0];
+    mark(0x315c93u);
+    state.flags.logic(island, 4);
+    mark(0x315c95u);
+    active = 0;
+    if (island) {
+        mark(0x315ca1u);
+        if (!read(island + island_active, 1, active)) return false;
+        state.set(1, active, 1);
+    }
+    return true;
+}
+
 template<class State, class Mark>
 void query_body_frame(State &state, std::uint32_t canonical_delta, Mark mark) {
     using namespace physics_step_detail;
     auto &registers = state.gp;
-    mark(0x315c90u);
-    const auto island = registers[0] = r(state.memory, registers[1] + body_island);
-    mark(0x315c93u);
-    state.flags.logic(island, 4);
-    mark(0x315c95u);
-    std::uint32_t active = 0;
-    if (island) {
-        mark(0x315ca1u);
-        active = r(state.memory, island + island_active, 1);
-        state.set(1, active, 1);
-    }
+    std::uint32_t active;
+    body_activity(state, active, mark, [&](auto address, auto bytes, auto &value) {
+        value = r(state.memory, address, bytes);
+        return true;
+    });
+    const auto island = registers[0];
     mark(island ? 0x315ca4u : 0x315c97u);
     const auto output = registers[0] = r(state.memory, registers[4] + 4u);
     const auto store = island ? 0x315ca8u : 0x315c9bu;

@@ -12,6 +12,9 @@ struct SourceModelAdmissionWorld {
     // ActualBAB40 over current object function state. This remains explicit;
     // the pair is its AL result and output float, including false outputs.
     std::function<std::pair<bool,float>(std::uint32_t,std::uint32_t)> scalar;
+    // Only the constant 40-DWORD sort reset has no intervening bank reads
+    // or resource edges. Other branches use the normal ordered writer.
+    std::function<bool(std::uint32_t,std::span<const std::uint32_t>)> reset_sort_orders;
 };
 // WholeB9CE0 parent visibility and4C0D0 parallel region sort-order bank.
 bool source_model_owner_hidden(std::uint32_t,const SourceModelResourceWorld&);

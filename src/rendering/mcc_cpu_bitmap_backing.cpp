@@ -3,6 +3,7 @@
 #include "halo2/source_runtime_write_protection.hpp"
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -42,7 +43,10 @@ bool same(const Owner&a,const Owner&b) {
         x.depth==y.depth && x.type==y.type && x.flags==y.flags;
 }
 void equal(const SourceRuntimeMemory&bank,unsigned at,std::span<const std::byte> bytes) {
-    if(!std::ranges::equal(bank.view(at,bytes.size()),bytes))
+    // This includes the entire encoded mip chain. Some ranges::equal
+    // implementations compare std::byte one element at a time.
+    const auto actual=bank.view(at,bytes.size());
+    if(actual.size()!=bytes.size() || (!bytes.empty() && std::memcmp(actual.data(),bytes.data(),bytes.size())!=0))
         throw FormatError("Private CPU bitmap retained bytes changed");
 }
 }
@@ -126,14 +130,17 @@ struct Backing::Impl {
             try{bank.release((*it)->base);}catch(...){}
         }
     }
-    void validate(const Frame&f,bool stamp_writable=true)const {
+    void validate(const Frame&f,bool stamp_writable=true,Delivery *plan=nullptr)const {
         if(bank.native_address(f.encoded,f.owner.encoded.size())!=f.native_encoded ||
            bank.source_address(f.native_encoded,f.owner.encoded.size())!=f.encoded ||
            bank.native_address(f.header,20)!=f.native_header || bank.source_address(f.native_header,20)!=f.header ||
            bank.native_address(f.row,24)!=f.native_row || bank.source_address(f.native_row,24)!=f.row ||
            !bank.has_backing(f.header,f.header_backing) || !bank.is_read_only(f.header,20))
             throw FormatError("Private CPU bitmap actual aliases were replaced");
-        equal(bank,f.encoded,f.owner.encoded);
+        // The delivery planner checks the entire encoded payload against the
+        // same retained source, plus the actual header binding and clock.
+        if(plan)*plan=delivery(f.owner,bank,f.native_encoded,f.native_header);
+        else equal(bank,f.encoded,f.owner.encoded);
         const auto padding_bytes=f.encoded_pages-f.owner.encoded.size();
         if(padding_bytes && std::ranges::any_of(bank.view(f.encoded+unsigned(f.owner.encoded.size()),padding_bytes),[](std::byte b){return b!=std::byte{};}))
             throw FormatError("Private CPU bitmap physical page padding changed");
@@ -251,9 +258,41 @@ Backing::RetainedFrame Backing::stage(const Owner&owner,const SparseRows&rows) {
         throw;
     }
 }
+bool Backing::try_refresh_lookup(const RetainedFrame&frame,const native_frame_tick::Owner& owner,
+                                 StampProof* proof) {
+    if(!frame.frame_ || &owner.bank!=&impl_->bank || !owner.unwatched || !owner.receipts ||
+       frame.state_.lock()!=impl_->state || std::this_thread::get_id()!=impl_->state->thread ||
+       impl_->state->busy || impl_->state->stale || impl_->state->poisoned)return false;
+    auto& f=*frame.frame_;
+    const auto address=f.row+0x70u;
+    if(!owner.unwatched(owner.receipts,address,4u))return false;
+    // No external guards or observers may run between the complete
+    // preimage check and the stamp. Pin every relevant physical owner.
+    SourceRuntimeNativeWriteWindow window(owner.bank,{address,4u},owner.serial,
+        std::array{owner.receipts},SourceRuntimeNativeWriteWindow::BitmapStamp{});
+    if(!window)return false;
+    Impl::Busy busy(*impl_->state);
+    Delivery plan;
+    try {
+        impl_->validate(f,false,&plan);
+    } catch(const std::exception&) {
+        // The ordinary path owns the exact validation error and ordering.
+        if(proof)proof->mismatch=true;
+        return false;
+    }
+    // The owner committed precisely this four-byte cell in a disjoint
+    // sparse row. Its preimage, header and encoded pages remained sealed.
+    window.marked_store<0>(address,word(plan.cached_until));
+    if(proof)*proof={plan.encoded_bytes,f.cached_until!=plan.cached_until,false};
+    f.cached_until=plan.cached_until;
+    return true;
+}
 Delivery Backing::refresh(const Owner&owner,const RetainedFrame&frame) {
+    return refresh_retained(frame,&owner);
+}
+Delivery Backing::refresh_retained(const RetainedFrame&frame,const Owner* requested) {
     Impl::Busy guard(*impl_->state);
-    if(frame.state_.lock()!=impl_->state || !frame.frame_ || !same(owner,frame.frame_->owner))
+    if(frame.state_.lock()!=impl_->state || !frame.frame_ || (requested && !same(*requested,frame.frame_->owner)))
         throw FormatError("Private CPU bitmap refresh differs from its complete retained source owner");
     auto&f=*frame.frame_;impl_->validate(f);
     const auto plan=delivery(f.owner,impl_->bank,f.native_encoded,f.native_header);

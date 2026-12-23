@@ -13,6 +13,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_weapon_ranges_systems.hpp"
+#include "physics/runtime/native_tu15_frame_slot_kinds.hpp"
 
 namespace halo2::native_weapon_ranges_detail {
 using native_object_tick_detail::Trace;
@@ -195,8 +196,10 @@ struct Adapter : Port<State,PublishInstructions,LiteralCallbacks> {
     bool ranged(Kept &kept) {
         auto &gp=this->gp;
         observe_instruction(0x1addd3u);gp[eax]=kept.weapon_handle;
-        auto child=[&](State &v){dispatch(v,0x106230u,0x1addd5u);};
-        this->call(0x1addd5u,0x1adddau,0x106230u,child);
+        if(!native_frame_slot_kinds::transfer(*this,0x1addd5u,0x1adddau,kept.weapon_handle)) {
+            auto child=[&](State &v){dispatch(v,0x106230u,0x1addd5u);};
+            this->call(0x1addd5u,0x1adddau,0x106230u,child);
+        }
         refresh(kept);
         observe_instruction(0x1adddau);this->test8(gp[eax]);
         observe_instruction(0x1adddcu);

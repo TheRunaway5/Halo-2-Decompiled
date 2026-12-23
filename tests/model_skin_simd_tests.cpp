@@ -21,6 +21,51 @@ void equal(std::span<const Vertex> a,std::span<const Vertex> b) {
             throw FormatError("SIMD skin changed complete vertex bytes at "+std::to_string(i));
     }
 }
+void repeated_corners() {
+    // Deliberately give distinct corners the same authored identity. Only
+    // transformed attributes and skin inputs may determine an exact hit.
+    std::vector<Vertex> bank(8);
+    for(std::size_t i=0;i<bank.size();++i) {
+        auto& v=bank[i];
+        v.position={.75f,.57f,.25f};
+        v.normal={1.f,0.f,0.f};v.tangent={0.f,1.f,0.f};v.binormal={0.f,0.f,1.f};
+        v.material=std::uint32_t(i);
+        v.source_part=std::uint32_t(i);
+        v.prt_cluster=float(i);
+    }
+    std::vector<SkinBinding> bindings(bank.size());
+    const std::array<std::uint32_t,8> prior{0,0,0,0,0,0,0,7};
+    const std::array<std::array<float,12>,2> palette{{
+        {.27f,0.f,0.f,1.f, 0.f,.56f,0.f,1.f, 0.f,0.f,1.f,1.f},
+        {1.f,0.f,0.f,7.f, 0.f,1.f,0.f,2.f, 0.f,0.f,1.f,3.f}}};
+    bank[2].position.x+=.25f;
+    bank[3].normal.y=-0.f;
+    bank[4].tangent.y+=.5f;
+    bank[5].binormal.x+=.25f;
+    bindings[6].bones[0]=1;
+#if defined(__x86_64__) || defined(_M_X64)
+    const auto saved=_mm_getcsr();
+    _mm_setcsr(0x1f80u);
+#endif
+    const auto expected=skin_model_vertices_copy(bank,bindings,palette);
+#if defined(__x86_64__) || defined(_M_X64)
+    const auto flags=_mm_getcsr();
+    _mm_setcsr(0x1f80u);
+#endif
+    std::size_t repeats{};
+    const auto actual=skin_model_vertices_copy(bank,bindings,palette,true,true,prior,&repeats);
+#if defined(__x86_64__) || defined(_M_X64)
+    require(_mm_getcsr()==flags,"Repeated triangle skin changed arithmetic flags");
+    require(repeats==1,"Repeated triangle skin reused a different attribute or influence");
+    _mm_setcsr(saved);
+#endif
+    equal(expected,actual);
+    bindings[1].bones[0]=65535;
+    bool threw=false;
+    try{(void)skin_model_vertices_copy(bank,bindings,palette,true,true,prior);}
+    catch(const FormatError&){threw=true;}
+    require(threw,"Repeated corner concealed a changed invalid bone");
+}
 void synthetic() {
     std::mt19937 rng(0x1376c0);std::uniform_real_distribution<float> f(-8,8);
     std::vector<std::array<float,12>> palette(19);
@@ -30,6 +75,10 @@ void synthetic() {
         for(unsigned i=0;i<source.size();++i) {
             auto &v=source[i];v.position={f(rng),f(rng),f(rng)};v.normal={f(rng),f(rng),f(rng)};
             v.tangent={f(rng),f(rng),f(rng)};v.binormal={f(rng),f(rng),f(rng)};
+            // The spare lanes of the 16-byte loads must never participate
+            // in arithmetic or overwrite the surrounding authored fields.
+            v.color.x=std::bit_cast<float>(0x7f800001u);
+            v.incident={std::bit_cast<float>(0xff800002u),-0.f,1.f};
             v.material=rng();v.lightmap=rng();v.source_section=rng();v.source_part=rng();
             for(unsigned j=0;j<4;++j){bindings[i].bones[j]=rng()%palette.size();bindings[i].weights[j]=j<i%5?f(rng):0;}
             // A zero in the active range is still multiplied and added.
@@ -39,6 +88,8 @@ void synthetic() {
         }
         auto expected=source,actual=source;
         skin_model_vertices_scalar(expected,bindings,palette);
+        const auto copy=skin_model_vertices_copy(source,bindings,palette);
+        equal(source,actual);equal(expected,copy);
         skin_model_vertices(actual,bindings,palette,true);equal(expected,actual);
     }
     for(const std::uint32_t word:{0u,0x80000000u,1u,0x80000001u,0x7f800000u,0xff800000u,0x7fc12345u,0xffc45678u}) {
@@ -50,12 +101,23 @@ void synthetic() {
         auto expected=special,actual=special;
         skin_model_vertices_scalar(expected,special_bindings,special_palette);
         skin_model_vertices(actual,special_bindings,special_palette,true);equal(expected,actual);
+        equal(expected,skin_model_vertices_copy(special,special_bindings,special_palette));
     }
+    auto unweighted=bindings;
+    for(auto &binding:unweighted) {binding.weights={0,-0.f,0,-0.f};binding.bones.fill(65535);}
+    equal(source,skin_model_vertices_copy(source,unweighted,{}));
+    require(skin_model_vertices_copy({},{},{}).empty(),"Empty skin produced vertices");
     auto invalid=bindings;invalid[0].weights={1,0,0,0};invalid[0].bones[0]=65535;
     for(bool simd:{false,true}) {
         auto output=source;bool threw=false;
         try{skin_model_vertices(output,invalid,palette,simd);}catch(const FormatError &){threw=true;}
         require(threw,"SIMD skin accepted a bone outside the palette");
+        threw=false;
+        try{(void)skin_model_vertices_copy(source,invalid,palette,simd);}catch(const FormatError &){threw=true;}
+        require(threw,"Owning skin accepted a bone outside the palette");
+        threw=false;
+        try{(void)skin_model_vertices_copy(source,{},palette,simd);}catch(const FormatError &){threw=true;}
+        require(threw,"Owning skin accepted a mismatched binding extent");
     }
     std::cout<<"131072 complete synthetic vertex records exact, descending influences, zero weights, signed zero and subnormals\n";
 }
@@ -76,7 +138,10 @@ void assets(const std::filesystem::path &root) {
         if(!caches.contains(name)) {
             auto path=root/"assets/disc/maps"/(name+".map");
             if(!std::filesystem::exists(path))path=root/"assets/map-pack/maps"/(name+".map");
-            caches.emplace(name,std::make_unique<Cache>(path));
+            // Frozen sources link the map bank. DLC maps and their shared
+            // disc resources can live in different physical directories.
+            const auto shared=std::filesystem::canonical(path.parent_path()/"shared.map").parent_path();
+            caches.emplace(name,std::make_unique<Cache>(std::filesystem::canonical(path),shared));
         }
         const auto model=caches.at(name)->load_model(datum,false);
         {
@@ -141,6 +206,6 @@ void assets(const std::filesystem::path &root) {
 }
 }
 int main(int argc,char **argv) {
-    try{synthetic();if(argc==2)assets(argv[1]);return 0;}
+    try{synthetic();repeated_corners();if(argc==2)assets(argv[1]);return 0;}
     catch(const std::exception &error){std::cerr<<error.what()<<'\n';return 1;}
 }

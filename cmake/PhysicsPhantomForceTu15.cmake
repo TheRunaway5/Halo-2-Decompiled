@@ -1,6 +1,6 @@
 # English TU1.5 phantom force and body velocity delivery.
-add_library(halo2_physics_phantom_force_tu15 STATIC
-    src/physics/physics_phantom_force_tu15_generated.cpp)
+halo2_native_operand_source(halo2_phantom_force_input src/physics/physics_phantom_force_tu15_generated.cpp)
+add_library(halo2_physics_phantom_force_tu15 STATIC "${halo2_phantom_force_input}")
 target_include_directories(halo2_physics_phantom_force_tu15 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(halo2_physics_phantom_force_tu15 PUBLIC cxx_std_20)
 target_link_libraries(halo2_physics_phantom_force_tu15 PUBLIC halo2_physics_vehicle_environment_state halo2_native_lift_tu15)

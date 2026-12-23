@@ -7,6 +7,8 @@
 // the unmodified translated body against it.
 #include "rendering/effects/native_tu15_particle_swarm_step_flocking_systems.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "rendering/effects/native_tu15_particle_curve.hpp"
+#include "rendering/effects/native_tu15_frame_swarm_inputs.hpp"
 #include <bit>
 #include <stdexcept>
 #include <xmmintrin.h>
@@ -119,6 +121,9 @@ struct Adapter : Port<State> {
         return this->gp[eax];
     }
     void eval_global_context(std::uint32_t gflags, std::uint32_t mask, std::uint32_t target) {
+        namespace inputs = native_frame_swarm_inputs;
+        if (target == logic::kEvalContextInitTarget && mask == logic::kEvalGlobalMask &&
+            this->gp[esi] == gflags && inputs::transfer(*this, inputs::Source::swarm)) return;
         this->gp[edx] = this->gp[esp] + 0x70u;
         this->push(0x2c389cu, this->gp[edx]);
         this->push(0x2c389du, this->gp[ecx]);
@@ -147,6 +152,11 @@ struct Adapter : Port<State> {
         this->gp[eax] = particle;
         this->gp[ecx] = this->flags.logic(cmask & keep_mask, 4);
         return this->gp[ecx];
+    }
+    bool evaluate_particle_inputs(std::uint32_t flags, std::uint32_t location) {
+        namespace inputs = native_frame_swarm_inputs;
+        return this->gp[esi] == flags && this->gp[edx] == location &&
+               inputs::transfer(*this, inputs::Source::particle);
     }
     void push_eval_ctx_buf() {
         this->gp[ecx] = this->gp[esp] + 0x70u;
@@ -179,14 +189,14 @@ struct Adapter : Port<State> {
         this->gp[ebx] = this->gp[esp] + 0x70u;
         this->gp[esi] = this->flags.plus(props, off, 4);
         this->gp[ebp] = nearest;
-        this->call_routed(route, 0x2c3978u, 0x2c397du, target);
-        return scalar_bits(this->s.xmm[0]);
+        return call_24ffe0(0x2c3978u, 0x2c397du, target);
     }
     void add_esi_offset(std::uint32_t props, std::uint32_t off) {
         this->gp[esi] = this->flags.plus(props, off, 4);
     }
     std::uint32_t call_24ffe0(std::uint32_t site, std::uint32_t ret_pc, std::uint32_t target) {
-        this->call_routed(route, site, ret_pc, target);
+        if (target != logic::kEvalCurveTarget || !native_particle_curve::try_flock_property(*this, ret_pc))
+            this->call_routed(route, site, ret_pc, target);
         return scalar_bits(this->s.xmm[0]);
     }
 

@@ -52,10 +52,30 @@ public:
 
 NativeTu15PartPacket45cd0 command_part_prepare(const SourcePhysicsContactMemory&,std::uint32_t unit,
     std::uint32_t part,std::uint32_t matrix,const std::array<std::byte,44>&,NativeTu15PhysicsFrameFp&,
-    CommandArithmeticPolicy,std::optional<std::uint32_t> packet_address=std::nullopt);
+    CommandArithmeticPolicy,std::optional<std::uint32_t> packet_address=std::nullopt,
+    std::optional<std::uint32_t>* prepared_parts=nullptr);
 NativeTu15CommandEmitStores command_emit(const SourcePhysicsContactMemory&,
-    const NativeTu15CommandEmitArgs&,NativeTu15PhysicsFrameFp&,CommandArithmeticPolicy);
+    const NativeTu15CommandEmitArgs&,NativeTu15PhysicsFrameFp&,CommandArithmeticPolicy,
+    std::optional<std::uint32_t> prepared_parts=std::nullopt);
 NativeTu15ShaderLod1bf30 command_shader_lod(const SourcePhysicsContactMemory&,std::uint32_t bias,
     std::uint32_t shader,std::uint32_t metric_bits,NativeTu15PhysicsFrameFp&,CommandArithmeticPolicy,
     std::uint32_t* selected_block=nullptr);
+// 41030 has already read the tag directory and this shader's definition.
+// The first 1BF30 scan can return the count and any row pointer it read.
+// These values are valid only in the same read-only prefix of that command.
+struct ResolvedCommandLod {
+    std::uint32_t tags,definition;
+    std::uint32_t count{};
+    std::optional<std::uint32_t> rows{};
+};
+inline bool reference_resolved_command_lod() {
+    static const bool enabled=[] {
+        const char *value=std::getenv("HALO2_REFERENCE_RESOLVED_COMMAND_LOD");
+        return value && *value && *value!='0';
+    }();
+    return enabled;
+}
+NativeTu15ShaderLod1bf30 command_shader_lod(const SourcePhysicsContactMemory&,std::uint32_t bias,
+    std::uint32_t shader,std::uint32_t metric_bits,NativeTu15PhysicsFrameFp&,CommandArithmeticPolicy,
+    std::uint32_t* selected_block,ResolvedCommandLod*);
 } // namespace halo2::detail

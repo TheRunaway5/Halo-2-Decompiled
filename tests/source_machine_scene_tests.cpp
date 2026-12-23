@@ -17,6 +17,10 @@
 #include <thread>
 #include <cstring>
 #include <cstdlib>
+#include <cfenv>
+#if defined(__x86_64__) && !defined(_MSC_VER)
+#include <xmmintrin.h>
+#endif
 using namespace halo2;
 namespace {
 Cache reference_cache(const std::filesystem::path& path){
@@ -140,6 +144,84 @@ void solved_machine_pose_reuse(){
  // The cache still contains the later pose. Restoring presentation must retire
  // its publication marker, even when the next WORLD sample hits that cache.
  same(changed,vertices(false));same(changed,vertices(false));
+ const auto views=[&](bool defer){
+  Mesh local_mesh;
+  SourceMachineScene local(cache,content.objects,0,local_mesh,collision);
+  auto scene=objects;
+  std::vector<Vertex> draws;
+  std::vector<std::uint32_t> trace;
+  std::vector<ObjectLightingBinding> light;
+  std::uint32_t gate=null_datum;
+  for(const auto &owner:machines.effect_owners())if(owner.nodes.size()>1)gate=owner.object;
+  if(gate==null_datum)throw FormatError("Zanzibar solved gate fixture missing");
+  const auto prepare=[&](int frame) {
+   local.begin_source_frame();local.synchronize(scene);
+#if defined(__x86_64__) && !defined(_MSC_VER)
+   _mm_setcsr(0x1fa0u); // masked round-to-nearest with precision already set
+#endif
+   local.update_pose(0,frame,local_mesh,defer);
+#if defined(__x86_64__) && !defined(_MSC_VER)
+   trace.push_back(_mm_getcsr());
+#endif
+   for(const auto &owner:local.effect_owners()) {
+    const auto& solved=*scene.get(owner.object).solved_nodes;
+    if(solved.size()!=owner.nodes.size() || std::memcmp(solved.data(),owner.nodes.data(),owner.nodes.size_bytes()))
+     throw FormatError("Delayed LOD changed independent machine effect nodes");
+   }
+  };
+  const auto view=[&](unsigned i,bool clusters,bool frustum) {
+   SourceObjectViewLod camera;
+   camera.view_index=i;camera.local_players=4;
+   camera.source_visible=[&](auto handle,ShadowCasterSphere sphere) {
+    trace.insert(trace.end(),{handle,std::bit_cast<std::uint32_t>(sphere.center.x),
+        std::bit_cast<std::uint32_t>(sphere.center.y),std::bit_cast<std::uint32_t>(sphere.center.z),
+        std::bit_cast<std::uint32_t>(sphere.radius)});
+    return clusters && handle==gate;
+   };
+   camera.in_frustum=[&](auto,auto){trace.push_back(0xffeeu);return frustum;};
+   camera.input=[&](auto,auto handle,auto,auto){
+    if(!clusters || !frustum || handle!=gate)throw FormatError("Machine LOD requested before visibility");
+    trace.push_back(0xffaau);return SourceObjectLodInput{0,0x80000u,0};
+   };
+   local.append_view(draws,light,camera);
+  };
+  prepare(0);view(0,false,true);view(1,true,false);
+  if(!draws.empty() || !light.empty())throw FormatError("Hidden machine submitted a legacy bank");
+  for(auto& node:*scene.get(gate).solved_nodes)node.position.x+=.0625f;
+  prepare(1);view(0,false,true);view(1,true,true);view(2,true,true);view(3,false,true);
+  if(draws.empty())throw FormatError("Visible fallback lost its latest machine bank");
+  // The first consumer may be a checkpoint or an effects fork, under
+  // different arithmetic controls and with no admitted camera.
+  prepare(2);view(0,false,true);
+#if defined(__x86_64__) && !defined(_MSC_VER)
+  _mm_setcsr(0x3f80u);
+#endif
+  const auto checkpoint=local.checkpoint();
+  std::vector<Vertex> expected;local.append(expected,light);
+  prepare(3);
+  const auto fork=local.fork();
+  std::vector<Vertex> copied;fork->append(copied,light);same(copied,expected);
+  for(auto& node:*scene.get(gate).solved_nodes)node.position.z+=.25f;
+  prepare(4);
+  auto restore=local.prepare_restore(checkpoint);
+  if(!local.commit_restore(restore))throw FormatError("Pending machine restore rejected");
+  std::vector<Vertex> restored;local.append(restored,light);same(restored,expected);
+  draws.insert(draws.end(),restored.begin(),restored.end());
+  scene.get(gate).solved_nodes->pop_back();
+  local.synchronize(scene);
+  bool fault=false;
+  try{local.update_pose(0,5,local_mesh,defer);}catch(const FormatError&){fault=true;}
+  if(!fault)throw FormatError("Machine visibility concealed a malformed solved bank");
+  return std::pair{std::move(draws),std::move(trace)};
+ };
+ std::fenv_t environment;
+ if(std::fegetenv(&environment))throw FormatError("Cannot preserve machine test controls");
+ const auto eager=views(false);
+ if(std::fesetenv(&environment))throw FormatError("Cannot reset machine test controls");
+ const auto delayed=views(true);
+ if(std::fesetenv(&environment))throw FormatError("Cannot restore machine test controls");
+ same(eager.first,delayed.first);
+ if(eager.second!=delayed.second)throw FormatError("Machine fallback changed FP state, bounds or LOD order");
  fresh(false);std::cout<<"Machine solved WORLD reuse: exact unchanged/changed/restored complete vertex bytes\n";
 }
 void triplicate_lifetimes(){

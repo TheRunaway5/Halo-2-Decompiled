@@ -1,4 +1,7 @@
 #include "halo2/source_scenery_scene.hpp"
+#include "halo2/source_live_model_geometry_tu15.hpp"
+#include "../src/gameplay/objects/source_scene_vertex_stream.hpp"
+#include "../src/gameplay/multiplayer/local_water_grid.hpp"
 #include "halo2/source_camera.hpp"
 #include "halo2/source_frustum_camera.hpp"
 #include "halo2/source_view_projection.hpp"
@@ -15,6 +18,7 @@
 #include "halo2/appearance.hpp"
 #include <algorithm>
 #include <bit>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -25,9 +29,82 @@
 using namespace halo2;
 namespace {
 void require(bool value,const std::string& message){if(!value)throw FormatError(message);}
+
+void check_water_stream() {
+    SourceSceneVertexStream stream;
+    std::vector<Vertex> out, grid(6);
+    for(unsigned i=0;i<grid.size();++i) {
+        grid[i].position={i%3?float(i%3):i?-0.f:0.f,2.f,-3.f};
+        grid[i].normal={-0.f,0.f,1.f};
+        grid[i].uv={float(i),-float(i)};
+        grid[i].material=i;
+        grid[i].source_section=12+i;
+    }
+    LocalWaterGrid left(grid,8),right(grid,17);
+    require(left.unique()==4,"Water grid merged different position bits or retained duplicate XYZ work");
+    WaterFrame frame;
+    frame.local_to_world={{{1,0,0,4},{0,1,0,5},{0,0,1,-1}}};
+    auto submit=[&](LocalWaterGrid &water, unsigned prefix, unsigned slot) {
+        stream.prefix.resize(prefix);
+        stream.begin(out,true);
+        water.append(stream,out,frame);
+        stream.append(out,std::span(grid).first(1),0);
+        stream.finish(out);
+        require(out.size()==prefix+7 && out[prefix+5].material==slot+5 &&
+                out[prefix+5].source_section==17 && out.back().material==0,
+                "Water placement lost its original source indices, material or suffix");
+        out.resize(out.size()+4);
+    };
+    submit(left,0,8);submit(left,0,8);
+    frame.local_to_world[1][3]=7.f;submit(left,0,8);
+    require(out[0].position.y==9.f && left.updates==2 && left.installs==1,
+            "Camera motion lost water placement or rebuilt immutable attributes");
+    submit(left,3,8);submit(right,3,17);submit(left,3,8);submit(left,0,8);
+    require(left.installs==4 && left.updates==2 && right.installs==1,
+            "A shifted or replaced water range reused the wrong grid");
+}
+
+void check_scene_stream() {
+    SourceSceneVertexStream stream;
+    std::vector<Vertex> output, bank(6);
+    for(unsigned n=0;n<bank.size();++n) {
+        bank[n].material=n;
+        bank[n].source_section=5-n;
+    }
+    stream.prefix.resize(1);
+    const auto revision=source_vertex_revision();
+    auto write=[&](std::uint64_t version,unsigned start,unsigned material) {
+        stream.begin(output,true);
+        stream.append(output,std::span(bank).subspan(start,3),version,start,material);
+        stream.finish(output);
+        require(output.size()==stream.prefix.size()+3 && output.back().source_section==3-start &&
+                output.back().material==material,"Scene vertex reuse changed source order or shader slot");
+    };
+    write(revision,0,7);
+    output.resize(16); // independently appended body
+    stream.prefix[0].material=99;
+    write(revision,0,7);
+    require(stream.reused()==3 && output[0].material==99,"Scene vertex reuse lost a changing prefix");
+    write(revision,3,7);
+    write(revision,3,8);
+    stream.prefix.clear();
+    write(revision,3,8);
+    bank[5].position.y=-7;
+    const auto next=source_vertex_revision();
+    write(next,3,8);
+    require(stream.reused()==3 && output.back().position.y==-7,"Changed range reused an old pose");
+    bank[5].position.y=2;
+    bool rejected=false;
+    try { write(next,3,8); } catch(const FormatError &){rejected=true;}
+    require(rejected,"Scene stream verifier accepted stale bytes");
+    write(source_vertex_revision(),3,8);
+    require(output.back().position.y==2,"Interrupted scene retained a partial draw");
+    stream.begin(output,true);stream.finish(output);
+    require(output.empty(),"Empty scene retained a prior tail");
+}
 float real(std::uint32_t x){return std::bit_cast<float>(x);}
 std::uint32_t word(float x){return std::bit_cast<std::uint32_t>(x);}
-std::array<std::uint32_t,33> vertex_words(const Vertex&v){
+std::array<std::uint32_t,38> vertex_words(const Vertex&v){
     // Compare fields rather than struct padding, without heap allocation for
     // each vertex in the Debug/sanitizer all-map run.
     return {word(v.position.x),word(v.position.y),word(v.position.z),
@@ -37,7 +114,9 @@ std::array<std::uint32_t,33> vertex_words(const Vertex&v){
         word(v.incident.x),word(v.incident.y),word(v.incident.z),v.lightmap,
         std::bit_cast<std::uint32_t>(v.bsp_cluster),word(v.prt_cluster),
         word(v.prt_weights[0]),word(v.prt_weights[1]),word(v.prt_weights[2]),word(v.prt_weights[3]),
-        v.source_section,v.source_part,v.source_stipple_level};
+        v.source_section,v.source_part,v.source_stipple_level,
+        word(v.source_local_position.x),word(v.source_local_position.y),word(v.source_local_position.z),
+        word(v.source_color_alpha),std::uint32_t(v.source_part_type)|(std::uint32_t(v.source_part_flags)<<16)};
 }
 bool same_texture(const Texture&a,const Texture&b){
     if(a.width!=b.width || a.height!=b.height || a.format!=b.format || a.layers!=b.layers || a.depth!=b.depth || a.pixels!=b.pixels || a.mips.size()!=b.mips.size())return false;
@@ -138,7 +217,10 @@ CameraFixture camera(Vec3 eye,unsigned players,unsigned index){
 struct Submission {std::vector<Vertex> vertices;std::vector<ObjectLightingBinding> bindings;std::vector<SourceObjectViewSelection> draws;};
 struct Stats {unsigned owners{},baked{},dynamic{},views{},parts{},lower{},high{},empty_geometry{},suppressed_parts{},banks{},different_views{},baked_vertices{};};
 Stats verify(const std::filesystem::path&path,const Literal&literal){
-    Cache cache(path);const auto name=cache.name();auto content=cache.load_content(0,true);
+    // The snapshot links assets, and DLC maps borrow the original disc
+    // shared bank. Resolve both owners before the confined resource reads.
+    const auto shared=std::filesystem::weakly_canonical(path.parent_path()/"shared.map").parent_path();
+    Cache cache(std::filesystem::canonical(path),shared);const auto name=cache.name();auto content=cache.load_content(0,true);
     // The untouched 274-owner corpus describes automatic initial MP2 owners.
     for(auto &o:content.objects)if(o.type==6 && (!scenery_automatic_creation_allowed(o,2) || o.origin_bsp>0))o.definition=null_datum;
     const auto lighting=cache.load_bsp_lighting(0);CollisionWorld collision(content.collision);
@@ -219,7 +301,12 @@ Stats verify(const std::filesystem::path&path,const Literal&literal){
             const auto&state=*cold.at(i);require(objects.get(handle).placement==i&&word(center.x)==state.sphere[0]&&
                 word(center.y)==state.sphere[1]&&word(center.z)==state.sphere[2]&&word(radius)==state.sphere[3],"SCEN view substituted an inferred sphere");
             return SourceObjectLodInput{geometry_metric,state.flags,0};};
-        scene.append_view(out.vertices,out.bindings,v,&out.draws);return out;};
+        Vertex prefix;prefix.material=0xdeadbeefu;prefix.source_local_position={-0.f,2.f,3.f};
+        out.vertices.push_back(prefix);
+        scene.append_view(out.vertices,out.bindings,v,&out.draws);
+        require(!out.vertices.empty()&&vertex_words(out.vertices.front())==vertex_words(prefix),
+            "SCEN append overwrote an earlier world vertex");
+        out.vertices.erase(out.vertices.begin());return out;};
     require(!cache.spawns().empty(),"SCEN view fixture has no authored spawn");
     Vec3 eye=cache.spawns().front().position;eye.z+=.35f;
     std::set<std::tuple<std::size_t,std::uint32_t,unsigned,unsigned>> checked_banks;
@@ -274,6 +361,51 @@ Stats verify(const std::filesystem::path&path,const Literal&literal){
         for(unsigned j=0;j<base.bindings.size();++j)require(base.bindings[j].state.source_values()==actual.bindings[j].state.source_values(),"later shader view replaced first owner light cache");
         ++stats.views;(void)players;
     };
+    // Exercise the native per-section consumer with the authored collectors,
+    // cold owner coverage and WORLD nodes. Compare to the full draw already
+    // checked against the independent shader banks above.
+    auto native=[&](const Submission& expected,const SourceModelShaderView& shader,std::uint8_t alpha) {
+        scene.begin_source_frame();
+        const auto poses=scene.effect_owners();
+        std::size_t offset=0;
+        for(const auto& owner:expected.draws) {
+            const auto pose=std::find_if(poses.begin(),poses.end(),[&](const auto& p){return p.placement==owner.source_object;});
+            require(pose!=poses.end(),"native SCEN owner lost WORLD pose");
+            const auto& raw=*owners.at(owner.source_object);
+            const auto& c=*cold.at(owner.source_object);
+            const auto collector=source_model_shader_collector({real(c.sphere[0]),real(c.sphere[1]),real(c.sphere[2])},
+                real(c.sphere[3]),shader);
+            std::vector<SourceLiveModelBaseDrawTu15> draws;
+            for(auto section:raw.collectors.at(owner.lod)) {
+                auto& draw=draws.emplace_back();
+                draw.object=pose->object;draw.definition=raw.definition;draw.lod=owner.lod;
+                draw.lighting_class=raw.implementation;draw.override_slot=255;draw.coverage=collector.coverage_byte;
+                draw.unit.words[1]=raw.mode;draw.unit.words[3]=section<<9;draw.unit.words[6]=unsigned(alpha)<<16;
+            }
+            if(!draws.empty())require(scene.retain_source_view(0,draws,pose->nodes,shader),"native SCEN owner rejected");
+        }
+        SourceObjectViewLod input;input.view_index=0;input.local_players=1;input.shader=shader;
+        input.input=[](std::size_t,std::uint32_t,Vec3,float){return SourceObjectLodInput{};};
+        std::vector<ModelObjectDraw> actual;scene.append_source_models(actual,input);
+        std::size_t next=0;
+        for(const auto& owner:expected.draws) {
+            const auto vertices=std::span(expected.vertices).subspan(offset,owner.vertices);offset+=owner.vertices;
+            for(const auto section:owners.at(owner.source_object)->collectors.at(owner.lod)) {
+                std::size_t index=0;
+                for(const auto& vertex:vertices)if(vertex.source_section==section) {
+                    const auto& draw=actual.at(next);
+                    require(index<draw.vertices.size(),"native SCEN section lost a run");
+                    const auto& v=draw.vertices[index++];
+                    require(v.source_section==section && v.source_part==vertex.source_part && v.material==vertex.material &&
+                            v.source_stipple_level==source_shader_instance_stipple_level(alpha),
+                            "native SCEN selected a different section, shader, part order or stipple");
+                }
+                if(index)require(index==actual.at(next++).vertices.size(),"native SCEN emitted extra vertices");
+            }
+        }
+        require(next==actual.size() && offset==expected.vertices.size(),"native SCEN draw order or count changed");
+        scene.begin_source_frame();
+    };
     for(unsigned players:{1u,2u,4u}){
         // Geometry metric is an explicit fixed consumer input, keeping actual
         // geometry collectors identical while source camera shader detail moves.
@@ -282,6 +414,7 @@ Stats verify(const std::filesystem::path&path,const Literal&literal){
         const auto high=submit(players,0,0,near);check(base,high,near,players);
         const auto saved=high;const auto low=submit(players,std::min(1u,players-1),0,far);check(base,low,far,players);
         const auto again=submit(players,0,0,near);check(base,again,near,players);
+        if(players==1) {native(high,near,255);native(low,far,0);native(again,near,127);}
         require(saved.vertices.size()==again.vertices.size(),"SCEN later view mutated retained first view storage");bool differs=false;
         for(unsigned i=0;i<saved.vertices.size();++i)require(vertex_words(saved.vertices[i])==vertex_words(again.vertices[i]),"SCEN repeated first view changed shader/geometry/material bindings");
         for(unsigned i=0;i<std::min(high.vertices.size(),low.vertices.size());++i)if(high.vertices[i].material!=low.vertices[i].material){differs=true;break;}
@@ -300,6 +433,8 @@ Stats verify(const std::filesystem::path&path,const Literal&literal){
 }
 }
 int main(int argc,char**argv){try{
+    check_scene_stream();
+    check_water_stream();
     const auto literal=literals();Stats total;
     const auto add=[&](const std::filesystem::path&p){const auto s=verify(p,literal);total.owners+=s.owners;total.baked+=s.baked;total.dynamic+=s.dynamic;total.views+=s.views;
         total.parts+=s.parts;total.lower+=s.lower;total.high+=s.high;total.empty_geometry+=s.empty_geometry;total.suppressed_parts+=s.suppressed_parts;
@@ -308,7 +443,10 @@ int main(int argc,char**argv){try{
         for(const auto*name:{"ascension","beavercreek","burial_mounds","coagulation","colossus","cyclotron","foundation","headlong","lockout","midship","waterworks","zanzibar"})add(std::filesystem::path("assets/disc/maps")/(std::string(name)+".map"));
         for(const auto*name:{"containment","warlock","deltatap","turf","backwash","dune","elongation","gemini","triplicate"})add(std::filesystem::path("assets/map-pack/maps")/(std::string(name)+".map"));
         require(total.owners==274&&total.baked==196&&total.dynamic==78,"all-map SCEN class/owner census differs");
-        require(total.banks==789&&total.views==252&&total.lower==2796&&total.high==3012&&total.different_views==50&&
+        // TU1.5 2F7E0 uses 0.5 for horizontal halves (tu15_split_first_person_fov.tsv).
+        // Each 2p near view moves 29 parts to the highest shader LOD relative
+        // to the former 0.8 vertical-split factor. 1p, 4p and far counts agree.
+        require(total.banks==789&&total.views==252&&total.lower==2738&&total.high==3070&&total.different_views==50&&
             total.baked_vertices==792954,"SCEN literal camera/part/bank fixture summary changed");
         require(total.empty_geometry==0&&total.suppressed_parts==0,"supplied nonempty SCEN source bank gained an omitted collector/part");
     }

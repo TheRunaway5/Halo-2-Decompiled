@@ -12,6 +12,8 @@
 // HALO2_REFERENCE_PLAYERS_FACING=1 restores the translated body.
 // HALO2_VERIFY_PLAYERS_FACING=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_player_walk.hpp"
+#include "physics/runtime/native_tu15_frame_object_position.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/multiplayer/native_tu15_players_facing_systems.hpp"
 
@@ -62,8 +64,10 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         gp[esi]=local(logic::local::point);set_low_byte(gp[ebx],this->flags.logic(0u,1));
     }
     void point_found(Kept &kept) {                                                                       // CALL BBE00
-        auto child=[&](State &v){dispatch(v,0xbbe00u,0x16475bu);};
-        this->call(0x16475bu,0x164760u,0xbbe00u,child);
+        if (!native_frame_object_position::transfer_port(*this,0x16475bu,0x164760u,this->gp[eax],this->gp[esi])) {
+            auto child=[&](State &v){dispatch(v,0xbbe00u,0x16475bu);};
+            this->call(0x16475bu,0x164760u,0xbbe00u,child);
+        }
         refresh(kept);
     }
     void iterated() {                                                                                    // OR EAX,-1; LEA ESI,[ESP+38]
@@ -75,7 +79,8 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         const std::uint32_t pc=first_next?0x164778u:0x164862u;
         if(!first_next)gp[esi]=local(logic::local::iterator);
         auto child=[&](State &v){dispatch(v,0x1a8f10u,pc);};
-        this->call(pc,pc+5u,0x1a8f10u,child);
+        if (!native_frame_player_walk::advance(*this, pc, 0x1a8f10u))
+            this->call(pc,pc+5u,0x1a8f10u,child);
         refresh(kept);
         this->test8(gp[eax]);
         if(first_next && !(gp[eax]&0xffu))this->reached(Branch::nobody);
@@ -93,8 +98,10 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     std::uint32_t aimed(std::uint32_t unit_address){return this->gp[ecx]=this->flags.plus(unit_address,logic::object::aim,4);}   // ADD ECX,88
     void position_address(){this->gp[esi]=local(logic::local::position);}                              // LEA ESI,[ESP+30]
     void positioned(Kept &kept) {                                                                        // CALL BBE00
-        auto child=[&](State &v){dispatch(v,0xbbe00u,0x1647ccu);};
-        this->call(0x1647ccu,0x1647d1u,0xbbe00u,child);
+        if (!native_frame_object_position::transfer_port(*this,0x1647ccu,0x1647d1u,this->gp[eax],this->gp[esi])) {
+            auto child=[&](State &v){dispatch(v,0xbbe00u,0x1647ccu);};
+            this->call(0x1647ccu,0x1647d1u,0xbbe00u,child);
+        }
         refresh(kept);
     }
     void distance(std::uint32_t,std::uint32_t dx2,std::uint32_t range,std::uint32_t distance_value) {  // ...; MOVSS XMM0,range; ADDSS; COMISS XMM0,XMM2

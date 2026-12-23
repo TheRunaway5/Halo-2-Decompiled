@@ -121,7 +121,7 @@ impl Accounts {
     fn budget(&mut self, who: &str, bucket: &str) -> Result<()> {
         let maximum = match bucket {
             "social" => 120.,
-            "countdown" => 600.,
+            "countdown" | "theater" => 600.,
             _ => return Err(Error(400, "Unknown account budget")),
         };
         let key = (who.to_owned(), bucket.to_owned());

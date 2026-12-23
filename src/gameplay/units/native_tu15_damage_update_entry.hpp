@@ -1,6 +1,9 @@
 #pragma once
 
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include <type_traits>
+
+namespace halo2::physics_world_runtime_detail { struct WorldState; }
 
 namespace halo2::native_damage_update_entry_detail {
 using native_object_tick_detail::Trace;
@@ -18,6 +21,16 @@ inline std::atomic<std::uint64_t> &coverage() {
     return value;
 }
 constexpr std::uint32_t object_array = 0x4e78d0u, game_options = 0x4edf18u, timer_option = 0x4fcdbcu;
+
+// BE557 can offer a handle after the real caller stores. The provider
+// rechecks the current frame and storage at this exact D8330 boundary.
+struct ObjectInput {
+    using Word=std::uint32_t;
+    struct Lookup { Word model, count, parameters; };
+    inline static thread_local const ObjectInput *current{};
+    void *context;
+    bool (*load)(void *, const physics_world_runtime_detail::WorldState &, Word *, Lookup &) noexcept;
+};
 
 template<class State, class Route, class Select>
 struct Frame : Port<State> {
@@ -38,6 +51,23 @@ struct Frame : Port<State> {
     void load_object() {
         auto &gp = this->gp;
         auto &flags = this->flags;
+        if constexpr (std::is_convertible_v<State *, physics_world_runtime_detail::WorldState *>) {
+            const auto *input = ObjectInput::current;
+            ObjectInput::Lookup result;
+            if (input && !this->trace && this->cursor && input->load(input->context,this->s,this->cursor,result)) {
+                // D80A0 returned a populated damage-information block.
+                // D835D and every following access retain the current frame.
+                gp[esp] -= 0x7cu;
+                gp[eax] = result.parameters;
+                gp[ecx] = result.model;
+                gp[edx] = result.count;
+                flags.logic(result.count,4);
+                this->s.gp = gp;
+                this->s.flags = flags;
+                this->previous = 0xd8358u;
+                return;
+            }
+        }
         gp[esp] = flags.minus(gp[esp],0x70u,4);
         gp[ecx] = this->read(0xd8333u,gp[esp]+0x74u,4);
         gp[edx] = mapped(0xd8337u,object_array,4);

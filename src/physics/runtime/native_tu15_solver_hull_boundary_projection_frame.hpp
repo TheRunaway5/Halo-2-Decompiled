@@ -18,6 +18,10 @@ template<class State,class Io> class Schedule {
         return s_.flags.pf;
     }
     void shifted_feature_offset() {
+        if constexpr (requires { io_.shift_feature_offset(); }) {
+            io_.shift_feature_offset();
+            return;
+        }
         auto& g=s_.gp;
         auto value=g[0];auto flags=((s_.flags.bits()&0xd5u)<<8u)|((s_.flags.bits()>>11u)&1u);unsigned overflow{};
         asm volatile("addb $127,%%al;sahf;sarl $5,%2;shll $4,%2;seto %%cl;lahf;movzbl %%ah,%%eax"

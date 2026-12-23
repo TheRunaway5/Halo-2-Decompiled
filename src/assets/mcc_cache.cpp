@@ -16,6 +16,7 @@
 #include "halo2/mcc_campaign_vanilla.hpp"
 #include "halo2/cache.hpp"
 #include "halo2/mcc_prepared_map_owner.hpp"
+#include "halo2/source_prop_scene.hpp"
 #include "halo2/content.hpp"
 #include "halo2/original_data.hpp"
 #include "halo2/multiplayer_balance.hpp"
@@ -30,6 +31,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <nlohmann/json.hpp>
 
 namespace halo2 {
@@ -222,6 +224,143 @@ Texture prepare_mcc_cubemap(const Bytes& source,unsigned width,unsigned format,b
 }
 std::vector<std::byte> read_mcc_cache(const std::filesystem::path& path) {
     return decode_mcc_cache(read_range(path,0,0,true));
+}
+
+namespace {
+bool portable_forge_prop(const Cache &cache, std::uint32_t id) {
+    const auto prop = cache.load_source_prop_definition(id);
+    if (!prop.constructor_admitted || prop.render_model == null_datum) return false;
+    const auto *model = cache.find_tag({prop.physics_model});
+    if (!model || model->size < 0x108) return false;
+    const Bytes physics(cache.read_tag_bytes(model->address, 0x108));
+    // TU1.5 1EEB7F..1EEBBB enumerates these six constraint banks.
+    // A missing second node binds the first to its original world (1DB24E).
+    // The copy carries a local rigid body, not that external attachment.
+    for (auto [at, stride] : {std::pair{0xb0, 0x78}, {0xe8, 0x84}, {0xb8, 0x94},
+                              {0xf8, 0x7c}, {0xf0, 0x78}, {0x100, 0x84}}) {
+        const auto count = physics.u32(at);
+        if (!count) continue;
+        if (count > 65536) return false;
+        const Bytes rows(cache.read_tag_bytes(physics.u32(at + 4), std::size_t(count) * stride));
+        for (unsigned i = 0; i < count; ++i)
+            if (rows.u16(i * stride + 4) != 0xffff && rows.u16(i * stride + 6) == 0xffff) return false;
+    }
+    return true;
+}
+}
+
+// The donor supplies references only. All model, physics and resource
+// addresses come from the playing cache's own admitted shared bank.
+void append_mcc_forge_templates(const Cache &cache, LevelContent &content) {
+    if (!cache.is_mcc() || cache.is_custom_mcc()) return;
+    MccForgeSources sources(cache.shared_directory());
+    std::ranges::sort(sources.maps, {}, [](const auto &p) {
+        return std::pair{p.stem() != "headlong", p.filename().string()};
+    });
+    for (const auto &path : sources.maps) {
+        if (path.filename() == cache.path().filename()) continue;
+        std::vector<ScenarioObject> templates;
+        try {
+            const auto encoded = read_range(path, 0, 0, true);
+            if (!sources.matches(path, encoded)) throw FormatError("Converted map digest differs");
+            const auto bytes = decode_mcc_cache(encoded);
+            const Bytes data(bytes);
+            const auto donor = directory(data);
+            const auto local = [&](std::uint32_t id) -> const Tag * {
+                const auto index = TagHandle{id}.index();
+                if (index >= donor.tags.size() || donor.tags[index].datum != id) return nullptr;
+                return &donor.tags[index];
+            };
+            const auto *scenario = local(donor.scenario);
+            if (!scenario || scenario->group != "scnr" || !scenario->address || scenario->size < 0x338) continue;
+            const TagAddressSpace space(data, donor.magic);
+            const auto base = space.offset(scenario->address, scenario->size);
+            if (data.u16(base + 0x10) != 1) continue;
+            const auto shared = [&](std::uint32_t id, std::string_view group) -> const Tag * {
+                if (!cache.inherits_mcc_tag({id})) return nullptr;
+                const auto *target = cache.find_tag({id});
+                if (target->group != group || !target->address) return nullptr;
+                if (const auto *source = local(id); source && (source->address || source->name != target->name ||
+                                                            source->group != group)) return nullptr;
+                return target;
+            };
+            std::set<std::tuple<std::uint32_t, std::uint32_t, float>> seen;
+            const auto add = [&](int type, std::uint32_t id, std::uint32_t variant, float scale) {
+                const auto *tag = shared(id, type == 1 ? "vehi" : "bloc");
+                if (!tag || tag->size < 0x14 || !std::isfinite(scale)) return;
+                // Stationary weapon emplacements can also be vehi tags.
+                // They require weapon materials that the vehicle renderer
+                // cannot bind. Never add them to another map's vehicle bank.
+                if (type == 1 && !tag->name.starts_with("objects\\vehicles\\")) return;
+                if (scale <= 0) scale = 1;
+                if (!seen.emplace(id, variant, scale).second) return;
+                if (type == 11 && !portable_forge_prop(cache, id)) return;
+                if (variant) {
+                    // Scenario-local string ordinals can describe different
+                    // variants on different levels, even for a shared model.
+                    const auto index = StringId{variant}.index();
+                    if (index >= data.u32(48)) return;
+                    const auto offset = data.u32(std::size_t(data.u32(60)) + index * 4);
+                    if (offset >= data.u32(56)) return;
+                    const auto name = data.string(std::size_t(data.u32(52)) + offset, data.u32(56) - offset);
+                    if (name != cache.string_id(variant)) return;
+                }
+                const Bytes metadata(cache.read_tag_bytes(tag->address, 0x14));
+                ScenarioObject object;
+                object.type = type;
+                object.flags = 1; // No automatic scenario birth.
+                object.source = -1;
+                object.definition = id;
+                object.variant = variant;
+                object.scale = scale;
+                object.damageable = true;
+                object.bounding_radius = metadata.f32(4);
+                object.bounding_offset = {metadata.f32(8), metadata.f32(12), metadata.f32(16)};
+                object.forge_source_map = path.stem().string();
+                templates.push_back(std::move(object));
+            };
+            for (auto [type, offset, stride] : {std::tuple{1, 0x70, 0x54}, {11, 0x328, 0x4c}}) {
+                const auto rows = space.block(base + offset, stride, 2048);
+                const auto palette = space.block(base + offset + 8, 0x28);
+                for (std::size_t i = 0; i < rows.count; ++i) {
+                    const auto at = rows.offset + i * stride;
+                    const auto index = data.u16(at);
+                    if (index >= palette.count || (data.u32(at + 4) & 1)) continue;
+                    add(type, data.u32(palette.offset + index * 0x28 + 4), data.u32(at + 0x34), data.f32(at + 0x20));
+                }
+            }
+            const auto equipment = space.block(base + 0x120, 0x90, 100);
+            for (std::size_t i = 0; i < equipment.count; ++i) {
+                const auto at = equipment.offset + i * 0x90;
+                const auto classification = data.u16(at + 0x14) & 255u;
+                if (!classification || classification >= 10 || data.u32(at + 0x58) != 0x76656863u) continue;
+                const auto collection = data.u32(at + 0x5c);
+                const auto *item = local(collection);
+                const auto visit = [&](const Bytes &view, std::size_t pos) {
+                    if (view.u32(pos + 4) == 0x76656869u)
+                        add(1, view.u32(pos + 8), view.u32(pos + 0xc), 1);
+                };
+                if (item && item->group == "vehc" && item->address && item->size >= 8) {
+                    const auto rows = space.block(space.offset(item->address, 8), 0x10, 256);
+                    for (std::size_t j = 0; j < rows.count; ++j) visit(data, rows.offset + j * 0x10);
+                } else if (const auto *tag = shared(collection, "vehc"); tag && tag->size >= 8) {
+                    const Bytes header(cache.read_tag_bytes(tag->address, 8));
+                    const auto count = header.u32(0);
+                    if (!count || count > 256) continue;
+                    const Bytes rows(cache.read_tag_bytes(header.u32(4), count * 0x10));
+                    for (unsigned j = 0; j < count; ++j) visit(rows, j * 0x10);
+                }
+            }
+        } catch (const std::runtime_error &error) {
+            content.limitations.push_back("Forge source " + path.filename().string() + " unavailable: " + error.what());
+            continue;
+        }
+        for (auto &entry : templates) {
+            if (content.objects.size() >= 65535) throw FormatError("Too many Forge templates");
+            entry.placement = int(content.objects.size());
+            content.objects.push_back(std::move(entry));
+        }
+    }
 }
 std::vector<std::byte> read_mcc_texture_partition(const std::filesystem::path& path,
     std::uint32_t pointer,std::uint32_t stored_size) {

@@ -6,14 +6,16 @@
 // original does) with EBX, ESI and EDI saved below it; 150990 (ECX the
 // player's index) direct, 16B16A and 16AD45 (two arguments pushed, RET 8)
 // and CE230 (EAX the unit, CX the weapon index) through the unit's dispatch,
-// and 169C46 (the index pushed, RET 4) through the World's required owner,
+// and 169C46 (the index pushed, RET 4) through the World's node owner,
 // every register each returns coming back. Each access publishes its
 // original instruction.
 // HALO2_REFERENCE_PLAYER_WEAPON_SYNC=1 restores the translated body.
 // HALO2_VERIFY_PLAYER_WEAPON_SYNC=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
 #include "gameplay/players/native_tu15_player_weapon_sync_systems.hpp"
+#include "physics/runtime/native_tu15_first_person_transfer.hpp"
 
 namespace halo2::native_player_weapon_sync_detail {
 using native_object_tick_detail::Trace;
@@ -99,7 +101,10 @@ template<class State,class Player,class Update,class Dispatch> struct Adapter : 
         return index;
     }
     std::uint32_t weapon(std::uint32_t,Kept &kept) {                                                     // CALL CE230
-        auto child=[&](State &v){dispatch(v,0xce230u,0x168d30u);};
+        auto child=[&](State &v){
+            if(this->trace || !native_frame_integer_queries::complete(v,0x168d30u,0xce230u))
+                dispatch(v,0xce230u,0x168d30u);
+        };
         this->call(0x168d30u,0x168d35u,0xce230u,child);
         refresh(kept);
         return this->gp[eax];
@@ -120,8 +125,10 @@ template<class State,class Player,class Update,class Dispatch> struct Adapter : 
         return gp[ebx];
     }
     void updated(std::uint32_t index,Kept &kept) {                                                       // PUSH [EBP-4]; CALL 169C46
-        this->push(0x168d52u,index);
-        this->call(0x168d55u,0x168d5au,0x169c46u,update_child);
+        if (!native_first_person_transfer::update(*this,index)) {
+            this->push(0x168d52u,index);
+            this->call(0x168d55u,0x168d5au,0x169c46u,update_child);
+        }
         refresh(kept);
     }
     void restoring() {                                                                                   // POP EDI; POP ESI; POP EBX; MOV ESP,EBP; POP EBP

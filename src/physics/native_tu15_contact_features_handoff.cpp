@@ -30,9 +30,30 @@ NativeTu15ContactFeaturesHandoffBinding::~NativeTu15ContactFeaturesHandoffBindin
     if(executor_!=std::this_thread::get_id()||found==bindings.end()||found->second.empty()||found->second.back()!=this)std::terminate();
     found->second.pop_back();if(found->second.empty())bindings.erase(found);
 }
+bool NativeTu15ContactFeaturesHandoffBinding::permits_pair(const SourcePhysicsContactMemory &memory,
+ std::uint32_t arguments,const std::uint32_t *cursor,const NativeTu15ContactFeaturesHandoffActivity &activity,
+ std::uint32_t private_bytes)const{
+    // No borrowed registration survives a callback. Only this executor can
+    // replace the top binding while it is active.
+    if(&memory!=memory_ || &activity!=activity_ || executor_!=std::this_thread::get_id() ||
+       !cursor || policy_.final_cursor!=cursor || !policy_.observers_read_only ||
+       (policy_.first_trace_active && *policy_.first_trace_active) ||
+       (policy_.second_trace_active && *policy_.second_trace_active) ||
+       arguments<private_bytes || arguments-private_bytes<policy_.stack_first ||
+       std::uint64_t(arguments)+16>policy_.stack_end)
+        return false;
+    std::lock_guard lock(bindings_mutex);
+    const auto found=bindings.find(memory_);
+    return found!=bindings.end() && !found->second.empty() && found->second.back()==this;
+}
 bool native_tu15_handoff_contact_features(SourcePhysicsContactMemory&memory,
  const SourcePhysicsContactRuntimeCall&call,SourcePhysicsContactRuntimeAbi&state,
  const SourcePhysicsContactRecordObserver&observer){
+    return NativeTu15ContactFeaturesHandoffBinding::invoke(memory,call,state,observer,nullptr,nullptr);
+}
+bool NativeTu15ContactFeaturesHandoffBinding::invoke(SourcePhysicsContactMemory&memory,
+ const SourcePhysicsContactRuntimeCall&call,SourcePhysicsContactRuntimeAbi&state,
+ const SourcePhysicsContactRecordObserver&observer,physics_world_runtime_detail::WorldState *live,FrameCall frame){
     NativeTu15ContactFeaturesHandoffPolicy policy;NativeTu15ContactFeaturesHandoffActivity*activity{};
     {
         std::lock_guard lock(bindings_mutex);const auto found=bindings.find(&memory);
@@ -51,29 +72,35 @@ bool native_tu15_handoff_contact_features(SourcePhysicsContactMemory&memory,
         if(!supported(call.target))throw std::runtime_error(context(call,state)+": unsupported authored owner");
         require(!(state.eflags&0x400u),
             "Native TU1.5 contact features require the normal clear-DF call ABI");
-        require(policy.observers_read_only&&
+        require(frame || (policy.observers_read_only&&
             (!policy.first_trace_active||!*policy.first_trace_active)&&
-            (!policy.second_trace_active||!*policy.second_trace_active),
+            (!policy.second_trace_active||!*policy.second_trace_active)),
             "Native TU1.5 contact features require read-only observers without active instruction traces");
         const auto sp=state.gp[4];
         require(sp>=policy.stack_first&&std::uint64_t(sp)+16u<=policy.stack_end,
             "Native TU1.5 contact features arguments escape their actual stack owner");
-        const auto expected_return=call.instruction==0x30e96du?0x30e970u:0x30e988u;
-        require(word(memory,sp)==expected_return,
-            "Native TU1.5 contact features require their actual return packet");
         require(state.floating_point.has_value()&&!state.active_mmx&&state.x87_depth<=7,
             "Native TU1.5 contact features require their retained numerical owner");
-        const auto ids=word(memory,sp+4u),count=word(memory,sp+8u),output=word(memory,sp+12u);
-        NativeTu15PhysicsFrameFp fp{state.floating_point->x87_control_word,state.x87_status,state.floating_point->mxcsr};
-        const auto publish=[&]{state.floating_point=SourcePhysicsFactoryFloatingPoint{fp.control_word,fp.mxcsr};state.x87_status=fp.status;};
-        const SourcePhysicsContactRecordObserver observed=[&](const auto&event){
-            if(policy.instruction)policy.instruction(event.instruction);
-            if(observer)observer(event);
-        };
-        try{native_tu15_contact_shape_features(memory,{state.gp[1]},{call.target},ids,count,output,fp,state.x87_depth,observed);}
-        catch(const std::exception&error){publish();throw std::runtime_error(context(call,state)+": "+error.what());}
-        catch(...){publish();throw;}
-        publish();state.gp[4]=sp+16u;
+        if(frame) {
+            // The real pair frame must consume its arguments and return word
+            // at the original operations, including on interrupted accesses.
+            frame(*live,call.target,policy.stack_first);
+        } else {
+            const auto expected_return=call.instruction==0x30e96du?0x30e970u:0x30e988u;
+            require(word(memory,sp)==expected_return,
+                "Native TU1.5 contact features require their actual return packet");
+            const auto ids=word(memory,sp+4u),count=word(memory,sp+8u),output=word(memory,sp+12u);
+            NativeTu15PhysicsFrameFp fp{state.floating_point->x87_control_word,state.x87_status,state.floating_point->mxcsr};
+            const auto publish=[&]{state.floating_point=SourcePhysicsFactoryFloatingPoint{fp.control_word,fp.mxcsr};state.x87_status=fp.status;};
+            const SourcePhysicsContactRecordObserver observed=[&](const auto&event){
+                if(policy.instruction)policy.instruction(event.instruction);
+                if(observer)observer(event);
+            };
+            try{native_tu15_contact_shape_features(memory,{state.gp[1]},{call.target},ids,count,output,fp,state.x87_depth,observed);}
+            catch(const std::exception&error){publish();throw std::runtime_error(context(call,state)+": "+error.what());}
+            catch(...){publish();throw;}
+            publish();state.gp[4]=sp+16u;
+        }
     }catch(...){std::lock_guard lock(bindings_mutex);if(activity)++activity->refusals;throw;}
     {
         std::lock_guard lock(bindings_mutex);if(activity){++activity->completed;

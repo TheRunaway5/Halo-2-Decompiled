@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_search.hpp"
 #include "halo2/source_weapon_animation_query_symbols_tu15.hpp"
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 
@@ -138,16 +139,25 @@ template<class State,bool Observed> struct Frame {
                 g[ecx]=read(0x1e34d6u,stack(0x1cu));
                 return;
             }
-            push(0x1e34a1u,8);
-            access(0x1e34a3u);
-            const auto symbol=source_weapon_animation_scoped_query_symbol_tu15(s.memory,g[edi]);
-            native_two_bone_solve::push_word(s,0x1e34a3u,symbol);
-            after_access();
-            pc(0x1e34a4u);g[eax]=flags.plus(g[eax],4,4);
-            push(0x1e34a7u,g[eax]);
-            write(0x1e34a8u,stack(0x60u),g[esi],2);
-            write(0x1e34adu,stack(0x62u),g[esi],2);
-            call(0x1e34b2u,query);
+            const auto direct = [&] {
+                if constexpr (Observed) return false;
+                if (!cursor || resumed_trace || !native_frame_search::Provider::current) return false;
+                const auto symbol = source_weapon_animation_scoped_query_symbol_tu15(s.memory, g[edi]);
+                return native_frame_search::invoke(s, g, flags, g, {g[eax] + 4, symbol, 8, 0x1e34b7},
+                    {stack(0x54), 2, {g[esi], g[esi]}, 2});
+            };
+            if (!direct()) {
+                push(0x1e34a1u,8);
+                access(0x1e34a3u);
+                const auto symbol=source_weapon_animation_scoped_query_symbol_tu15(s.memory,g[edi]);
+                native_two_bone_solve::push_word(s,0x1e34a3u,symbol);
+                after_access();
+                pc(0x1e34a4u);g[eax]=flags.plus(g[eax],4,4);
+                push(0x1e34a7u,g[eax]);
+                write(0x1e34a8u,stack(0x60u),g[esi],2);
+                write(0x1e34adu,stack(0x62u),g[esi],2);
+                call(0x1e34b2u,query);
+            }
             pc(0x1e34b7u);test(g[eax]);
             pc(0x1e34b9u);
             if(!flags.zf) {
@@ -209,36 +219,70 @@ template<class State,bool Observed> struct Frame {
         else test(g[reg]);
         pc(sites.next());
     }
+    bool direct_root(Sites &sites, const Selection &selection) {
+        if constexpr (Observed) return false;
+        if (!cursor || resumed_trace || !native_frame_search::Provider::current) return false;
+        const auto operand = selection.root_operand;
+        auto entry_regs = g;
+        auto table = g[ebp], key = default_symbol;
+        unsigned call_index = 3;
+        native_frame_search::Saved saved;
+        switch (selection.root) {
+            case Root::first_graph:
+                key = g[ebp];
+                table = g[ebx] + graph_reference;
+                saved = {stack(0x54), 1, {table}};
+                call_index = 5;
+                break;
+            case Root::saved_reference:
+                key = selection.default_root ? default_symbol : g[ebp];
+                table = g[operand.destination];
+                break;
+            case Root::overlay_with_graph:
+                key = g[operand.destination];
+                table = entry_regs[ebp] = g[ebx] + graph_reference;
+                call_index = 4;
+                break;
+            case Root::saved_overlay: key = g[operand.destination]; break;
+            case Root::default_overlay: break;
+        }
+        const auto next = 0x1e0000u + sites.position[call_index] + 5;
+        if (!native_frame_search::invoke(s, g, flags, entry_regs, {table, key, 20, next}, saved)) return false;
+        sites.position += call_index + 1;
+        return true;
+    }
     template<class Query> bool query_root(Sites &sites,const Selection &selection,Query &query) {
         const auto operand=selection.root_operand;
         if(operand.offset)load_stack(sites,operand);
-        push(sites.next(),0x14u);
-        switch(selection.root) {
-            case Root::first_graph:
-                pc(sites.next());g[eax]=g[ebx]+graph_reference;
-                push(sites.next(),g[ebp]);
-                push(sites.next(),g[eax]);
-                write(sites.next(),stack(0x60u),g[eax]);
-                break;
-            case Root::saved_reference:
-                push(sites.next(),selection.default_root?default_symbol:g[ebp]);
-                push(sites.next(),g[operand.destination]);
-                break;
-            case Root::overlay_with_graph:
-                push(sites.next(),g[operand.destination]);
-                pc(sites.next());g[ebp]=g[ebx]+graph_reference;
-                push(sites.next(),g[ebp]);
-                break;
-            case Root::saved_overlay:
-                push(sites.next(),g[operand.destination]);
-                push(sites.next(),g[ebp]);
-                break;
-            case Root::default_overlay:
-                push(sites.next(),default_symbol);
-                push(sites.next(),g[ebp]);
-                break;
+        if (!direct_root(sites, selection)) {
+            push(sites.next(),0x14u);
+            switch(selection.root) {
+                case Root::first_graph:
+                    pc(sites.next());g[eax]=g[ebx]+graph_reference;
+                    push(sites.next(),g[ebp]);
+                    push(sites.next(),g[eax]);
+                    write(sites.next(),stack(0x60u),g[eax]);
+                    break;
+                case Root::saved_reference:
+                    push(sites.next(),selection.default_root?default_symbol:g[ebp]);
+                    push(sites.next(),g[operand.destination]);
+                    break;
+                case Root::overlay_with_graph:
+                    push(sites.next(),g[operand.destination]);
+                    pc(sites.next());g[ebp]=g[ebx]+graph_reference;
+                    push(sites.next(),g[ebp]);
+                    break;
+                case Root::saved_overlay:
+                    push(sites.next(),g[operand.destination]);
+                    push(sites.next(),g[ebp]);
+                    break;
+                case Root::default_overlay:
+                    push(sites.next(),default_symbol);
+                    push(sites.next(),g[ebp]);
+                    break;
+            }
+            call(sites.next(),query);
         }
-        call(sites.next(),query);
         if(selection.compare_with_ebp) {
             pc(sites.next());g[ebp]=flags.logic(0,4);
         }
@@ -248,6 +292,16 @@ template<class State,bool Observed> struct Frame {
     template<class Query>
     void query_child(Sites &sites,StackOperand symbol,unsigned stride,Query &query) {
         if(symbol.offset)load_stack(sites,symbol);
+        if constexpr (!Observed) {
+            if (cursor && !resumed_trace && native_frame_search::Provider::current) {
+                const auto key = symbol.offset ? g[symbol.destination] : default_symbol;
+                const auto next = 0x1e0000u + sites.position[4] + 5;
+                if (native_frame_search::invoke(s, g, flags, g, {g[eax] + 4, key, stride, next})) {
+                    sites.position += 5;
+                    return;
+                }
+            }
+        }
         push(sites.next(),stride);
         push(sites.next(),symbol.offset?g[symbol.destination]:default_symbol);
         pc(sites.next());g[eax]=flags.plus(g[eax],4,4);

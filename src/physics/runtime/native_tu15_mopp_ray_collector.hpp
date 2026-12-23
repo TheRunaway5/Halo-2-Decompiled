@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_mopp_ray.hpp"
 #include "physics/runtime/native_tu15_mopp_ray_scale_tail.hpp"
 #include <bit>
 
@@ -9,7 +10,7 @@ enum class Continuation {
     original, done, alternate, read_key, read_filter, read_collection_table, push_shape_output,
     push_shape_key, set_shape_receiver, read_output, read_shape_table, save_parent, read_parent_value,
     save_parent_value, read_collector, push_collector, resolve_query, push_query, resolve_ray,
-    push_ray, set_collector_receiver, save_shape, save_key, read_fraction
+    push_ray, set_collector_receiver, save_shape, save_key, read_fraction, returned
 };
 
 inline bool reference_collector() noexcept {
@@ -95,6 +96,8 @@ public:
         auto &g=s_.gp;
         if(!read(g[0]+0x64u,g[0]))return Continuation::original;
         if(!read(g[0],g[2]))return Continuation::read_collection_table;
+        if(const auto *p=native_frame_mopp_ray::Provider::current;
+           p && !reference_collector_provider() && p->invoke(p->context,s_,true))return Continuation::returned;
         g[1]=g[4]+0xa0u;
         if(const auto next=guarded_push(0x30b630u,g[1],
             Continuation::push_shape_output,Continuation::push_shape_key))return *next;
@@ -124,6 +127,8 @@ public:
         if(const auto next=guarded_store(0x30b67bu,g[4]+0x68u,g[1],
             Continuation::save_parent_value,Continuation::read_collector))return *next;
         if(!read(g[6]+0x5cu,g[1]))return Continuation::read_collector;
+        if(const auto *p=native_frame_mopp_ray::Provider::current;
+           p && !reference_collector_provider() && p->invoke(p->context,s_,false))return Continuation::returned;
         if(const auto next=guarded_push(0x30b682u,g[1],
             Continuation::push_collector,Continuation::resolve_query))return *next;
         g[1]=g[4]+0x64u;

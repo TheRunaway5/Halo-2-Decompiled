@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_callbacks.hpp"
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
 
@@ -21,26 +22,24 @@ template<class State, class Route> class Peek {
     Route &route;
     decltype(State::gp) &gp;
     decltype(State::flags) &flags;
+    native_frame_callbacks::Boundary<State> frame{{s, nullptr, 0x12f800, 0x12f903, 0}};
 
     std::uint32_t load(std::uint32_t pc, std::uint32_t address, unsigned width = 4) {
-        s.instruction_literal(pc);
-        return r(s.memory, address, width);
+        return width == 1 ? frame.byte(pc, address) : frame.read(pc, address);
     }
     void store(std::uint32_t pc, std::uint32_t address, std::uint32_t word) {
-        s.instruction_literal(pc);
-        w(s.memory, s.observe, pc, address, 4, word);
+        frame.store(pc, address, word);
     }
     void push(std::uint32_t pc, std::uint32_t value) {
-        s.instruction_literal(pc);
-        s.push(pc, value);
+        frame.push(pc, value);
     }
     void pop(std::uint32_t pc, unsigned reg) {
-        s.instruction_literal(pc);
-        gp[reg] = s.pop();
+        gp[reg] = frame.pop(pc);
     }
-    void child(std::uint32_t pc, std::uint32_t next, std::uint32_t target) {
+    bool child(std::uint32_t pc, std::uint32_t next, std::uint32_t target) {
         push(pc, next);
         route(s, target, pc, false);
+        return frame.admitted();
     }
     std::uint32_t row(unsigned offset) const { return gp[esi] + offset; }
     __m128 scalar(std::uint32_t pc, std::uint32_t address) {
@@ -92,34 +91,36 @@ template<class State, class Route> class Peek {
         }
     }
 
-    void bitmap_candidate() {
+    std::uint32_t bitmap_candidate() {
         const auto bits = load(0x12f836u, row(0xfu), 1);
         if (!flags.logic(bits & 2u, 1)) {
             gp[ebx] = load(0x12f83cu, row(0x50u));
-            return;
+            return 0;
         }
         s.set(eax, load(0x12f844u, 0x4f2d4bu, 1), 1, 0);
         if (flags.logic(gp[eax], 1)) {
             gp[ecx] = load(0x12f84du, row(0x17u), 1);
-            child(0x12f851u, 0x12f856u, 0x12f7c0u);
+            if (!child(0x12f851u, 0x12f856u, 0x12f7c0u)) return 0x12f856;
             if (flags.logic(gp[eax], 1)) {
                 if (flags.logic(gp[edx], 1)) {
                     gp[ebx] = flags.logic(0, 4);
                 } else {
                     gp[eax] = gp[esi];
-                    child(0x12f867u, 0x12f86cu, 0x12f470u);
+                    if (!child(0x12f867u, 0x12f86cu, 0x12f470u)) return 0x12f86c;
                     gp[ebx] = gp[eax];
                 }
-                return;
+                return 0;
             }
         }
         paged_bitmap();
+        return 0;
     }
 
 public:
     Peek(State &state, Route &children) : s(state), route(children), gp(state.gp), flags(state.flags) {}
 
-    void run() {
+    std::uint32_t run() {
+        if (!frame.admitted()) return native_frame_callbacks::none;
         auto &x = s.xmm;
         s.set(eax, load(0x12f800u, 0x474da1u, 1), 1, 0);
         push(0x12f805u, gp[ebx]);
@@ -137,7 +138,9 @@ public:
         const auto software_mask = flags.logic(gp[edx] & 1u, 1);
         s.set(edx, software_mask, 1, 0);
         if (software_mask) x[0] = _mm_setzero_ps();
-        bitmap_candidate();
+        // A format or software-resource child can change the observer.
+        // Resume at its return address without issuing the call again.
+        if (const auto next = bitmap_candidate()) return next;
 
         gp[edx] = load(0x12f8eeu, 0x4f2d58u);
         const auto epoch = load(0x12f8f4u, row(0x70u));
@@ -149,30 +152,21 @@ public:
             gp[eax] = gp[ebx];
         }
         pop(0x12f902u, ebx);
-        s.instruction_literal(0x12f903u);
-        (void)s.pop();
+        frame.finish(0x12f903);
+        return 0;
     }
 };
 
 template<class State, class Route>
-bool bridge_peek(State &state, Route route) {
+std::uint32_t bridge_peek(State &state, Route route) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     static const bool reference = native_small_queries_detail::flag("HALO2_REFERENCE_BITMAP_RESIDENCY");
-    if (reference || state.image != SourcePhysicsContactImage::TitleUpdate15) return false;
-    if (state.services.instruction) {
-        const auto *cursor = state.live_instruction_cursor();
-        if (!cursor || !state.literal_service_sites ||
-            (cursor->first_trace && *cursor->first_trace) ||
-            (cursor->second_trace && *cursor->second_trace) ||
-            (state.observe && !cursor->observation_only_stores))
-            return false;
-    }
-    Peek<State, Route>{state, route}.run();
-    return true;
+    if (reference) return native_frame_callbacks::none;
+    return Peek<State, Route>{state, route}.run();
 #else
     (void)state;
     (void)route;
-    return false;
+    return native_frame_callbacks::none;
 #endif
 }
 

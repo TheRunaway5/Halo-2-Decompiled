@@ -296,11 +296,18 @@ struct particle_swarm_step_flocking {
 
             const std::uint32_t pflags = memory.load32(Access::def_flags_particle_read, def + offsetof(SwarmDefinition, eval_flags));
             const std::uint32_t ctx_f2 = memory.load32(Access::ctx_field2_particle_read, sp + 0xbcu);
-            abi.push_eval_ctx_buf();
-            const std::uint32_t ctx_mask_p = memory.load32(Access::ctx_mask_particle_read, abi.esp_val() + 0xb8u);
-            abi.push_particle_for_eval();
-            const std::uint32_t ctx_owner_p = memory.load32(Access::ctx_owner_particle_read, abi.esp_val() + 0xc0u);
-            abi.finish_particle_eval(ctx_f2, ctx_mask_p, pflags, ctx_owner_p, kEvalPerParticleMask, kEvalContextInitTarget);
+            const auto evaluated = [&] {
+                if constexpr (requires { abi.evaluate_particle_inputs(pflags, ctx_f2); })
+                    return abi.evaluate_particle_inputs(pflags, ctx_f2);
+                return false;
+            };
+            if (!evaluated()) {
+                abi.push_eval_ctx_buf();
+                const std::uint32_t ctx_mask_p = memory.load32(Access::ctx_mask_particle_read, abi.esp_val() + 0xb8u);
+                abi.push_particle_for_eval();
+                const std::uint32_t ctx_owner_p = memory.load32(Access::ctx_owner_particle_read, abi.esp_val() + 0xc0u);
+                abi.finish_particle_eval(ctx_f2, ctx_mask_p, pflags, ctx_owner_p, kEvalPerParticleMask, kEvalContextInitTarget);
+            }
 
             const std::uint32_t post_mask = memory.load32(Access::ctx_mask_post_eval_read, sp + 0xb4u);
             const std::uint32_t next_h = memory.load32(Access::particle_next_handle_read, particle + offsetof(SwarmParticle, next_handle));

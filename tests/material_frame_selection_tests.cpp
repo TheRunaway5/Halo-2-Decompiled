@@ -33,6 +33,30 @@ int main() {
  materials[0].environment_pass=shared;materials[4].world_bloom_passes.push_back(shared);
  materials[6].world_overlays_before.push_back(nested);
  materials[2].planar_fog_pass=std::make_shared<Material>();
+ {
+  MaterialFrameSelection selection(materials);
+  for(unsigned i:{0u,4u,6u})require(!selection.independent(i));
+  for(unsigned i:{1u,2u,3u,5u,7u})require(selection.independent(i));
+  materials[7].environment_pass=nested;
+  selection.begin_frame(materials);
+  require(!selection.independent(7));
+  materials[7].environment_pass.reset();
+  selection.begin_frame_with_detach_only_pass_graph(materials);
+  require(!selection.independent(7));
+  selection.begin_frame(materials);
+  require(selection.independent(7));
+  Material empty;
+  require(!MaterialFrameSelection::has_forward_work(empty));
+  empty.forward_pass=true;
+  require(!MaterialFrameSelection::has_forward_work(empty));
+  empty.environment_pass=nested;
+  require(MaterialFrameSelection::has_forward_work(empty));
+  empty.environment_pass.reset();
+  empty.animation.overlays.emplace_back();
+  require(MaterialFrameSelection::has_forward_work(empty));
+  empty.forward_pass=false;
+  require(!MaterialFrameSelection::has_forward_work(empty));
+ }
  {MaterialFrameSelection selection(materials);selection.add(0);require(selection.roots()==std::vector<unsigned>({0,4,6}));}
  {MaterialFrameSelection selection(materials);selection.add(4);selection.add(7);require(selection.roots()==std::vector<unsigned>({0,4,6,7}));}
  {MaterialFrameSelection selection(materials);selection.add(2);require(selection.roots()==std::vector<unsigned>({2}));}
@@ -72,6 +96,42 @@ int main() {
   bool rejected=false;
   try{selection.add(replacement,&invalid);}catch(const FormatError&){rejected=true;}
   require(rejected);
+ }
+ {
+  // Draw boundaries may split a single material, and sorting a private
+  // grouping must leave the next view's immutable input in source order.
+  std::vector<Vertex> vertices(21);
+  for(unsigned i=0;i<vertices.size();++i) {
+   auto &v=vertices[i];
+   v.material=i<18?2:3;
+   v.bsp_cluster=-1;
+   v.lightmap=i>=3 && i<15;
+   v.source_section=i>=6 && i<15;
+   v.source_part=i>=9 && i<12;
+  }
+  ModelMaterialRuns retained;
+  for(const auto& v:vertices)retained.append(v.material);
+  retained.publish(vertices);
+  std::vector<detail::FrameGeometryRun> expected,grouped;
+  detail::append_geometry_runs(expected,vertices,true);
+  require(expected.size()==7 && retained.append_geometry(vertices,grouped,true));
+  std::ranges::reverse(grouped);
+  require(retained.append_geometry(vertices,grouped,false));
+  require(grouped.size()==expected.size()*2);
+  for(unsigned n=0;n<expected.size();++n) {
+   const auto& next=grouped[n+expected.size()];
+   require(next.first==expected[n].first && next.count==expected[n].count);
+  }
+  auto other=vertices;
+  require(!retained.append_geometry(other,grouped,false));
+  require(!retained.append_geometry(std::span(vertices).subspan(3),grouped,true));
+  require(grouped.size()==expected.size()*2);
+  other[17].bsp_cluster=1;
+  retained.publish(other);
+  bool rejected=false;
+  try{retained.append_geometry(other,grouped,true);}catch(const FormatError&){rejected=true;}
+  require(rejected && grouped.size()==expected.size()*2);
+  require(retained.append_geometry(other,grouped,false));
  }
  // A retained selection must refresh after any live topology change.
  materials[4].world_bloom_passes.clear();MaterialFrameSelection selection(materials);selection.add(0);

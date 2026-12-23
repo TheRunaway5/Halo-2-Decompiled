@@ -84,27 +84,41 @@ void store(State& state, std::uint32_t site, std::uint32_t address, unsigned wid
     }
 }
 
-} // namespace detail
-
-template<bool Literal, X87Status Status, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15,
-         bool SplitIntegerRead = false, class State>
-void run(State& state) {
+// The ordinary port retires each conversion after the provider has accepted
+// its store. The bounded port is for an already admitted, callback-free
+// TU1.5 stack. Its stores cannot fault, so no FP rollback is needed.
+template<bool Literal, X87Status Status, SourcePhysicsContactImage Image, bool SplitIntegerRead,
+         bool Bounded, class State, class Port>
+void execute(State& state, Port& port) {
     using namespace native_object_tick_detail::boundary;
     namespace X87 = native_live_support::x87;
     constexpr auto pc = native_crt_image::Addresses<Image>::crt;
-    Port<State, true, Literal> port{state, nullptr, nullptr, {}};
-    auto& g = port.gp;
-    auto& flags = port.flags;
+    auto& g = state.gp;
+    auto& flags = state.flags;
     auto& stack = state.fp;
-
-    const auto read = [&](unsigned offset) { return physics_step_detail::r(state.memory, g[esp] + offset); };
+    const auto read = [&](unsigned offset) {
+        if constexpr (Bounded) return port.read(g[esp] + offset);
+        else return physics_step_detail::r(state.memory, g[esp] + offset);
+    };
+    const auto put = [&](std::uint32_t site, unsigned offset, unsigned width, auto convert) {
+        if constexpr (Bounded) {
+            static_assert(Status == X87Status::StoreRounding && Literal && !SplitIntegerRead &&
+                          Image == SourcePhysicsContactImage::TitleUpdate15);
+            const auto value = convert(stack.st(0));
+            port.write(g[esp] + offset, width, value.bits);
+            stack.status = (stack.status & ~0x200u) | (value.rounded_up ? 0x200u : 0u);
+        } else detail::store<Status>(state, pc(site), g[esp] + offset, width, convert);
+    };
     const auto store_single = [&](std::uint32_t site, unsigned offset) {
         port.at(pc(site));
-        detail::store<Status>(state, pc(site), g[esp] + offset, 4u, X87::store_single);
+        put(site, offset, 4u, X87::store_single);
     };
 
     port.at(pc(0x32cc0cu));
-    native_crt_stack::push(state, pc(0x32cc0cu), g[ebp]);
+    if constexpr (Bounded) {
+        port.write(g[esp] - 4u, 4u, g[ebp]);
+        g[esp] -= 4u;
+    } else native_crt_stack::push(state, pc(0x32cc0cu), g[ebp]);
     port.at(pc(0x32cc0du));
     g[ebp] = g[esp];
     port.at(pc(0x32cc0fu));
@@ -115,13 +129,15 @@ void run(State& state) {
     stack.push(stack.st(0));
     store_single(0x32cc17u, 0x18u);
     port.at(pc(0x32cc1bu));
-    detail::store<Status>(state, pc(0x32cc1bu), g[esp] + 0x10u, 8u, X87::store_int64);
+    put(0x32cc1bu, 0x10u, 8u, X87::store_int64);
     stack.pop();
     port.at(pc(0x32cc1fu));
     std::uint64_t saved_integer;
     if constexpr (SplitIntegerRead) {
         const auto low = read(0x10u);
         saved_integer = low | (std::uint64_t(read(0x14u)) << 32u);
+    } else if constexpr (Bounded) {
+        saved_integer = port.template read<std::uint64_t>(g[esp] + 0x10u);
     } else {
         saved_integer = detail::read_integer(state.memory, g[esp] + 0x10u);
     }
@@ -175,8 +191,25 @@ void run(State& state) {
     }
     port.at(pc(0x32cc7fu));
     g[esp] = g[ebp];
-    g[ebp] = state.pop();
-    port.ret(pc(0x32cc80u), 0u);
+    if constexpr (Bounded) {
+        g[ebp] = read(0u);
+        g[esp] += 4u;
+        port.at(pc(0x32cc80u));
+        (void)read(0u);
+        g[esp] += 4u;
+    } else {
+        g[ebp] = state.pop();
+        port.ret(pc(0x32cc80u), 0u);
+    }
+}
+
+} // namespace detail
+
+template<bool Literal, X87Status Status, SourcePhysicsContactImage Image = SourcePhysicsContactImage::TitleUpdate15,
+         bool SplitIntegerRead = false, class State>
+void run(State& state) {
+    native_object_tick_detail::boundary::Port<State, true, Literal> port{state, nullptr, nullptr, {}};
+    detail::execute<Literal, Status, Image, SplitIntegerRead, false>(state, port);
 }
 
 } // namespace halo2::native_crt_ftol2

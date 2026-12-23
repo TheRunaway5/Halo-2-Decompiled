@@ -161,6 +161,9 @@ struct Entry : Frame<State> {
         scratch = this->flags.logic(0xffffffffu, 4);
         this->store(0x1ad8f9u, stack + 0x24u, 4, u(_mm_cvtss_f32(x[0])));
         this->store(0x1ad8ffu, stack + 0x44u, 4, scratch);
+        if constexpr (requires { typename State::FrameFiring; }) {
+            if (State::FrameFiring::no_candidate(this->state)) return;
+        }
         this->push(0x1ad903u, query);
         this->push(0x1ad904u, lookup);
         this->push(0x1ad905u, accumulator);

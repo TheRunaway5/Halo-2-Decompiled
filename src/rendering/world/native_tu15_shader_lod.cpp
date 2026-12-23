@@ -17,11 +17,13 @@ void ordinary(std::uint32_t group) {
     if(group==0x5052544du||group==0x70727433u)
         throw std::invalid_argument("Native1BF30 dynamic shader requires its original service owner");
 }
-std::uint32_t lod_block(const SourcePhysicsContactMemory& m,std::uint32_t tags,std::uint32_t shader) {
-    const auto definition=word(m,tags+16u*(shader&65535u)+8u);
+std::uint32_t definition_block(const SourcePhysicsContactMemory& m,std::uint32_t tags,std::uint32_t definition) {
     const auto template_id=word(m,word(m,definition+0x24u));
     const auto template_definition=word(m,tags+16u*(template_id&65535u)+8u);
     return word(m,template_definition+0x5cu);
+}
+std::uint32_t lod_block(const SourcePhysicsContactMemory& m,std::uint32_t tags,std::uint32_t shader) {
+    return definition_block(m,tags,word(m,tags+16u*(shader&65535u)+8u));
 }
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 using Scalar=__m128;
@@ -37,13 +39,20 @@ bool at_least(Scalar metric,Scalar threshold) {
 NativeTu15ShaderLod1bf30 detail::command_shader_lod(const SourcePhysicsContactMemory& m,
     std::uint32_t bias,std::uint32_t shader,std::uint32_t metric_bits,NativeTu15PhysicsFrameFp& fp,
     CommandArithmeticPolicy policy,std::uint32_t* selected_block) {
+    return command_shader_lod(m,bias,shader,metric_bits,fp,policy,selected_block,nullptr);
+}
+NativeTu15ShaderLod1bf30 detail::command_shader_lod(const SourcePhysicsContactMemory& m,
+    std::uint32_t bias,std::uint32_t shader,std::uint32_t metric_bits,NativeTu15PhysicsFrameFp& fp,
+    CommandArithmeticPolicy policy,std::uint32_t* selected_block,ResolvedCommandLod* resolved) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
-    const auto tags=word(m,0x4f0414u);
+    if(policy!=CommandArithmeticPolicy::RetainedSse)resolved=nullptr;
+    const auto tags=resolved?resolved->tags:word(m,0x4f0414u);
+    // The group index is signed even though the definition index is unsigned.
     const auto group_at=tags+16u*std::uint32_t(std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(shader))));
     ordinary(word(m,group_at));
-    const auto block=lod_block(m,tags,shader);
+    const auto block=resolved?definition_block(m,tags,resolved->definition):lod_block(m,tags,shader);
     const auto count=word(m,block);
-    auto arithmetic=fp;std::uint32_t index{};
+    auto arithmetic=fp;std::uint32_t index{},rows{};
     {
         CommandArithmeticScope environment(arithmetic,policy);
         auto metric=scalar(metric_bits);
@@ -54,7 +63,6 @@ NativeTu15ShaderLod1bf30 detail::command_shader_lod(const SourcePhysicsContactMe
             metric=mul(scalar(word(m,0x492348u+4u*bias)),metric);
             // The retained bank has no callbacks or stores during the scan.
             // Do not fetch the row pointer for an empty or bias-free scan.
-            std::uint32_t rows{};
             while(signed_word(index)<signed_word(count)) {
                 if(policy==CommandArithmeticPolicy::Full) {
                     ordinary(word(m,group_at));
@@ -68,10 +76,15 @@ NativeTu15ShaderLod1bf30 detail::command_shader_lod(const SourcePhysicsContactMe
     const auto upper=signed_word(count-1u),scan=signed_word(index);
     const auto final=scan>upper?upper:scan;
     if(selected_block)*selected_block=block;
+    if(resolved) {
+        resolved->count=count;
+        if(bias!=5u && signed_word(count)>0)resolved->rows=rows;
+        else resolved->rows.reset();
+    }
     arithmetic.control_word=fp.control_word;fp=arithmetic;
     return {final,final<signed_word(count),{scan,final}};
 #else
-    (void)m;(void)bias;(void)shader;(void)metric_bits;(void)fp;(void)policy;(void)selected_block;
+    (void)m;(void)bias;(void)shader;(void)metric_bits;(void)fp;(void)policy;(void)selected_block;(void)resolved;
     throw std::invalid_argument("Exact native1BF30 arithmetic backend unavailable");
 #endif
 }

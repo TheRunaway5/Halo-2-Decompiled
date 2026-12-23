@@ -125,10 +125,20 @@ int main(int argc,char** argv)try {
     SourceBspRangeGeometry model_ranges;model_ranges.subpart_count=1;model_ranges.subparts.resize(1);
     model_ranges.bounds.push_back({{0,0,-2},.5f,0});
     unsigned shared_histories{};
-    for(bool bsp_first:{false,true})for(unsigned initial_mask:{0u,1u})for(unsigned variant=0;variant<4;++variant) {
+    // A leading BSP leaves two consecutive model entries. A middle BSP
+    // breaks their sequence, including when the original owns that entry.
+    // The four-node histories have three unused products that 45372 must
+    // still compose, even if the current mask already contains bit zero.
+    for(unsigned count:{1u,4u})for(bool bsp_first:{false,true})
+    for(unsigned initial_mask:{0u,1u})for(unsigned variant=0;variant<4;++variant) {
         const auto context=variant==3?ctx:main_context;
         const auto shared=variant==3?mask:main_mask;
         const auto setup=[&] {
+            put(body+0x114u,52u*count,2);put(model+0x48u,count);
+            for(unsigned n=1;n<count;++n) {
+                floats(body+0x200u+n*52u,{1,1,0,0,0,1,0,0,0,1,float(n),0,0});
+                floats(inverse+0x28u+n*96u,{1,1,0,0,0,1,0,0,0,1,0,float(n),0});
+            }
             put(0x4cd3a0u,context);put(context,collect);put(context+0x2a78u,0);put(context+0x2a7cu,0);
             put(0x4cd39cu,3);put(0x4cd398u,3);put(shared,initial_mask);put(shared+4u,0);
             for(unsigned i=0;i<3;++i) {

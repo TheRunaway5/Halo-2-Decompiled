@@ -17,6 +17,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/multiplayer/native_tu15_item_points_systems.hpp"
+#include "physics/runtime/native_tu15_frame_kind_slot.hpp"
 #include <limits>
 #include <stdexcept>
 
@@ -146,8 +147,13 @@ template<class State,class Children,class Dispatch> struct Adapter : Port<State>
     std::uint32_t engine_answer(Kept &kept,std::uint32_t method){routed(0x15d949u,0x15d94bu,method,0u,kept);return this->gp[eax];}   // CALL [EAX]
     std::uint32_t spawn_answer(Kept &kept,std::uint32_t answer) {                                        // LEA EDI,[EBP+4]; PUSH 4; MOV EDX,EAX; CALL 15CAB0
         auto &gp=this->gp;
-        gp[edi]=kept.point_address+logic::point::spawn;put(0x15d94eu,logic::spawn_kind);gp[edx]=answer;
-        routed(0x15d952u,0x15d957u,0x15cab0u,4u,kept);
+        gp[edi]=kept.point_address+logic::point::spawn;
+        if (native_frame_kind_slot::transfer(*this,answer,logic::spawn_kind)) {
+            refresh(kept);
+        } else {
+            put(0x15d94eu,logic::spawn_kind);gp[edx]=answer;
+            routed(0x15d952u,0x15d957u,0x15cab0u,4u,kept);
+        }
         if(gp[eax]==logic::none)this->reached(Branch::unspawned);
         return gp[eax];
     }

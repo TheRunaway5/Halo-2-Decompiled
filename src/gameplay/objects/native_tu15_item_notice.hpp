@@ -11,6 +11,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/objects/native_tu15_item_notice_systems.hpp"
+#include "physics/runtime/native_tu15_frame_item_detach.hpp"
 
 namespace halo2::native_item_notice_detail {
 using native_object_tick_detail::Trace;
@@ -55,8 +56,11 @@ template<class State,class Route> struct Adapter : Port<State> {
         }
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
-    void each(Kept &kept,std::uint32_t) {
-        this->call_routed(route,0x1d9f37u,0x1d9f3cu,0x315cb0u);
+    void each(Kept &kept,std::uint32_t item) {
+        this->call(0x1d9f37u,0x1d9f3cu,0x315cb0u,[&](State &state) {
+            if(this->trace || !native_frame_item_detach::complete(state,this->cursor,item))
+                route(state,0x315cb0u,0x1d9f37u);
+        });
         kept={this->gp[esi],this->gp[edi],this->gp[ebx]};
     }
     void run() {

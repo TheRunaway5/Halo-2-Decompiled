@@ -1,5 +1,8 @@
 #include "halo2/native_weapon_effect_dispatch_tu15.hpp"
 #include "native_tu15_sound_test_support.hpp"
+#ifdef HALO2_TEST_FRAME_RANGE
+#include "gameplay/weapons/native_tu15_frame_effect_reset_kernel.hpp"
+#endif
 #ifdef HALO2_NATIVE_RANDOM_RANGE_COMPILED_CALLERS
 #include "halo2/physics_live_support_tu15.hpp"
 #include "halo2/source_ai_frame_tu15.hpp"
@@ -48,6 +51,45 @@ void check_abi(const SourcePhysicsWorldRuntimeAbi &a,const Json &expected,std::u
 void check_stack(const SourcePhysicsContactMemory &m,const Json &raw) {
     const auto expected=unhex(raw);std::vector<std::byte> actual(expected.size());m.read(stack-64,actual);need(actual==expected,"Different original live/dead stack");
 }
+#ifdef HALO2_TEST_FRAME_RANGE
+void frame_range(const sound_test::Memory& storage,SourcePhysicsWorldRuntimeAbi abi,const Json& row) {
+    namespace frame=native_frame_effect_reset;
+    using Access=SourceRuntimeMemory::Access;
+    SourceRuntimeMemory bank;
+    const auto readonly=row.at("readonly")[0].get<std::uint32_t>();
+    for(const auto& [index,page]:storage.pages) {
+        const auto at=index<<12;
+        bank.mount(at,*page,at==readonly?Access::ReadOnly:Access::ReadWrite,"original RNG page");
+    }
+    const auto before=bank.checkpoint();
+    SourceRuntimeWriteSerial serial(bank,SourceRuntimeWriteSerial::Visibility::CallBoundary);
+    std::uint32_t pc{};
+    frame::Services services;
+    services.instruction=[&](std::uint32_t site){pc=site;};
+    const std::array sites{0x38846eu,0x21f590u,0x33b595u};
+    services.instruction_cursor={&pc,nullptr,nullptr,sites,std::this_thread::get_id(),
+                                 &services.instruction.target_type(),true};
+    const frame::Owner owner{bank,serial,&row,pc,stack-4096,stack+4096,
+        [](const void*,std::uint32_t,std::size_t) noexcept{return true;}};
+    const auto prior=abi;
+    frame::Scope scope(owner);
+    const bool accepted=frame::Provider::run(frame::Entry::range,bank,abi,services,{});
+    if(row.at("kind")!="base") {
+        need(!accepted && pc==0 && serial.load()==0 && bank.checkpoint()==before,
+             "Aliased or interrupted range modified the frame");
+        need(abi.gp==prior.gp && abi.x87_depth==prior.x87_depth && abi.x87_status==prior.x87_status &&
+             abi.eflags==prior.eflags && abi.xmm==prior.xmm,"Refused range changed caller state");
+        return;
+    }
+    need(accepted && pc==0x259e8 && serial.load()==row.at("stores").size(),"Range dispatch or store count");
+    check_abi(abi,row.at("expected"),row.at("flags_mask"));
+    check_stack(bank,row.at("expected").at("stack"));
+    auto expected=storage.clone();
+    for(const auto& store:row.at("stores"))expected.put32(store[1],store[3]);
+    for(const auto& [index,page]:expected.pages)
+        need(!std::memcmp(bank.view(index<<12,page->size()).data(),page->data(),page->size()),"Frame range memory");
+}
+#endif
 }
 int main(int argc,char **argv)try {
 #ifdef HALO2_NATIVE_RANDOM_RANGE_COMPILED_CALLERS
@@ -74,6 +116,9 @@ int main(int argc,char **argv)try {
         MemoryAccess m(storage,row.at("readonly")[0],row.at("readonly")[1]);
         SourcePhysicsWorldRuntimeAbi a{};a.gp=row.at("gp").get<decltype(a.gp)>();a.eflags=row.at("eflags");a.fs_base=0x76543210;load_fp(a,row.at("fp"));
         const auto before=a;auto expected_memory=storage.clone();unsigned stored{},called{},traced{};
+#ifdef HALO2_TEST_FRAME_RANGE
+        frame_range(storage,before,row);
+#endif
         const auto trace=unhex(row.at("trace_offsets"));
         SourcePhysicsContactRecordObserver observe=[&](const auto &event) {
             need(stored<row.at("stores").size(),"Different original state store count");const auto &expected=row.at("stores").at(stored++);

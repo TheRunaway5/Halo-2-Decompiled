@@ -11,6 +11,8 @@
 // HALO2_VERIFY_OBJECT_LIGHTS=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_fixed_queries.hpp"
+#include "physics/runtime/native_tu15_frame_light_model.hpp"
 #include "rendering/renderer/native_tu15_object_lights_systems.hpp"
 
 namespace halo2::native_object_lights_detail {
@@ -92,7 +94,10 @@ template<class State,class Dispatch,class Place,class Aim,class Hold> struct Ada
     std::uint32_t model_state(std::uint32_t object_handle,Kept &kept) {                                // LEA ESI,[ESP+C]; CALL 212C70; TEST AL,AL
         auto &gp=this->gp;
         gp[esi]=local(logic::local::state);gp[eax]=object_handle;
-        auto child=[&](State &v){dispatch(v,0x212c70u,0x118222u);};
+        auto child=[&](State &v) {
+            if(this->trace || !native_frame_light_model::complete(v,this->cursor,object_handle,kept.held))
+                dispatch(v,0x212c70u,0x118222u);
+        };
         this->call(0x118222u,0x118227u,0x212c70u,child);
         refresh(kept);
         this->test8(gp[eax]&0xffu);
@@ -102,7 +107,10 @@ template<class State,class Dispatch,class Place,class Aim,class Hold> struct Ada
     std::uint32_t type(std::uint32_t owner,std::uint32_t method,Kept &kept) {                         // CALL [EAX+18] (ECX the owner)
         auto &gp=this->gp;
         gp[ecx]=owner;
-        auto child=[&](State &v){dispatch(v,method,0x11826cu);};
+        auto child=[&](State &v) {
+            if (this->trace || !native_frame_fixed_queries::complete(v,this->cursor,0x11826cu,method))
+                dispatch(v,method,0x11826cu);
+        };
         this->call(0x11826cu,0x11826fu,method,child);
         refresh(kept);
         return gp[eax];

@@ -12,6 +12,7 @@
 // back. Each access publishes its original instruction.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "rendering/renderer/native_tu15_item_light_systems.hpp"
+#include "physics/runtime/native_tu15_frame_motion_vector.hpp"
 
 namespace halo2::native_item_light_detail {
 using native_object_tick_detail::Trace;
@@ -82,6 +83,18 @@ template<class State,class Settled,class Refresh,class Route> struct Adapter : P
         this->gp[ecx]=light_address;
         this->call(sites.refresh_call,sites.refresh_call+5u,0x315cb0u,refresh_child);
         return this->gp[esi];
+    }
+    bool try_hand(std::uint32_t object, std::uint32_t table) {
+        if (this->trace || extra) return false;
+        const auto vector = local(0);
+        if (!native_frame_motion_vector::complete(this->s,this->cursor,
+                {sites.hand_call,this->gp[esp],object,table,vector})) return false;
+        // The LEA and the setter leave the same pointer in EAX. Publish
+        // the cached caller registers as enter() would on a normal return.
+        this->gp[eax] = vector;
+        this->s.gp = this->gp;
+        this->s.flags = this->flags;
+        return true;
     }
     // LEA EAX,[ESP+10]; PUSH EAX.
     void handing(std::uint32_t){auto &gp=this->gp;gp[eax]=gp[esp]+0x10u;this->push(sites.hand_push,gp[eax]);extra=4u;}

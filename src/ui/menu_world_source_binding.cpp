@@ -114,6 +114,26 @@ MenuWorldSourceBinding MenuWorldSourceBindingCache::bind(MenuWorldSourceOwner ow
     const MenuWorldSourceConstants &constants) {
   return MenuWorldSourceBinding::bind(cache_,owner,std::move(draw),vertex_shader,vertex_class,constants,this);
 }
+static void copy_constants(MenuWorldSourceConstants& output,const MenuWorldSourceConstants& source,
+                           const MenuWorldSourceDraw& draw) {
+  std::memcpy(output.data(),source.data(),sizeof(source));
+  for(unsigned matrix=0;matrix<draw.object_rows.size();++matrix)
+    for(unsigned row=0;row<3;++row)
+      std::copy_n(draw.object_rows[matrix].begin()+row*4,4,output[50+matrix*3+row].begin());
+  const auto &compression=draw.geometry->compression_rows();
+  for(unsigned row=0;row<3;++row)
+    std::copy_n(compression.begin()+row*4,4,output[170+row].begin());
+}
+
+MenuWorldSourceBinding MenuWorldSourceBinding::with_constants(const MenuWorldSourceConstants& constants) const {
+  if(!draw_.geometry || !data_)throw FormatError("Cannot complete an unbound source draw");
+  auto result=*this;
+  auto uniforms=std::make_shared_for_overwrite<MenuWorldSourceConstants>();
+  copy_constants(*uniforms,constants,draw_);
+  result.constants_=std::move(uniforms);
+  return result;
+}
+
 MenuWorldSourceBinding MenuWorldSourceBinding::bind(const Cache &cache,MenuWorldSourceOwner owner,
     MenuWorldSourceDraw draw,std::uint32_t vertex_shader,unsigned vertex_class,
     const MenuWorldSourceConstants &constants,MenuWorldSourceBindingCache *bindings) {
@@ -160,13 +180,7 @@ MenuWorldSourceBinding MenuWorldSourceBinding::bind(const Cache &cache,MenuWorld
   }
   if(inputs->required_palette_rows>draw.object_rows.size())
     throw FormatError("source model bone index has no actual current palette matrix");
-  std::memcpy(uniforms->data(),constants.data(),sizeof(constants));
-  for(unsigned matrix=0;matrix<draw.object_rows.size();++matrix)
-    for(unsigned row=0;row<3;++row)
-      std::copy_n(draw.object_rows[matrix].begin()+row*4,4,(*uniforms)[50+matrix*3+row].begin());
-  const auto &compression=draw.geometry->compression_rows();
-  for(unsigned row=0;row<3;++row)
-    std::copy_n(compression.begin()+row*4,4,(*uniforms)[170+row].begin());
+  copy_constants(*uniforms,constants,draw);
   MenuWorldSourceBinding result;result.owner_=owner;result.draw_=std::move(draw);
   result.data_=std::move(inputs);result.constants_=std::move(uniforms);
   return result;

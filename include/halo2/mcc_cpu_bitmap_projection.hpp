@@ -3,6 +3,7 @@
 #include "halo2/physics_world_runtime.hpp"
 #include <memory>
 namespace halo2::private_cpu_bitmap {
+class InlineBitmapStamp;
 // World-owned CPU bitmap projection. World must enforce its completed,
 // exclusive executor/no-active-call/no-borrow gate before lifecycle methods.
 // Strict export and ownership-only prior-checkpoint recovery remain separate.
@@ -28,7 +29,9 @@ public:
                            const SourcePhysicsWorldRuntimeServices&,
                            const SourcePhysicsContactRecordObserver&);
 private:
-    unsigned stage_frame(TagHandle,unsigned canonical_root,unsigned frame,bool resource_only);
+    friend class InlineBitmapStamp;
+    unsigned stage_frame(TagHandle,unsigned canonical_root,unsigned frame,bool resource_only,
+                         InlineBitmapStamp* stamp=nullptr);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

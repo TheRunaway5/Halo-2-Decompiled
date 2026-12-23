@@ -13,6 +13,7 @@
 // HALO2_VERIFY_FUNCTION_SCALE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "rendering/shadows/native_tu15_light_scalar_transfer.hpp"
 #include "rendering/shadows/native_tu15_function_scale_systems.hpp"
 #include <emmintrin.h>
 
@@ -49,10 +50,10 @@ template<class State,class Route> struct Scale : Port<State> {
     using Access=logic::function_scale::Access;
     using Local=logic::function_scale::Local;
     using Kept=logic::function_scale::Kept;
-    Route &route;
+    Route &dispatch;
     // The bytes pushed below the return address (ECX's slot first).
     std::uint32_t depth{};bool multiplied{};
-    Scale(State &s,std::uint32_t *c,Trace<State> *t,Route &r):Port<State>(s,c,t,scale_edges),route(r){}
+    Scale(State &s,std::uint32_t *c,Trace<State> *t,Route &r):Port<State>(s,c,t,scale_edges),dispatch(r){}
     std::uint32_t local(Local)const{return this->gp[esp]+depth-4u;}
     void save(std::uint32_t pc,std::uint32_t value){this->push(pc,value);depth+=4u;}
     std::uint32_t instruction(Access a,std::uint32_t) {
@@ -101,10 +102,16 @@ template<class State,class Route> struct Scale : Port<State> {
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
     // LEA ECX,[ESP+8]; PUSH ECX; PUSH EAX; PUSH EDX; CALL BCB70.
-    void evaluate(std::uint32_t,Kept &kept) {
+    void evaluate(std::uint32_t function,Kept &kept) {
         auto &gp=this->gp;
-        gp[ecx]=local(Local::scale);save(0xc0753u,gp[ecx]);save(0xc0754u,gp[eax]);save(0xc0755u,gp[edx]);
-        this->call_routed(route,0xc0756u,0xc075bu,0xbcb70u);depth-=12u;
+        gp[ecx]=local(Local::scale);
+        const native_light_scalar_transfer::Function input{gp[edx],function,gp[ecx]};
+        if(native_light_scalar_transfer::evaluate(*this,input))this->reached(Branch::evaluated);
+        else {
+            save(0xc0753u,gp[ecx]);save(0xc0754u,gp[eax]);save(0xc0755u,gp[edx]);
+            auto &route=dispatch;
+            this->call_routed(route,0xc0756u,0xc075bu,0xbcb70u);depth-=12u;
+        }
         kept={gp[esi],gp[edi]};
     }
     // MULSS XMM0,XMM1, or MOVAPS XMM0,XMM1.

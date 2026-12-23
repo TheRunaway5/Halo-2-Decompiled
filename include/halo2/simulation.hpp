@@ -38,6 +38,7 @@
 namespace halo2 {
 class CampaignSourceRuntime;
 class MultiplayerSnapshotOrigin;
+struct MultiplayerState;
 constexpr float tick_seconds = 1.f / 30.f;
 constexpr float retail_gravity =
     4.1712594f; // XBE 0x4455D8, initialized by 0x1EB550.
@@ -320,6 +321,8 @@ public:
   float player_pitch() const { return player_pitch_; }
   const std::vector<Unit> &actors() const { return actors_; }
   const CollisionWorld &collision() const;
+  void set_forge_collision(std::shared_ptr<const CollisionWorld>);
+  const CollisionWorld *forge_collision() const;
   // The structure BSP's own collision, without scenery, devices or props.
   const CollisionWorld &structure_collision() const;
   std::size_t bsp() const { return bsp_; }
@@ -495,6 +498,7 @@ public:
 
 private:
   friend class MultiplayerMatch;
+  ReplicaCheckpoint capture_replica(const MultiplayerState &,const MultiplayerSnapshotOrigin *)const;
   friend class CampaignSourceRuntime;
   PreparedReplica prepare_replica(const ReplicaCheckpoint &,NativeAuthorityBoundary *parent);
   const std::shared_ptr<const int> checkpoint_identity_=std::make_shared<const int>(0);
@@ -537,6 +541,7 @@ private:
   std::vector<PropSandboxEvent> prop_events_;
   std::vector<PropRemoval> prop_removals_;
   void synchronize_props(bool force=false);
+  void compose_collision(bool fixed_changed, std::shared_ptr<const CollisionWorld> forge);
   Presentation presentation_;
   PlayerTrainingState training_;
   std::vector<TrainingEventDefinition> training_definitions_;

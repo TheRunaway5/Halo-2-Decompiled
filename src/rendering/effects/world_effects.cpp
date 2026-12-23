@@ -1,4 +1,5 @@
 #include "halo2/world_effects.hpp"
+#include "particle_material_owner.hpp"
 #include "halo2/source_particle_sprite_context.hpp"
 #include "halo2/source_effect_event.hpp"
 #include "halo2/particle_presentation.hpp"
@@ -34,6 +35,14 @@
 namespace halo2 {
 namespace {
 constexpr auto none = 0xffffffffu;
+bool reference_light_query() {
+  static const bool reference=[] {
+    for(const auto* name:{"HALO2_REFERENCE_LIGHT_SNAPSHOT","HALO2_REFERENCE_LIGHT_QUERY"})
+      if(const auto* value=std::getenv(name);value && *value && *value!='0')return true;
+    return false;
+  }();
+  return reference;
+}
 struct Packet {
   const Cache &cache;
   Tag tag;
@@ -101,9 +110,22 @@ AuthoredBasis location(const std::string &name, const WorldEffectFrame &f) {
   throw FormatError("World effect location has no native producer: " + name);
 }
 } // namespace
+std::optional<ParticleCollisionHit> world_particle_collision(const CollisionWorld &world,
+    std::uint32_t flags, Vec3 origin, Vec3 displacement, std::optional<ParticleCollisionHit> previous) {
+  const float distance = length(displacement);
+  if (!(distance > 0)) return previous;
+  const float limit = previous ? previous->fraction * distance : distance;
+  const auto hit = (flags & 4u) ? world.raycast(origin, displacement, limit)
+                               : world.raycast_without_forge(origin, displacement, limit);
+  if (!hit || (previous && hit->distance >= limit)) return previous;
+  const bool placed = hit->source.record == CollisionSurfaceIdentity::forge_record;
+  return ParticleCollisionHit{hit->distance / distance, hit->position, hit->normal, true,
+                              std::int16_t(hit->material), placed ? 3 : -1};
+}
 struct NativeWorldEffects::Impl {
   const Cache &cache;
   CollisionWorld collision;
+  std::optional<CollisionWorld> forge;
   ParticleCollisionQuery collision_service;
   std::uint32_t seed;
   SourceEffectRandom random_streams;
@@ -172,6 +194,7 @@ struct NativeWorldEffects::Impl {
   SourceEffectLightQueryState light_queries;
   std::array<SourceShadowSelectionCache,4> light_selection;
   SourceEffectLightQueryState source_light_queries;
+  SourceNativeLightQueryTu15 native_light_query;
   std::array<SourceShadowSelectionCache,4> source_light_selection;
   SourceEffectLightLifetimeWorld light_inputs(std::uint64_t t) const {
     return {light_world->resources->locations,light_world->resources->memberships,light_world->resources->terrain.bsps[0],
@@ -205,6 +228,7 @@ struct NativeWorldEffects::Impl {
     float radius{}, lifetime{}, decay{};
     std::uint64_t tick{};
     std::vector<Vertex> vertices;
+    bool on_forge{};
   };
   std::vector<Decal> decal_bank;
   struct SystemDefinition {
@@ -431,7 +455,7 @@ struct NativeWorldEffects::Impl {
     }
   }
   Impl(const Impl &o,SourceEffectRandom streams,ParticleCollisionQuery query)
-      :cache(o.cache),collision(o.collision),collision_service(std::move(query)),seed{},random_streams(streams),
+      :cache(o.cache),collision(o.collision),forge(o.forge),collision_service(std::move(query)),seed{},random_streams(streams),
        tick(o.tick),identity(o.identity),receipt_order(o.receipt_order),parents(o.parents),projectiles(o.projectiles),object_markers(o.object_markers),
        unavailable(o.unavailable),source_particle_effects(o.source_particle_effects),sounds(o.sounds),
        light_definitions(o.light_definitions),light_world(o.light_world?std::make_unique<LightWorld>(*o.light_world):nullptr),
@@ -706,9 +730,7 @@ struct NativeWorldEffects::Impl {
             else
               throw FormatError("Particle death requires a non-effect dispatcher");
           }
-          out.material = std::make_shared<const ParticleMaterial>(
-              cache.load_particle_material(out.render.particle_datum, 15, 0,
-                                           out.model?1:0));
+          out.material=particle_material_owner(cache,out.render.particle_datum,15,0,out.model?1:0);
           validate_particle_material(*out.material);
           if (out.material->vertex.classification != (out.model?1:7) &&
               (out.model || (out.material->vertex.classification != 8 && out.material->vertex.classification != 9)))
@@ -779,8 +801,17 @@ struct NativeWorldEffects::Impl {
     out.game_rate = seconds;
     return out;
   }
+  bool on_forge_surface(const WorldEffectFrame &frame) const {
+    if (!forge || !frame.terrain) return false;
+    // Source terrain decals have no render sections for collision-only
+    // instances. Confirm a contact on the actual face before supplementing
+    // the cache so a nearby stock wall never receives a duplicate mark.
+    const auto normal = unit(frame.normal);
+    const auto hit = forge->raycast(frame.position + normal * .01f, normal * -1.f, .02f);
+    return hit && !hit->backface && dot(hit->normal, normal) > .95f;
+  }
   void decal(std::uint32_t datum, const WorldEffectFrame &f, float modifier,
-             std::uint64_t at, std::set<std::uint32_t> &chain) {
+             std::uint64_t at, std::set<std::uint32_t> &chain, bool on_forge) {
     if (!f.terrain || datum == none)
       return;
     if (!chain.insert(datum).second)
@@ -798,7 +829,7 @@ struct NativeWorldEffects::Impl {
     const auto normal = unit(f.normal);
     unsigned overlaps{};
     for (const auto &existing : decal_bank)
-      if (existing.definition == datum &&
+      if (existing.definition == datum && existing.on_forge == on_forge &&
           length(existing.center - f.position) <=
               existing.radius + d.high * (d.rejection == 0 ? 1 : d.rejection))
         ++overlaps;
@@ -857,7 +888,7 @@ struct NativeWorldEffects::Impl {
               range(d.life_low, d.life_high),
               range(d.decay_low, d.decay_high),
               at,
-              {}};
+              {}, on_forge};
     const auto packed_color=source_decal_rgb(d.color_low,d.color_high,fraction());
     const Vec3 color{float((packed_color>>16)&255)/255.f,
                      float((packed_color>>8)&255)/255.f,float(packed_color&255)/255.f};
@@ -865,13 +896,14 @@ struct NativeWorldEffects::Impl {
       Vec3 world;
       float u, v;
     };
-    for (const auto &t : collision.triangles()) {
+    for (const auto &t : (on_forge ? *forge : collision).triangles()) {
+      if (!on_forge && t.source.record == CollisionSurfaceIdentity::forge_record) continue;
       const auto tn = unit(cross(t.b - t.a, t.c - t.a));
       if (dot(tn, normal) < .95f)
         continue;
       // Native triangle projection service. The source BSP polygon traversal
       // remains a distinct owner; clipping never spans an empty triangle.
-      if (std::abs(dot(t.a - f.position, normal)) > radius)
+      if (std::abs(dot(t.a - f.position, normal)) > (on_forge ? .01f : radius))
         continue;
       std::vector<Point> polygon;
       for (auto v : {t.a, t.b, t.c}) {
@@ -920,11 +952,11 @@ struct NativeWorldEffects::Impl {
         decal_bank.erase(decal_bank.begin());
       decal_bank.push_back(std::move(out));
     }
-    decal(d.next, f, modifier, at, chain);
+    decal(d.next, f, modifier, at, chain, on_forge);
   }
   void begin_parts(Effect &e, Event &event, std::uint64_t t) {
       for (const auto &part : event.definition->parts) {
-        if(source_decal_cache && part.decal!=none)continue;
+        if(source_decal_cache && part.decal!=none && (!forge || !e.frame.terrain))continue;
         // Completed source/transport records retain the actual selector bit.
         // Host-only presentation keeps its existing path; its missing source
         // flag production is not replaced by a guessed default here.
@@ -961,9 +993,11 @@ struct NativeWorldEffects::Impl {
               source_effect_part_control(part.light_scale_a,part.light_scale_b,e.frame.scale_a,e.frame.scale_b)});
           continue;
         }
+        const bool on_forge = part.decal!=none && on_forge_surface(marker);
+        if(source_decal_cache && part.decal!=none && !on_forge)continue;
         std::set<std::uint32_t> chain;
         decal(part.decal, marker, range(part.radius_low, part.radius_high), t,
-              chain);
+              chain, on_forge);
         }
       }
   }
@@ -1026,10 +1060,33 @@ NativeWorldEffects::NativeWorldEffects(const Cache &c, Mesh &m,
                                        std::uint32_t seed)
     : impl_(std::make_unique<Impl>(c, m, w, seed)) {}
 void NativeWorldEffects::collision_query(ParticleCollisionQuery query){impl_->collision_service=std::move(query);}
+void NativeWorldEffects::forge_collision(const CollisionWorld *solids) {
+  auto &i = *impl_;
+  if (solids && !solids->size()) solids = nullptr;
+  if (!i.forge && !solids) return;
+  if (i.forge && solids && i.forge->triangles().data() == solids->triangles().data()) return;
+  // Successive native presentation cuts alternate between two private
+  // workspaces. Different allocations can still describe the same faces.
+  const bool retain = i.forge && solids && !i.decal_bank.empty() &&
+      std::ranges::equal(i.forge->triangles(), solids->triangles(), [](const auto &a, const auto &b) {
+        const auto same = [](Vec3 p, Vec3 q) { return p.x == q.x && p.y == q.y && p.z == q.z; };
+        return same(a.a, b.a) && same(a.b, b.b) && same(a.c, b.c);
+      });
+  if (solids) i.forge = *solids;
+  else i.forge.reset();
+  if (!retain) std::erase_if(i.decal_bank, [](const auto &mark) { return mark.on_forge; });
+}
 NativeWorldEffects::NativeWorldEffects(const Cache &c,Mesh &m,const CollisionWorld &w,
                                       SourceEffectRandom streams)
     :impl_(std::make_unique<Impl>(c,m,w,0,streams)) {}
-NativeWorldEffects::~NativeWorldEffects() = default;
+NativeWorldEffects::~NativeWorldEffects() {
+  if(impl_ && impl_->native_light_query.builds() && std::getenv("HALO2_LOCAL_PUBLICATION_STATS")) {
+    const auto& query=impl_->native_light_query;
+    std::fprintf(stderr,"[native light graph] builds=%llu reused=%llu receiver_checks=%llu\n",
+        static_cast<unsigned long long>(query.builds()),static_cast<unsigned long long>(query.hits()),
+        static_cast<unsigned long long>(query.receivers()));
+  }
+}
 NativeWorldEffects::NativeWorldEffects(std::unique_ptr<Impl> state):impl_(std::move(state)){}
 std::unique_ptr<NativeWorldEffects> NativeWorldEffects::fork(SourceEffectRandom streams,
     ParticleCollisionQuery collision)const {
@@ -1704,7 +1761,6 @@ SourceEffectLightView NativeWorldEffects::source_light_view(PhysicsLiveWorldTu15
     const SourceEffectLightCollectionContext& input,const SourceEffectLightCandidateContext& candidates,
     std::int32_t frame,bool cinematic) {
   auto& i=*impl_;const auto& resources=i.native_resources(bsp);
-  auto snapshot=source_native_light_snapshot_tu15(source.memory(),resources.memberships.clusters.size());
   const SourceEffectLightDefinitions definition=[&](auto id)->const EffectLightDefinition& {
     return i.native_definition(id);
   };
@@ -1718,9 +1774,15 @@ SourceEffectLightView NativeWorldEffects::source_light_view(PhysicsLiveWorldTu15
   // The simulation's visited stamp belongs to its native query domain. This
   // read-only presentation query starts unvisited in its independent domain;
   // it never publishes those private stamps or allocates a replacement light.
-  for(const auto id:snapshot.lights.identities())snapshot.lights.record(id)[3]=i.source_light_queries.epoch;
-  auto out=source_effect_lights_query(snapshot.lights,snapshot.spatial,definition,i.source_light_queries,
-      SourceEffectLightQueryKind::Main,collection);
+  const auto clusters=resources.memberships.clusters.size();
+  auto out=[&] {
+    if(!reference_light_query())
+      return i.native_light_query.query(source.memory(),clusters,definition,i.source_light_queries,collection);
+    auto snapshot=source_native_light_snapshot_tu15(source.memory(),clusters);
+    for(const auto id:snapshot.lights.identities())snapshot.lights.record(id)[3]=i.source_light_queries.epoch;
+    return source_effect_lights_query(snapshot.lights,snapshot.spatial,definition,i.source_light_queries,
+        SourceEffectLightQueryKind::Main,collection);
+  }();
   for(const auto identity:out.visible) {
     const auto at=std::find_if(out.records.begin(),out.records.end(),
         [&](const auto& row){return row.runtime.identity==identity;});
@@ -1815,6 +1877,7 @@ std::vector<WorldEffectLightReceiver> NativeWorldEffects::source_light_receivers
   auto& i=*impl_;std::vector<WorldEffectLightReceiver> out;const auto& resources=i.native_resources(bsp);
   const SourceEffectLightReceiverWorld world{resources.memberships,geometry,resources.locations,std::int16_t(bsp),&resources.portals,open_portals};
   const SourceEffectLightDefinitions definition=[&](auto id)->const EffectLightDefinition& {return i.native_definition(id);};
+  bool checked_receivers=false;
   for(const auto& selected:lights.selected) {
     if(!(selected.requested_fade>std::bit_cast<float>(0x3d8f5c29u)))continue;
     const auto at=std::find_if(lights.records.begin(),lights.records.end(),
@@ -1830,6 +1893,17 @@ std::vector<WorldEffectLightReceiver> NativeWorldEffects::source_light_receivers
       const auto shape=source_effect_light_sphere(*at->definition,r.position,r.forward,r.up,r.state.size);
       auto receiver=source_effect_light_receiver_view(world,r.cluster,r.spatial_center,r.spatial_radius,
           shape,containing_fog,main_view,at->definition->flags);
+      if(receiver.pass_mode && !reference_light_query()) {
+        // Collection returns before inspecting frustums for this pass. Recheck
+        // the live graph after the main view's marker calls. The remainder
+        // of this receiver loop has no WORLD calls or live pool mutations.
+        const auto epoch=checked_receivers?++i.source_light_queries.epoch:
+            i.native_light_query.receiver_epoch(source.memory(),resources.memberships.clusters.size(),
+                definition,i.source_light_queries);
+        checked_receivers=true;
+        out.push_back({selected.identity,epoch,selected.requested_fade,std::move(receiver)});
+        continue;
+      }
       const auto frustums=receiver.visibility.sphere_bank();
       SourceEffectLightCollectionContext collection{};collection.visibility.frustums=&frustums;
       collection.visibility.query_mode=receiver.query_mode;collection.visibility.sphere_center=r.spatial_center;

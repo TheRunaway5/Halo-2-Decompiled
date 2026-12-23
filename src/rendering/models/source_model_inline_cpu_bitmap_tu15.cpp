@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 
 namespace halo2::private_cpu_bitmap {
 namespace {
@@ -37,6 +39,7 @@ class Adapter final:public SourcePhysicsContactMemory {
     }
 public:
     Adapter(SourceRuntimeMemory&bank,const InlineBitmapFirstRow&provider):bank_(bank),provider_(provider){}
+    bool accepts_probe()const noexcept {return phase_==Phase::idle || phase_==Phase::done;}
     void instruction(unsigned pc){
         pc_=pc;
         if(pc==0xd459du){
@@ -134,17 +137,35 @@ void run_model_3daf0_with_inline_cpu_bitmaps(SourceRuntimeMemory&bank,
     require(entry==0x3daf0u||entry==0xd3d90u,"Private inline bitmap root is neither 3DAF0 nor its D3D90 query");
     // Input wrappers must remain valid during ordinary callable copying. After
     // the copies, callbacks may release/reset their caller-side wrappers.
+    const bool sealed=input_services.immutable_instruction_cursor.identifies(input_services);
     const auto parent=input_services;
     const auto provider=input_provider;
     require(bool(provider),"Private inline bitmap needs its actual typed owner provider");
     Adapter memory(bank,provider);
     auto services=parent;
-    services.instruction=[&](unsigned pc){memory.instruction(pc);if(parent.instruction)parent.instruction(pc);};
     services.required_owner=[&](auto&source,const auto&call,auto&state,const auto&observer){
         require(&source==&memory,"Private inline bitmap descendant used a foreign memory adapter");
         require(bool(parent.required_owner),"Private inline bitmap descendant has no actual bank owner");
         parent.required_owner(bank,call,state,observer);
     };
-    source_run_model_render_tu15(memory,entry,abi,fp,services,observe);
+    // A replaced callback, store observer or different executor keeps the
+    // full interleaved wrapper. Copies never inherit the World's seal.
+    static const bool reference=[]{
+        const auto* v=std::getenv("HALO2_REFERENCE_MODEL_BITMAP_INSTRUCTIONS");
+        return v && *v;
+    }();
+    if(!reference && !observe && sealed &&
+       services.instruction && services.instruction_cursor.executor==std::this_thread::get_id()) {
+        auto hooked=services;
+        const BitmapInstructions binding{memory,services,input_services,bank,
+            [](const SourcePhysicsContactMemory& m) noexcept {return static_cast<const Adapter&>(m).accepts_probe();},
+            [](SourcePhysicsContactMemory& m,unsigned pc){static_cast<Adapter&>(m).instruction(pc);}};
+        hooked.instruction=binding;
+        services.required_owner=BitmapInstructions::RoutedOwner{binding,hooked.required_owner};
+        source_run_model_render_tu15(memory,entry,abi,fp,hooked,observe);
+    } else {
+        services.instruction=[&](unsigned pc){memory.instruction(pc);if(parent.instruction)parent.instruction(pc);};
+        source_run_model_render_tu15(memory,entry,abi,fp,services,observe);
+    }
 }
 }

@@ -61,6 +61,7 @@ struct Fixture {
     std::uint32_t cache_scale{0x3f355802u},var_scale{0x3f4157ffu},translate{0x3f17ffffu};
     unsigned precision{3},rounding{},depth{3};
     bool trace{},observer{},observer_fault{},deny_second_page{},enable_trace{},move_frame{},move_code{},detach_code{};
+    bool split_code{};
 };
 struct Access {
     std::uint32_t pc,address;std::size_t width;bool write;
@@ -81,6 +82,10 @@ struct Bank final : SourcePhysicsContactMemory {
     const Fixture &f;
     Result &r;
     SourceDirectPageIndex index;
+    // Split-stream cases only read the first page and write the second.
+    // Leave distinguishable sentinel bytes after the first page so a
+    // contiguous host read across the boundary produces a mismatch.
+    std::array<std::byte,4104> separate{};
     std::function<SourcePhysicsWorldRuntimeAbi()> snapshot;
     std::function<void()> on_write;
 
@@ -96,6 +101,10 @@ struct Bank final : SourcePhysicsContactMemory {
         std::memcpy(r.bytes.data()+f.cache_base-base+0x14u,&f.cache_scale,4u);
         std::memcpy(r.bytes.data()+f.vars_base-base+0x14u,&f.var_scale,4u);
         std::memcpy(r.bytes.data()+f.vars_base-base+4u,&f.translate,4u);
+        if(f.split_code) {
+            std::memcpy(separate.data(),r.bytes.data(),4096u);
+            (*block)[(base>>12u)&1023u]={separate.data(),true};
+        }
     }
     void access(std::uint32_t address,std::size_t width,bool write)const {
         r.events.push_back({r.pc,address,width,write});
@@ -218,6 +227,14 @@ unsigned prove() {
         compare<Wide>(observed,Route::original);++compared;
         auto traced=f;traced.trace=true;
         compare<Wide>(traced,Route::original);++compared;
+        // The two-byte case also occurs in Headlong. Cover every
+        // possible split of each operand sequence across the page.
+        for(unsigned left=1u;left<(Wide?6u:2u);++left) {
+            auto split=f;split.code=base+4095u-left;
+            compare<Wide>(split,Route::endpoint);++compared;
+            auto alias=split;alias.sp=base+4096u-0x14u;alias.split_code=true;
+            compare<Wide>(alias,Route::endpoint);++compared;
+        }
         auto crossing=f;crossing.code=base+0xffdu;crossing.deny_second_page=true;
         if constexpr(!Wide)crossing.code++;
         crossing.fault=Wide?0x30b18au:0x30b1dfu;

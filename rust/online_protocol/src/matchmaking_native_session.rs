@@ -310,8 +310,20 @@ fn seal(v: &Value) -> Result<Seal> {
 pub fn packet_role(local_host: bool, source_host: bool, kind: u8) -> bool {
     kind == 6
         || (kind == 18 && (local_host || source_host))
-        || (local_host && matches!(kind, 1 | 2 | 4 | 19))
-        || (source_host && matches!(kind, 3 | 5 | 14 | 20))
+        // Forge requests (21) travel to the elected host only. Only its
+        // authenticated endpoint may issue accepted layouts (22).
+        || (local_host && matches!(kind, 1 | 2 | 4 | 19 | 21))
+        || (source_host && matches!(kind, 3 | 5 | 14 | 20 | 22))
+}
+
+#[test]
+fn forge_packets_are_host_routed() {
+    assert!(packet_role(true, false, 21));
+    assert!(packet_role(false, true, 22));
+    assert!(!packet_role(false, true, 21));
+    assert!(!packet_role(true, false, 22));
+    assert!(!packet_role(false, false, 21));
+    assert!(!packet_role(false, false, 22));
 }
 
 impl State {

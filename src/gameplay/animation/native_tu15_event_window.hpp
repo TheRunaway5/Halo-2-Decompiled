@@ -11,6 +11,7 @@
 // HALO2_VERIFY_EVENT_WINDOW=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "gameplay/animation/native_tu15_event_window_systems.hpp"
 
 namespace halo2::native_event_window_detail {
@@ -95,8 +96,10 @@ template<class State,class AnimationOf> struct Adapter : Port<State> {
     void saving_edi(){put(0x1cec8au,this->gp[edi]);}
     std::uint32_t animation_of(std::uint32_t graph,std::uint32_t word,Kept &kept) {                   // PUSH EAX; CALL 1E3150
         auto &gp=this->gp;
-        put(0x1cec8bu,word);gp[edx]=graph;
-        this->call(0x1cec8cu,0x1cec91u,0x1e3150u,animation_child);depth-=4u;
+        if(!native_frame_descriptor_nodes::lookup(*this,graph,word,0x1cec91u)) {
+            put(0x1cec8bu,word);gp[edx]=graph;
+            this->call(0x1cec8cu,0x1cec91u,0x1e3150u,animation_child);depth-=4u;
+        }
         kept={gp[esi],gp[edi],gp[ebx]};
         return gp[eax];
     }

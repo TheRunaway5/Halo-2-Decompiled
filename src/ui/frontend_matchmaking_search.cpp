@@ -13,10 +13,12 @@ rust::Vec<std::uint8_t> bytes(std::string_view s){rust::Vec<std::uint8_t> out;ou
 std::string string(rust::Slice<const std::uint8_t> s){return {reinterpret_cast<const char*>(s.data()),s.size()};}
 std::string string(const rust::Vec<std::uint8_t>&s){return string({s.data(),s.size()});}
 template<class Party>rust::Vec<bridge::SearchMember> members(const Party&p){rust::Vec<bridge::SearchMember> out;for(const auto&m:p.members)out.push_back({m.handle,m.self,m.ready_playlist});return out;}
-bridge::SearchSnapshot snapshot(const OnlineMatchmakingSnapshot &s){
+template<class Selectable>
+bridge::SearchSnapshot snapshot(const OnlineMatchmakingSnapshot &s, Selectable selectable){
  bridge::SearchSnapshot out{};out.status=unsigned(s.status);out.matched=s.match.has_value();out.gathering=s.gathering.has_value();out.revision=s.revision;out.message_empty=s.message.empty();
  out.countdown_supported=s.start_countdown_supported;out.countdown_present=s.start_countdown_ms.has_value();out.countdown_ms=s.start_countdown_ms.value_or(0);out.failure_present=s.failure_state.has_value();out.failure=s.failure_state.value_or(0);
- for(const auto&p:s.playlists)out.playlists.push_back({p.id,p.revision,p.eligible,p.quickmatch,p.clan_match});return out;
+ for(const auto&p:s.playlists)out.playlists.push_back({p.id,p.revision,selectable(p),p.quickmatch,p.clan_match});
+ return out;
 }
 bool presentation_frame(const MenuFrame&f){return f.screen==210||((f.screen==219||f.screen==237)&&f.context==0);}
 }
@@ -38,7 +40,9 @@ struct FrontendSearchNativeIo final:bridge::NativeFrontendSearchIo {
  bridge::SearchContext search_context()const override{return capture([&]{bridge::SearchContext c{};c.mode=std::int32_t(m.mode_);c.clock=m.ui_clock_;c.couch_revision=m.party_flow_.couch_revision();c.queue=bool(m.online_matchmaking_);c.account=bool(m.online_account_);
   for(const auto&f:m.stack_)c.frames.push_back({f.screen,f.context,m.online_party_screen(f),!f.entries.empty(),f.entries.empty()?0:f.entries.front().destination});
   c.party_present=m.account_.party.has_value();if(m.account_.party){c.leader=m.account_.party->leader;c.members=members(*m.account_.party);}return c;});}
- bridge::SearchSnapshot search_view()const override{return capture([&]{return snapshot(m.matchmaking_);});}
+ bridge::SearchSnapshot search_view()const override{return capture([&]{
+   return snapshot(m.matchmaking_,[&](const OnlinePlaylist &p){return m.playlist_selectable(p);});
+ });}
  bool search_identity()const override{return capture([&]{return m.online_identity().has_value();});}
  rust::Vec<std::uint8_t> search_profile()const override{return capture([&]{return bytes(m.profile_name());});}
  std::uint32_t search_local_count()const override{return capture([&]{return unsigned(m.local_players().size());});}
@@ -64,7 +68,7 @@ struct FrontendSearchNativeIo final:bridge::NativeFrontendSearchIo {
  }
  void search_ui(const bridge::SearchUi&e)const override{capture([&]{using K=bridge::SearchUiKind;
   switch(e.kind){
-  case K::ClearSnapshot:m.matchmaking_={};break;
+  case K::ClearSnapshot:m.matchmaking_={};m.online_forge_.reset();break;
   case K::NoService:m.matchmaking_.message=string(e.text);break;
   case K::Failure:m.matchmaking_.status=OnlineMatchmakingStatus::Failed;m.matchmaking_.message=string(e.text);break;
   case K::ClearFailure:m.matchmaking_.failure_state.reset();break;
@@ -87,7 +91,11 @@ struct FrontendSearchNativeIo final:bridge::NativeFrontendSearchIo {
  });}
  bridge::SearchVariant search_variant()const override{return capture([&]{candidate.emplace();const auto&matched=*m.matchmaking_.match;const auto v=frontend_matchmaking_variant(m.content_,matched);if(!v)return bridge::SearchVariant{false,false};candidate->variant=*v;candidate->variant.name=matched.variant;return bridge::SearchVariant{true,detail::frontend_multiplayer_rules(candidate->variant).team_mode};});}
  rust::Vec<std::uint8_t> search_map()const override{return capture([&]{return bytes(m.matchmaking_.match->map);});}
- void search_prepare_map(rust::Slice<const std::uint8_t> map)const override{capture([&]{candidate->map=string(map);candidate->multiplayer=true;candidate->match_voice=m.party_flow_.match_voice(m.match_voice_,m.voice_.joined);});}
+ void search_prepare_map(rust::Slice<const std::uint8_t> map)const override{capture([&]{
+   candidate->map=string(map);candidate->multiplayer=true;
+   candidate->match_voice=m.party_flow_.match_voice(m.match_voice_,m.voice_.joined);
+   m.bind_online_forge(*candidate);
+ });}
  bool search_self_present()const override{return capture([&]{const auto&players=m.matchmaking_.match->players;return std::any_of(players.begin(),players.end(),[](const auto&p){return p.self;});});}
  bridge::SearchTake search_take()const override{return capture([&]{candidate->online_match=m.online_matchmaking_->take_launch();bridge::SearchTake out{};out.present=bool(candidate->online_match);if(out.present){const auto teams=candidate->online_match->team_mode();out.teams_present=teams.has_value();out.teams=teams.value_or(false);}return out;});}
  bridge::SearchCounts search_local_counts()const override{return capture([&]{locals=m.local_players();slots=candidate->online_match->local_slots();admitted.assign(locals.size(),nullptr);return bridge::SearchCounts{unsigned(locals.size()),unsigned(slots.size())};});}

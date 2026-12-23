@@ -8,6 +8,8 @@
 // HALO2_REFERENCE_PHYSICS_CAPSULE_SWEEP=1 restores the translated body.
 // HALO2_VERIFY_PHYSICS_CAPSULE_SWEEP=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_pair_cache.hpp"
+#include "physics/runtime/native_tu15_frame_contact_material.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_physics_capsule_sweep_systems.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
@@ -213,7 +215,10 @@ struct Adapter : Port<State> {
 
     std::uint32_t vcall(std::uint32_t pc, std::uint32_t target, Kept &kept) {
         auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, pc, pc + 3u, target);
+        const bool typed =
+            (pc == 0x185256u && native_frame_pair_cache::shape_type<0x185256u>(*this, target)) ||
+            (pc == 0x185365u && native_frame_pair_cache::shape_type<0x185365u>(*this, target));
+        if (!typed) this->call_routed(route, pc, pc + 3u, target);
         refresh(kept);
         return this->gp[eax];
     }
@@ -572,7 +577,10 @@ struct Adapter : Port<State> {
         auto &gp = this->gp;
         gp[eax] = gp[esp] + 0x14u;
         gp[edx] = kept.target_cd;
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
+        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) {
+            if (this->trace || !native_frame_contact_material::complete(v, this->cursor, site, t))
+                dispatch(v, t, site);
+        };
         this->call_routed(route, 0x18557eu, 0x185583u, 0x1f66d0u);
         refresh(kept);
         return gp[eax];

@@ -10,6 +10,7 @@
 #include "physics/runtime/native_tu15_raw_x87_scope.hpp"
 #include "rendering/native_tu15_cluster_frustum_abi.hpp"
 #include "rendering/native_tu15_bsp_queue_find.hpp"
+#include "rendering/native_tu15_receiver_transfers.hpp"
 #endif
 
 namespace halo2::native_geometry_visibility_detail {
@@ -55,7 +56,7 @@ template<class State,class Call,class Before>class View:public native_mopp_ray_c
     using Base=native_mopp_ray_caller_detail::Frame<State,Before,Io<Scope>>;
     using Base::s_;using Base::before_;using Base::at;using Base::word;using Base::io;using Base::pop;
     Call&call_;Scope&scope_;
-    bool borrow_frustum_{}, callback_free_stack_{}, touched_x87_{};
+    bool borrow_frustum_{}, callback_free_stack_{}, touched_x87_{}, frustum_prepared_{};
     std::uint32_t read(std::uint32_t pc,std::uint32_t address,unsigned width=4){at(pc);return word(address,width);}
     void push(std::uint32_t pc,std::uint32_t value){
         if(!callback_free_stack_ || s_.observe){Base::push(pc,value);return;}
@@ -87,22 +88,40 @@ public:
     static Scalar subtract(Scalar a,Scalar b){return N::subtract(a,b);}
     static Scalar multiply(Scalar a,Scalar b){return N::multiply(a,b);}
     void begin(){
+        std::uint32_t radius;
+        if(callback_free_stack_ && borrow_frustum_ && native_raw_x87_detail::skip_hook<Before>() &&
+           native_receiver_transfers::Scope::frustum_arguments(s_,radius)){
+            // The grouped, zero-mode and zero-skip prefix ends immediately
+            // before the real child. TEST AL,AL at 13599D owns its flags.
+            s_.flags.logic(0u,1);
+            s_.xmm[7]=N::scalar(radius);
+            frustum_prepared_=true;
+            return;
+        }
         auto&g=s_.gp;g[2]=read(0x135970u,g[4]+0x20u);
         push(0x135974u,g[3]);push(0x135975u,g[5]);g[5]=read(0x135976u,g[4]+0x20u);
         push(0x13597au,g[6]);g[6]=g[0];g[0]=read(0x13597du,g[4]+0x28u);s_.set(3,1u,1,0);
         byte_store(0x135983u,g[0],g[3]);byte_store(0x135985u,g[2],g[3]);byte_store(0x135987u,g[5],0u);
     }
     unsigned mode(){
+        if(frustum_prepared_)return 0;
         s_.gp[0]=read(0x13598bu,s_.gp[6]+0x2a7cu);s_.flags.logic(s_.gp[0],4);
         if(s_.gp[0])s_.flags.minus(s_.gp[0],1u,4);
         return s_.gp[0];
     }
-    bool skip(){const auto value=read(0x135999u,s_.gp[4]+0x20u,1);s_.set(0,value,1,0);s_.flags.logic(value,1);return value!=0;}
+    bool skip(){
+        if(frustum_prepared_)return false;
+        const auto value=read(0x135999u,s_.gp[4]+0x20u,1);
+        s_.set(0,value,1,0);s_.flags.logic(value,1);return value!=0;
+    }
     void accept_skip(){s_.set(3,1u,1,0);}
     bool frustum(){
-        auto&g=s_.gp;g[0]=std::uint32_t(std::int32_t(std::int16_t(read(0x1359a1u,g[4]+0x1cu,2))));
-        s_.xmm[7]=N::scalar(read(0x1359a6u,g[4]+0x10u));push(0x1359acu,g[7]);g[7]=read(0x1359adu,g[6]);
-        push(0x1359afu,g[5]);push(0x1359b0u,g[1]);push(0x1359b1u,0x1359b6u);
+        auto&g=s_.gp;
+        if(!frustum_prepared_){
+            g[0]=std::uint32_t(std::int32_t(std::int16_t(read(0x1359a1u,g[4]+0x1cu,2))));
+            s_.xmm[7]=N::scalar(read(0x1359a6u,g[4]+0x10u));push(0x1359acu,g[7]);g[7]=read(0x1359adu,g[6]);
+            push(0x1359afu,g[5]);push(0x1359b0u,g[1]);push(0x1359b1u,0x1359b6u);
+        }
         if(!borrow_frustum_ || !native_cluster_frustum_abi_detail::bridge_borrowed(s_,scope_,before_,callback_free_stack_))
             scope_.child([&]{call_(s_,Child::frustum,before_);});
         s_.set(3,g[0]&255u,1,0);s_.flags.logic(g[3]&255u,1);g[7]=pop(0x1359bau);return (g[3]&255u)!=0;
@@ -192,6 +211,8 @@ template<class State,class Call,class Before>bool borrow_object_child(
     std::uint32_t caller{};
     if(!native_raw_x87_detail::direct_read(s.memory,sp+0x48u,std::as_writable_bytes(std::span(&caller,1))) ||
        (caller!=0x134e2fu && caller!=0x134ee5u))return false;
+    if(callback_free_stack && native_receiver_transfers::Scope::reject_sphere(
+        s,native_receiver_transfers::ShadowSphereCache::Caller::Object))return true;
     View view{s,call,before,scope,true,callback_free_stack};
     admit(view);
     // Mode0 is SSE/integer and preserves the published x87 file. If an

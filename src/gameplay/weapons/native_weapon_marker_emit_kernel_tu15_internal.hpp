@@ -11,6 +11,8 @@ class Emission {
     IteratorRegisters registers{abi.gp, abi.eflags};
     std::optional<SseEnvironment> scalar_environment;
     std::uint32_t *position{};
+    const native_frame_marker::EmissionArguments* arguments;
+    const native_frame_marker::Provider* binding{native_frame_marker::Provider::current};
 
     bool admitted() {
         if (!abi.floating_point || abi.active_mmx ||
@@ -27,6 +29,27 @@ class Emission {
         return vehicle && !observer && vehicle->native_position(position);
     }
 
+    // A real lower call may change the physical bank, cursor, outputs,
+    // or any live slot. Resume on the ordinary reads at the same PC.
+    void after_call() {
+        if (!arguments)
+            return;
+        using native_frame_marker::Provider;
+        if (binding!=Provider::current || services.instruction.target<VehicleMarkerEmissionInstruction>() ||
+            services.instruction.target<PhysicsInstructionRemapTu15>()) {
+            arguments=nullptr;
+            return;
+        }
+        const auto& gp=abi.gp;
+        const auto& slots=arguments->slots;
+        const auto* owner=Provider::world_frame(memory,abi,services,observer,position);
+        if (!owner || binding!=Provider::current || abi.x87_depth ||
+            gp[4]!=arguments->entry-28u || !gp[3] || gp[3]>slots.capacity ||
+            gp[5]!=slots.destination+gp[3]*112u || gp[6]!=gp[5]-112u ||
+            gp[2]!=gp[6]+4u || !arguments->resume || !arguments->resume(*owner,*arguments))
+            arguments=nullptr;
+    }
+
     void at(std::uint32_t site) const {
         if (position)
             *position = site;
@@ -41,10 +64,21 @@ class Emission {
 
     void put(std::uint32_t site, std::uint32_t address, std::uint32_t value, unsigned width = 4) {
         at(site);
-        store(memory, observer, site, address, value, width);
+        // The typed frame has no store observer and is little-endian.
+        // Keep each real write while avoiding an unused observer packet.
+        if (arguments)
+            memory.write(address,std::as_bytes(std::span(&value,1)).first(width));
+        else
+            store(memory, observer, site, address, value, width);
     }
 
     void save(std::uint32_t site, std::uint32_t value) {
+        if (arguments) {
+            const auto address=abi.gp[4]-4u;
+            put(site,address,value);
+            abi.gp[4]=address;
+            return;
+        }
         at(site);
         push(memory, abi, observer, site, value);
     }
@@ -75,6 +109,22 @@ class Emission {
 
     bool open() {
         auto &gp = abi.gp;
+        if (arguments) {
+            // The BAE18 window already wrote the exact 1E1200 prologue.
+            gp[4] = arguments->entry - (arguments->opened() ? 28u : 16u);
+            gp[3] = 0;
+            if (arguments->index == none) {
+                compare(arguments->index, none);
+                return false;
+            }
+            gp[0] = arguments->groups;
+            gp[1] = arguments->selected;
+            gp[2] = arguments->index * 3u;
+            compare(arguments->count, 0u);
+            if (arguments->opened())
+                gp[5] = arguments->slots.destination;
+            return arguments->opened();
+        }
         gp[4] = iterator_flags(registers, gp[4], 12u, 4, true);
         save(0x1e1203u, gp[3]);
         gp[3] = 0;
@@ -107,7 +157,7 @@ class Emission {
         auto &gp = abi.gp;
         gp[7] = load(0x1e1250u, gp[1] + 8u);
         gp[2] = load(0x1e1253u, gp[4] + 16u);
-        gp[6] = load(0x1e1257u, gp[4] + 0x20u);
+        gp[6] = arguments ? arguments->slots.regions : load(0x1e1257u, gp[4] + 0x20u);
         gp[7] = add(gp[7], gp[2]);
         iterator_logic_flags(registers, gp[6], 4);
         if (abi.eflags & 64u)
@@ -126,10 +176,10 @@ class Emission {
 
     bool prepare_rotation() {
         auto &gp = abi.gp;
-        compare(gp[3], load(0x1e127bu, gp[4] + 0x34u));
+        compare(gp[3], arguments ? arguments->slots.capacity : load(0x1e127bu, gp[4] + 0x34u));
         if (!signed_less())
             return false;
-        gp[1] = load(0x1e1285u, gp[4] + 0x24u);
+        gp[1] = arguments ? arguments->slots.node_map : load(0x1e1285u, gp[4] + 0x24u);
         gp[0] = load(0x1e1289u, gp[7] + 2u, 1);
         gp[6] = gp[5];
         gp[3] = increment(gp[3]);
@@ -144,8 +194,69 @@ class Emission {
         return true;
     }
 
-    void prepare_transform() {
+    bool rotate() {
+        // A gather refusal is final. Only the separate World route may
+        // use the same quaternion leaf when no gather is bound.
+        if(const auto* gather=native_frame_gather::Provider::current)
+            return !observer && position && gather->rotation(gather->context,memory,abi,services,position);
+        static const bool reference=std::getenv("HALO2_REFERENCE_FRAME_MARKER_ROTATION") ||
+            std::getenv("HALO2_REFERENCE_NATIVE_FRAME_TICK") ||
+            std::getenv("HALO2_REFERENCE_SOURCE_CALL_WORD_STORES") ||
+            std::getenv("HALO2_REFERENCE_INSTRUCTION_CALLBACKS") ||
+            std::getenv("HALO2_REFERENCE_LITERAL_INSTRUCTIONS") || std::getenv("HALO2_INSTRUCTION_CENSUS");
+        if(reference)return false;
+        using native_frame_marker::Provider;
+        using native_frame_marker::RotationCounts;
+        const auto refuse=[](auto reason) {
+            if(auto* stats=native_frame_marker::rotation_metrics())++(stats->*reason);
+            return false;
+        };
+        if(observer)return refuse(&RotationCounts::observed);
+        if(services.instruction.target<VehicleMarkerEmissionInstruction>() ||
+           services.instruction.target<PhysicsInstructionRemapTu15>())return refuse(&RotationCounts::remap);
+        const auto* provider=Provider::current;
+        if(!provider || !provider->rotation)return refuse(&RotationCounts::unbound);
+        if(!position || abi.x87_depth)return refuse(&RotationCounts::policy);
+        const auto* owner=Provider::world_frame(memory,abi,services,observer,position);
+        if(!owner || provider!=Provider::current)return refuse(&RotationCounts::policy);
+        return provider->rotation(*owner,abi);
+    }
+
+    bool product(std::uint32_t& base,const native_frame_marker::ProductArguments::Translation* fields=nullptr) {
+        if (observer || !position)
+            return false;
+        // A gather scope owns its own admission and refusals. Never retry
+        // a rejected gather with the wider world root.
+        const auto* supplied=arguments ? &arguments->slots.matrices : nullptr;
+        if (const auto* gather = native_frame_gather::Provider::current)
+            return !fields && gather->marker(gather->context, memory, abi, services, position, base, supplied);
+
+        using native_frame_marker::Provider;
+        const auto* provider = Provider::current;
+        if (!provider || !provider->product || abi.x87_depth ||
+            services.instruction.target<VehicleMarkerEmissionInstruction>() ||
+            services.instruction.target<PhysicsInstructionRemapTu15>())
+            return false;
+        // The quaternion call can replace the service or observation
+        // policy. Acquire the world only here, after that call returns.
+        const auto* owner = Provider::world_frame(memory, abi, services, observer, position);
+        return owner && provider == Provider::current &&
+               provider->product(*owner, native_frame_marker::ProductArguments::decode(abi, base, supplied, fields));
+    }
+
+    bool transform() {
         auto &gp = abi.gp;
+        std::uint32_t base;
+        static const bool reference_fields=std::getenv("HALO2_REFERENCE_FRAME_MARKER_FIELDS")!=nullptr;
+        if (!reference_fields && !native_frame_gather::Provider::current && native_frame_marker::Provider::current) {
+            std::int32_t offset{};
+            const native_frame_marker::ProductArguments::Translation fields{gp[6],gp[7],offset};
+            if (product(base,&fields)) {
+                gp[0] = gp[6] + 0x38u;
+                gp[1] = add(std::uint32_t(offset),base);
+                return true;
+            }
+        }
         abi.xmm[0] = {};
         constexpr std::array zero_sites{0x1e12aeu, 0x1e12b3u, 0x1e12b8u};
         for (unsigned axis = 0; axis < zero_sites.size(); ++axis)
@@ -165,8 +276,14 @@ class Emission {
         gp[1] = std::uint32_t(std::int32_t(node) * 52);
         abi.eflags &= ~0x801u;
         gp[0] = gp[6] + 0x38u;
+        if (product(base)) {
+            gp[1] = add(gp[1], base);
+            return true;
+        }
         save(0x1e12e6u, gp[0]);
         gp[1] = add(gp[1], load(0x1e12e7u, gp[4] + 0x2cu));
+        call(memory, abi, observer, services, 0x1e12ebu, 0x145560u);
+        return false;
     }
 
     void reflect_position() {
@@ -191,7 +308,7 @@ class Emission {
     void publish_result() {
         auto &gp = abi.gp;
         gp[1] = load(0x1e12f0u, gp[7] + 0x20u);
-        low_byte(load(0x1e12f3u, gp[4] + 0x2cu, 1));
+        low_byte(arguments ? arguments->slots.reflection : load(0x1e12f3u, gp[4] + 0x2cu, 1));
         iterator_logic_flags(registers, gp[0] & 255u, 1);
         put(0x1e12f9u, gp[6] + 0x6cu, gp[1]);
         gp[1] = load(0x1e12fcu, gp[4] + 0x14u);
@@ -214,6 +331,19 @@ class Emission {
 
     void close(bool opened) {
         auto &gp = abi.gp;
+        if (arguments) {
+            if (opened) {
+                gp[7] = arguments->name;
+                gp[6] = arguments->slots.regions;
+                gp[5] = arguments->slots.matrices;
+            }
+            gp[0] = gp[3];
+            gp[3] = arguments->slots.destination;
+            gp[4] = add(arguments->entry - 12u, 12u);
+            at(opened ? 0x1e1351u : 0x1e135au);
+            gp[4] += 28u;
+            return;
+        }
         if (opened) {
             gp[7] = restore(0x1e1348u);
             gp[6] = restore(0x1e1349u);
@@ -227,16 +357,22 @@ class Emission {
     }
 
 public:
-    Emission(Memory &memory, Abi &abi, const Observer &observer, const Services &services)
-        : memory(memory), abi(abi), observer(observer), services(services) {}
+    Emission(Memory &memory, Abi &abi, const Observer &observer, const Services &services,
+             const native_frame_marker::EmissionArguments* args)
+        : memory(memory), abi(abi), observer(observer), services(services), arguments(args) {}
 
     Resume run() {
         static const bool reference = [] {
             const auto *value = std::getenv("HALO2_REFERENCE_WEAPON_MARKER_EMISSION");
             return value && *value;
         }();
-        if (reference || !admitted())
+        if (arguments) {
+            // Only the authenticated BAE18 call supplies a staged frame.
+            // No callback occurred between its check and this entry.
+            position = services.instruction_cursor.position;
+        } else if (reference || !admitted()) {
             return Resume::retained;
+        }
         const bool opened = open();
         if (opened) {
             do {
@@ -244,15 +380,20 @@ public:
                     continue;
                 if (!prepare_rotation())
                     break;
-                call(memory, abi, observer, services, 0x1e12a6u, 0x144910u);
+                const bool direct=rotate();
+                if (!direct)
+                    call(memory, abi, observer, services, 0x1e12a6u, 0x144910u);
                 // Reopen admission after each real child. A provider may
                 // change trace policy, callback identity, or the FP packet.
                 if (!admitted())
                     return Resume::quaternion_return;
-                prepare_transform();
-                call(memory, abi, observer, services, 0x1e12ebu, 0x145560u);
+                if (!direct)
+                    after_call();
+                const bool composed=transform();
                 if (!admitted())
                     return Resume::product_return;
+                if (!composed)
+                    after_call();
                 publish_result();
             } while (advance());
         }

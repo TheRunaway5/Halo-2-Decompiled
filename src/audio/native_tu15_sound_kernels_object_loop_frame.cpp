@@ -21,6 +21,8 @@
 // helpers. None of these routines calls 220C60 directly. Retail .rdata
 // constants are literals read from the TU1.5 XBE.
 #include "audio/native_tu15_sound_object_loop.hpp"
+#include "audio/native_tu15_object_sound_request.hpp"
+#include "audio/native_tu15_frame_audio_root.hpp"
 #include <algorithm>
 
 namespace halo2::native_tu15_sound {
@@ -131,6 +133,32 @@ struct Cpu {
         push(site,site+5u);
         object_loop_call(c,a,target);
         fp_in(a);
+    }
+    // 18EFDA..18EFF2. Only a completed flag query can reach BC330.
+    // Keep the caller's different unwind rules on the checked paths.
+    bool attached_location() {
+        ebp=d(esi+0x10u);
+        eax=ebp;
+        fp_out(a);
+        const auto result=native_frame_audio_root::resolve(m,c.services,a,o,{ebp,esi});
+        if(result!=native_frame_audio_root::Answer::checked) {
+            fp_in(a);
+            return result==native_frame_audio_root::Answer::located;
+        }
+        push(0x18efdfu,0x18efe4u);
+        object_loop_call(c,a,0xbbd50u);
+        fp_in(a);
+        if((eax&0xffu)==0u)return false;
+        eax=esp+0x10u;
+        ecx=ebp;
+        fp_out(a);
+        struct Reload { Abi &a; ~Reload(){fp_in(a);} } reload{a};
+        if(!native_object_sound_transfer::frame_call(
+               m,c.services,a,o,native_object_sound_transfer::FrameCall::location)) {
+            push(0x18eff2u,0x18eff7u);
+            object_loop_call(c,a,0xbc330u);
+        }
+        return true;
     }
     bool down()const{return (a.eflags&0x400u)!=0;}   // DF
     // REP STOS: ECX elements of EAX (`width` bytes each) at EDI. Without a
@@ -891,6 +919,15 @@ void r_22c560(LoopContext &c,Abi &a) {
 void r_18ee50(LoopContext &c,Abi &a) {
     Cpu x(c,a);
     auto &eax=x.eax,&ecx=x.ecx,&edx=x.edx,&ebx=x.ebx,&esp=x.esp,&ebp=x.ebp,&esi=x.esi,&edi=x.edi;
+    // These source updates can fault after a child has changed the
+    // floating-point environment. Match WorldState::required on unwind:
+    // restore the callee's sticky bits before Cpu publishes this frame.
+    const auto source_call=[&](std::uint32_t site,std::uint32_t target) {
+        fp_out(a);
+        struct Reload { Abi &a; ~Reload(){fp_in(a);} } reload{a};
+        x.push(site,site+5u);
+        object_loop_call(c,a,target);
+    };
     eax=x.d(sound_state);
     lo8(ecx,x.b(eax+0x78u));
     esp-=0x18u;
@@ -992,7 +1029,7 @@ L18ef24:
     }
     if(x.b(esi+3u)!=1u) {
         x.push(0x18ef75u,edi);
-        x.call(0x18ef76u,0x18d5a0u);
+        source_call(0x18ef76u,0x18d5a0u);
         ebx=x.d(loop_pool);
         goto L18eee0;
     }
@@ -1022,13 +1059,7 @@ L18ef24:
             goto L18eee0;
         }
     }
-    ebp=x.d(esi+0x10u);
-    eax=ebp;
-    x.call(0x18efdfu,0xbbd50u);
-    if((eax&0xffu)==0u)goto L18eedb;
-    eax=esp+0x10u;
-    ecx=ebp;
-    x.call(0x18eff2u,0xbc330u);
+    if(!x.attached_location())goto L18eedb;
     eax=x.d(esp+0x14u);
     if((eax&0xffffu)!=0xffffu) {
         eax=sx16(eax);
@@ -1039,7 +1070,7 @@ L18ef24:
         eax=sar(eax,5);
         if((x.d(audible_clusters+eax*4u)&edx)!=0u) {
             x.push(0x18f01cu,edi);
-            x.call(0x18f01du,0x18d5a0u);
+            source_call(0x18f01du,0x18d5a0u);
             ebx=x.d(loop_pool);
             goto L18eedb;
         }

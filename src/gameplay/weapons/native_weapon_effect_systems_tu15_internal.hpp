@@ -4,7 +4,8 @@
 // remain the source's storage and are never normalized into a C++ bool.
 #include "native_weapon_effect_systems_kernel_tu15_internal.hpp"
 
-void advance_effect_systems(Memory &m,Abi &a,const Observer &o,const Services &s) {
+void advance_effect_systems(Memory &m,Abi &a,const Observer &o,const Services &s,
+                            const native_frame_effect_systems::Inputs *input = nullptr) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};
     IteratorRegisters r{a.gp,a.eflags};
     const auto compare=[&](auto x,auto y,unsigned width=4){iterator_flags(r,x,y,width,true);};
@@ -21,7 +22,7 @@ void advance_effect_systems(Memory &m,Abi &a,const Observer &o,const Services &s
     if (!reference && (!s.instruction || s.immutable_instruction_cursor.identifies(s)) &&
         native_model_marker_lookup_detail::protocol(s, o)) {
         try {
-            effect_systems_update::Frame(m, a, o, s).run();
+            effect_systems_update::Frame(m, a, o, s, input).run();
             return;
         } catch (effect_systems_update::Resume next) {
             switch (next.pc) {

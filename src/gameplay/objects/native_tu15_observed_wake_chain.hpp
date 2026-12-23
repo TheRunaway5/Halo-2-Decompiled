@@ -7,9 +7,9 @@ namespace halo2::native_tu15_observed_wake_chain {
 using namespace native_tu15_weapon_reload;
 namespace logic = native_wake_chain;
 
-template<class State>
+template<class State, class CallFrame = Frame<State>>
 void wake(State &state) {
-    Frame frame{state};
+    CallFrame frame{state};
     auto &flags = frame.flags;
     auto &object = frame.gp[eax], &rows = frame.gp[ecx], &index = frame.gp[edx];
     auto &headers = frame.gp[esi];

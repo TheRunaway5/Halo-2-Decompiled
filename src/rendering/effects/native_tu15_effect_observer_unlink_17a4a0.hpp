@@ -2,6 +2,7 @@
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
+#include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 #include <cstdlib>
 
 namespace halo2::native_effect_observer_unlink_detail {
@@ -38,6 +39,7 @@ template<class State>
 class Unlink {
     State &state;
     const Cursor *cursor;
+    const bool watched;
     decltype(State::gp) &gp = state.gp;
     decltype(State::flags) &flags = state.flags;
 
@@ -47,6 +49,8 @@ class Unlink {
     }
 
     void recheck(std::uint32_t next) const {
+        if (watched && (!native_particle_birth_observer_detail::active(state) || !cursor->position))
+            throw Resume{next};
         if (cursor ? (cursor->first_trace && *cursor->first_trace) ||
                          (cursor->second_trace && *cursor->second_trace)
                    : bool(state.services.instruction))
@@ -167,7 +171,8 @@ class Unlink {
     }
 
 public:
-    Unlink(State &state, const Cursor *cursor) : state(state), cursor(cursor) {}
+    Unlink(State &state, const Cursor *cursor, bool watched = false)
+        : state(state), cursor(cursor), watched(watched) {}
 
     template<class Detach, class Release>
     void run(Detach detach, Release release) {
@@ -211,17 +216,19 @@ std::uint32_t bridge(State &s, Detach detach, Release release) {
     }();
     if (reference || s.image != SourcePhysicsContactImage::TitleUpdate15)
         return 0;
-    const auto *cursor = s.immutable_cursor.cursor;
+    const bool watched = native_particle_birth_observer_detail::active(s);
+    const auto *cursor = watched ? s.live_instruction_cursor() : s.immutable_cursor.cursor;
     if (s.services.instruction) {
         if (!cursor || (cursor->first_trace && *cursor->first_trace) ||
-            (cursor->second_trace && *cursor->second_trace) || (s.observe && !cursor->observation_only_stores))
+            (cursor->second_trace && *cursor->second_trace) ||
+            (s.observe && !cursor->observation_only_stores && !watched))
             return 0;
         for (const auto pc : cursor->service_sites)
             if (pc >= entry && pc <= last)
                 return 0;
     }
     try {
-        Unlink<State>(s, cursor).run(detach, release);
+        Unlink<State>(s, cursor, watched).run(detach, release);
         return done;
     } catch (Resume next) {
         return next.pc;

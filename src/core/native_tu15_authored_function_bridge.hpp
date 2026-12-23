@@ -2,6 +2,7 @@
 
 #include "core/native_tu15_authored_function_systems.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 
 namespace halo2::native_authored_function_detail {
 using native_object_tick_detail::Trace;
@@ -214,7 +215,7 @@ bool bridge_clamp(State &state, Reference reference) {
     return run_owner(state, 0x13e0d2u, 0x13e5eeu, use_reference, verify, clamp_coverage(), summary, reference,
         [](State &value, std::uint32_t *cursor, Trace<State> *trace) {
             return Clamp<State>{value, cursor, trace};
-        });
+        }, native_particle_birth_observer_detail::active(state));
 }
 
 
@@ -234,7 +235,7 @@ std::uint32_t bridge(State &state, Reference reference, CanonicalBranch canonica
     run_owner(state, 0x13de70u, 0x13e5eeu, use_reference, verify, coverage(), summary, verify_continuation,
         [&](State &value, std::uint32_t *cursor, Trace<State> *trace) {
             return Adapter<State, CanonicalBranch>{value, cursor, trace, canonical_branch, continuation};
-        });
+        }, native_particle_birth_observer_detail::active(state));
     if (continuation != logic::retained_entry && (verify || native_census_detail::enabled())) {
         static RouteCounts counts;
         auto &counter = continuation == logic::completed ? counts.completed : counts.resumed;

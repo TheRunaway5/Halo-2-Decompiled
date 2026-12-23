@@ -118,6 +118,12 @@ if(BUILD_TESTING)
     add_executable(source_presentation_resource_rollback_tu15_tests EXCLUDE_FROM_ALL tests/source_presentation_resource_rollback_tu15_tests.cpp)
     target_link_libraries(source_presentation_resource_rollback_tu15_tests PRIVATE halo2_systems nlohmann_json::nlohmann_json)
     set(HALO2_MCC_PRESENTATION_RESOURCE_MAP "" CACHE FILEPATH "Explicit prepared MCC map for native presentation resource rollback validation")
+    add_executable(local_presentation_world_tests EXCLUDE_FROM_ALL tests/local_presentation_world_tests.cpp)
+    target_link_libraries(local_presentation_world_tests PRIVATE halo2_systems)
+    add_test(NAME native_local_presentation_owner COMMAND local_presentation_world_tests
+        "${HALO2_MCC_PRESENTATION_RESOURCE_MAP}")
+    set_tests_properties(native_local_presentation_owner PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180
+        ENVIRONMENT "HALO2_VERIFY_LOCAL_PRESENTATION_WORLD=1")
     add_test(NAME native_presentation_resource_rollback_tu15 COMMAND source_presentation_resource_rollback_tu15_tests
         "${HALO2_MCC_PRESENTATION_RESOURCE_MAP}"
         "${CMAKE_CURRENT_BINARY_DIR}/presentation-resource-rollback.json")

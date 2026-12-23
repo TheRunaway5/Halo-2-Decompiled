@@ -1,4 +1,9 @@
 #include "gameplay/weapons/native_tu15_marker_owner_admission.hpp"
+#include "audio/native_tu15_object_sound_transfer.hpp"
+#include "gameplay/weapons/native_tu15_frame_marker.hpp"
+#include "gameplay/weapons/native_tu15_frame_weapon_dispatch.hpp"
+#include "gameplay/objects/native_tu15_frame_gather.hpp"
+#include "gameplay/weapons/native_tu15_frame_effect_reset.hpp"
 #include "gameplay/weapons/native_tu15_object_parent_mode_admission.hpp"
 #include "gameplay/weapons/native_tu15_model_marker_lookup_admission.hpp"
 #include "native_tu15_effect_transform_product.hpp"
@@ -6,10 +11,25 @@
 #include "native_tu15_effect_slot_scan.hpp"
 #include "halo2/native_weapon_effect_dispatch_tu15.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
+#include "physics/runtime/native_tu15_frame_definition.hpp"
+#include "physics/runtime/native_tu15_frame_emitter_flags.hpp"
+#include "physics/runtime/native_tu15_frame_effect_color_blend.hpp"
+#include "physics/runtime/native_tu15_frame_effect_event_parts_fast.hpp"
+#include "physics/runtime/native_tu15_frame_effect_event_start_fast.hpp"
+#include "physics/runtime/native_tu15_frame_effect_event_timers.hpp"
+#include "physics/runtime/native_tu15_frame_effect_system_update_fast.hpp"
+#include "physics/runtime/native_tu15_frame_effect_systems.hpp"
+#include "physics/runtime/native_tu15_frame_effect_transfer.hpp"
+#include "physics/runtime/native_tu15_frame_effect_iterator.hpp"
+#include "physics/runtime/native_tu15_frame_effect_update_state.hpp"
+#include "physics/runtime/native_tu15_frame_slots.hpp"
+#include "physics/runtime/native_tu15_required_owner_policy.hpp"
 #include "physics/vehicles/vehicle_marker_emission_instruction.hpp"
 #include "physics/vehicles/vehicle_marker_matrix_instruction.hpp"
 #include <bit>
 #include <cfloat>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <immintrin.h>
@@ -33,6 +53,13 @@ std::uint32_t read(const Memory &m,std::uint32_t at,unsigned width=4) {
 template<class Registers>void push(Memory &m,Registers &a,const Observer &observe,std::uint32_t pc,std::uint32_t value) {
     // A faulting PUSH/CALL does not commit ESP on the original CPU.
     const auto next_stack=a.gp[4]-4u;
+    if(!observe) {
+        SourcePhysicsContactRecordStore event{};
+        native_effect_datum_allocate_detail::write_unobserved(m,observe,event,pc,next_stack,value,4);
+        a.gp[4]=next_stack;
+        if(observe)observe(event);
+        return;
+    }
     SourcePhysicsContactRecordStore store{pc,next_stack,{},std::vector<std::byte>(4)};
     if(observe){store.before.resize(4);m.read(store.address,store.before);}
     for(unsigned n=0;n<4;++n)store.written[n]=std::byte(value>>(8*n));
@@ -40,6 +67,12 @@ template<class Registers>void push(Memory &m,Registers &a,const Observer &observ
 }
 void store(Memory &m,const Observer &observe,std::uint32_t pc,std::uint32_t at,
     std::uint32_t value,unsigned width=4) {
+    if(!observe && width<=4u) {
+        SourcePhysicsContactRecordStore event{};
+        native_effect_datum_allocate_detail::write_unobserved(m,observe,event,pc,at,value,width);
+        if(observe)observe(event);
+        return;
+    }
     SourcePhysicsContactRecordStore event{pc,at,{},std::vector<std::byte>(width)};
     if(observe){event.before.resize(width);m.read(at,event.before);}
     for(unsigned n=0;n<width;++n)event.written[n]=std::byte(value>>(8*n));
@@ -48,9 +81,56 @@ void store(Memory &m,const Observer &observe,std::uint32_t pc,std::uint32_t at,
 template<class Registers>std::uint32_t pop(const Memory &m,Registers &a) {
     const auto value=read(m,a.gp[4]);a.gp[4]+=4;return value;
 }
+struct InternalEffectCallCounts {
+    unsigned long long direct{};
+    ~InternalEffectCallCounts() {
+        if (direct) std::fprintf(stderr, "Native weapon effect internal direct: calls=%llu\n", direct);
+    }
+};
+inline InternalEffectCallCounts *internal_effect_call_metrics() {
+    static const bool enabled = std::getenv("HALO2_NATIVE_FRAME_TICK_STATS") != nullptr;
+    if (!enabled) return nullptr;
+    thread_local InternalEffectCallCounts counts;
+    return &counts;
+}
+inline bool direct_internal_effect_allowed(const Services &s, const Observer &o, std::uint32_t target) {
+    static const bool disabled = [] {
+        for (const auto *key : {
+                "HALO2_REFERENCE_FRAME_EFFECT_INTERNAL", "HALO2_REFERENCE_NATIVE_FRAME_TICK",
+                "HALO2_LIVE_DISPATCH_STATS", "HALO2_CENSUS_NATIVE_BRIDGES",
+                "HALO2_ACCOUNT_REQUIRED_CALLS", "HALO2_REFERENCE_INSTRUCTION_CALLBACKS",
+                "HALO2_REFERENCE_LITERAL_INSTRUCTIONS", "HALO2_INSTRUCTION_CENSUS"})
+            if (std::getenv(key)) return true;
+        return false;
+    }();
+    if (disabled || o || !s.required_owner) return false;
+    if (!native_frame_effect_transfer::Provider::current &&
+        !native_frame_effect_transfer::EventInput::Provider::current)
+        return false;
+    if (!s.immutable_instruction_cursor.identifies(s) ||
+        !native_required_owner_policy_detail::preserves_instruction_policy(s))
+        return false;
+    if (target == 0xcabc0u || target == 0xbbe00u || target == 0x178e30u || target == 0x179610u)
+        return false;
+    return native_weapon_effect_dispatch_tu15_owns_entry(target);
+}
 void call(Memory &m,Abi &a,const Observer &o,const Services &s,std::uint32_t pc,std::uint32_t target) {
     if(s.instruction)s.instruction(pc);
     push(m,a,o,pc,pc+5);
+    if(pc==0x17c249u && target==0x17ce40u && native_frame_effect_transfer::EventInput::vector_call(m,a,o,s))return;
+    if(pc==0x17a20fu && target==0x17dce0u && native_frame_effect_transfer::Iterator::sound(m,a,s,o))return;
+    if(!o) {
+        if(target==0x178920u && native_frame_effect_color_blend::transfer_abi(m,a,o,s,pc,pc+5))return;
+        if(target==0x251f70u && native_frame_effect_system_update_fast::transfer_abi(m,a,o,s,pc,pc+5))return;
+        if(target==0x17d210u && native_frame_effect_event_parts_fast::transfer_abi(m,a,o,s,pc,pc+5))return;
+        if(target==0x17dc60u && native_frame_effect_event_timers::transfer_abi(m,a,o,s,pc,pc+5))return;
+        if(target==0x17b130u && native_frame_effect_event_start_fast::transfer_abi(m,a,o,s,pc,pc+5))return;
+    }
+    if(direct_internal_effect_allowed(s,o,target)) {
+        if(auto *stats=internal_effect_call_metrics())++stats->direct;
+        native_weapon_effect_dispatch_tu15_run(m,target,a,s,o);
+        return;
+    }
     if(!s.required_owner)throw std::runtime_error("Native weapon effect requires its actual callee owner");
     s.required_owner(m,{pc,target,false},a,o);
 }
@@ -262,8 +342,16 @@ resume_bbf1a:
 #endif
 // 1791C0: two exact direction records. Reads stay interleaved with writes,
 // including when the input, output and global vectors overlap.
+void direct_effect_child(Memory&,std::uint32_t,Abi&,const Services&,const Observer&);
+
 void direction_packets(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Request::directions,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect directions continuation");
+    }
     instruction(0x1791c0);push(m,a,o,0x1791c0,a.gp[6]);
     instruction(0x1791c1);a.gp[6]=read(m,0x474d1c);
     instruction(0x1791c7);push(m,a,o,0x1791c7,a.gp[7]);
@@ -304,6 +392,8 @@ void direction_packets(Memory &m,Abi &a,const Observer &o,const Services &s) {
     instruction(0x17922b);(void)pop(m,a);
 }
 void select_object(Memory &m,Abi &a,const Observer &o,const Services &s) {
+    using namespace native_frame_weapon;
+    if(request(Segment::object,m,a,o,s)==Next::done)return;
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
     instruction(0x106f90);a.gp[2]=read(m,0x4ecbd0);
     instruction(0x106f96);a.gp[2]=read(m,a.gp[2]+0x44);
@@ -341,6 +431,18 @@ complete:
 }
 void dispatch(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
+    using namespace native_frame_weapon;
+    if(request(Segment::dispatch,m,a,o,s)==Next::refresh) {
+        s.required_owner(m,{0x108afa,0x17dff0,false},a,o);
+        const auto stage=request(Segment::refreshed,m,a,o,s);
+        if(stage==Next::done)return;
+        if(stage==Next::create) {
+            s.required_owner(m,{0x108b17,0x179610,false},a,o);
+            if(request(Segment::created,m,a,o,s)==Next::done)return;
+            goto resume_creation;
+        }
+        goto resume_refresh;
+    }
     instruction(0x108a70);push(m,a,o,0x108a70,a.gp[3]);
     instruction(0x108a71);push(m,a,o,0x108a71,a.gp[6]);
     instruction(0x108a72);push(m,a,o,0x108a72,a.gp[7]);
@@ -392,6 +494,7 @@ effect:
     instruction(0x108af5);a.gp[7]=read(m,a.gp[4]+0x14);
     instruction(0x108af9);push(m,a,o,0x108af9,a.gp[3]);
     call(m,a,o,s,0x108afa,0x17dff0);
+resume_refresh:
     instruction(0x108aff);iterator_logic_flags(r,a.gp[0]&255u,1);
     instruction(0x108b01);if(!(a.eflags&64u))goto restored_effect;
     instruction(0x108b03);a.gp[1]=read(m,a.gp[4]+0x1c);
@@ -403,6 +506,7 @@ effect:
     instruction(0x108b13);a.gp[2]=a.gp[5];
     instruction(0x108b15);a.gp[3]=0;iterator_logic_flags(r,0,4);
     call(m,a,o,s,0x108b17,0x179610);
+resume_creation:
     instruction(0x108b1c);a.gp[5]=pop(m,a);
     instruction(0x108b1d);a.gp[7]=pop(m,a);
     instruction(0x108b1e);a.gp[6]=pop(m,a);
@@ -559,7 +663,8 @@ done:
 // 17DCE0 advances the actual cursor before reading the node word. Mode1
 // accepts encoded first-person nodes, mode3 accepts every node, and all other
 // signed low-word modes use WORLD admission (including the unbound FFFF node).
-void next_effect_location(Memory &m,IteratorRegisters &a,const Observer &o,const Services &s) {
+void next_effect_location(Memory &m,IteratorRegisters &a,const Observer &o,const Services &s,
+                          const native_frame_effect_systems::Inputs *input = nullptr) {
     using effect_location_iterator::Resume;
     static const bool reference = [] {
         const auto *value = std::getenv("HALO2_REFERENCE_WEAPON_EFFECT_LOCATION_ITERATOR");
@@ -571,7 +676,7 @@ void next_effect_location(Memory &m,IteratorRegisters &a,const Observer &o,const
     if (!reference && (!s.instruction || s.immutable_instruction_cursor.identifies(s)) &&
         native_model_marker_lookup_detail::protocol(s, o)) {
         try {
-            effect_location_iterator::Frame(m, a, o, s).run([&] { next_effect_location(m, a, o, s); });
+            effect_location_iterator::Frame(m, a, o, s, input).run([&] { next_effect_location(m, a, o, s); });
             return;
         } catch (Resume next) {
             switch (next) {
@@ -744,6 +849,7 @@ void state_store_single(Memory &m,Abi &a,const Observer &observe,std::uint32_t p
 // 17DC60 updates only the actual component chain's current/previous event.
 // Generation checks are deliberately absent here, exactly as in this owner.
 void reset_effect_components(Memory &m,Abi &a,const Observer &o,const Services &s) {
+    if(native_frame_effect_reset::Provider::run(native_frame_effect_reset::Entry::components,m,a,s,o))return;
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
     instruction(0x17dc60);a.gp[0]=read(m,a.gp[2]+0xfc);
     instruction(0x17dc66);iterator_flags(r,a.gp[0],none,4,true);instruction(0x17dc69);
@@ -786,6 +892,11 @@ void reset_effect_components(Memory &m,Abi &a,const Observer &o,const Services &
 // 17B130 resets a live matching generation's selected event. The actual RNG
 // owner and real bounded-real result remain required ABI services.
 void reset_effect_event(Memory &m,Abi &a,const Observer &o,const Services &s) {
+    bool components=false;
+    if(native_frame_effect_reset::Provider::run(native_frame_effect_reset::Entry::event,m,a,s,o,&components)) {
+        if(components)reset_effect_components(m,a,o,s);
+        return;
+    }
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
     instruction(0x17b130);iterator_flags(r,a.gp[2],none,4,true);instruction(0x17b133);
     if(a.gp[2]==none){instruction(0x17b1ed);(void)pop(m,a);return;}
@@ -850,6 +961,16 @@ void and_effect_byte(Memory &m,Abi &a,const Observer &o,std::uint32_t pc,
 // looping sound. Reset, location and sound allocation retain their real owners.
 void restart_effect(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Creation::restart,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case 0x17a1d7u:goto resume_17a1d7;
+    case 0x17a1e4u:goto resume_17a1e4;
+    case 0x17a214u:goto resume_17a214;
+    case 0x17a221u:goto resume_17a221;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect restart continuation");
+    }
     instruction(0x17a1a0);a.gp[0]=read(m,0x4f720c);
     instruction(0x17a1a5);push(m,a,o,0x17a1a5,a.gp[3]);
     instruction(0x17a1a6);a.gp[2]=read(m,0x4f0414);
@@ -866,10 +987,12 @@ void restart_effect(Memory &m,Abi &a,const Observer &o,const Services &s) {
     instruction(0x17a1ca);a.gp[1]&=65535u;iterator_logic_flags(r,a.gp[1],4);
     instruction(0x17a1d0);a.gp[1]<<=4;iterator_logic_flags(r,a.gp[1],4);a.eflags&=~0x801u;
     instruction(0x17a1d3);a.gp[6]=read(m,a.gp[1]+a.gp[2]+8);
+resume_17a1d7:
     instruction(0x17a1d7);and_effect_byte(m,a,o,0x17a1d7,a.gp[3]+2,0xfb);
     instruction(0x17a1db);a.gp[7]=0;iterator_logic_flags(r,0,4);
     instruction(0x17a1dd);a.gp[2]=a.gp[5];
     call(m,a,o,s,0x17a1df,0x17b130);
+resume_17a1e4:
     instruction(0x17a1e4);a.gp[0]=read(m,a.gp[6]+0x20);
     instruction(0x17a1e7);a.gp[1]=none;iterator_logic_flags(r,a.gp[1],4);
     instruction(0x17a1ea);iterator_flags(r,a.gp[0],a.gp[1],4,true);
@@ -887,11 +1010,13 @@ void restart_effect(Memory &m,Abi &a,const Observer &o,const Services &s) {
     instruction(0x17a20a);push(m,a,o,0x17a20a,a.gp[3]);
     instruction(0x17a20b);store(m,o,0x17a20b,a.gp[4]+0x20,a.gp[1]);
     call(m,a,o,s,0x17a20f,0x17dce0);
+resume_17a214:
     instruction(0x17a214);iterator_logic_flags(r,a.gp[0],4);
     instruction(0x17a216);if(a.eflags&64u)goto done;
     instruction(0x17a218);a.gp[6]=read(m,a.gp[6]+0x20);
     instruction(0x17a21b);push(m,a,o,0x17a21b,a.gp[5]);
     call(m,a,o,s,0x17a21c,0x18d540);
+resume_17a221:
     instruction(0x17a221);store(m,o,0x17a221,a.gp[3]+8,a.gp[0]);
 done:
     instruction(0x17a224);a.gp[7]=pop(m,a);
@@ -904,6 +1029,14 @@ done:
 // AL, not a normalized EAX: callers and stopped-owner checks retain its high bits.
 void refresh_effect(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
+    using namespace native_frame_weapon;
+    const auto stage=request(Segment::refresh,m,a,o,s);
+    if(stage==Next::done)return;
+    if(stage==Next::restart) {
+        s.required_owner(m,{0x17e046,0x17a1a0,false},a,o);
+        if(request(Segment::restarted,m,a,o,s)==Next::done)return;
+        goto resume_restart;
+    }
     instruction(0x17dff0);push(m,a,o,0x17dff0,a.gp[3]);
     instruction(0x17dff1);push(m,a,o,0x17dff1,a.gp[6]);
     instruction(0x17dff2);a.gp[6]=0;iterator_logic_flags(r,0,4);
@@ -942,6 +1075,7 @@ no_handle:
     instruction(0x17e043);push(m,a,o,0x17e043,a.gp[7]);
     instruction(0x17e044);a.gp[3]=(a.gp[3]&0xffffff00u)|1u;
     call(m,a,o,s,0x17e046,0x17a1a0);
+resume_restart:
     instruction(0x17e04b);a.gp[0]=(a.gp[0]&0xffffff00u)|(a.gp[3]&255u);
 done:
     instruction(0x17e04d);a.gp[6]=pop(m,a);
@@ -952,6 +1086,15 @@ done:
 // Object location, direction selection and allocation retain their real owners.
 void create_attached_effect(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Request::attached,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case 0x1796aeu:goto resume_1796ae;
+    case 0x1796b9u:goto resume_1796b9;
+    case 0x1796eau:goto resume_1796ea;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect attached continuation");
+    }
     instruction(0x179610);a.gp[4]=iterator_flags(r,a.gp[4],0xa4,4,true);
     instruction(0x179616);a.gp[0]=0;iterator_logic_flags(r,0,4);
     instruction(0x179618);push(m,a,o,0x179618,a.gp[6]);
@@ -992,9 +1135,11 @@ void create_attached_effect(Memory &m,Abi &a,const Observer &o,const Services &s
     instruction(0x17969f);store(m,o,0x17969f,a.gp[4]+0x4c,a.xmm[0][0]);
     instruction(0x1796a5);store(m,o,0x1796a5,a.gp[4]+0x50,a.gp[1]);
     call(m,a,o,s,0x1796a9,0xbbe00);
+resume_1796ae:
     instruction(0x1796ae);a.gp[0]=a.gp[4]+0x74;
     instruction(0x1796b2);a.gp[1]=a.gp[6];
     call(m,a,o,s,0x1796b4,0x1791c0);
+resume_1796b9:
     instruction(0x1796b9);iterator_flags(r,a.gp[3],a.gp[7],4,true);
     instruction(0x1796bb);a.gp[1]=a.gp[0];
     instruction(0x1796bd);a.gp[7]=pop(m,a);
@@ -1012,12 +1157,14 @@ request_ready:
     instruction(0x1796e1);a.gp[2]=a.gp[4];
     instruction(0x1796e4);push(m,a,o,0x1796e4,a.gp[2]);
     call(m,a,o,s,0x1796e5,0x178e30);
+resume_1796ea:
     instruction(0x1796ea);a.gp[4]=iterator_flags(r,a.gp[4],0xa4,4,false);
     instruction(0x1796f0);(void)pop(m,a);a.gp[4]+=16;
 }
 // 18BE00 selects the original local sound policy from the sound flag and the
 // owner's authored type byte. Preserve all upper byte-register contents.
 void sound_is_local(Memory &m,IteratorRegisters &a,const Observer &o,const Services &s) {
+    if(native_frame_effect_reset::Provider::local_sound(m,{a.gp,a.eflags},s,o))return;
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};
     instruction(0x18be00);a.gp[0]&=0xffffff00u;iterator_logic_flags(a,0,1);
     instruction(0x18be02);iterator_flags(a,a.gp[2],none,4,true);
@@ -1053,6 +1200,15 @@ done:
 }
 void direct_sound(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Request::sound,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case 0x18be6eu:goto resume_18be6e;
+    case 0x18be77u:goto resume_18be77;
+    case 0x18be9du:goto resume_18be9d;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect sound continuation");
+    }
     instruction(0x18be50);a.gp[4]=iterator_flags(r,a.gp[4],0x28,4,true);
     instruction(0x18be53);a.gp[2]=read(m,a.gp[4]+0x30);
     instruction(0x18be57);push(m,a,o,0x18be57,a.gp[5]);
@@ -1064,9 +1220,11 @@ void direct_sound(Memory &m,Abi &a,const Observer &o,const Services &s) {
     instruction(0x18be60);a.gp[6]=a.gp[4]+0x14;
     instruction(0x18be64);store(m,o,0x18be64,a.gp[4]+0x15,0,1);
     call(m,a,o,s,0x18be69,0x18c090);
+resume_18be6e:
     instruction(0x18be6e);a.gp[1]=a.gp[5];
     instruction(0x18be70);a.gp[2]=a.gp[3];
     call(m,a,o,s,0x18be72,0x18be00);
+resume_18be77:
     instruction(0x18be77);iterator_logic_flags(r,a.gp[0]&255u,1);
     instruction(0x18be79);a.gp[7]=0x44ec14;
     instruction(0x18be7e);
@@ -1081,6 +1239,7 @@ void direct_sound(Memory &m,Abi &a,const Observer &o,const Services &s) {
     instruction(0x18be95);push(m,a,o,0x18be95,a.gp[3]);
     instruction(0x18be96);a.gp[6]=a.gp[5];
     call(m,a,o,s,0x18be98,0x18c130);
+resume_18be9d:
     instruction(0x18be9d);a.gp[7]=pop(m,a);
     instruction(0x18be9e);a.gp[6]=pop(m,a);
     instruction(0x18be9f);a.gp[5]=pop(m,a);
@@ -1092,6 +1251,12 @@ void direct_sound(Memory &m,Abi &a,const Observer &o,const Services &s) {
 // consumes the exact control bits and sound datum.
 void unowned_zoom_sound(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
+    using namespace native_frame_weapon;
+    if(request(Segment::zoom,m,a,o,s)==Next::sound) {
+        s.required_owner(m,{0x18c4eb,0x18cdd0,false},a,o);
+        if(request(Segment::sounded,m,a,o,s)==Next::done)return;
+        goto resume_sound;
+    }
     instruction(0x18c4b0);a.gp[4]=iterator_flags(r,a.gp[4],0x58,4,true);
     instruction(0x18c4b3);a.gp[0]=0;iterator_logic_flags(r,0,4);
     instruction(0x18c4b5);store(m,o,0x18c4b5,a.gp[4]+2,a.gp[0]&255u,1);
@@ -1109,6 +1274,7 @@ void unowned_zoom_sound(Memory &m,Abi &a,const Observer &o,const Services &s) {
     instruction(0x18c4e3);store(m,o,0x18c4e3,a.gp[4]+0x4c,a.gp[1]);
     instruction(0x18c4e7);store(m,o,0x18c4e7,a.gp[4]+0x48,a.gp[1]);
     call(m,a,o,s,0x18c4eb,0x18cdd0);
+resume_sound:
     instruction(0x18c4f0);a.gp[4]=iterator_flags(r,a.gp[4],0x58,4,false);
     instruction(0x18c4f3);(void)pop(m,a);a.gp[4]+=4;
 }
@@ -1121,6 +1287,12 @@ void unowned_zoom_sound(Memory &m,Abi &a,const Observer &o,const Services &s) {
 void initialize_effect_placement(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};
     IteratorRegisters r{a.gp,a.eflags};
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Creation::placement,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect placement continuation");
+    }
     instruction(0x17b0d0);push(m,a,o,0x17b0d0,a.gp[3]);
     instruction(0x17b0d1);store(m,o,0x17b0d1,a.gp[0]+0x6c,a.xmm[0][0]);
     instruction(0x17b0d6);scalar(m,a,0,a.gp[4]+8);
@@ -1158,6 +1330,12 @@ void initialize_effect_placement(Memory &m,Abi &a,const Observer &o,const Servic
 // 17E5E0 initializes exactly32 handles in ascending source-store order. The
 // loop is native bookkeeping: it never changes the caller's registers/flags.
 void initialize_effect_handles(Memory &m,Abi &a,const Observer &o,const Services &s) {
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Creation::handles,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect handles continuation");
+    }
     for(unsigned slot=0;slot<32;++slot) {
         const auto pc=slot==0?0x17e5e0u:0x17e5e2u+(slot-1u)*3u;if(s.instruction)s.instruction(pc);
         store(m,o,pc,a.gp[1]+slot*4u,a.gp[0]);
@@ -1169,6 +1347,12 @@ void initialize_effect_handles(Memory &m,Abi &a,const Observer &o,const Services
 // flags, including DEC's preserved carry and a stopped store's exact prefix.
 void initialize_effect_locations(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Creation::locations,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect locations continuation");
+    }
     instruction(0x17b960);a.gp[0]=iterator_flags(r,a.gp[0],0x110u,4,false);
     instruction(0x17b965);a.gp[1]=16;
     instruction(0x17b96a);a.gp[2]=none;iterator_logic_flags(r,a.gp[2],4);
@@ -1192,6 +1376,20 @@ void allocate_effect(Memory &m,Abi &a,const Observer &o,const Services &s) {
     const auto right_two=[&](std::uint32_t value) {
         const auto result=value>>2u;iterator_logic_flags(r,result,4);a.eflags=(a.eflags&~0x801u)|((value>>1u)&1u);return result;
     };
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Creation::allocate,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case 0x17b005u:goto resume_17b005;
+    case 0x17b01du:goto resume_17b01d;
+    case 0x17b028u:goto resume_17b028;
+    case 0x17b04eu:goto resume_17b04e;
+    case 0x17b07du:goto resume_17b07d;
+    case 0x17b0a9u:goto resume_17b0a9;
+    case 0x17b0afu:goto resume_17b0af;
+    case 0x17b0c6u:goto resume_17b0c6;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect allocate continuation");
+    }
     instruction(0x17afb0);push(m,a,o,0x17afb0,a.gp[7]);
     instruction(0x17afb1);a.gp[7]=a.gp[0];
     instruction(0x17afb3);a.gp[0]=logic(none);
@@ -1219,6 +1417,7 @@ admitted:
     instruction(0x17aff8);a.gp[5]=read(m,0x4f720c);
     instruction(0x17affe);a.gp[2]=a.gp[5];
     call(m,a,o,s,0x17b000,0x16e6a0);
+resume_17b005:
     instruction(0x17b005);a.gp[3]=a.gp[0];
     instruction(0x17b007);a.gp[1]=logic(none);
     instruction(0x17b00a);compare(a.gp[3],a.gp[1]);
@@ -1228,10 +1427,12 @@ admitted:
     instruction(0x17b013);logic(a.gp[2]&1u,1);
     instruction(0x17b016);if(a.eflags&64u)goto checked;
     call(m,a,o,s,0x17b018,0x17aef0);
+resume_17b01d:
     instruction(0x17b01d);logic(a.gp[0]&255u,1);
     instruction(0x17b01f);if(a.eflags&64u)goto checked;
     instruction(0x17b021);a.gp[2]=a.gp[5];
     call(m,a,o,s,0x17b023,0x16e6a0);
+resume_17b028:
     instruction(0x17b028);a.gp[3]=a.gp[0];
 checked:
     instruction(0x17b02a);a.gp[1]=logic(none);
@@ -1245,6 +1446,7 @@ allocated:
     instruction(0x17b046);a.gp[6]=iterator_flags(r,a.gp[6],a.gp[0],4,false);
     instruction(0x17b048);a.gp[0]=read(m,a.gp[4]+0x14);
     instruction(0x17b04c);logic(a.gp[0]);
+resume_17b04e:
     instruction(0x17b04e);store(m,o,0x17b04e,a.gp[6]+4,a.gp[7]);
     instruction(0x17b051);
     if(!(a.eflags&64u)) {
@@ -1264,6 +1466,7 @@ allocated:
     }
     instruction(0x17b076);a.gp[0]=a.gp[6];
     call(m,a,o,s,0x17b078,0x17b960);
+resume_17b07d:
     instruction(0x17b07d);a.xmm[0]={};
     instruction(0x17b080);a.gp[0]=logic(none);
     instruction(0x17b083);a.gp[1]=0xff808080u;
@@ -1274,7 +1477,9 @@ allocated:
     instruction(0x17b097);store(m,o,0x17b097,a.gp[6]+0xfc,a.gp[0]);
     instruction(0x17b09d);store(m,o,0x17b09d,a.gp[6]+0x100,a.gp[0]);
     instruction(0x17b0a3);store(m,o,0x17b0a3,a.gp[6]+0x104,a.gp[1]);
+resume_17b0a9:
     instruction(0x17b0a9);store(m,o,0x17b0a9,a.gp[6]+0x108,a.gp[1]);
+resume_17b0af:
     instruction(0x17b0af);store(m,o,0x17b0af,a.gp[6]+0x5e,a.gp[0],2);
     instruction(0x17b0b3);a.gp[7]=logic(0);
     instruction(0x17b0b5);a.gp[2]=a.gp[3];
@@ -1282,6 +1487,7 @@ allocated:
     instruction(0x17b0bc);store(m,o,0x17b0bc,a.gp[6]+0x78,a.xmm[0][0]);
     call(m,a,o,s,0x17b0c1,0x17b130);
 complete:
+resume_17b0c6:
     instruction(0x17b0c6);a.gp[5]=pop(m,a);
     instruction(0x17b0c7);a.gp[0]=a.gp[3];
     instruction(0x17b0c9);a.gp[3]=pop(m,a);
@@ -1307,6 +1513,28 @@ void create_effect(Memory &m,Abi &a,const Observer &o,const Services &s) {
             (count==1u && (value&(width==4?0x80000000u:0x80u))?0x800u:0u);
         return result;
     };
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Creation::create,
+                                                    m,a,s,o,direct_effect_child)) {
+    case 0u:return;
+    case 0x178e4cu:goto resume_178e4c;
+    case 0x178e66u:goto resume_178e66;
+    case 0x178eadu:goto resume_178ead;
+    case 0x178ebfu:goto resume_178ebf;
+    case 0x178f13u:goto resume_178f13;
+    case 0x178f1eu:goto resume_178f1e;
+    case 0x178f35u:goto resume_178f35;
+    case 0x178fa4u:goto resume_178fa4;
+    case 0x178fbbu:goto resume_178fbb;
+    case 0x178fceu:goto resume_178fce;
+    case 0x178fe9u:goto resume_178fe9;
+    case 0x178ff3u:goto resume_178ff3;
+    case 0x179017u:goto resume_179017;
+    case 0x17902fu:goto resume_17902f;
+    case 0x179068u:goto resume_179068;
+    case 0x17907fu:goto resume_17907f;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect create continuation");
+    }
     instruction(0x178e30);push(m,a,o,0x178e30,a.gp[1]);
     instruction(0x178e31);push(m,a,o,0x178e31,a.gp[6]);
     instruction(0x178e32);push(m,a,o,0x178e32,a.gp[7]);
@@ -1319,6 +1547,7 @@ void create_effect(Memory &m,Abi &a,const Observer &o,const Services &s) {
     instruction(0x178e45);
     if(!(a.eflags&64u))goto admitted;
     call(m,a,o,s,0x178e47,0x1790a0);
+resume_178e4c:
     instruction(0x178e4c);logic(a.gp[0]&255u,1);
     instruction(0x178e4e);
     if(a.eflags&64u) {
@@ -1336,6 +1565,7 @@ admitted:
     instruction(0x178e5d);a.gp[2]=a.gp[7]+12;
     instruction(0x178e60);push(m,a,o,0x178e60,a.gp[2]);
     call(m,a,o,s,0x178e61,0x17afb0);
+resume_178e66:
     instruction(0x178e66);a.gp[5]=a.gp[0];
     instruction(0x178e68);compare(a.gp[5],none);
     instruction(0x178e6b);store(m,o,0x178e6b,a.gp[4]+0x14,a.gp[5]);
@@ -1354,12 +1584,14 @@ admitted:
     instruction(0x178e9d);a.gp[3]=read(m,0x4f0414);
     instruction(0x178ea3);a.gp[2]=read(m,a.gp[1]+a.gp[3]+8);
     instruction(0x178ea7);a.gp[1]=read(m,0x4f3218);
+resume_178ead:
     instruction(0x178ead);store(m,o,0x178ead,a.gp[6]+12,a.gp[0]);
     instruction(0x178eb0);compare(read(m,a.gp[1]+8),2);
     instruction(0x178eb4);store(m,o,0x178eb4,a.gp[4]+0x10,a.gp[2]);
     instruction(0x178eb8);
     if(a.eflags&64u) {
         call(m,a,o,s,0x178eba,0x165b00);
+resume_178ebf:
         instruction(0x178ebf);logic(a.gp[0]&255u,1);
         instruction(0x178ec1);
         if(!(a.eflags&64u)) {
@@ -1396,10 +1628,12 @@ admitted:
         instruction(0x178f0a);a.gp[3]=read(m,a.gp[7]+8);
         instruction(0x178f0d);push(m,a,o,0x178f0d,a.gp[3]);
         call(m,a,o,s,0x178f0e,0x169112);
+resume_178f13:
         instruction(0x178f13);a.gp[5]=a.gp[0];
         instruction(0x178f15);push(m,a,o,0x178f15,none);
         instruction(0x178f17);a.gp[0]=a.gp[3];
         call(m,a,o,s,0x178f19,0xbcdf0);
+resume_178f1e:
         instruction(0x178f1e);logic(a.gp[0]);
         instruction(0x178f20);
         if(!(a.eflags&64u)){instruction(0x178f22);store(m,o,0x178f22,a.gp[6]+0x48,a.gp[3]);}
@@ -1410,6 +1644,7 @@ admitted:
             instruction(0x178f2d);push(m,a,o,0x178f2d,a.gp[0]);
             instruction(0x178f2e);a.gp[1]=a.gp[5];
             call(m,a,o,s,0x178f30,0x169151);
+resume_178f35:
             instruction(0x178f35);logic(a.gp[0]&255u,1);
             instruction(0x178f37);
             if(!(a.eflags&64u)){instruction(0x178f39);store(m,o,0x178f39,a.gp[6]+0x58,a.gp[5]);}
@@ -1453,6 +1688,7 @@ admitted:
         instruction(0x178f9d);a.gp[0]=a.gp[6];
         call(m,a,o,s,0x178f9f,0x17b0d0);
     }
+resume_178fa4:
     instruction(0x178fa4);a.gp[0]=read(m,a.gp[6]+0x48);
     instruction(0x178fa7);compare(a.gp[0],none);
     instruction(0x178faa);
@@ -1462,6 +1698,7 @@ admitted:
         instruction(0x178fb4);
         if(!(a.eflags&64u)) {
             call(m,a,o,s,0x178fb6,0x178de0);
+resume_178fbb:
             instruction(0x178fbb);logic(a.gp[0]&255u,1);
             instruction(0x178fbd);
             if(!(a.eflags&64u)){instruction(0x178fbf);store(m,o,0x178fbf,a.gp[6]+2,logic(read(m,a.gp[6]+2,1)|0x20u,1),1);}
@@ -1470,6 +1707,7 @@ admitted:
     instruction(0x178fc3);a.gp[1]=a.gp[6]+0x7c;
     instruction(0x178fc6);a.gp[0]=logic(none);
     call(m,a,o,s,0x178fc9,0x17e5e0);
+resume_178fce:
     instruction(0x178fce);a.gp[2]=read(m,a.gp[7]+0x20);
     instruction(0x178fd1);a.gp[0]=read(m,a.gp[7]+0x1c);
     instruction(0x178fd4);a.gp[1]=std::uint32_t(std::int32_t(std::bit_cast<std::int16_t>(std::uint16_t(read(m,a.gp[7]+0x18,2)))));
@@ -1481,9 +1719,11 @@ admitted:
     instruction(0x178fe1);push(m,a,o,0x178fe1,a.gp[0]);
     instruction(0x178fe2);a.gp[0]=a.gp[5];
     call(m,a,o,s,0x178fe4,0x17b1f0);
+resume_178fe9:
     instruction(0x178fe9);logic(read(m,a.gp[7],1)&1u,1);
     instruction(0x178fec);
     if(a.eflags&64u)call(m,a,o,s,0x178fee,0x17b880);
+resume_178ff3:
     instruction(0x178ff3);a.gp[3]=read(m,a.gp[4]+0x10);
     instruction(0x178ff7);a.gp[0]=read(m,a.gp[3]);
     instruction(0x178ff9);a.gp[1]=a.gp[0];
@@ -1501,6 +1741,7 @@ admitted:
     instruction(0x179010);a.gp[1]=a.gp[6];
     call(m,a,o,s,0x179012,0x17e460);
 placed:
+resume_179017:
     instruction(0x179017);a.gp[0]=read(m,a.gp[7]+0x50);
     instruction(0x17901a);logic(a.gp[0]);
     instruction(0x17901c);
@@ -1512,6 +1753,7 @@ placed:
     }
     instruction(0x179029);push(m,a,o,0x179029,a.gp[5]);
     call(m,a,o,s,0x17902a,0x17a1a0);
+resume_17902f:
     instruction(0x17902f);a.gp[2]=read(m,a.gp[3]);
     instruction(0x179031);a.gp[1]=read(m,a.gp[7]+0x5c);
     instruction(0x179034);a.gp[2]=shift(a.gp[2],1);
@@ -1535,10 +1777,12 @@ zero_blend:
 blend:
     instruction(0x179061);a.gp[0]=a.gp[5];
     call(m,a,o,s,0x179063,0x17c6e0);
+resume_179068:
     instruction(0x179068);a.gp[6]=read(m,0x4f720c);
     instruction(0x17906e);a.gp[0]=a.gp[5];
     instruction(0x179070);store(m,o,0x179070,0x51df78,0);
     call(m,a,o,s,0x17907a,0x16e940);
+resume_17907f:
     instruction(0x17907f);logic(a.gp[0]);
     instruction(0x179081);if(!(a.eflags&64u))goto completed;
     instruction(0x179083);a.gp[5]=pop(m,a);
@@ -1555,6 +1799,26 @@ completed:
     instruction(0x17909a);a.gp[1]=pop(m,a);
     instruction(0x17909b);(void)pop(m,a);a.gp[4]+=4;
 }
+// Only the sealed World services can substitute these internal child calls.
+// The caller has already committed the original return address and released
+// its write authority. All other targets stay on the World dispatcher.
+void direct_effect_child(Memory& m,std::uint32_t entry,Abi& a,const Services& s,const Observer& o) {
+    switch(entry) {
+    case 0x1791c0u:return direction_packets(m,a,o,s);
+    case 0x18be00u:{
+        IteratorRegisters registers{a.gp,a.eflags};
+        return sound_is_local(m,registers,o,s);
+    }
+    case 0x17afb0u:return allocate_effect(m,a,o,s);
+    case 0x17b960u:return initialize_effect_locations(m,a,o,s);
+    case 0x17b0d0u:return initialize_effect_placement(m,a,o,s);
+    case 0x17e5e0u:return initialize_effect_handles(m,a,o,s);
+    case 0x17a1a0u:return restart_effect(m,a,o,s);
+    case 0x17b130u:return reset_effect_event(m,a,o,s);
+    default:throw std::logic_error("Unknown TU1.5 effect creation child");
+    }
+}
+
 void reset_zoom(Memory &m,Abi &a,const Observer &o,const Services &s,
     const NativeWeaponZoomResetObserverTu15 &observe_reset) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
@@ -1569,6 +1833,20 @@ void reset_zoom(Memory &m,Abi &a,const Observer &o,const Services &s,
         const auto result=value<<count;logic(result);a.eflags=(a.eflags&~0x801u)|((value>>(32u-count))&1u);return result;
     };
     const auto unit=a.gp[0];std::uint32_t player=none;std::uint8_t previous=0xff,request{};bool scoped{};
+    native_frame_effect_reset::Zoom publication{observe_reset,unit,player,previous,request,scoped};
+    switch(native_frame_effect_reset::Provider::begin(native_frame_effect_reset::Request::zoom,
+                                                    m,a,s,o,direct_effect_child,&publication)) {
+    case 0u:return;
+    case 0xcabe6u:goto resume_cabe6;
+    case 0xcac01u:goto resume_cac01;
+    case 0xcac60u:goto resume_cac60;
+    case 0xcac80u:goto resume_cac80;
+    case 0xcac9cu:goto resume_cac9c;
+    case 0xcacaeu:goto resume_cacae;
+    case 0xcad31u:goto resume_cad31;
+    case none:break;
+    default:throw std::logic_error("Unexpected TU1.5 effect zoom continuation");
+    }
     instruction(0xcabc0);push(m,a,o,0xcabc0,a.gp[3]);
     instruction(0xcabc1);push(m,a,o,0xcabc1,a.gp[5]);
     instruction(0xcabc2);push(m,a,o,0xcabc2,a.gp[6]);
@@ -1583,6 +1861,7 @@ void reset_zoom(Memory &m,Abi &a,const Observer &o,const Services &s,
     instruction(0xcabdd);push(m,a,o,0xcabdd,3);
     instruction(0xcabdf);a.gp[0]=a.gp[7];
     call(m,a,o,s,0xcabe1,0xbcdf0);
+resume_cabe6:
     instruction(0xcabe6);logic(a.gp[0]);
     instruction(0xcabe8);if(a.eflags&64u)goto no_player;
     instruction(0xcabea);compare(read(m,a.gp[0]+0x13c),none);
@@ -1594,6 +1873,7 @@ get_player:
     instruction(0xcabf8);push(m,a,o,0xcabf8,3);
     instruction(0xcabfa);a.gp[0]=a.gp[7];
     call(m,a,o,s,0xcabfc,0xbcdf0);
+resume_cac01:
     instruction(0xcac01);a.gp[1]=none;logic(a.gp[1]);
     instruction(0xcac04);logic(a.gp[0]);
     instruction(0xcac06);
@@ -1622,6 +1902,7 @@ check_scope:
     instruction(0xcac59);a.gp[0]=a.gp[7];
     call(m,a,o,s,0xcac5b,0x106040);
 scope_ready:
+resume_cac60:
     instruction(0xcac60);scoped=(a.gp[0]&255u)!=0;a.gp[1]=(a.gp[1]&0xffffff00u)|read(m,a.gp[4]+0x14,1);request=std::uint8_t(a.gp[1]);
     instruction(0xcac64);a.gp[2]&=0xffffff00u;logic(0,1);
     instruction(0xcac66);logic(a.gp[1]&255u,1);
@@ -1634,6 +1915,7 @@ commit_reset:
     instruction(0xcac77);compare(a.gp[2],255u,1);
     instruction(0xcac7a);a.gp[2]=(a.gp[2]&0xffffff00u)|((a.eflags&64u)?0u:1u);
     instruction(0xcac7d);compare(a.gp[3],none);
+resume_cac80:
     instruction(0xcac80);store(m,o,0xcac80,a.gp[5]+0x240,255,1);
     instruction(0xcac87);store(m,o,0xcac87,a.gp[5]+0x241,255,1);
     instruction(0xcac8e);store(m,o,0xcac8e,a.gp[5]+0x26c,a.xmm[0][0]);
@@ -1641,10 +1923,12 @@ commit_reset:
     if(observe_reset && previous!=0xffu)observe_reset({unit,player,a.gp[7],previous,request,scoped,
         std::bit_cast<std::int16_t>(std::uint16_t(a.gp[3]))});
     if(a.eflags&64u)goto done;
+resume_cac9c:
     instruction(0xcac9c);a.gp[6]=read(m,0x4f9b54);
     instruction(0xcaca2);a.gp[1]=a.gp[3];
     instruction(0xcaca4);a.gp[1]=multiply(a.gp[1],0x94);
     instruction(0xcacaa);a.gp[1]+=a.gp[6]+0x14u;
+resume_cacae:
     instruction(0xcacae);store(m,o,0xcacae,a.gp[1]+0x2e,65535,2);
     instruction(0xcacb4);store(m,o,0xcacb4,a.gp[1]+0x89,0,1);
 camera_ready:
@@ -1688,22 +1972,24 @@ sound_ready:
     if(!s.required_owner)throw std::runtime_error("Native zoom reset requires its actual sound owner");
     s.required_owner(m,{0xcad2c,0x18c4b0,true},a,o);return;
 done:
+resume_cad31:
     instruction(0xcad31);a.gp[7]=pop(m,a);
     instruction(0xcad32);a.gp[6]=pop(m,a);
     instruction(0xcad33);a.gp[5]=pop(m,a);
     instruction(0xcad34);a.gp[3]=pop(m,a);
     instruction(0xcad35);(void)pop(m,a);a.gp[4]+=4;
 }
+void copy_effect_location(Memory &, Abi &, const Observer &, const Services &, std::uint32_t = 0);
 #include "native_weapon_effect_location_matrix_kernel_tu15_internal.hpp"
 
 // 17DD50/17DDC0 retain the original matrix source selection and thirteen
 // individual MOVSD transfers. Each transfer reads before writing, and commits
 // its cursors only after a successful store, including backward/aliased copies.
-void copy_effect_location(Memory &m,Abi &a,const Observer &o,const Services &s) {
+void copy_effect_location(Memory &m,Abi &a,const Observer &o,const Services &s,std::uint32_t caller_stack) {
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};IteratorRegisters r{a.gp,a.eflags};
-    if (effect_location_matrix::admitted(s, o)) {
+    if (caller_stack || effect_location_matrix::admitted(s, o)) {
         try {
-            effect_location_matrix::Frame(m, a, o, s).direct();
+            effect_location_matrix::Frame(m, a, o, s).direct(caller_stack);
             return;
         } catch (effect_location_matrix::Resume next) {
             switch (next.pc) {
@@ -1879,16 +2165,38 @@ resume_17de0d:
 #include "native_weapon_marker_quaternion_tu15_internal.hpp"
 #include "native_weapon_marker_math_tu15_internal.hpp"
 #include "native_weapon_marker_emission_tu15_internal.hpp"
-#include "native_weapon_effect_advance_tu15_internal.hpp"
 #include "native_weapon_effect_fp_tu15_internal.hpp"
 #include "native_weapon_effect_next_event_tu15_internal.hpp"
+#include "native_weapon_effect_advance_tu15_internal.hpp"
 #include "native_weapon_effect_random_range_tu15_internal.hpp"
-#include "native_weapon_effect_frame_tu15_internal.hpp"
 #include "native_weapon_effect_systems_tu15_internal.hpp"
+#include "native_weapon_effect_frame_tu15_internal.hpp"
+}
+// 179D6F is the typed pre-child entry. Keep the weapon owner's own ABI
+// for all SSE operations, continuation handling and nested required calls.
+const native_frame_effect_update::Binding native_frame_effect_update::advance{
+    [] { return !effect_event_advance::reference_mode() && effect_event_advance::direct_fields(); },
+    [](native_frame_effect_update::SharedState &state, const native_frame_effect_update::Inputs &input) {
+        // Match State::required, including its scalar-only restore on faults.
+        physics_contact_runtime_detail::State &s = state;
+        auto abi = s.save();
+        try { advance_effect_event(s.memory, abi, s.observe, s.services, &input); }
+        catch (...) { s.load(abi); throw; }
+        s.load(abi);
+    }
+};
+void native_object_sound_transfer::marker_locations(Memory &m, Abi &a, const Services &s, MarkerInput input) {
+    marker_matrix_locations(m,a,{},s,&input);
 }
 void native_weapon_effect_iterator_tu15_run(Memory &m,std::array<std::uint32_t,8> &gp,std::uint32_t &eflags,
     const Services &s,const Observer &o) {
     IteratorRegisters a{gp,eflags};next_effect_location(m,a,o,s);
+}
+std::uint32_t native_frame_effect_transfer::Iterator::run(Memory &m, Registers &gp, Word &flags,
+    const Services &s, const Observer &o, const Input &input) {
+    IteratorRegisters registers{gp, flags};
+    next_effect_location(m, registers, o, s, &input);
+    return gp[0];
 }
 void native_weapon_effect_datum_allocate_tu15_run(Memory &m,std::array<std::uint32_t,8> &gp,std::uint32_t &eflags,
     const Services &s,const Observer &o) {

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 using namespace halo2;
 using J=nlohmann::json;
 using State=physics_world_runtime_detail::WorldState;
@@ -39,11 +40,34 @@ native_raw_x87_detail::Image host_image(const J&row,unsigned mode){
  if(mode==5)tags=0xcf3fu;image.word(8,tags);return image;
 }
 struct Memory:SourcePhysicsContactMemory {
+ // Offer only the two complete classifier operands. Even the positive
+ // path must perform an ordered return-address read with a live ABI.
+ unsigned offer{};
+ std::unique_ptr<SourceDirectPageIndex> pages;
+ void publish_inputs(std::uint32_t address){
+  const auto &block=banks.at(address);
+  check(!(address&4095u) && !(block.size()%4096u),"Sphere fixture page alignment");
+  pages=std::make_unique<SourceDirectPageIndex>();
+  auto &table=pages->blocks[address>>22];
+  table=std::make_unique<SourceDirectPageIndex::Block>();
+  for(std::size_t offset=0;offset<block.size();offset+=4096)
+   (*table)[((address+offset)>>12)&1023u].bytes=banks.at(address).data()+offset;
+  direct_pages_=pages.get();
+ }
+ std::optional<std::span<const std::byte>> try_read_view(std::uint32_t address,std::size_t bytes)const noexcept override{
+  if(!offer || (bytes!=120u && (bytes!=12u || offer==8)))return {};
+  auto it=banks.upper_bound(address);
+  if(it==banks.begin())return {};
+  --it;
+  const auto offset=address-it->first;
+  if(std::uint64_t(offset)+bytes>it->second.size())return {};
+  return std::span<const std::byte>(it->second).subspan(offset,bytes);
+ }
  std::map<std::uint32_t,std::vector<std::byte>>banks;std::uint32_t pc{};mutable J reads=J::array();std::optional<unsigned>fault;bool noisy{};std::function<void()>before_read;
  void read(std::uint32_t at,std::span<std::byte>out)const override{
   if(before_read)before_read();
   if(fault&&reads.size()==*fault){if(noisy)hostile();throw Fault{};}
-  reads.push_back(J{{"instruction",pc},{"address",at},{"bytes",out.size()}});auto it=banks.upper_bound(at);check(it!=banks.begin(),"Unmapped sphere operand");--it;check(std::uint64_t(at-it->first)+out.size()<=it->second.size(),"Sphere operand escaped backing");std::memcpy(out.data(),it->second.data()+at-it->first,out.size());if(noisy)hostile();
+  reads.push_back(J{{"instruction",pc},{"address",at},{"bytes",out.size()}});auto it=banks.upper_bound(at);check(it!=banks.begin(),"Unmapped sphere operand");--it;check(std::uint64_t(at-it->first)+out.size()<=it->second.size(),"Sphere operand escaped backing");std::memcpy(out.data(),it->second.data()+(at-it->first),out.size());if(noisy)hostile();
  }
  void write(std::uint32_t,std::span<const std::byte>)override{throw std::runtime_error("Sphere classifier attempted a store");}
 };
@@ -106,6 +130,33 @@ unsigned stale_clear_regressions(const J&fixture){
  }
  check(count>0,"Missing cached-clear source input");return count;
 }
+void cursor_alias(){
+ Memory memory;
+ memory.banks[0x1000u].resize(0x400);
+ memory.banks[0x2000u].resize(12);
+ memory.offer=7;
+ memory.fault=0;
+ SourcePhysicsWorldRuntimeServices services;
+ SourcePhysicsContactRecordObserver observer;
+ bool trace{};
+ constexpr std::array sites{0x38846eu,0x21f590u,0x33b595u};
+ services.instruction=[](auto){throw std::runtime_error("Unexpected sphere hook");};
+ services.instruction_cursor={&memory.pc,&trace,nullptr,sites,std::this_thread::get_id(),&services.instruction.target_type(),true,false};
+ State state{memory,observer,services,SourcePhysicsContactImage::TitleUpdate15};
+ SourcePhysicsWorldRuntimeAbi input{};
+ input.gp[0]=0x1000u;
+ input.gp[1]=0x2000u;
+ input.gp[4]=0x1300u;
+ input.floating_point=SourcePhysicsFactoryFloatingPoint{0x37f,0x1f80};
+ state.load(input);
+ // A redirected cursor overwrites EAX before the first provider read.
+ // If that publication were skipped, the first possible fault would be RET.
+ services.instruction_cursor.position=&state.gp[0];
+ bool faulted=false;
+ try{check(native_sphere_frustum_abi_detail::bridge(state),"Cursor alias sphere refused");}
+ catch(const Fault&){faulted=true;}
+ check(faulted && state.gp[0]==0x184690u,"Grouped a cursor that aliases the live register file");
+}
 unsigned mmx_refusals(){
  unsigned count{};
  for(unsigned kind=0;kind<7;++kind){
@@ -131,35 +182,60 @@ int main(int argc,char**argv)try{
  check(argc==2,"Supply original sphere classification fixture");std::ifstream in(argv[1]);const auto fixture=J::parse(in);unsigned comparisons{},packets{},value_regressions{},default_calls{},reference_calls{},reference_callbacks{},reference_literals{};
  const bool forced=std::getenv("HALO2_SPHERE_FRUSTUM_REFERENCE_TEST");const bool candidate=std::getenv("HALO2_SPHERE_FRUSTUM_MMX_CANDIDATE");unsigned mmx_comparisons{},host_opaque_checks{};
  const auto stale_clear_cases=forced?0u:stale_clear_regressions(fixture);
- for(const auto&row:fixture.at("cases"))for(unsigned mode=forced?5u:0u;mode<7;++mode){
+ if(!forced)cursor_alias();
+ unsigned grouped{},grouped_faults{},borrowed{},partial{},direct{};
+ for(const auto&row:fixture.at("cases"))for(unsigned mode=forced?5u:0u;mode<(forced?7u:11u);++mode){
   const bool mmx=row.contains("active_mmx");if(candidate&&mmx&&!forced&&mode>=5)continue;
+  const bool grouped_mode=mode==7||mode==9||mode==10;
+  // Aliased return words are already covered by mode 7. Here only the
+  // input pages are direct, so the provider must still see RET.
+  if(mode==10 && row.at("gp")[4].get<std::uint32_t>()<0x62000000u)continue;
+  if(mode==9 && (mmx||!row.at("live_x87").empty()))continue;
+  if(grouped_mode && row.contains("fault") && row.at("expected_pc")!=0x184874u && row.at("expected_pc")!=0x18489fu)continue;
   if(forced&&row.at("name")!="family-18-variant-0"&&row.at("name")!="mmx-family-18-variant-0")continue;
   Memory memory;for(const auto&bank:row.at("banks"))memory.banks.emplace(bank.at("address"),unhex(bank.at("before")));if(row.contains("fault"))memory.fault=row.at("fault").at("ordinal");memory.noisy=mode==1;
+  if(mode==2 || (mode>=7 && mode<10))memory.offer=mode;
+  if(mode==10){memory.publish_inputs(0x61000000u);++direct;}
+  if(grouped_mode && memory.fault)memory.fault=0;
   SourcePhysicsWorldRuntimeServices services;SourcePhysicsContactRecordObserver observer;unsigned instruction_calls{};bool trace{};constexpr std::array service_sites{0x38846eu,0x21f590u,0x33b595u};
   if(mode==3||mode>=5){services.instruction=[&](auto pc){memory.pc=pc;++instruction_calls;};services.instruction_cursor={&memory.pc,&trace,nullptr,service_sites,std::this_thread::get_id(),&services.instruction.target_type(),true,false};}
   if(mode==3||mode==4)observer=[](const auto&){throw std::runtime_error("Store-free sphere invoked its observer");};
   InstrumentedState state{memory,observer,services,SourcePhysicsContactImage::TitleUpdate15};SourcePhysicsWorldRuntimeAbi a{};a.gp=row.at("gp");a.eflags=row.at("eflags");a.xmm=row.at("xmm");a.x87_status=row.at("before_fp")[1];a.floating_point=SourcePhysicsFactoryFloatingPoint{row.at("before_fp")[0],row.at("before_fp")[2]};a.x87_depth=row.at("live_x87").size();for(unsigned n=0;n<a.x87_depth;++n){const auto raw=unhex(row.at("live_x87")[n]);std::memcpy(&a.x87[n],raw.data(),10);}if(mmx){SourcePhysicsMmxAlias alias{};alias.known_mask=row.at("active_mmx").at("known_mask");for(unsigned n=0;n<8;++n){const auto raw=unhex(row.at("active_mmx").at("physical")[n]);std::memcpy(alias.physical[n].data(),raw.data(),10);}a.active_mmx=alias;}state.load(a);
-  auto caller=native_raw_x87_detail::capture();if(mmx&&!forced){caller=host_image(row,mode);native_raw_x87_detail::restore(caller);caller=native_raw_x87_detail::capture();}
+  auto caller=native_raw_x87_detail::capture();if(mmx&&!forced){caller=host_image(row,mode%7);native_raw_x87_detail::restore(caller);caller=native_raw_x87_detail::capture();}
   J observed=J::array();bool faulted{};
   const auto provider_check=[&]{if(mmx&&!forced){const auto current=native_raw_x87_detail::capture();check(current.word(8)==0xffffu&&!current.top(),"MMX provider did not borrow an empty host x87 file");check(current.word(0)==row.at("before_fp")[0]&&current.word(4)==row.at("before_fp")[1],"MMX provider source x87 control/status differs");}};
   memory.before_read=[&]{provider_check();if(mode>=5)observed.push_back(packet(state,memory.pc));};
   const auto before=[&](auto&s,auto pc){memory.pc=pc;provider_check();observed.push_back(packet(s,pc));if(mode==2)hostile();};
   try{
    if(mode==5)copies::bound::run_184690(state);
-   else if(mode==6)copies::specialized::run_184690(state);
+   else if(mode==6 || mode==7 || mode==8 || mode==10)copies::specialized::run_184690(state);
+   else if(mode==9){
+    native_raw_x87_detail::Scope scope{state};
+    check(native_sphere_frustum_abi_detail::bridge_borrowed(state,scope),"Borrowed sphere refused");
+    ++borrowed;
+   }
    else if(mmx&&candidate){check(native_sphere_frustum_abi_detail::policy_admitted(state)&&native_sse_mmx_detail::supported(state),"Opaque MMX candidate refused");native_sse_mmx_detail::Scope scope{state};native_sphere_frustum_abi_detail::Frame frame{state,before,scope};native_sphere_frustum_detail::classify(frame);}
    else check(native_sphere_frustum_abi_detail::bridge(state,before),"Private native sphere refused");
   }catch(const Fault&){faulted=true;}
   if(forced){check(instruction_calls+state.literal_calls>0,"Reference control skipped retained body");if(mode==6)check(state.literal_calls>0,"Specialized reference control skipped literal body");reference_callbacks+=instruction_calls;reference_literals+=state.literal_calls;++reference_calls;}
   else {check(!instruction_calls&&!state.literal_calls,"Native sphere evaluated instruction callbacks/literals");if(mode>=5)++default_calls;}
   check(faulted==row.contains("fault"),"Sphere read-fault completion changed");const auto name=row.at("name").get<std::string>()+" mode="+std::to_string(mode);
-  check(observed==row.at("calls"),name+": sphere pre-read packets differ actual="+observed.dump()+" expected="+row.at("calls").dump());
+  if(grouped_mode){
+   check(observed==J::array({row.at("calls").back()}),name+": grouped sphere RET packet mismatch");
+   check(memory.reads==(faulted?J::array():J::array({row.at("reads").back()})),name+": grouped sphere provider reads differ");
+   ++grouped;
+   if(faulted)++grouped_faults;
+  }else{
+   if(mode==8)++partial;
+   check(memory.reads==row.at("reads"),name+": sphere ordered reads differ");
+   check(observed==row.at("calls"),name+": sphere pre-read packets differ actual="+observed.dump()+" expected="+row.at("calls").dump());
+  }
   auto expected=J{{"entry",row.at("expected_pc")},{"gp",row.at("boundary_gp")},{"eflags",row.at("boundary_eflags")},{"xmm",row.at("boundary_xmm")},{"fp",row.at("after_fp")},{"live_x87",row.at("live_x87")}};if(mmx)expected["active_mmx"]=row.at("boundary_active_mmx");
-  check(packet(state,memory.pc)==expected,name+": sphere final/prefix ABI differs actual="+packet(state,memory.pc).dump()+" expected="+expected.dump());check(memory.reads==row.at("reads"),name+": sphere ordered reads differ");
+  check(packet(state,memory.pc)==expected,name+": sphere final/prefix ABI differs actual="+packet(state,memory.pc).dump()+" expected="+expected.dump());
   for(const auto&bank:row.at("banks"))check(hex(memory.banks.at(bank.at("address")))==bank.at("after").get<std::string>(),"Sphere read-only backing changed");++comparisons;packets+=observed.size();
   if(mmx){++mmx_comparisons;if(!forced){auto wanted=caller;wanted.word(0,row.at("after_fp")[0]);wanted.word(4,std::uint16_t((row.at("after_fp")[1].get<unsigned>()&~0x3800u)|(caller.word(4)&0x3800u)));wanted.mxcsr=row.at("after_fp")[2];const auto actual=native_raw_x87_detail::capture();check(actual.word(0)==wanted.word(0)&&actual.word(4)==wanted.word(4)&&actual.word(8)==wanted.word(8)&&actual.mxcsr==wanted.mxcsr&&!std::memcmp(actual.x87.data()+28,wanted.x87.data()+28,80),name+": full opaque caller FP file/source handoff changed");++host_opaque_checks;}asm volatile("fninit":::"memory","st","st(1)","st(2)","st(3)","st(4)","st(5)","st(6)","st(7)");_mm_setcsr(0x1f80);}
   if(!mmx&&!mode&&!row.contains("fault")){
-   const auto incoming_gp=row.at("gp").get<std::array<std::uint32_t,8>>();const auto get=[&](std::uint32_t address){auto it=memory.banks.upper_bound(address);check(it!=memory.banks.begin(),"World value escaped fixture");--it;std::uint32_t bits{};std::memcpy(&bits,it->second.data()+address-it->first,4);return std::bit_cast<float>(bits);};
+   const auto incoming_gp=row.at("gp").get<std::array<std::uint32_t,8>>();const auto get=[&](std::uint32_t address){auto it=memory.banks.upper_bound(address);check(it!=memory.banks.begin(),"World value escaped fixture");--it;std::uint32_t bits{};std::memcpy(&bits,it->second.data()+(address-it->first),4);return std::bit_cast<float>(bits);};
    SourceSphereFrustum frustum;for(unsigned n=0;n<6;++n)frustum.bounds[n]=get(incoming_gp[0]+0x60u+n*4u);for(unsigned n=0;n<6;++n)for(unsigned k=0;k<4;++k)frustum.planes[n][k]=get(incoming_gp[0]+0x78u+n*16u+k*4u);
    const Vec3 center{get(incoming_gp[1]),get(incoming_gp[1]+4u),get(incoming_gp[1]+8u)};const auto radius=std::bit_cast<float>(row.at("xmm")[1][0].get<std::uint32_t>());
    auto seed=native_raw_x87_detail::capture();seed.mxcsr=row.at("before_fp")[2];seed.word(0,row.at("before_fp")[0]);seed.word(4,row.at("before_fp")[1]);native_raw_x87_detail::restore(seed);
@@ -168,5 +244,6 @@ int main(int argc,char**argv)try{
    check(reference==shared&&std::uint32_t(shared)==row.at("boundary_gp")[0],name+": world native value classification changed");check(native_raw_x87_detail::equivalent(reference_fp,shared_fp),name+": world native value FP effects changed");++value_regressions;
   }
  }
- std::cout<<J{{"passed",true},{"comparisons",comparisons},{"complete_pre_io_packets",packets},{"default_calls",default_calls},{"reference_calls",reference_calls},{"reference_callbacks",reference_callbacks},{"reference_literal_evaluations",reference_literals},{"world_native_native_regressions",value_regressions},{"mmx_comparisons",mmx_comparisons},{"opaque_host_checks",host_opaque_checks},{"cached_clear_source_regressions",stale_clear_cases}}.dump()<<'\n';return 0;
+ if(!forced)check(grouped && grouped_faults && partial && borrowed && direct,"Missing grouped sphere coverage");
+ std::cout<<J{{"passed",true},{"comparisons",comparisons},{"grouped",grouped},{"grouped_ret_faults",grouped_faults},{"direct",direct},{"borrowed_grouped",borrowed},{"declined_partial",partial},{"complete_pre_io_packets",packets},{"default_calls",default_calls},{"reference_calls",reference_calls},{"reference_callbacks",reference_callbacks},{"reference_literal_evaluations",reference_literals},{"world_native_native_regressions",value_regressions},{"mmx_comparisons",mmx_comparisons},{"opaque_host_checks",host_opaque_checks},{"cached_clear_source_regressions",stale_clear_cases}}.dump()<<'\n';return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

@@ -112,33 +112,122 @@ int main(int argc,char** argv)try {
     const auto pristine=snapshot();
     const std::vector<std::byte> poison(0x2000u+16u,std::byte{0xa5});
     std::uint32_t cursor{};
-    const detail::EmptyRenderAttachments empty{m,nullptr,sp,cursor};
-    constexpr auto object=0xbabe0003u,flags=0xffff8001u;
+    using Pair=detail::EmptyRenderAttachments;
+    SourceRuntimeWriteSerial serial(m,SourceRuntimeWriteSerial::Visibility::CallBoundary);
+    const Pair empty{m,nullptr,sp,cursor,&serial},scalar{m,nullptr,sp,cursor};
+    const auto* ref=std::getenv("HALO2_REFERENCE_INACTIVE_RENDER_ATTACHMENTS");
+    const bool reference=ref && *ref;
+    constexpr auto object=0xbabe0003u,flags=0xffff8001u,list=data+0x12000u;
+    // Non-marker groups with live tags, then each marker group with NONE.
+    constexpr std::array groups{0x6c736e64u,0x65666665u,0x6c696768u,0x6c656e73u,0x4d475332u,0x7464746cu};
+    for(unsigned i=0;i<32;++i) {
+        put(list+i*24u,groups[i%groups.size()]);
+        put(list+i*24u+4u,i%groups.size()<3?0x12340001u:0xffffffffu);
+    }
+    put(model+0x98u,list);
     put(body+0x300u,0xdead0000u);
-    for(unsigned mode:{0u,1u,0x10000u,0xffff8000u})for(unsigned count:{0u,0xffffffffu}) {
+    unsigned pairs{};
+    using Writes=std::vector<std::pair<std::uint32_t,std::size_t>>;
+    const auto compare_pair=[&](const Pair& pair,unsigned mode,unsigned count,bool expect_window,Writes* writes=nullptr) {
         put(model+0x94u,count);
         world.write_source_call_input(sp-0x2000u,poison);
+        if(writes)writes->clear();
+        const auto start=serial.load();
         auto update=world.prepare_source_call(std::array{flags});
         update.gp[0]=object;update.gp[3]=mode;
         const auto fp=arithmetic(update);
         world.run_actual(0xd7230u,update);same_fp(update,fp);
         auto schedule=world.prepare_source_call(std::array{mode,object});
         world.run_actual(0x41970u,schedule);same_fp(schedule,fp);
+        const auto stores=serial.load()-start;
+        const auto expected_writes=writes?*writes:Writes{};
         const auto expected=snapshot();
         world.write_source_call_input(sp-0x2000u,poison);
+        if(writes)writes->clear();
         cursor=0;
-        check(empty.submit(object,mode,flags),"Ordinary empty attachment pair was declined");
-        check(cursor==0x41c02u && expected==snapshot(),"Empty attachment pair changed stack or return cursor");
+        const auto before=serial.load();
+        const auto inactive=(mode&0xffffu) || std::bit_cast<std::int32_t>(count)<=0?0u:count;
+        Pair::Work work;
+        if(reference && inactive) {
+            const auto original=snapshot();
+            check(!pair.submit(object,mode,flags,&work) && !cursor && serial.load()==before && original==snapshot(),
+                "Reference mode consumed a nonempty attachment list");
+            return;
+        }
+        check(pair.submit(object,mode,flags,&work),"Call-free attachment pair was declined");
+        check(work.inactive_rows==inactive && work.window==(!reference && expect_window),"Unexpected attachment submission path");
+        check(serial.load()-before==stores,"Attachment pair changed the original logical store count");
+        if(writes)check(!writes->empty() && *writes==expected_writes,"Attachment pair changed receipt callback order or widths");
+        check(cursor==0x41c02u && expected==snapshot(),"Attachment pair changed stack or return cursor");
+        ++pairs;
+    };
+    for(unsigned mode:{0u,1u,0x10000u,0xffff8000u})for(unsigned count:{0u,0xffffffffu,1u,3u,6u,32u})
+        compare_pair(empty,mode,count,true);
+    compare_pair(scalar,0,6,false);
+    if(!reference) {
+        // Alternate calls with and without 41970's inactive-list walk.
+        // A nonempty D7230 head must end the shared window before fallback.
+        constexpr auto other=0xbabe0007u;
+        put(rows+12u*7u+8u,body+0x700u);
+        put(body+0x7dcu,0u);
+        put(model+0x94u,6);
+        const auto replay=[&](auto& calls,bool shared) {
+            world.write_source_call_input(sp-0x2000u,poison);
+            const auto before=serial.load();
+            for(unsigned i=0;i<4;++i) {
+                Pair::Work entry;
+                if(i==3)check(!calls.submit(other,1u,flags),"Active attachment pair was consumed");
+                check(calls.submit(object,i&1u,flags+i,&entry) && entry.window &&
+                      entry.reused==(shared && i>0 && i<3),"Incorrect attachment window lifetime");
+            }
+            return before;
+        };
+        const auto start=replay(empty,false);
+        const auto stores=serial.load()-start;
+        const auto expected=snapshot();
+        std::uint64_t before{};
+        {
+            detail::EmptyRenderAttachmentBatch batch(empty);
+            before=replay(batch,true);
+        }
+        check(cursor==0x41c02u && expected==snapshot() && serial.load()-before==stores,
+              "Batched pairs changed stack, return cursor or store count");
+        put(rows+12u*7u+8u,0u);
+    }
+    {
+        // A camera receipt anchored on the stack is allowed to observe the
+        // pair but receives no batched serial. Check each store in order.
+        Writes writes;
+        const Pair observed{m,&writes,sp,cursor};
+        source_runtime_register_write_observer(m,&writes,[&](auto at,auto bytes){writes.emplace_back(at,bytes);});
+        try{compare_pair(observed,0,0,false,&writes);compare_pair(observed,0,6,false,&writes);}
+        catch(...){source_runtime_unregister_write_observer(m,&writes);throw;}
+        source_runtime_unregister_write_observer(m,&writes);
+    }
+    {
+        SourceRuntimeWriteSerial every_store(m);
+        compare_pair(empty,0,6,false);
+        compare_pair(empty,1,0,false);
     }
     world.write_source_call_input(sp-0x2000u,poison);
     put(sp,0xffffffffu);
     const auto untouched=snapshot();
     const auto decline=[&](unsigned mode) {
         cursor=0;
-        check(!empty.submit(object,mode,flags) && !cursor && untouched==snapshot(),
+        const auto before=serial.load();
+        check(!empty.submit(object,mode,flags) && !cursor && before==serial.load() && untouched==snapshot(),
             "Attachment preflight consumed a live or observed call");
     };
-    put(model+0x94u,1);decline(0x10000u);
+    put(model+0x94u,6);
+    for(auto group:{0x6c656e73u,0x4d475332u,0x7464746cu}) {
+        put(list+5u*24u,group);put(list+5u*24u+4u,0x12340001u);
+        decline(0x10000u); // Live marker at the last row, even with an empty marker name.
+    }
+    put(list+5u*24u+4u,0xffffffffu);
+    put(model+0x94u,33);decline(0);
+    put(model+0x94u,1);
+    put(model+0x98u,sp-Pair::below_sp);decline(0); // Extra EBP save aliases the first group.
+    put(model+0x98u,0xffffffffu);decline(0);
     check(empty.submit(object,1u,flags),"Busy mode consulted the attachment count");
     world.write_source_call_input(sp-0x2000u,poison);
     put(sp,0xffffffffu);
@@ -152,9 +241,126 @@ int main(int argc,char** argv)try {
     source_runtime_register_write_observer(m,&stores,[&](auto,auto){++stores;});
     try{decline(0);}catch(...){source_runtime_unregister_write_observer(m,&stores);throw;}
     source_runtime_unregister_write_observer(m,&stores);
+    source_runtime_register_write_guard(m,&stores,[&](auto,auto){++stores;});
+    try{decline(0);}catch(...){source_runtime_unregister_write_guard(m,&stores);throw;}
+    source_runtime_unregister_write_guard(m,&stores);
+    {SourceRuntimePolicyHold held(m);decline(0);}
+    {SourceRuntimePolicyChange changing(m);decline(0);}
     check(!stores,"Declining attachment pair delivered writes");
+    // Entry observation forces the general dispatcher. Compare it to the
+    // ordinary live call with identical caller bytes and FP controls.
+    unsigned root_cases{};
+    const auto compare_root=[&](unsigned entry,auto setup,bool read_only=false) {
+        const auto init=[&] {
+            world.write_source_call_input(sp-0x2000u,poison);
+            auto a=world.prepare_source_call(std::array{object});
+            a.gp[1]=0xe134569au;a.gp[3]=0xdeadbeefu;a.gp[6]=0xcdef1234u;
+            a.gp[7]=0x89abcdefu;a.eflags=0x8d7u;a.xmm[3][2]=0xcafebabeu;
+            setup(a);return a;
+        };
+        const auto outputs=[&] {
+            auto bytes=snapshot();
+            for(const auto& [address,size]:std::array<std::pair<unsigned,unsigned>,3>{{
+                    {0x473644u,4u},{0x4c683cu,20u},{0x492348u,28u}}}) {
+                const auto view=m.view(address,size);
+                bytes.insert(bytes.end(),view.begin(),view.end());
+            }
+            if(entry==0x22830u) {
+                const auto slots=m.view(0x4c51d0u,24*0x68);
+                bytes.insert(bytes.end(),slots.begin(),slots.end());
+            }
+            if(entry==0x1373f0u) {
+                for(const auto view:{m.view(0x556e18u,0xa60u),m.view(queue,64u)})
+                    bytes.insert(bytes.end(),view.begin(),view.end());
+            }
+            return bytes;
+        };
+        auto expected=init();
+        const auto before=serial.load();
+        unsigned entries{};
+        {
+            SourcePhysicsEntryObserverBinding observer(m,[&](bool start,auto pc,const auto&){
+                if(start && pc==entry)++entries;
+            });
+            world.run_actual(entry,expected);
+        }
+        check(entries,"Render root did not take the observed route");
+        const auto count=serial.load()-before;
+        if(entry==0x22830u)check(count==552+4,"Model view reset lost logical stores");
+        const auto expected_bytes=outputs();
+        auto actual=init();
+        const auto start=serial.load();
+        world.run_actual(entry,actual);
+        check(count==serial.load()-start && (read_only?count==0:count>0),"Render root changed logical store count");
+        check(expected_bytes==outputs(),"Render root changed caller or view outputs");
+        check(actual.gp==expected.gp && actual.eflags==expected.eflags &&
+              actual.fs_base==expected.fs_base && actual.xmm==expected.xmm &&
+              actual.x87_depth==expected.x87_depth && !actual.active_mmx,
+              "Render root changed returned registers");
+        same_fp(expected,arithmetic(actual));++root_cases;
+    };
+    put(0x4ecc14u,0);
+    // No active BSP. Three pushes, the full reset and a single 22878 write.
+    compare_root(0x22830u,[&](auto&) {
+        world.write_source_call_input(0x4c51d0u,std::span(poison).first(24*0x68));
+    });
+    for(unsigned count:{0u,17u,512u})compare_root(0x1373f0u,[&](auto& a) {
+        constexpr auto view=0x556e18u;
+        a.gp[2]=view;
+        world.write_source_call_input(view,std::span(poison).first(0xa60u));
+        world.write_source_call_input(queue,std::span(poison).first(64u));
+        for(unsigned i=0;i<4;++i)put(view+12+i*4,queue+i*16);
+        put(view+0xa5cu,count,2);
+    });
+    for(unsigned view=0;view<4;++view)
+        compare_root(0x172200u,[&](auto& a){a.gp[1]=view;},true);
+    for(unsigned views:{1u,2u,3u,4u})compare_root(0x2c470u,[&](auto& a) {
+        a.gp[0]=views;
+        put(0x473644u,0xababababu);
+        for(unsigned offset=0;offset<20;offset+=4)put(0x4c683cu+offset,0xa5a5a5a5u);
+    });
+    put(0x4c65f0u,13,2);put(0x4c65f4u,973,2);
+    put(0x4ecc14u,definitions);put(definitions+0x84u,instances);put(instances+0x1cu,0xabcd1234u);
+    for(unsigned present:{0u,1u}) {
+        put(definitions+0x80u,present);put(instances+4u,3);put(bsp+8u,3);
+        compare_root(0x226b0u,[](auto&){},true);
+        put(0x51df50u,present?frame:0u);put(frame+5u,1,1);put(0x515ef5u,0,1);
+        compare_root(0x335b0u,[](auto&){},true);
+        compare_root(0x1be90u,[&](auto&) {
+            for(unsigned offset=0;offset<28;offset+=4)put(0x492348u+offset,0xa5a5a5a5u);
+        });
+    }
+    put(0x4cd3a0u,0x5598f8u);put(0x5598f8u+20u,queue);put(queue+4u,0,2);
+    for(unsigned ebx:{0u,0x5598f8u})for(unsigned append:{0u,1u})
+        compare_root(0x136230u,[&](auto& a) {
+            a.gp[0]=0x5598f8u;a.gp[3]=ebx;a.x87_status=0x20u;put(sp+4u,append);
+        });
+    compare_root(0xd7230u,[&](auto& a){a.gp[0]=object;a.gp[3]=0;put(sp+4u,flags);});
+    compare_root(0x41970u,[&](auto&){put(sp+4u,0);put(sp+8u,object);});
+    for(unsigned type:{0u,1u,0x8001u,0xffffu}) {
+        put(0x48c5bcu,type,2);
+        for(unsigned i=0;i<7;++i)put(0x48c5d0u+4u*i,0xa4590000u+i);
+        compare_root(0xc3960u,[&](auto& a){a.gp[0]=0x48c5b8u;a.gp[2]=sp-0x100u;});
+    }
+    constexpr auto caster=body+0x300u;
+    put(body+0x14u,0xffffffffu);put(rows+8u,body);
+    for(unsigned path=0;path<6;++path) {
+        put(0x4ce3f0u,path==1?0xffffffffu:object);
+        put(rows+38u,path==2?0x10u:0u,1);
+        put(caster+4u,path==3?1u:0u,1);
+        put(caster+0x14u,path>=4?0xaaaa0000u:0xffffffffu);
+        put(body+4u,path==5?1u:0u,1);
+        compare_root(0x3d7b0u,[&](auto& a){a.gp[6]=object;a.gp[7]=sp-0xf8u;});
+    }
+    put(caster+0x14u,0xffffffffu);put(caster+0xccu,0xaaaa0001u);
+    put(0x4eabc4u,meta);put(0x515f14u,queue);put(queue+0x44u,stamps);
+    put(stamps+0x104u,object);
+    for(unsigned path:{0u,1u,2u}) {
+        put(caster+7u,path==2,1);put(stamps+0x103u,path,1);
+        compare_root(0x3dc80u,[](auto&){});
+    }
     world.write_source_call_input(sp-0x2000u,std::span(pristine).subspan(sp-0x60002000u,poison.size()));
-    put(body+0x300u,0);
+    put(body+0x300u,0);put(model+0x98u,0);
     put(ctx+0x14,queue);put(queue+8,queue+0x100);put(queue+12,queue+0x200);
     put(queue+0x100,0x8001,2);put(queue+0x102,0xffff,2);put(queue+0x200,0xabcd0000);put(queue+0x204,0xbeef0006);
     for(unsigned mode:{0u,1u,2u,0x10000u})for(unsigned shape:{0u,1u,2u}) {
@@ -165,6 +371,6 @@ int main(int argc,char** argv)try {
         auto fp=arithmetic(world.prepare_source_call());source_native_render_prepare_tu15(world,ctx,mode,fp);
         equal(expected,m.checkpoint());same_fp(original,fp);++prepare_cases;
     }
-    std::cout<<"PASS 8 full-stack attachment pairs, fallback controls, "<<geometry_cases<<" complete449D0 World comparisons with genuine resident/unavailable130980 and "<<prepare_cases<<
+    std::cout<<"PASS "<<root_cases<<" render root comparisons, "<<pairs<<" full-stack attachment pairs and store counts, fallback controls, "<<geometry_cases<<" complete449D0 World comparisons with genuine resident/unavailable130980 and "<<prepare_cases<<
         " complete41C70/41C10 World hierarchy comparisons with genuineD7230/41970, all non-stack bytes and FP\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

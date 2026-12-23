@@ -21,6 +21,12 @@ struct SourceModelBuildWorld {
     std::function<void(std::uint32_t,std::int32_t,std::uint32_t,std::uint32_t)> rebase;
     std::function<bool(const std::array<std::uint32_t,7>&)> prt;
     std::function<std::array<std::uint32_t,21>(std::uint32_t,float)> lighting;
+    // Live TU1.5 binds these callbacks once per collector. They capture the
+    // live owner only, and the scratch region is already installed.
+    bool borrow_bindings{};
+    // Only for ordinary memory with read-only cache observers. The three
+    // consecutive 3DDD0 lookups can then share a matching resident record.
+    bool readonly_cache_lookups{};
 };
 // Whole4B5D0 joined to native admission, cache, input/resource/node production
 // and shared geometry allocation. The output starts at collector+4; this

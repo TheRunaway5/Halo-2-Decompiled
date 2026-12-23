@@ -450,7 +450,9 @@ endif()
 target_sources(halo2_systems PRIVATE src/rendering/effects/source_contrail_snapshot.cpp)
 target_sources(halo2_systems PRIVATE src/rendering/effects/source_native_particle_history_tu15.cpp)
 target_sources(halo2_systems PRIVATE src/rendering/shadows/source_live_shadow_selection_tu15.cpp)
-target_sources(halo2_systems PRIVATE src/rendering/shadows/source_multiplayer_render_history_tu15.cpp
+target_sources(halo2_systems PRIVATE src/gameplay/multiplayer/local_scene_projection.cpp
+    src/gameplay/multiplayer/local_presentation_world.cpp
+    src/rendering/shadows/source_multiplayer_render_history_tu15.cpp
     src/rendering/shadows/source_presented_model_pose_tu15.cpp)
 target_sources(halo2_physics_world_runtime PRIVATE src/rendering/models/source_presented_model_input_tu15.cpp)
 target_sources(halo2_systems PRIVATE src/rendering/shadows/source_live_shadow_roots_tu15.cpp)
@@ -978,6 +980,122 @@ endif()
 target_link_libraries(halo2_systems PRIVATE OpenSSL::Crypto)
 include(cmake/NativeTranslationUnits.cmake)
 halo2_partition_native_translation(halo2_physics_world_runtime src/physics/physics_live_support_tu15_generated.cpp 32)
+# The three object passes can call the partition's actual child owners as
+# ordinary functions. Bind only the inspected TU1.5 image. A changed image
+# and reference builds keep the public entry route. Accounting instruments
+# the same partition before the child owners are imported.
+set(frame_tick_source "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/physics_live_support_tu15_generated.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${frame_tick_source}")
+file(SHA256 "${frame_tick_source}" frame_tick_hash)
+if(HALO2_SPECIALIZE_NATIVE_OPERANDS AND
+   frame_tick_hash STREQUAL "03215d994704c27fae6d0a4dcae04b5873dec9fd3c600cdca61b79d993e2e022")
+    set(frame_tick_dir "${CMAKE_CURRENT_BINARY_DIR}/native-translations/physics_live_support_tu15_generated")
+    target_sources(halo2_physics_world_runtime PRIVATE src/physics/native_tu15_frame_tick.cpp)
+    set_property(SOURCE src/physics/native_tu15_frame_tick.cpp APPEND PROPERTY
+        INCLUDE_DIRECTORIES "${frame_tick_dir}")
+    set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS HALO2_NATIVE_FRAME_TICK=1)
+    # These direct calls bypass the dispatcher only for the original
+    # DeathCycle, effect service and player-table owners.
+    set(frame_death "${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay/units/death_cycle_runtime_tu15_generated.cpp")
+    set(frame_datum "${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay/weapons/native_weapon_effect_dispatch_tu15.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${frame_death}" "${frame_datum}")
+    file(SHA256 "${frame_death}" frame_death_hash)
+    file(SHA256 "${frame_datum}" frame_datum_hash)
+    if(frame_death_hash STREQUAL "d7539dd9ba2f1f9e13131c1cef6c4779d5e816e416a8029978b84bf74bc4b8fa")
+        if(frame_datum_hash STREQUAL "00d33da581137ff3eedfc52725459c9a87d8160fa69182104cc60645c5d002c8")
+            set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+                COMPILE_DEFINITIONS HALO2_NATIVE_FRAME_EFFECT_DATUM=1)
+        endif()
+        set(frame_mp "${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay/multiplayer/source_multiplayer_engines_tu15_generated.cpp")
+        set(frame_links "${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay/multiplayer/source_ctf_player_iterator_tu15_generated.cpp")
+        set(frame_teleport "${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay/world/source_teleporter_tu15_generated.cpp")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${frame_mp}" "${frame_links}" "${frame_teleport}")
+        file(SHA256 "${frame_mp}" frame_mp_hash)
+        file(SHA256 "${frame_links}" frame_links_hash)
+        file(SHA256 "${frame_teleport}" frame_teleport_hash)
+        if(frame_mp_hash STREQUAL "1caff100ae59ec016c8546e6163359f0e0ec9afc673097048a78ac8c863c3f22"
+           AND frame_links_hash STREQUAL "7b3beb6b4583402c0ec69d0d772509ae3940b3291a89884efc77530b551cca37"
+           AND frame_teleport_hash STREQUAL "156cd7cde123fb608a08f7e161c9b2f3ec6822d67365b48b4b0901197ab593c5")
+            set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+                COMPILE_DEFINITIONS HALO2_NATIVE_FRAME_PLAYER_WALK=1)
+        endif()
+    endif()
+    # The typed 3D35A call must use the authenticated model provider's
+    # private child dispatch. Other revisions retain the checked owner.
+    set(frame_models "${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay/objects/source_sandbox_special_tu15_generated.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${frame_models}")
+    file(SHA256 "${frame_models}" frame_models_hash)
+    if(frame_models_hash STREQUAL "371ca2b82b0d79ae8aaaa98cd503bc9b5e484e25c8e6f28341cc4f889cd1d9d0")
+        set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS HALO2_NATIVE_FIRST_PERSON_FRAME=1)
+    endif()
+    # Scene owns the private wake and activation dispatchers. Other
+    # revisions keep their checked required calls without an external entry.
+    set(frame_scene "${CMAKE_CURRENT_SOURCE_DIR}/src/rendering/renderer/source_scene_device_constructor_tu15_generated.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${frame_scene}")
+    file(SHA256 "${frame_scene}" frame_scene_hash)
+    if(frame_scene_hash STREQUAL "f517aae9c1e5581dda02dd7d81509f9f1845e4b49e0f71a90739ca802233f61a")
+        set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS HALO2_NATIVE_FRAME_SCENE=1)
+        set(frame_damage "${CMAKE_CURRENT_SOURCE_DIR}/src/gameplay/units/source_damage_delivery_runtime_generated.cpp")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${frame_damage}")
+        file(SHA256 "${frame_damage}" frame_damage_hash)
+        if(frame_death_hash STREQUAL "d7539dd9ba2f1f9e13131c1cef6c4779d5e816e416a8029978b84bf74bc4b8fa" AND
+           frame_damage_hash STREQUAL "05665a3ca85d2dfb3a2643e1f205bb07f4a04f1de54f65559d119a040cff9bc8")
+            set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+                COMPILE_DEFINITIONS HALO2_NATIVE_FRAME_UPDATE_CALLS=1)
+        endif()
+    endif()
+    # The direct 2F898F entry uses the World translation unit's own
+    # simplex dispatch and is absent from other revisions.
+    set(pair_world "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/runtime/physics_world_runtime_generated.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pair_world}")
+    file(SHA256 "${pair_world}" pair_world_hash)
+    if(pair_world_hash STREQUAL "9555c06267c7d7c4ededc539dda324ab9fc5f782b2b4d9552e8889016356a29c")
+        set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS HALO2_NATIVE_PAIR_SIMPLEX=1)
+        # The 20FBB0 caller is in LiveSupport, 20FCB0 is in Phantom
+        # vehicle contacts and 1DD7B0 is in World. Keep the caller's
+        # normal child dispatch when any selected unit or map differs.
+        set(wheel_contacts "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/vehicles/physics_vehicle_contact_state_tu15_generated.cpp")
+        set(wheel_phantom "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/physics_phantom_world_tu15_generated.cpp")
+        set(wheel_entries "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/physics_live_entries_tu15.hpp")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${wheel_contacts}" "${wheel_phantom}" "${wheel_entries}")
+        file(SHA256 "${wheel_contacts}" wheel_contacts_hash)
+        file(SHA256 "${wheel_phantom}" wheel_phantom_hash)
+        file(SHA256 "${wheel_entries}" wheel_entries_hash)
+        # A scene setter bypasses two composed calls. Use this only for
+        # the verified scene, dispatcher, force bodies and entry table.
+        set(frame_force "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/physics_phantom_force_tu15_generated.cpp")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${frame_force}")
+        file(SHA256 "${frame_force}" frame_force_hash)
+        if(wheel_phantom_hash STREQUAL "4fc530babcd5f2c3f870701d0b344665a9b7d7302b7388ee87ab406b717fa679"
+           AND wheel_entries_hash STREQUAL "bcf36ccb1633414906cd6647c45e37f9ee478cc6e65945a8212c8125f09a124a")
+            if(frame_scene_hash STREQUAL "f517aae9c1e5581dda02dd7d81509f9f1845e4b49e0f71a90739ca802233f61a"
+               AND frame_force_hash STREQUAL "4adc63fbd434ab4ee15b97f6e886b0f7dd3bfd23deb0da85883aa54c822fd666")
+                set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+                    COMPILE_DEFINITIONS HALO2_NATIVE_FRAME_MOTION_VECTOR=1)
+                set(frame_center "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/source_map_world_support_tu15_generated.cpp")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${frame_center}")
+                file(SHA256 "${frame_center}" frame_center_hash)
+                if(frame_center_hash STREQUAL "c58972060af9e3dff6d32c3bb35314494e6e55e6d761d8536fefcf475915d1ec")
+                    set_property(SOURCE src/physics/physics_live_world_tu15.cpp APPEND PROPERTY
+                        COMPILE_DEFINITIONS HALO2_NATIVE_FRAME_MOTION_CENTER=1)
+                endif()
+            endif()
+            if(wheel_contacts_hash STREQUAL "684df02817202d1e5dc18a6d5807b4690c08ea1b90ac3a96f698331d8e0be0b5")
+                set_property(SOURCE src/physics/native_tu15_frame_tick.cpp APPEND PROPERTY
+                    COMPILE_DEFINITIONS HALO2_NATIVE_FRAME_WHEEL_CHILDREN=1)
+            endif()
+        endif()
+    endif()
+    if(NOT MSVC)
+        set_property(SOURCE src/physics/native_tu15_frame_tick.cpp APPEND PROPERTY
+            COMPILE_OPTIONS -fno-fast-math -ffp-contract=off -frounding-math)
+    endif()
+endif()
 target_sources(halo2_physics_world_runtime PRIVATE
     src/physics/native_tu15_lazy_heap.cpp
     src/physics/native_tu15_physical_allocation.cpp
@@ -1268,9 +1386,15 @@ if(BUILD_TESTING)
     set_tests_properties(source_live_shadow_phase_inputs_tu15 PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
     add_executable(source_world_depth_frames_tests tests/source_world_depth_frames_tests.cpp)
     target_link_libraries(source_world_depth_frames_tests PRIVATE halo2_renderer nlohmann_json::nlohmann_json)
+    # Both depth checks consume the committed Lockout main camera at entry
+    # 40E80. Allow an owned fresh capture to be supplied for these checks
+    # while keeping the historical phase comparison on its own fixtures.
+    set(HALO2_TU15_DEPTH_CAMERA_BANK
+        "${HALO2_TEST_ASSET_SOURCE_ROOT}/analysis/shader-parity-20261013/shadow-native-live-phase-640-off-v7/shadow-admission/0/265856/before.bin"
+        CACHE FILEPATH "TU1.5 Lockout 640x480 main camera before 40E80 for native depth tests")
     add_test(NAME native_source_world_depth_animated_pages COMMAND source_world_depth_frames_tests
         "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map"
-        "${HALO2_TEST_ASSET_SOURCE_ROOT}/analysis/shader-parity-20261013/shadow-native-live-phase-640-off-v7/shadow-admission/0/265856/before.bin"
+        "${HALO2_TU15_DEPTH_CAMERA_BANK}"
         "${CMAKE_CURRENT_BINARY_DIR}/shaders"
         "${CMAKE_CURRENT_BINARY_DIR}/source-world-depth-pages.json")
     set_tests_properties(native_source_world_depth_animated_pages PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
@@ -1278,7 +1402,7 @@ if(BUILD_TESTING)
     target_link_libraries(source_model_depth_input_tests PRIVATE halo2_renderer nlohmann_json::nlohmann_json)
     add_test(NAME native_source_model_depth_owners COMMAND source_model_depth_input_tests
         "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/disc/maps/lockout.map"
-        "${HALO2_TEST_ASSET_SOURCE_ROOT}/analysis/shader-parity-20261013/shadow-native-live-phase-640-off-v7/shadow-admission/0/265856/before.bin"
+        "${HALO2_TU15_DEPTH_CAMERA_BANK}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/shadow_raw_tu15_native_v21.bin"
         "${CMAKE_CURRENT_BINARY_DIR}/shaders"
         "${CMAKE_CURRENT_BINARY_DIR}/source-model-depth-owners.json")

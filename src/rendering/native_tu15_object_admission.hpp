@@ -12,6 +12,7 @@
 #include "physics/runtime/native_tu15_raw_x87_scope.hpp"
 #include "rendering/native_tu15_bsp_admission.hpp"
 #include "rendering/native_tu15_geometry_visibility.hpp"
+#include "rendering/native_tu15_receiver_transfers.hpp"
 #include "rendering/native_tu15_visibility_association.hpp"
 #endif
 
@@ -84,9 +85,13 @@ namespace N=native_bsp_surface_2d_detail;
 template<class Scope>struct Io {Scope*scope;template<class Callback>void operator()(Callback&&callback){scope->io(std::forward<Callback>(callback));}};
 template<class State,class Call,class Before>class View:public native_mopp_ray_caller_detail::Frame<State,Before,Io<native_raw_x87_detail::Scope<State>>> {
     using Scope=native_raw_x87_detail::Scope<State>;
+    using Transfers=native_receiver_transfers::Scope;
     using Base=native_mopp_ray_caller_detail::Frame<State,Before,Io<Scope>>;
     using Base::s_;using Base::before_;using Base::at;using Base::word;using Base::io;using Base::pop;
     Scope&scope_;Call&call_;bool borrow_geometry_,callback_free_pushes_,callback_free_stack_,callback_free_outputs_;
+    bool geometry_prepared_{},saved_geometry_{};
+    std::uint32_t visibility_owner_{};
+    Transfers::ObjectInputs saved_inputs_{};
     void push(std::uint32_t pc,std::uint32_t value){
         if(!callback_free_pushes_){Base::push(pc,value);return;}
         at(pc);
@@ -114,24 +119,50 @@ template<class State,class Call,class Before>class View:public native_mopp_ray_c
         if(s_.observe){event.written.assign(written.begin(),written.end());io([&]{s_.observe(event);});}
     }
     // RMW flags commit only after the provider accepted the store.
-    template<class Operation>void modify(std::uint32_t pc,std::uint32_t address,unsigned width,Operation operation){
+    template<class Operation>std::uint32_t modify(std::uint32_t pc,std::uint32_t address,unsigned width,Operation operation){
         at(pc);const auto prior=word(address,width);auto flags=s_.flags;const auto value=operation(flags,prior);
         std::array<std::byte,4>bytes{};for(unsigned n=0;n<width;++n)bytes[n]=std::byte(value>>(n*8u));
         const auto written=std::span(bytes).first(width);
         if(callback_free_outputs_ && !s_.observe && s_.memory.try_callback_free_write(address,written)) {
             s_.flags=flags;
-            return;
+            return value;
         }
         SourcePhysicsContactRecordStore event{pc,address,{},{}};
         if(s_.observe){event.before.resize(width);io([&]{s_.memory.read(address,event.before);});}
         io([&]{s_.memory.write(address,written);});s_.flags=flags;
         if(s_.observe){event.written.assign(written.begin(),written.end());io([&]{s_.observe(event);});}
+        return value;
+    }
+    static void product(std::uint32_t site,std::uint32_t index,std::uint32_t value,std::uint32_t mask=0) noexcept {
+        if(auto* stats=detail::RenderVisibilityStats::active)stats->product(site,index,value,mask);
     }
     void byte(unsigned reg,std::uint32_t value){s_.set(reg,value,1,0);}
     static std::uint32_t signed_half(std::uint32_t value){return std::uint32_t(std::int32_t(std::int16_t(value)));}
     bool less()const{return s_.flags.sf!=s_.flags.of;}
     bool less_equal()const{return s_.flags.zf||s_.flags.sf!=s_.flags.of;}
     static std::uint32_t bits(N::Scalar value){return std::bit_cast<std::uint32_t>(_mm_cvtss_f32(value));}
+    void publish_geometry(std::uint32_t data,const Transfers::GeometryInputs &inputs) {
+        auto &g=s_.gp;
+        s_.flags.logic(inputs.mode,4);
+        s_.xmm[0]=N::scalar(inputs.radius);
+        g[3]=data+(inputs.mode?0x50u:0x30u);
+        g[5]=inputs.sky;
+        g[2]=inputs.object;
+        g[6]=inputs.radius;
+        g[1]=g[3];
+        g[0]=g[7];
+        g[4]-=36u;
+        at(0x135c02u);
+    }
+    bool shadow_geometry_arguments() {
+        if(!callback_free_stack_ || s_.gp[7]!=native_receiver_transfers::secondary_view)return false;
+        const auto *receiver=native_receiver_transfers::current(s_);
+        auto &g=s_.gp;
+        Transfers::GeometryInputs inputs;
+        if(!receiver || !receiver->geometry_arguments(g[4],g[0],g[1],inputs))return false;
+        publish_geometry(g[1],inputs);
+        return true;
+    }
     // Signed queue search shared by the three stamped-object loops. The
     // object handle stays in EBP; each probe sign-extends the 16-bit cursor.
     template<unsigned Index>bool probe(std::uint32_t pc,std::uint32_t base){
@@ -193,9 +224,23 @@ public:
         callback_free_outputs_(callback_free_stack_ && !reference_queue_store_io()){}
     bool stamped(){
         auto&g=s_.gp;g[2]=read(0x135b60u,0x4eabccu);g[4]=s_.flags.minus(g[4],0x14u,4);
-        push(0x135b69u,g[3]);push(0x135b6au,g[5]);g[5]=read(0x135b6bu,g[4]+0x20u);
-        push(0x135b6fu,g[6]);push(0x135b70u,g[7]);g[7]=g[0];g[0]=s_.flags.logic(g[5]&0xffffu,4);
-        g[1]=read(0x135b7au,0x4eabd0u+g[0]*4u);s_.flags.minus(g[1],g[2],4);return s_.flags.zf;
+        auto saves=Transfers::ObjectSaves::Refused;
+        if constexpr(std::is_same_v<Before,Noop>)
+            if(callback_free_stack_)saves=Transfers::object_saves(s_,saved_inputs_);
+        if(saves==Transfers::ObjectSaves::Refused){
+            push(0x135b69u,g[3]);push(0x135b6au,g[5]);g[5]=read(0x135b6bu,g[4]+0x20u);
+            push(0x135b6fu,g[6]);push(0x135b70u,g[7]);
+        }
+        g[7]=g[0];g[0]=s_.flags.logic(g[5]&0xffffu,4);
+        saved_geometry_=saves==Transfers::ObjectSaves::Geometry;
+        if(saved_geometry_){at(0x135b7au);g[1]=saved_inputs_.stamp;}
+        else g[1]=read(0x135b7au,0x4eabd0u+g[0]*4u);
+        s_.flags.minus(g[1],g[2],4);
+        if(auto *stats=detail::RenderVisibilityStats::active) {
+            visibility_owner_=g[5];
+            if(s_.flags.zf)stats->merge(visibility_owner_);
+        }
+        return s_.flags.zf;
     }
     // Stamped: the first loop retains the last probed cursor in EBX.
     void find_row(){
@@ -223,7 +268,8 @@ public:
         auto&g=s_.gp;g[1]=signed_half(read(0x135d13u,g[4]+0x2cu,2));g[2]=signed_half(g[0]);
         const auto location=native_bsp_admission_detail::association_bit(g[1]);
         g[2]=location.word+g[2]*4u+0x298u;g[0]=g[7]+g[2]*4u;g[1]=location.count;g[2]=location.mask;s_.flags.load(location.flags);
-        modify(0x135d34u,g[0],4,[&](auto&flags,auto value){return flags.logic(value|g[2],4);});
+        const auto bits=modify(0x135d34u,g[0],4,[&](auto&flags,auto value){return flags.logic(value|g[2],4);});
+        product(0x135d34u,g[0]-g[7],bits,location.mask);
     }
     bool primary(){const auto value=read(0x135d36u,s_.gp[4]+0x30u,1);byte(0,value);s_.flags.logic(value,1);return value!=0;}
     bool find_primary(){
@@ -240,7 +286,9 @@ public:
     }
     void mark_primary(){
         auto&g=s_.gp;g[1]=read(0x135d5fu,g[1]+8u);g[0]=signed_half(g[0]);
-        modify(0x135d65u,g[1]+g[0]*2u+1u,1,[](auto&flags,auto value){return flags.logic(value|4u,1);});g[0]=g[1]+g[0]*2u;
+        const auto bits=modify(0x135d65u,g[1]+g[0]*2u+1u,1,[](auto&flags,auto value){return flags.logic(value|4u,1);});
+        product(0x135d65u,g[0],bits);
+        g[0]=g[1]+g[0]*2u;
     }
     bool secondary(){const auto value=read(0x135d6du,s_.gp[4]+0x34u,1);byte(0,value);s_.flags.logic(value,1);return value!=0;}
     bool secondary_rows(){
@@ -259,27 +307,44 @@ public:
     }
     void mark_secondary(){
         auto&g=s_.gp;g[2]=signed_half(g[0]);g[0]=read(0x135d9fu,g[7]+8u);
-        modify(0x135da2u,g[0]+g[2]*2u+1u,1,[](auto&flags,auto value){return flags.logic(value|2u,1);});g[0]+=g[2]*2u;
+        const auto bits=modify(0x135da2u,g[0]+g[2]*2u+1u,1,[](auto&flags,auto value){return flags.logic(value|2u,1);});
+        product(0x135da2u,g[2],bits);
+        g[0]+=g[2]*2u;
     }
     // Unstamped: the object's record and optional auxiliary owner.
     void object(){
+        // A completed receiver window already performed the ordered reads
+        // and stores. No service or branch intervenes before geometry().
+        if(saved_geometry_){
+            publish_geometry(saved_inputs_.data,saved_inputs_.geometry);
+            geometry_prepared_=true;
+            return;
+        }
         auto&g=s_.gp;g[2]=g[0]*3u;g[0]=read(0x135b8cu,0x4ecbd0u);g[1]=read(0x135b91u,g[0]+0x44u);
         g[0]=read(0x135b94u,g[7]+0x2ad0u);s_.flags.logic(g[0],4);g[1]=read(0x135b9cu,g[1]+g[2]*4u+8u);
+        // There is no child or branch out of object() or sphere() before
+        // geometry(). Only a complete ordinary frame may cross both steps.
+        geometry_prepared_=shadow_geometry_arguments();
+        if(geometry_prepared_)return;
         write(0x135ba0u,g[4]+0x1cu,1u,1);write(0x135ba5u,g[4]+0x14u,1u,1);write(0x135baau,g[4]+0x12u,1u,1);write(0x135bafu,g[4]+0x20u,g[1]);
         if(!s_.flags.zf)g[0]=read(0x135bb5u,g[0]+0x14u);
     }
     // The context's sphere selector picks the record's first or second sphere.
     void sphere(){
+        if(geometry_prepared_)return;
         auto&g=s_.gp;g[2]=read(0x135bb8u,g[7]+0x2a78u);s_.flags.logic(g[2],4);
         if(!g[2]){s_.xmm[0]=N::scalar(read(0x135bc2u,g[1]+0x3cu));g[3]=g[1]+0x30u;}
         else{s_.xmm[0]=N::scalar(read(0x135bccu,g[1]+0x5cu));g[3]=g[1]+0x50u;}
     }
     bool geometry(){
-        auto&g=s_.gp;g[5]=read(0x135bd4u,g[4]+0x34u);g[2]=g[4]+0x14u;push(0x135bdcu,g[2]);g[1]=g[4]+0x20u;push(0x135be1u,g[1]);
-        g[1]=read(0x135be2u,g[4]+0x34u);g[2]=g[4]+0x1au;push(0x135beau,g[2]);g[2]=read(0x135bebu,g[4]+0x34u);
-        push(0x135befu,g[5]);push(0x135bf0u,g[1]);push(0x135bf1u,g[2]);write(0x135bf2u,g[4]+0x30u,bits(s_.xmm[0]));
-        g[6]=read(0x135bf8u,g[4]+0x30u);push(0x135bfcu,g[0]);push(0x135bfdu,g[6]);g[1]=g[3];g[0]=g[7];
-        push(0x135c02u,0x135c07u);
+        auto&g=s_.gp;
+        if(!geometry_prepared_){
+            g[5]=read(0x135bd4u,g[4]+0x34u);g[2]=g[4]+0x14u;push(0x135bdcu,g[2]);g[1]=g[4]+0x20u;push(0x135be1u,g[1]);
+            g[1]=read(0x135be2u,g[4]+0x34u);g[2]=g[4]+0x1au;push(0x135beau,g[2]);g[2]=read(0x135bebu,g[4]+0x34u);
+            push(0x135befu,g[5]);push(0x135bf0u,g[1]);push(0x135bf1u,g[2]);write(0x135bf2u,g[4]+0x30u,bits(s_.xmm[0]));
+            g[6]=read(0x135bf8u,g[4]+0x30u);push(0x135bfcu,g[0]);push(0x135bfdu,g[6]);g[1]=g[3];g[0]=g[7];
+            push(0x135c02u,0x135c07u);
+        }
         const auto descendants=[&](auto& child,auto which,auto& before){
             if(which==native_geometry_visibility_detail::Child::frustum){
                 if(native_cluster_frustum_abi_detail::bridge(child,before))return;
@@ -305,7 +370,12 @@ public:
         g[1]=read(0x135c2du,g[4]+0x20u);byte(2,read(0x135c31u,g[1]+6u,1));byte(2,~g[2]);byte(2,s_.flags.logic(g[2]&1u,1));
         write(0x135c39u,g[4]+0x14u,g[2]&255u,1);
     }
-    bool visible(){s_.flags.logic(s_.gp[0]&255u,1);return (s_.gp[0]&255u)!=0;}
+    bool visible(){
+        s_.flags.logic(s_.gp[0]&255u,1);
+        const bool shown=(s_.gp[0]&255u)!=0;
+        if(auto *stats=detail::RenderVisibilityStats::active)stats->outcome(visibility_owner_,shown);
+        return shown;
+    }
     // Inlined 135AE0: plane side bytes, then the |distance| < radius test.
     void sides(){
         auto&g=s_.gp;auto&x=s_.xmm;scope_.require_capacity(2);
@@ -366,9 +436,13 @@ public:
         g[6]=s_.flags.increment(g[6],4,true);s_.flags.minus(g[2],g[6],4);
         if(less()){
             g[0]=read(0x166b6eu,g[1]+12u);g[6]=read(0x166b71u,g[4]+8u);write(0x166b75u,g[0]+g[2]*4u,g[6]);
+            product(0x166b75u,g[2],g[6]);
             g[2]=read(0x166b78u,g[1]+4u,2);g[0]=read(0x166b7cu,g[1]+8u);s_.set(6,read(0x166b7fu,g[4]+12u,2),2,0);write(0x166b84u,g[0]+g[2]*2u,g[6]&0xffffu,2);
+            product(0x166b84u,g[2],g[6]&0xffffu);
             g[2]=read(0x166b88u,g[1]+4u,2);g[0]=read(0x166b8cu,g[1]+16u);g[6]=read(0x166b8fu,g[4]+16u);write(0x166b93u,g[0]+g[2]*4u,g[6]);
+            product(0x166b93u,g[2],g[6]);
             g[2]=read(0x166b96u,g[1]+4u,2);g[0]=read(0x166b9au,g[1]+20u);s_.set(6,read(0x166b9du,g[4]+20u,2),2,0);write(0x166ba2u,g[0]+g[2]*2u,g[6]&0xffffu,2);
+            product(0x166ba2u,g[2],g[6]&0xffffu);
             modify(0x166ba6u,g[1]+4u,2,[](auto&flags,auto value){return flags.increment(value,2,false);});byte(0,1u);
         }
         g[6]=pop(0x166bacu);pop(0x166badu);g[4]+=16u;
@@ -376,6 +450,11 @@ public:
     }
     // Inlined C0CA0: publish the frame stamp unless it already is current.
     void stamp(){
+        if(auto *stats=detail::RenderVisibilityStats::active) {
+            ++stats->queued;
+            stats->word(visibility_owner_);
+            detail::RenderVisibilityStats::Frame::note(visibility_owner_,detail::RenderVisibilityStats::submitted);
+        }
         auto&g=s_.gp;g[0]=g[6];push(0x135cbbu,0x135cc0u);
         g[1]=read(0xc0ca0u,0x4eabccu);g[0]=s_.flags.logic(g[0]&0xffffu,4);push(0xc0cabu,g[6]);g[6]=read(0xc0cacu,0x4eabd0u+g[0]*4u);
         byte(2,s_.flags.logic(0u,1));s_.flags.minus(g[6],g[1],4);g[6]=pop(0xc0cb7u);
@@ -402,9 +481,14 @@ template<class State,class Before>bool secondary_push_io(State&s){
 template<class State,class Call,class Before=Noop>bool run_with(State&s,Call call,Before before={},
     bool borrow_geometry=false,bool try_push_io=false){
     if(!admitted(s))return false;
+    detail::RenderVisibilityStats::Walk walk(detail::RenderVisibilityStats::Secondary);
     if(auto* timing=pstencil::projected_object_timing)++timing->work.native_object_admissions;
     native_raw_x87_detail::Scope scope{s};const bool eligible=borrow_geometry && !reference_geometry_scope() && !pstencil::projected_object_timing;
     const bool callback_free_pushes=try_push_io && secondary_push_io<State,Before>(s);
+    if(eligible && callback_free_pushes && !reference_stack_io() && !reference_queue_store_io() &&
+       !native_geometry_visibility_detail::reference_frustum_scope() &&
+       native_geometry_visibility_detail::admitted(s) &&
+       native_receiver_transfers::Scope::reuse_rejected_object(s))return true;
     View view{s,call,before,scope,eligible,callback_free_pushes};
     native_object_admission_detail::admit_object(view);return true;
 }

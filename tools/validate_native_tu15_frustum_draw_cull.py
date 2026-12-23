@@ -16,6 +16,20 @@ import oracle_native_tu15_model_mask_order as base
 from native_tu15_frustum_draw_cull_cases import cases,SECTIONS_MAP,MASK,SP,STOP
 
 ROOT=Path(__file__).resolve().parents[1]
+OBSERVER_PIN='3f5a79487d5a14f4cfbce2b383c759ff92ce8053693638c639f0257def8efb36'
+OLD_DIAGNOSTIC='check(it!=sites.end(),"Original geometry escaped authenticated leaf bodies");'
+PC_DIAGNOSTIC=('if(it==sites.end()){std::cerr<<"Original case escaped: "<<c.at("name")<<" pc="<<std::hex<<pc<<std::dec<<"\\n";'
+               'throw std::runtime_error("Original geometry escaped authenticated leaf bodies");}')
+
+
+def checked_observer(source):
+    # Normalize only the historic diagnostic. Check all other observer
+    # bytes, including the original instruction and stop conditions.
+    if source.count(OLD_DIAGNOSTIC)==1 and PC_DIAGNOSTIC not in source:
+        source=source.replace(OLD_DIAGNOSTIC,PC_DIAGNOSTIC)
+    if source.count(PC_DIAGNOSTIC)!=1 or hashlib.sha256(source.encode()).hexdigest()!=OBSERVER_PIN:
+        raise ValueError('Read-only frustum observer changed')
+    return source
 
 
 def main():
@@ -30,10 +44,16 @@ def main():
     # still contains the unchanged complete original text bytes.
     observer_root=scratch/'observer-source';(observer_root/'tools').mkdir(parents=True)
     observer=(ROOT/'tools/observe_native_campaign_ai_vector_math_tu15.cpp').read_text()
-    before='check(it!=sites.end(),"Original geometry escaped authenticated leaf bodies");'
-    after='check(it!=sites.end(),("Original geometry escaped authenticated leaf bodies at PC="+std::to_string(pc)+" case="+std::to_string(c.at("id").get<unsigned>())).c_str());'
-    if observer.count(before)!=1:raise ValueError('Read-only observer diagnostic site changed')
-    (observer_root/'tools/observe_native_campaign_ai_vector_math_tu15.cpp').write_text(observer.replace(before,after))
+    observer=checked_observer(observer)
+    if checked_observer(observer.replace(PC_DIAGNOSTIC,OLD_DIAGNOSTIC))!=observer:
+        raise ValueError('Historic diagnostic changed the observer')
+    for changed in (observer.replace('sites.find(pc)','sites.find(pc+1)',1),observer.replace(PC_DIAGNOSTIC,'')):
+        try:
+            checked_observer(changed)
+        except ValueError:
+            continue
+        raise ValueError('Changed instruction lookup or diagnostic was accepted')
+    (observer_root/'tools/observe_native_campaign_ai_vector_math_tu15.cpp').write_text(observer)
     base.ROOT=observer_root
     metadata=base.prepare(image,scratch,(0x44710,0x44680,0x44e80,0x145560,0x167ef0,0x184690,0x32a660))
     metadata['trace_calls']=[dict(entry=0x44e80,arguments=2),dict(entry=0x167ef0,arguments=2,xmm=True,indirect=[dict(argument=0,words=3)])]
@@ -97,6 +117,7 @@ def main():
             if native.poll()is None:native.terminate();native.wait(timeout=10)
     report=dict(passed=True,physical_cases=len(rows),whole_completed_cases=sum(not r.get('native_rejection',False)for r in rows),fault_prefix_cases=sum(r.get('native_rejection',False)for r in rows),comparisons=2*len(rows),original_instructions=instructions,
         original_xbe_sha256=base.PIN,owners=metadata['owners'],comparison_sha256=digest.hexdigest(),cases=summary,
+        observer_sha256=OBSERVER_PIN,rejected_observer_mutations=['instruction-lookup','missing-diagnostic'],
         genuine_content_cases=len(genuine),genuine_content_witnesses=[r['expected']for r in genuine],
         instruction_patches=original_patches,supplied_original_outcomes=False,retained_large_artifacts=[],
         helper_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),owned_scratch=str(scratch),

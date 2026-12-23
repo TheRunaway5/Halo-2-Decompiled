@@ -4,6 +4,7 @@
 #include "halo2/native_tu15_material_selection.hpp"
 #include "halo2/source_opaque_sort.hpp"
 #include "../src/rendering/world/native_tu15_command_arithmetic.hpp"
+#include "../src/rendering/world/native_tu15_command_publication.hpp"
 #include "../src/rendering/world/native_tu15_command_selection.hpp"
 #include <algorithm>
 #include <cstring>
@@ -18,6 +19,17 @@ struct Memory:SourcePhysicsContactMemory {
     std::vector<Bank> banks;
     bool writable{};
     Json* observed_writes{};
+    void publish_retained_pages(SourceDirectPageIndex& pages) {
+        for(auto& bank:banks) {
+            for(std::size_t offset=(-bank.address)&4095u;offset+4096u<=bank.bytes.size();offset+=4096u) {
+                const auto page=bank.address+std::uint32_t(offset);
+                auto& block=pages.blocks[page>>22];
+                if(!block)block=std::make_unique<SourceDirectPageIndex::Block>();
+                (*block)[(page>>12)&1023u]={bank.bytes.data()+offset,false};
+            }
+        }
+        direct_pages_=&pages;
+    }
     void read(std::uint32_t at,std::span<std::byte> out) const override {
         for(const auto& b:banks)if(at>=b.address&&std::uint64_t(at-b.address)+out.size()<=b.bytes.size()) {
             std::copy_n(b.bytes.begin()+(at-b.address),out.size(),out.begin());return;
@@ -123,8 +135,17 @@ void check_retained_selection() {
     constexpr std::uint32_t tags=0x470000,model=tags+0x100,geometry=tags+0x300,part=tags+0x400;
     constexpr std::uint32_t shader=tags+0x500,packet=tags+0x680,layers=tags+0x702,record=tags+0x800;
     struct CountingMemory:Memory {
-        mutable unsigned bias_reads{},block_reads{},row_reads{};
+        mutable unsigned bias_reads{},block_reads{},row_reads{},parts_reads{};
+        mutable unsigned tag_reads{},definition_reads{},count_reads{};
+        mutable unsigned record_reads{};
+        unsigned headers_size{},record_size{};
         SourceDirectPageIndex pages;
+        std::optional<std::span<const std::byte>> try_write_extent(
+            std::uint32_t at,std::size_t size) const noexcept override {
+            if((at==0x4ce268u && size<=headers_size) || (at==record && size<=record_size))
+                return std::span(banks.front().bytes).subspan(at-banks.front().address,size);
+            return std::nullopt;
+        }
         void publish() {
             auto& block=pages.blocks[tags>>22];
             block=std::make_unique<SourceDirectPageIndex::Block>();
@@ -135,9 +156,14 @@ void check_retained_selection() {
             direct_pages_=&pages;
         }
         void read(std::uint32_t at,std::span<std::byte> out)const override {
+            if(at==0x4f0414u)++tag_reads;
+            if(at==tags+24u)++definition_reads;
+            if(at==shader+0x100u)++count_reads;
             if(at==shader+0x3c)++bias_reads;
             if(at==shader+0x90+0x5c)++block_reads;
             if(at==shader+0x104)++row_reads;
+            if(at==geometry+4)++parts_reads;
+            if(at>=record && at<record+22u)++record_reads;
             Memory::read(at,out);
         }
     } memory;
@@ -158,17 +184,47 @@ void check_retained_selection() {
         // In secondary mode bank 2 writes over the layer word read by bank 1.
         put(header+0x14,category==2?layers:record);
     }
+    // Resolve the model through 45CD0. Only its leased packet can carry the
+    // array into the read-only prefix of 41030. Later commands still have
+    // to observe changed row fields, backing and the bank-2 layer alias.
+    put(model+0x64,tags+0x900);put(tags+0x90c,1);
+    std::optional<std::uint32_t> parts;
+    NativeTu15PhysicsFrameFp packet_fp;
+    const auto prepare=[&](std::uint32_t address,Policy policy=Policy::RetainedSse) {
+        return detail::command_part_prepare(memory,0,0,0,{},packet_fp,policy,address,&parts).accepted;
+    };
+    if(!prepare(packet,Policy::Full) || parts)
+        throw std::runtime_error("Observed part preparation retained geometry");
+    if(!prepare(packet) || parts!=part)
+        throw std::runtime_error("Retained part preparation lost the resolved array");
+    bool alias=false;
+    try {(void)prepare(geometry+4);}catch(const std::invalid_argument&){alias=true;}
+    if(!alias || parts)throw std::runtime_error("Packet alias retained stale geometry");
+    put(geometry+4,part+72);put(part+72,1);
+    if(!prepare(packet) || parts!=part+72)
+        throw std::runtime_error("Next packet retained its predecessor's geometry");
+    put(geometry+4,part);
+    if(!prepare(packet) || parts!=part)throw std::runtime_error("Changed part array was not resolved");
+    put(part,5);
+    NativeTu15PhysicsFrameFp skipped_fp;
+    if(!detail::command_emit(memory,{0,0,0,255,packet,1,0,~0u,0},skipped_fp,Policy::RetainedSse,parts).rows().empty())
+        throw std::runtime_error("Reused array skipped the live part type");
+    put(part,1);
+    const unsigned lookups=detail::reference_resolved_command_lod()?2u:1u;
     for(unsigned mode:{0u,1u}) {
         const NativeTu15CommandEmitArgs args{0,0,mode,255,packet,1,0,~0u,0};
         NativeTu15PhysicsFrameFp fp,reference_fp;
-        memory.bias_reads=0;
-        const auto plan=detail::command_emit(memory,args,fp,Policy::RetainedSse);
-        if(memory.bias_reads!=1+mode || plan.rows().size()!=9*(1+mode) ||
+        memory.bias_reads=memory.parts_reads=memory.count_reads=memory.row_reads=0;
+        memory.tag_reads=memory.definition_reads=0;
+        const auto plan=detail::command_emit(memory,args,fp,Policy::RetainedSse,parts);
+        if(memory.parts_reads || memory.bias_reads!=1+mode || memory.row_reads!=1+mode ||
+           memory.tag_reads!=lookups+mode || memory.definition_reads!=lookups+mode ||
+           memory.count_reads!=lookups+2*mode || plan.rows().size()!=9*(1+mode) ||
            plan.rows()[7+9*mode].value!=(mode?0x4cbe0u:4u))
             throw std::runtime_error("Retained LOD selection repeated before writes or missed an aliased layer");
         memory.bias_reads=0;
-        const auto reference=detail::command_emit(memory,args,reference_fp,Policy::Full);
-        if(memory.bias_reads!=2+mode || reference.rows().size()!=plan.rows().size() ||
+        const auto reference=detail::command_emit(memory,args,reference_fp,Policy::Full,parts);
+        if(memory.parts_reads!=1 || memory.bias_reads!=2+mode || reference.rows().size()!=plan.rows().size() ||
            reference_fp.control_word!=fp.control_word || reference_fp.status!=fp.status || reference_fp.mxcsr!=fp.mxcsr ||
            std::memcmp(reference.rows().data(),plan.rows().data(),plan.rows().size_bytes()))
             throw std::runtime_error("Retained command stores differ from the full shader walk");
@@ -182,11 +238,66 @@ void check_retained_selection() {
     }
     const NativeTu15CommandEmitArgs args{0,0,0,255,packet,1,0,~0u,0};
     NativeTu15PhysicsFrameFp fp;
-    memory.block_reads=memory.row_reads=0;
+    memory.block_reads=memory.row_reads=memory.count_reads=0;
+    memory.tag_reads=memory.definition_reads=0;
     auto plan=detail::command_emit(memory,args,fp,Policy::RetainedSse);
-    if(memory.block_reads!=1 || memory.row_reads!=2 || plan.rows().size()!=9 || plan.rows()[7].value!=16u)
+    if(memory.block_reads!=1 || memory.row_reads!=lookups || memory.count_reads!=lookups ||
+       memory.tag_reads!=lookups || memory.definition_reads!=lookups ||
+       plan.rows().size()!=9 || plan.rows()[7].value!=16u)
         throw std::runtime_error("Retained LOD scan repeated its template walk or lost its final row");
     const NativeTu15CommandEmitArgs secondary{0,0,1,255,packet,1,0,~0u,0};
+    // The first projected append writes 4CBE0 over an address needed by
+    // the next bank. Each second lookup must fault through the overlay.
+    constexpr auto destination=0x4ce268u+2u*24u+20u;
+    for(auto policy:{Policy::Full,Policy::RetainedSse}) {
+        const NativeTu15PhysicsFrameFp initial{0x027f,0x20,0x1f82};
+        const auto host=_mm_getcsr();
+        const auto unchanged=[&](const NativeTu15PhysicsFrameFp& state) {
+            return state.control_word==initial.control_word && state.status==initial.status &&
+                state.mxcsr==initial.mxcsr && host==_mm_getcsr();
+        };
+        for(auto at:{0x4f0414u,tags+24u,shader+0x104u}) {
+            put(destination,at);
+            auto state=initial;bool fault=false;
+            try {(void)detail::command_emit(memory,secondary,state,policy);}
+            catch(const std::out_of_range&){fault=true;}
+            if(!fault || !unchanged(state))
+                throw std::runtime_error("Projected bank reused a staged shader address or leaked FP state");
+        }
+        put(destination,layers);
+        // A rejected row count must never read the row pointer, even when
+        // the signed clamp in 1BF30 wraps or the bias skips the scan.
+        for(auto bias:{2u,5u})for(auto count:{0u,0x80000000u,~0u}) {
+            put(shader+0x3c,bias);put(shader+0x100,count);
+            memory.row_reads=0;
+            auto state=initial;bool refused=false;
+            try {(void)detail::command_emit(memory,args,state,policy);}
+            catch(const std::invalid_argument&){refused=true;}
+            if(!refused || memory.row_reads || !unchanged(state))
+                throw std::runtime_error("Empty shader LOD accessed rows or published rejected arithmetic");
+        }
+        put(shader+0x3c,2);put(shader+0x100,3);
+    }
+    // A high-bit override uses the signed group slot but the unsigned
+    // definition slot. Its bias five selects row zero instead of row two.
+    constexpr auto high=0x8001u,other=shader+0x1000u;
+    memory.banks.push_back({tags-16u*0x7fffu,std::vector<std::byte>(4)});
+    put(tags+16u*high,0x73686164u);put(tags+16u*high+8u,other);
+    put(other+0x24u,shader+0x80u);put(other+0x3cu,5u);
+    auto overridden=args;overridden.shader=high;
+    for(auto group:{0x70727433u,0x73686164u}) {
+        std::memcpy(memory.banks.back().bytes.data(),&group,4);
+        for(auto policy:{Policy::Full,Policy::RetainedSse}) {
+            NativeTu15PhysicsFrameFp state;bool refused=false;
+            try {
+                const auto result=detail::command_emit(memory,overridden,state,policy);
+                if(result.rows().size()!=9 || result.rows()[4].value!=high || result.rows()[7].value!=4u)
+                    throw std::runtime_error("Shader override borrowed the base selection");
+            }catch(const std::invalid_argument&){refused=true;}
+            if(refused!=(group==0x70727433u))
+                throw std::runtime_error("Shader override lost signed group admission");
+        }
+    }
     NativeTu15PhysicsFrameFp reference;
     const auto expected=detail::command_emit(memory,secondary,reference,Policy::Full);
     memory.publish();
@@ -200,6 +311,49 @@ void check_retained_selection() {
     try { (void)detail::command_part_prepare(memory,0,0,0,{},fp,Policy::RetainedSse,part+0x2cu); }
     catch(const std::invalid_argument&){rejected=true;}
     if(!rejected)throw std::runtime_error("Direct-page part accepted a packet alias");
+    // The record can replace the layer mask before 3BA73 reads it, or
+    // overwrite the record pointer after its one use. A crossing record
+    // must also retain the complete ordered overlay.
+    constexpr std::uint32_t header=0x4ce268u;
+    const NativeTu15CommandEmitArgs primary{0,0,0,255,packet,1,0,~0u,0};
+    for(const auto at:{record,header+1u,header+8u,header+11u,header+12u,header+20u,
+                       tags+4096u-22u,tags+4096u-21u,packet}) {
+        put(header+20u,at);
+        NativeTu15PhysicsFrameFp full,direct;
+        const auto original=detail::command_emit(memory,primary,full,Policy::Full);
+        const auto fast=detail::command_emit(memory,primary,direct,Policy::RetainedSse);
+        if(original.rows().size()!=9 || fast.rows().size()!=9 ||
+           std::memcmp(original.rows().data(),fast.rows().data(),fast.rows().size_bytes()) ||
+           full.control_word!=direct.control_word || full.status!=direct.status || full.mxcsr!=direct.mxcsr)
+            throw std::runtime_error("First command record lost staged alias or page-boundary stores");
+    }
+    for(const auto at:{0xfffffff8u,0x500000u-21u})for(auto policy:{Policy::Full,Policy::RetainedSse}) {
+        put(header+20u,at);
+        NativeTu15PhysicsFrameFp state,initial=state;
+        bool fault=false;
+        try{(void)detail::command_emit(memory,primary,state,policy);}
+        catch(const std::out_of_range&){fault=true;}
+        if(!fault || state.control_word!=initial.control_word || state.status!=initial.status || state.mxcsr!=initial.mxcsr)
+            throw std::runtime_error("Invalid command destination accepted or leaked FP state");
+    }
+    // The native loader mounts the complete three-bank owner without
+    // publishing a full page. Omit either final byte to force scalar checks.
+    put(header+20u,record);
+    auto& block=*memory.pages.blocks[header>>22];
+    block[(header>>12)&1023u]={};
+    block[(record>>12)&1023u]={};
+    for(unsigned headers:{72u,71u,0u})for(unsigned bytes:{22u,21u,0u}) {
+        memory.headers_size=headers;memory.record_size=bytes;
+        NativeTu15PhysicsFrameFp full,direct;
+        const auto original=detail::command_emit(memory,primary,full,Policy::Full);
+        memory.record_reads=0;
+        const auto fast=detail::command_emit(memory,primary,direct,Policy::RetainedSse);
+        const bool admitted=headers==72u && bytes==22u && !detail::reference_command_fields();
+        if(memory.record_reads!=(admitted?0u:7u) || original.rows().size()!=9 || fast.rows().size()!=9 ||
+           std::memcmp(original.rows().data(),fast.rows().data(),fast.rows().size_bytes()) ||
+           full.control_word!=direct.control_word || full.status!=direct.status || full.mxcsr!=direct.mxcsr)
+            throw std::runtime_error("Partial command header or record lost its checked read prefix");
+    }
 }
 #endif
 unsigned nibble(char c){return c<='9'?unsigned(c-'0'):unsigned(c-'a'+10);}
@@ -279,6 +433,8 @@ Json run(const Json& row,detail::CommandArithmeticPolicy policy) {
         return Json{{"records",hex(std::as_bytes(std::span(records)))},
                     {"fp",{fp.control_word,fp.status,fp.mxcsr}}};
     }
+    SourceDirectPageIndex pages;
+    if(policy==detail::CommandArithmeticPolicy::RetainedSse)memory.publish_retained_pages(pages);
     const auto& a=row.at("args");auto stores=Json::array();bool rejected=false;
     try {
         const auto plan=detail::command_emit(memory,{a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8]},fp,policy);

@@ -27,6 +27,17 @@ inline void write_extended(M &m,const O &o,std::uint32_t site,std::uint32_t p,lo
 }
 struct MathState : MotionState {
     using MotionState::MotionState;
+    void push(std::uint32_t site,std::uint32_t value) {
+        // 1D9EC0 may stop at any save or either word of the body call.
+        switch(site) {
+        case 0x1d9ec0: case 0x1d9ec4: case 0x1d9ec5: case 0x1d9ece:
+        case 0x1d9edc: case 0x1d9edd:
+            if(image==SourcePhysicsContactImage::TitleUpdate15)
+                return native_committed_store::push_word(*this,site,value);
+            break;
+        }
+        MotionState::push(site,value);
+    }
     void classify() {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
         const auto input=fp.st(0);std::uint16_t status;

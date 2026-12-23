@@ -7,11 +7,13 @@ original instruction order, state operations and service calls stay intact.
 """
 import argparse
 from collections import Counter
+from functools import wraps
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
 import re
+import sys
 
 HEADER = 'std::uint32_t selected(std::uint32_t p,SourcePhysicsContactImage image)'
 MAPPING = re.compile(re.escape(HEADER) +
@@ -235,6 +237,9 @@ def spatial_owner_bindings(canonical,output):
                         ('static void run_bd080(','native_object_sphere_query_replacements'),
                         ('static void run_b8f40(','native_object_tick_replacements'),
                         ('static void run_be850(','native_object_subtree_replacements'),
+                        ('void source_run_physics_live_support_tu15(','native_object_motion_tail_replacements'),
+                        ('void source_run_death_cycle_runtime_tu15(','native_object_motion_tail_replacements'),
+                        ('void source_run_map_world_support_tu15(','native_object_motion_tail_replacements'),
                         ('static void run_131470(','native_cluster_distance_replacements'),
                         ('void source_run_campaign_environment_tu15(','native_fog_accumulation_replacements'),
                         ('void source_run_campaign_environment_tu15(','native_fog_resolution_replacements'),
@@ -261,6 +266,7 @@ def spatial_owner_bindings(canonical,output):
                         # Group F frame/gameplay owners: the helper matches each pinned
                         # owner and its unit itself (1306B0, D7230, 1EEE80, ...).
                         ('static void run_','native_frame_misc_replacements'),
+                        ('void source_run_lens_flare_tu15(', 'native_frame_attachment_lens'),
                         # Group E effect owners: the helper matches each pinned closure
                         # in its unit itself (20680, C35D0, 176A40).
                         ('static void run_','native_effect_owner_replacements'),
@@ -318,7 +324,42 @@ def spatial_owner_bindings(canonical,output):
                         ('static void run_2e0ba0(ObservedWorldState','native_world_position_transform_2e4690_replacements'),
                         ('static void run_2ffe20(','native_gsk_contact_pair_frame_replacements'),
                         ('static void run_32e35b(MathState','native_vehicle_x87_dispatch_331ecb_replacements'),
+                        ('static void run_3799bc(MathState','native_vehicle_remainder_replacements'),
+                        ('static void run_327866(MathState','native_world_float_control_replacements'),
+                        ('static void run_327866(ObservedWorldState','native_world_float_control_replacements'),
+                        ('static void run_da150(ObservedDamageState','native_frame_update_support'),
+                        ('static void run_183c50(MathState','native_frame_update_support'),
+                        ('static void run_f1420(VehicleState','native_vehicle_controller_replacements'),
+                        ('static void run_f4650(MotionState','native_vehicle_motion_updates'),
+                        ('static void run_bd6a0(','native_physics_wake_replacements'),
+                        ('static void run_1c8430(VehicleState','native_component_updates_tu15'),
+                        ('static void run_313e50(ObservedWorldState','native_component_updates_tu15'),
+                        ('static void run_31f1b0(ObservedWorldState','native_world_contact_creation_replacements'),
+                        ('static void run_1d2df0(ObservedWorldState','native_world_contact_records_replacements'),
+                        ('static void run_2e5bc0(ObservedWorldState','native_world_contact_pair_replacements'),
+                        ('static void run_27f6c0(ObservedWorldState','native_world_contact_speed_replacements'),
+                        ('static void run_184600(ObservedWorldState','native_world_contact_surface_replacements'),
+                        ('static void run_1d2f10(ObservedWorldState','native_world_contact_response_replacements'),
+                        ('static void run_27dca0(ObservedWorldState','native_world_shape_dispatch_replacements'),
+                        ('static void run_322220(ObservedWorldState','native_world_contact_slots_replacements'),
+                        ('static void run_2e42a0(ObservedWorldState','native_world_shape_vectors_replacements'),
+                        ('static void run_2e4360(ObservedWorldState','native_world_object_queries_replacements'),
+                        ('static void run_27e2d0(ObservedWorldState','native_world_contact_properties_replacements'),
+                        ('static void run_31c350(ObservedWorldState','native_world_contact_notification_replacements'),
+                        ('void source_run_scene_device_constructor_tu15(','native_world_update_queries_replacements'),
+                        ('void source_run_physics_live_support_tu15(','native_world_update_queries_replacements'),
+                        ('void source_run_physics_live_support_tu15(','native_live_hull_update_replacements'),
+                        ('void source_run_physics_live_support_tu15(','native_live_object_update_replacements'),
+                        ('void source_run_physics_live_support_tu15(','native_pose_motion_replacements'),
+                        ('void source_run_physics_live_support_tu15(','native_control_vectors_replacements'),
+                        ('void source_run_multiplayer_engines_tu15(','native_world_update_queries_replacements'),
+                        ('void source_run_death_cycle_runtime_tu15(','native_world_update_queries_replacements'),
+                        ('void source_run_death_cycle_runtime_tu15(','native_effect_vectors_replacements'),
+                        ('void source_run_scene_device_constructor_tu15(','native_body_updates_tu15'),
+                        ('void source_run_physics_live_support_tu15(','native_body_updates_tu15'),
                         ('static void run_bb0c0(VehicleState','native_vehicle_velocity_bc200_replacements'),
+                        ('static void run_143580(MotionState','native_vehicle_transforms_replacements'),
+                        ('static void run_11eeb0(MotionState','native_frame_backwash_motion'),
                         ('static void run_209a50(MotionState','native_vehicle_motion_prologue_20e350_replacements'),
                         ('static void run_209a50(MotionState','native_vehicle_wheel_offset_20e414_replacements'),
                         ('static void run_209a50(MotionState','native_vehicle_wheel_cross_product_20e481_replacements'),
@@ -349,6 +390,7 @@ def spatial_owner_bindings(canonical,output):
                         ('static void run_b9c20(MotionState','native_vehicle_marker_matrix_bad60_replacements'),
                         ('static void run_3037f0(ObservedWorldState','native_soa_support_world_replacements'),
                         ('static void run_1c6c30(ObservedWorldState','native_collection_filter_world_replacements'),
+                        ('static void run_2e5e20(ObservedWorldState','native_world_collision_update_replacements'),
                         ('static void run_2e22b0(ObservedWorldState','native_swept_support_world_replacements'),
                         # Group H 303EE0 contact record append (child 2E3250).
                         ('static void run_300400(ObservedWorldState','native_contact_array_replacements'),
@@ -382,6 +424,9 @@ def spatial_owner_bindings(canonical,output):
                         # Group H E8D80 object flag update (vehicle update unit; its update functions through the dispatch).
                         ('static void run_e7e60(VehicleState','native_object_flag_update_replacements'),
                         ('static void run_b8630(VehicleState','native_vehicle_pose_update_b9770_replacements'),
+                        ('static void run_bc910(VehicleState','native_vehicle_component_update_replacements'),
+                        ('static void run_1d3580(MotionState','native_vehicle_motion_update_replacements'),
+                        ('static void run_f5e40(MotionState','native_frame_vehicle_flight'),
                         # Group H 1D7260 body motion snapshot (child 1D8B20 through the unit's route).
                         ('static void run_1d29a0(ObservedWorldState','native_body_motion_snapshot_replacements')):
         if marker not in canonical:continue
@@ -490,8 +535,9 @@ def install_leaves(canonical, output):
         current = leaf_body(output, name)
         if not current:
             continue
-        if name in ('2e44d0', '2e46e0'):
+        if name in ('2e44d0', '2e46e0', '2e09e0'):
             # The recovered SSE destination owns dual-NaN payload selection.
+            # World selects its 2E09E0 body for TU1.5 2E44D0.
             # Pin it in the translated reference as well as the native kernel;
             # callback removal otherwise lets the compiler swap operands.
             body = current[0].replace('_mm_add_ps(', 'halo2::native_tu15_leaves::ordered_add_ps(')
@@ -502,8 +548,17 @@ def install_leaves(canonical, output):
             body = current[0].replace('_mm_add_ss(', 'halo2::native_tu15_leaves::ordered_add_ss(')
             body = body.replace('_mm_mul_ss(', 'halo2::native_tu15_leaves::ordered_mul_ss(')
             if name=='14cea0':
-                body=body.replace('u(spill(s.fp.st(0))));s.fp.pop();',
-                    'halo2::native_tu15_leaves::portal_spill_word(s.fp.st(0),s.fp.status));s.fp.pop();')
+                # A read can stop between the arithmetic and the next FLD.
+                # Preserve C1 in this authenticated fallback as in the native
+                # predicate. For example PC24 FMUL at 14CECB can round up.
+                for helper, op, count in (('mul', '*', 5), ('add', '+', 2), ('sub', '-', 2)):
+                    operand = f'={helper}(s.fp.st('
+                    if body.count(operand) != count:
+                        raise ValueError('14CEA0 x87 arithmetic changed')
+                    body = body.replace(operand,
+                        f"=halo2::native_tu15_leaves::portal_binary<'{op}'>(s.fp.status,s.fp.st(")
+                body=body.replace('u(spill(s.fp.st(0)))',
+                    'halo2::native_tu15_leaves::portal_spill_word(s.fp.st(0),s.fp.status)')
             output = output[:current.start()] + body + output[current.end():]
             current = leaf_body(output, name)
         if name=='2ea050':
@@ -511,7 +566,7 @@ def install_leaves(canonical, output):
                 'halo2::native_tu15_leaves::portal_spill_word(s.fp.st(0),s.fp.status)')
             output=output[:current.start()]+body+output[current.end():]
             current=leaf_body(output,name)
-        if name in ('2e44d0','2e46e0','2ea050'):
+        if name in ('2e44d0','2e46e0','2e09e0','2ea050'):
             body=current[0].replace('vw(s.memory,','halo2::native_tu15_leaves::aligned_vw(s.memory,')
             body=body.replace('v(s.memory,','halo2::native_tu15_leaves::aligned_v(s.memory,')
             output=output[:current.start()]+body+output[current.end():]
@@ -607,6 +662,24 @@ def install_array_abi(canonical,output):
     return output,installed,world_growth_entries
 
 
+def _with_sibling_tools(operation):
+    """Support file-based callers of passes whose providers also import siblings."""
+    @wraps(operation)
+    def run(*args, **kwargs):
+        directory = str(Path(__file__).resolve().parent)
+        if directory in sys.path:
+            return operation(*args, **kwargs)
+        # Direct script execution already has this directory. An isolated
+        # importlib loader does not. Restore its search path on refusals too.
+        sys.path.insert(0, directory)
+        try:
+            return operation(*args, **kwargs)
+        finally:
+            sys.path.remove(directory)
+    return run
+
+
+@_with_sibling_tools
 def prepare_operands(text, *, install_native_owners=False):
     """Prepare mapped operands and source-owned bridges without the late owner installers.
 
@@ -675,8 +748,14 @@ def prepare_operands(text, *, install_native_owners=False):
         # These canonical states implement/inherit the same cursor contract.
         # Other generated modules keep their existing callback expression.
         masked = NON_CODE.sub(lambda match: ' ' * len(match[0]), output)
+        # The two vehicle rate kernels have already decided whether the
+        # cursor, observer and backing permit a native call. A refusal must
+        # deliver the full callback sequence even with a valid executor.
+        rate_fallback = 'vehicle_rate_native_eligible(s,selected,' in masked
         pieces, cursor = [], 0
         for call in INSTRUCTION.finditer(masked):
+            if rate_fallback and 0x208d80 <= int(call[1][:-1], 16) < 0x208ed0:
+                continue
             pieces.extend((output[cursor:call.start()], f's.instruction_literal({call[1]});'))
             cursor = call.end()
             cursor_calls += 1
@@ -1061,7 +1140,7 @@ def prepare_operands(text, *, install_native_owners=False):
         bindings=[dict(canonical=a, tu15=b, uses=n) for (a, b), n in sorted(counts.items())])
     if '13de70' in spatial_entries:
         receipt['native_partial_frame_owners'] = {
-            '13de70': 'Native authored entry, common cases, kind-10 preprocessing and shared clamp; kinds 2/3/9 and required children retain their own dispatch.'}
+            '13de70': 'Native authored entry, common cases, kind-2 transition, kind-10 preprocessing and shared clamp; kinds 3/9 and required children retain their own dispatch.'}
         spatial_entries = [entry for entry in spatial_entries if entry != '13de70']
     if 'd8330' in spatial_entries:
         damage_stages = {
@@ -1684,6 +1763,21 @@ def prepare_operands(text, *, install_native_owners=False):
         output=particle_record.retag_specialized(text,output)
         particle_record_entries=particle_record.installed_entries(output)
     receipt['native_particle_record_entries']=particle_record_entries
+    if install_native_owners and cursor_calls and 'void source_run_physics_live_support_tu15(' in text:
+        # Each POP is a possible continuation if a provider enables a trace.
+        # Install those boundaries before coalescing unrelated register POPs.
+        from native_solver_hull_facets_replacements import install as install_hull_facets
+        output, facet_entries = install_hull_facets(text, output)
+        receipt.setdefault('native_spatial_owners', []).extend(facet_entries)
+        from native_solver_hull_owner_replacements import install as install_hull_owner
+        output, hull_entries = install_hull_owner(text, output)
+        receipt.setdefault('native_spatial_owners', []).extend(hull_entries)
+    if install_native_owners and 'void source_run_physics_live_support_tu15(' in text:
+        # Replace complete functions before merging adjacent seat epilogue instructions.
+        from native_seat_candidate_replacements import install as install_seat_candidates
+        output, seat_entries = install_seat_candidates(text, output)
+        if seat_entries:
+            receipt.setdefault('native_spatial_owners', []).extend(seat_entries)
     grouped_stack_pops=0
     if install_native_owners and cursor_calls and (
             'void source_run_ai_frame_tu15(' in text or 'void source_run_physics_live_support_tu15(' in text):
@@ -1694,6 +1788,35 @@ def prepare_operands(text, *, install_native_owners=False):
     return output, receipt
 
 
+def bind_frame_update_calls(source, output):
+    """Bind each child only inside the selected TU1.5 owner's own translation unit."""
+    units = (
+        ('void source_run_scene_device_constructor_tu15(',
+         'f517aae9c1e5581dda02dd7d81509f9f1845e4b49e0f71a90739ca802233f61a', 'SCENE',
+         (('10b840', 'native_device_update_detail::bridge_10b840(s,'),
+          ('1179c0', 'native_device_update_detail::bridge_1179c0(s,'))),
+        ('void source_run_death_cycle_runtime_tu15(',
+         'd7539dd9ba2f1f9e13131c1cef6c4779d5e816e416a8029978b84bf74bc4b8fa', 'DEATH',
+         (('1030f0', 'native_death_cycle_opening::run(s,run_106760,run_d39d0,run_107080)'),)),
+        ('void source_run_damage_delivery_runtime(',
+         '05665a3ca85d2dfb3a2643e1f205bb07f4a04f1de54f65559d119a040cff9bc8', 'DAMAGE',
+         (('d73e0', 'native_damage_update_entry_detail::bridge(s,native_damage_update_reference_d73e0,'),)),
+    )
+    for owner, expected, label, routes in units:
+        if owner not in source or digest(source) != expected:
+            continue
+        state = 'ObservedDamageState' if label == 'DAMAGE' else 'WorldState'
+        for entry, hook in routes:
+            signature = f'static void run_{entry}({state} &s) {{'
+            if (output.count(signature) != 1 or output.count(f'case 0x{entry}u:run_{entry}(s);break;') != 1
+                    or output.count(hook) != 1 or hook not in output.split(signature, 1)[1].split('\n}', 1)[0]):
+                raise ValueError(f'TU1.5 update call {entry} lost its selected private child')
+        return (output + f'\n#define HALO2_FRAME_UPDATE_{label} 1\n'
+                '#include "physics/runtime/native_tu15_frame_update_entry.hpp"\n')
+    return output
+
+
+@_with_sibling_tools
 def specialize(text):
     output, receipt = prepare_operands(text, install_native_owners=True)
     if 'void source_run_ai_frame_tu15(' in text:
@@ -1896,11 +2019,17 @@ def specialize(text):
             'The real BCD80 and 42C40 calls and the orientation dispatch stay at their original boundaries.')
     if 'void source_run_physics_live_support_tu15(' in text:
         from native_convex_process_prefix_2f8b60_replacements import install
-        output, convex_process_prefix = install(text, output)
-        if convex_process_prefix:
-            receipt.setdefault('native_partial_frame_owners', {})['2f8b60'] = (
-                'Native frame, cached distance projection and inverse transform arguments. '
-                'The authored transform and cache removal call edges retain their original dispatch.')
+        output, convex_process = install(text, output)
+        if convex_process:
+            receipt.setdefault('native_frame_owners', {})['2f8b60'] = (
+                'Native cached distance projection, transform and simplex dispatch, contact points, '
+                'manifold publication, cache removal and profiling. Optional prefix replay only.')
+        from native_moving_shape_frame_replacements import install as install_moving_shape
+        output, moving_shape = install_moving_shape(text, output)
+        if moving_shape:
+            receipt.setdefault('native_frame_owners', {})['2e5320'] = (
+                'Moving shape motion threshold, ordered vector update, cache refresh, '
+                'live child calls and profiling records.')
         from native_two_bone_solve_replacements import install as install_two_bone_solve
         output, two_bone_entries = install_two_bone_solve(text, output)
         receipt.setdefault('native_spatial_owners', []).extend(two_bone_entries)
@@ -1968,8 +2097,8 @@ def specialize(text):
         output, portal_seed = install_portal_seed(text, output)
         if portal_seed:
             receipt.setdefault('native_partial_frame_owners', {})['190520'] = (
-                'Native audio portal seed, link traversal, gain update and visited publication. '
-                'Preserves the original two-child corridor and rejoins output at 19072F.')
+                'Native audio portal selection, gain ordering and output. '
+                'Preserves four service boundaries and the observed or interrupted path.')
     if 'void source_run_weapon_hud_tu15(' in text:
         from native_weapon_hud_status_1055f0_replacements import install as install_weapon_hud_status
         from native_weapon_hud_status_reload_1055f0_replacements import install as install_weapon_hud_reload
@@ -2022,8 +2151,12 @@ def specialize(text):
     if 'void source_run_multiplayer_engines_tu15(' in text:
         from native_player_lifetime_replacements import install as install_player_lifetime
         output = install_player_lifetime(text, output)
-        receipt.setdefault('native_partial_frame_owners', {})['15e540'] = (
-            'Native player lifetime counters and timer-driven events through the original scoreboard gate.')
+        from native_frame_multiplayer_tick import install as install_multiplayer_tick, ENTRIES as multiplayer_tick
+        output = install_multiplayer_tick(text, output)
+        receipt.setdefault('native_spatial_owners', []).extend(multiplayer_tick)
+        from native_frame_multiplayer_rules import install as install_multiplayer_rules, ENTRIES as multiplayer_rules
+        output = install_multiplayer_rules(text, output)
+        receipt['native_spatial_owners'].extend(multiplayer_rules)
         player_tick = leaf_body(text, '1503d0')
         if player_tick and digest(player_tick[0].replace(player_tick[1] + ' &s', 'STATE &s')) == (
                 'e22d5be15b0fd799040a52532f79c65dbcdf0f80c55328d690117c9332535890'):
@@ -2090,6 +2223,9 @@ def specialize(text):
         output, unlink_entries = install_observer_unlink(text, output)
         if unlink_entries:
             receipt.setdefault('native_spatial_owners', []).extend(unlink_entries)
+        from native_frame_effect_runtime import install as install_effect_runtime
+        output, effect_runtime = install_effect_runtime(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(effect_runtime)
     if 'void source_run_physics_live_support_tu15(' in text:
         from native_live_support_curve_17f8a0_replacements import install as install_live_support_curve
         from native_vehicle_function_opening_replacements import install as install_vehicle_function_opening
@@ -2102,6 +2238,11 @@ def specialize(text):
         receipt.setdefault('native_partial_frame_owners', {})['f9270'] = (
             'Native vehicle and definition lookup, saved frame and first compiled-symbol selector tree. '
             'All value branches continue at their existing entries.')
+        from native_vehicle_function_values import install as install_vehicle_function_values
+        output, vehicle_values = install_vehicle_function_values(text, output)
+        if 'f9270' in vehicle_values:
+            receipt['native_partial_frame_owners'].pop('f9270')
+        receipt.setdefault('native_frame_owners', {}).update(vehicle_values)
         output, timer_entries = install_projectile_timer(text, output)
         output, ricochet_entries = install_projectile_ricochet(text, output)
         output, material_entries = install_projectile_material_lookup(text, output)
@@ -2438,8 +2579,6 @@ def specialize(text):
         receipt.setdefault('native_spatial_owners', []).extend(
             factory_placement_entries + factory_reservation_entries + factory_model_entries +
             projectile_constructor_entries + ['b9b70'])
-        receipt.setdefault('native_partial_frame_owners', {})['c0270'] = (
-            'Native change-color bank setup, with complete forced publication for objects without color channels.')
         receipt.setdefault('native_partial_frame_owners', {})['c0910'] = (
             'Function color enable and empty-bank checks run natively, including complete observed early returns.')
     if 'void source_run_physics_live_support_tu15(' in text:
@@ -2457,11 +2596,15 @@ def specialize(text):
         output, weapon_body_channel_entries = install_weapon_body_channels(text, output)
         output, weapon_playback_entries = install_weapon_animation_playback(text, output)
         output = install_weapon_overlay_query(text, output)
+        from native_frame_update_variants import install as install_frame_update_variants
+        output = install_frame_update_variants(text, output)
+        from native_frame_update_common import install_live_channels, install_live_math
+        output = install_live_math(text, output)
+        output = install_live_channels(text, output)
         receipt.setdefault('native_spatial_owners', []).extend(
             reload_entries + reserve_sum_entries + first_person_entries +
             weapon_body_entries + weapon_body_channel_entries + weapon_playback_entries)
-        receipt.setdefault('native_partial_frame_owners', {})['1e3f30'] = (
-            'Native overlay search, early exits and selected-variant publication. The original variant search consumes the same live frame.')
+        receipt.setdefault('native_spatial_owners', []).extend(('1e3f30', '1e4b70', '1e3320', '33216d', '115af0'))
     if any(f'void {owner}(' in text for owner in (
             'source_run_death_cycle_runtime_tu15', 'source_run_combat_action_tu15',
             'source_run_sandbox_special_tu15')):
@@ -2568,6 +2711,9 @@ def specialize(text):
         receipt.setdefault('native_spatial_owners', []).extend(projectile_muzzle)
     if 'void source_run_physics_live_support_tu15(' in text:
         from native_projectile_shooter_observers_replacements import install_eye
+        from native_frame_effect_combat import install_live_channels
+        output, channels = install_live_channels(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(channels)
         output, live_biped_eye = install_eye(text, output, live_support=True)
         if live_biped_eye:
             receipt.setdefault('native_partial_frame_owners', {})['cd4a0'] = (
@@ -2654,6 +2800,21 @@ def specialize(text):
         output, ai_cluster_query = install_ai_cluster_query(text, output)
         receipt.setdefault('native_spatial_owners', []).extend(ai_cluster_query)
     if 'void source_run_combat_action_tu15(' in text:
+        from native_frame_effect_combat import install as install_effect_combat
+        output, entries = install_effect_combat(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_backwash_effect import install as install_backwash_effect
+        output, entries = install_backwash_effect(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_backwash_update import install as install_backwash_update
+        output, entries = install_backwash_update(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_backwash_probe import install as install_backwash_probe
+        output, entries = install_backwash_probe(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_waterworks_damage import install as install_waterworks_damage
+        output, entries = install_waterworks_damage(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
         from native_effect_record_1eeb00_replacements import install as install_effect_record_1eeb00
         output, effect_record_1eeb00_entries = install_effect_record_1eeb00(text, output)
         receipt.setdefault('native_spatial_owners', []).extend(effect_record_1eeb00_entries)
@@ -2763,6 +2924,11 @@ def specialize(text):
         from native_lens_draw_device_growth_replacements import install as install_lens_growth
         from native_lens_draw_zero_state_replacements import install as install_lens_zero
         from native_lens_world_pass_handoff_replacements import install as install_lens_world_pass
+        import native_lens_frame_setup as lens_setup
+        import native_lens_frame_projection as lens_projection
+        import native_lens_frame_device as lens_device
+        import native_lens_frame_draw as lens_draw
+        import native_lens_frame_texture as lens_texture
         output = install_lens_device_state(text, output)
         output = install_lens_packet(text, output)
         output = install_lens_setup(text, output)
@@ -2772,10 +2938,18 @@ def specialize(text):
         output = install_lens_growth(text, output)
         output = install_lens_zero(text, output)
         output = install_lens_world_pass(text, output)
-        receipt.setdefault('native_spatial_owners', []).append('4044b0')
-        receipt.setdefault('native_partial_frame_owners', {})['13660'] = (
-            'Native world-pass arguments, call setup and return on the 13756 branch. '
-            'Preserves the original 2BCB0 call and the other lens branches.')
+        output = lens_setup.install(text, output)
+        output = lens_projection.install(text, output)
+        output = lens_device.install(text, output)
+        output = lens_draw.install(text, output)
+        output = lens_texture.install(text, output)
+        partial = {'1fd00': 'Inactive first-person curve and entry to the active curve.',
+                   '409b60': 'Device check with original continuation on cold states.',
+                   '40d4e0': 'Device check with original continuation on cold states.'}
+        receipt.setdefault('native_partial_frame_owners', {}).update(partial)
+        entries = ('4044b0', *lens_setup.PINS, *lens_projection.OWNERS, *lens_device.PINS, *lens_draw.PREPARED,
+                   *lens_texture.OWNERS)
+        receipt.setdefault('native_spatial_owners', []).extend(key for key in entries if key not in partial)
     if live_support:
         from native_biped_marker_selection_replacements import (
             install_live_support as install_attached_marker, install_live_body_setup, install_live_weighted_center,
@@ -2848,14 +3022,147 @@ def specialize(text):
         from native_world_shape_properties_replacements import install as install_world_shape_properties
         output, world_shape_properties_entries = install_world_shape_properties(text, output)
         for entry in world_shape_properties_entries:
-            receipt.setdefault('native_partial_frame_owners', {})[entry] = (
-                'Native TU1.5 World shape property scans (keys 0x2001/0x2002) and hit blocks. '
-                'The retained contact-material tail continues at 281939.')
+            receipt.setdefault('native_frame_owners', {})[entry] = (
+                'Native TU1.5 World shape property scans (keys 0x2001/0x2002) and contact material creation '
+                'through 281B6D, preserving the World child calls.')
+    if 'static void run_148360(ObservedWorldState &s) {' in text:
+        from native_frame_world_command import install as install_world_command
+        output, entries = install_world_command(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_world_queries import install as install_world_queries
+        output, entries = install_world_queries(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+    if ('static void run_27f190(ObservedWorldState &s) {' in text or
+            'void source_run_map_world_support_tu15(' in text):
+        from native_frame_world_update import install as install_world_update
+        output, entries = install_world_update(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+    if 'void source_run_map_world_support_tu15(' in text:
+        from native_frame_map_support import install as install_map_support
+        output, entries = install_map_support(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_object_sound import install as install_object_sound
+        output, receipt['native_object_sound_relation'] = install_object_sound(text, output)
+    if 'static void run_379070(ObservedWorldState &s) {' in text:
+        from native_frame_world_contacts import install as install_world_contacts
+        output, entries = install_world_contacts(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_world_factory import install as install_world_factory
+        output, entries = install_world_factory(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_world_setup import install as install_world_setup
+        output, entries = install_world_setup(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_world_heap import install as install_world_heap
+        output, entries = install_world_heap(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_world_observed import install as install_world_observed
+        output, entries = install_world_observed(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
     if 'static void run_32cc0c(WorldState &s) {' in text:
         from native_frame_misc_replacements import install_ftol2
         output, entries = install_ftol2(text, output, literal=True)
         if entries:
             receipt['native_ftol2_entries'] = entries
+    if ('void source_run_damage_delivery_runtime(' in text or
+            'void source_run_combat_action_tu15(' in text):
+        from native_frame_object_fields import install as install_object_fields
+        output, entries = install_object_fields(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+    if 'void source_run_damage_delivery_runtime(' in text:
+        from native_frame_damage_delivery import install as install_damage_delivery
+        output, entries = install_damage_delivery(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+    if any(f'void source_run_{prefix}_tu15(' in text for prefix in
+           ('scene_device_constructor', 'multiplayer_engines', 'sandbox_special')):
+        from native_frame_scene_callbacks import install as install_scene_callbacks
+        output, entries = install_scene_callbacks(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+    if 'void source_run_death_cycle_runtime_tu15(' in text:
+        from native_frame_death_bodies import install as install_death_bodies
+        output, entries = install_death_bodies(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+    model_render = 'void source_run_model_render_tu15(' in text
+    if model_render or 'void source_run_combat_action_tu15(' in text:
+        import native_model_bitmap_instructions as bitmap
+        output, entries = bitmap.install(text, output)
+        for entry in entries:
+            receipt.setdefault('native_frame_owners', {})[entry] = 'TU1.5 model bitmap lookup and mip dimensions'
+        if entries:
+            import native_model_lightmap_hits as hits
+            output, hit_entries = hits.install(text, output)
+            for entry in hit_entries:
+                receipt.setdefault('native_frame_owners', {})[entry] = 'TU1.5 lightmap surface hit'
+        if model_render and entries:
+            routed = bitmap.separate_bitmap_observer(text, output)
+            if routed != output:
+                receipt['native_model_bitmap_observation'] = 'D459D through D563E'
+                output = routed
+    if (model_render or 'void source_run_lens_draw_tu15(' in text or
+            'void source_run_combat_action_tu15(' in text or
+            'void source_run_physics_live_support_tu15(' in text or
+            'void source_run_shadow_frame_tu15(' in text):
+        import native_model_lightmap_queries as lightmap
+        output, entries = lightmap.install(text, output)
+        for entry in entries:
+            receipt.setdefault('native_frame_owners', {})[entry] = 'TU1.5 lightmap probe and resource query'
+    if ('void source_run_shadow_frame_tu15(' in text or
+            'void source_run_effect_particle_draw_tu15(' in text):
+        import native_render_records as records
+        output, entries = records.install(text, output)
+        for entry in entries:
+            receipt.setdefault('native_frame_owners', {})[entry] = 'TU1.5 render records and decorator producer'
+    if 'void source_run_shadow_frame_tu15(' in text:
+        import native_shadow_frame_table as shadow_table
+        output = shadow_table.install(text, output)
+        for entry in shadow_table.OWNERS:
+            receipt.setdefault('native_frame_owners', {})[entry] = 'TU1.5 frame shadow table'
+        from native_frame_shadow_culling import install as install_shadow_culling
+        output, entries = install_shadow_culling(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+    if model_render and 'static void run_bc200(WorldState &s) {' in text:
+        from native_frame_object_sound import install as install_object_sound
+        output, receipt['native_object_sound_channel'] = install_object_sound(text, output)
+    if 'void source_run_contrail_geometry_tu15(' in text:
+        import native_frame_contrail as contrail
+        output = contrail.install(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(contrail.OWNERS)
+        for entry in contrail.OWNERS:
+            receipt['native_partial_frame_owners'].pop(entry)
+        receipt['native_partial_frame_owners'].update(contrail.PARTIAL)
+    if ('void source_run_scene_device_constructor_tu15(' in text or
+            'void source_run_shadow_frame_tu15(' in text):
+        import native_frame_volume_submission as volumes
+        output, owners = volumes.install(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(owners)
+    if 'void source_run_sandbox_special_tu15(' in text:
+        import native_frame_sandbox_aim as firing
+        output, owners = firing.install(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(owners)
+        receipt['native_partial_frame_owners'].pop('1ad7f0')
+        from native_frame_waterworks_damage import install as install_waterworks_damage
+        output, entries = install_waterworks_damage(text, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+    # Keep these bindings in the shared preparation stage. Object lookup
+    # providers and the accounting replay also call specialize() directly.
+    for module in (
+            'source_multiplayer_engines_tu15_generated.cpp',
+            'death_cycle_runtime_tu15_generated.cpp',
+            'source_combat_action_tu15_generated.cpp',
+            'source_effect_particle_draw_tu15_generated.cpp',
+            'source_scene_device_constructor_tu15_generated.cpp',
+            'source_map_world_support_tu15_generated.cpp',
+    ):
+        if 'void source_run_' + module.removeprefix('source_').removesuffix('_generated.cpp') + '(' in text:
+            from native_frame_map_routes import install as install_map_routes
+            output, entries = install_map_routes(module, text, output)
+            receipt.setdefault('native_frame_owners', {}).update(entries)
+            break
+    if ('void source_run_combat_action_tu15(' in text or
+            'void source_run_death_cycle_runtime_tu15(' in text):
+        from native_frame_effect_update import install as install_effect_update
+        output, _ = install_effect_update(text, output)
+    output = bind_frame_update_calls(text, output)
     receipt['specialized_sha256']=digest(output)
     return output, receipt
 
@@ -2937,6 +3244,18 @@ def main():
         from native_frame_misc_replacements import install_live_support_native_entries
         output, entries = install_live_support_native_entries(source, output, literal=not args.without_operand_specialization)
         receipt['native_live_support_entries'] = entries
+        from native_frame_vehicle_command import install as install_vehicle_command
+        output, entries = install_vehicle_command(source, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_object_contact import install as install_object_contact
+        output, entries = install_object_contact(source, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        if not args.without_operand_specialization:
+            # FFA60 shares the existing native contact phase helpers. Keep
+            # the unspecialized source's independent stack fault semantics.
+            from native_frame_impact import install as install_contact_response
+            output, entries = install_contact_response(source, output)
+            receipt.setdefault('native_frame_owners', {}).update(entries)
         if args.without_operand_specialization:
             from native_crt_floor_replacements import install as install_crt_floor
             output, controls = install_crt_floor(source, output, lens_query=False, literal=False)
@@ -2949,6 +3268,9 @@ def main():
         if 'void source_run_multiplayer_engines_tu15(' in source:
             output, entries = install_multiplayer_crt(source, output, literal=not args.without_operand_specialization)
             receipt['native_multiplayer_crt_entries'] = entries
+            from native_frame_world_command import install as install_world_command
+            output, entries = install_world_command(source, output)
+            receipt.setdefault('native_frame_owners', {}).update(entries)
         if args.without_operand_specialization and 'void source_run_lens_query_tu15(' in source:
             from native_crt_floor_replacements import install as install_crt_floor
             output, controls = install_crt_floor(source, output, lens_query=True, literal=False)
@@ -2989,6 +3311,9 @@ def main():
         from native_bsp_surface_distance_replacements import install as install_surface_distance
         output, entries = install_surface_distance(source, output, literal=not args.without_operand_specialization)
         receipt['native_bsp_surface_distance_entries'] = entries
+        from native_frame_move_contacts import install as install_move_contacts
+        output, entries = install_move_contacts(source, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
         receipt['specialized_sha256'] = digest(output)
     if args.bind_bounded_bytes or args.bind_live_support_native_entries:
         from native_frame_misc_replacements import install_bounded_bytes
@@ -3207,6 +3532,37 @@ def main():
                                            literal=not args.without_operand_specialization)
             receipt['native_dominant_axis_entries'] = entries
             receipt['specialized_sha256'] = digest(output)
+    if 'void source_run_physics_live_support_tu15(' in source:
+        # Query, predicate and marker owners all authenticate the original
+        # public entry. Check its final switch and the four new wrappers as
+        # a group before installing the public FP restoration scope.
+        import native_seat_candidate_replacements as seats
+        if seats.INCLUDE in output:
+            output = seats.scope_entry(source, output)
+            receipt['native_live_support_fp_scope'] = True
+            receipt['specialized_sha256'] = digest(output)
+        if args.bind_live_support_native_entries and not args.without_operand_specialization:
+            from native_projectile_ray_query_replacements import bind_prepared_primary
+            output = bind_prepared_primary(source, output)
+            receipt['specialized_sha256'] = digest(output)
+    if args.bind_map_world_crt or args.bind_live_support_native_entries:
+        # Surface and orientation binders above authenticate the literal
+        # decal callers before the shared LiveSupport/map bridges are added.
+        from native_frame_decals import install as install_decals
+        output, entries = install_decals(source, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        receipt['specialized_sha256'] = digest(output)
+    if args.bind_live_support_native_entries and not args.without_operand_specialization:
+        from native_frame_update_callbacks import install as install_update_callbacks
+        output, entries = install_update_callbacks(source, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_update_bodies import install as install_update_bodies
+        output, entries = install_update_bodies(source, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        from native_frame_backwash_live import install as install_backwash_live
+        output, entries = install_backwash_live(source, output)
+        receipt.setdefault('native_frame_owners', {}).update(entries)
+        receipt['specialized_sha256'] = digest(output)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # A binder update can rerun specialization for many independent units.
     # Keep their compiled objects reusable when their generated bytes agree.

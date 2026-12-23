@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_pose_angle_c8930.hpp"
+#include "physics/runtime/native_tu15_frame_wake.hpp"
 
 namespace halo2::native_pose_completion_c8b65 {
 
@@ -92,7 +93,8 @@ bool run(State &s, Notify notify) {
         p.native_site(0xc8bfdu);
         s.set(ebx,1u,1,0);
         p.push(0xc8bffu,p.constant(0xc8c04u));
-        notify(s);
+        if (!native_frame_wake::complete(s,p.cursor ? p.cursor->position : nullptr,0xc8bffu))
+            notify(s);
         p.native_site(0xc8c04u);
         s.set(eax,p.g[ebx],1,0);
     } else {

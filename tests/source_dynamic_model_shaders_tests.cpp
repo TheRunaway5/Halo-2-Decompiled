@@ -1,4 +1,5 @@
 #include "halo2/source_dynamic_model_shaders.hpp"
+#include "rendering/models/retained_foreground_skin.hpp"
 #include "halo2/source_transparent_parts.hpp"
 #include "halo2/appearance.hpp"
 #include "halo2/object_lighting.hpp"
@@ -7,9 +8,11 @@
 #include "halo2/texture.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -205,6 +208,99 @@ void source_pass(const Cache &cache,const Material &raw,const ShaderAsset &asset
         emitted=std::move(fresh);
     }
 }
+void verify_foreground(const RenderModel &model,const SourceDynamicModelShaders &shaders,
+    const SourceModelShaderView &view,const SourceModelShaderCollector &high,const SourceModelShaderCollector &low) {
+    RetainedForegroundSkin retained;
+    RetainedForegroundSkin::Input in{model,shaders,17,18,19,137};
+    // Distinguish successive palettes without depending on this host's GPU admission.
+    const auto submit=[&](const auto &collector,float marker,RetainedForegroundSkin *slot=nullptr) {
+        ModelSkinWorldPose pose;pose.gpu=true;pose.palette.resize(model.bones.size()+1);
+        pose.palette.front()[0]=marker;
+        auto selected=(slot?*slot:retained).select(in,collector,view,std::move(pose));
+        require(selected->owner==in.owner && selected->definition==in.definition &&
+            selected->render_model==in.render_model && selected->lod==4 && selected->arithmetic_admitted &&
+            selected->post_identity_placement && selected->palette.front()[0]==marker,
+            "retained foreground lost the current owner, palette or placement");
+        return selected;
+    };
+    const auto verify=[&](const auto &collector,const ModelSkinGeometry &actual) {
+        auto expected=model.mesh.vertices;
+        std::vector<std::uint32_t> ordinals(expected.size());
+        std::iota(ordinals.begin(),ordinals.end(),0u);
+        shaders.select_indexed(expected,ordinals,collector,view);
+        for(auto &vertex:expected)vertex.material+=in.material_base;
+        require(actual.source_vertices==ordinals && actual.bindings.size()==expected.size() &&
+            actual.vertices.size()==expected.size() && (expected.empty() ||
+            !std::memcmp(actual.vertices.data(),expected.data(),expected.size()*sizeof(Vertex))),
+            "retained foreground changed selected vertex bytes or source ordinals");
+        for(std::size_t i=0;i<ordinals.size();++i) {
+            const auto &binding=model.skin.at(ordinals[i]);
+            if(binding.bones!=actual.bindings[i].bones ||
+                std::memcmp(binding.weights.data(),actual.bindings[i].weights.data(),sizeof(binding.weights)))
+                throw FormatError("retained foreground changed a selected binding");
+        }
+    };
+    verify(high,*submit(high,1));
+    const auto held=submit(high,2);
+    require(retained.hits()==1 && retained.builds()==1,"unchanged foreground did not reuse local records");
+    verify(high,*submit(high,3));
+    require(retained.builds()==2 && held->palette.front()[0]==2,"held foreground palette was overwritten");
+    verify(low,*submit(low,4));
+    ++in.material_base;
+    verify(low,*submit(low,5));
+    ++in.owner;
+    verify(high,*submit(high,6));
+    --in.material_base;
+    verify(high,*held);
+    RetainedForegroundPair pair;
+    std::array draws{ModelSkinSubmission{0,held},ModelSkinSubmission{held->vertices.size(),submit(low,7)}};
+    const auto check_pair=[&] {
+        const auto joined=pair.join(draws);
+        require(joined.size()==draws[0].geometry->vertices.size()+draws[1].geometry->vertices.size(),
+            "joined foreground extent changed");
+        for(const auto &draw:draws) {
+            const auto &expected=draw.geometry->vertices;
+            require(expected.empty() || !std::memcmp(joined.subspan(draw.first).data(),expected.data(),
+                expected.size()*sizeof(Vertex)),"joined foreground reordered or changed local records");
+        }
+    };
+    check_pair();check_pair();
+    require(pair.hits()==1,"unchanged foreground pair did not retain its contiguous runs");
+    ++in.material_base;
+    draws[1].geometry=submit(low,8);
+    check_pair();
+    require(pair.hits()==1 && pair.join(std::span{draws}.first(1)).data()==held->vertices.data(),
+        "replaced or single foreground run reused stale storage");
+    RetainedForegroundSkin second;
+    draws[0].geometry=submit(high,9,&second);
+    draws[1].first=draws[0].geometry->vertices.size();
+    const auto joined=pair.join_selected(draws,second,retained);
+    const auto layout=draws[0].foreground_layout;
+    require(layout && layout->matches(joined,draws),"immutable foreground lost its exact layout");
+    std::vector<detail::FrameGeometryRun> runs;
+    detail::append_geometry_runs(runs,joined);
+    require(runs.size()==layout->runs().size() && std::equal(runs.begin(),runs.end(),layout->runs().begin(),
+        [](const auto &a,const auto &b){return a.first==b.first && a.count==b.count;}),
+        "retained runs differ from the complete joined draw-key scan");
+    {
+        auto copy=std::vector<Vertex>(joined.begin(),joined.end());
+        require(!layout->matches(copy,draws),"mutable copy inherited a foreground layout");
+        auto changed=draws;
+        ++changed[1].first;
+        require(!layout->matches(joined,changed),"shifted foreground retained old runs");
+        changed=draws;
+        changed[0].geometry=std::make_shared<ModelSkinGeometry>(*draws[0].geometry);
+        require(!layout->matches(joined,changed),"different owner retained old runs");
+        changed[0].geometry=std::shared_ptr<const ModelSkinGeometry>(draws[1].geometry,draws[0].geometry.get());
+        require(!layout->matches(joined,changed),"different lifetime aliased a retained owner");
+    }
+    // Holding the layout alone must not pin either prior pose.
+    draws[0].geometry.reset();draws[1].geometry.reset();
+    draws[0].geometry=submit(high,10,&second);draws[1].geometry=submit(low,11);
+    const auto next=pair.join_selected(draws,second,retained);
+    require(next.data()==joined.data() && layout->matches(next,draws),
+        "palette changes unexpectedly replaced the local foreground layout");
+}
 void verify_model(const Cache &cache,const Assets &assets,const ModelAsset &asset,const ObjectColors &colors,
     std::span<const ObjectLightingState> lights,Counts &counts) {
     auto model=cache.load_model(asset.input,true);
@@ -261,6 +357,7 @@ void verify_model(const Cache &cache,const Assets &assets,const ModelAsset &asse
         const auto high=source_model_shader_collector({2,3,-.1f},.44f,view);
         const auto low=source_model_shader_collector({2,3,-1000.f},.44f,view);
         require(high.coverage_byte>0 && low.coverage_byte==0,"integration camera bounds did not exercise actual high/low source coverage");
+        if(players==1)verify_foreground(model,resident,view,high,low);
         auto first=posed,second=posed;resident.select(first,high,view);resident.select(second,low,view);
         same_vertices(posed,first,false);same_vertices(posed,second,false);
         for(const auto &[collector,reference]:std::array{std::pair{high,&first},std::pair{low,&second}}) {

@@ -1,4 +1,5 @@
 #pragma once
+#include "rendering/native_tu15_bitmap_stamp.hpp"
 #include "rendering/mcc_cpu_bitmap_owner.hpp"
 #include <memory>
 namespace halo2::private_cpu_bitmap {
@@ -65,6 +66,12 @@ public:
     bool matches_read_only_checkpoint_for_restore(
         const SourceRuntimeMemory::Checkpoint&) const noexcept;
 private:
+    friend class WorldProjection;
+    // WorldProjection retains only the opaque frame it staged. Other users
+    // of refresh must still prove their complete source against that copy.
+    struct StampProof { unsigned bytes{}; bool changed{},mismatch{}; };
+    bool try_refresh_lookup(const RetainedFrame&,const native_frame_tick::Owner&,StampProof* = nullptr);
+    Delivery refresh_retained(const RetainedFrame&,const Owner* requested=nullptr);
     SourceRuntimeMemory::Checkpoint checkpoint_for_restore() const;
     std::unique_ptr<Impl> impl_;
 };

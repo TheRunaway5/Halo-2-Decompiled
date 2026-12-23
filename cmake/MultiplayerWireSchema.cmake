@@ -23,6 +23,7 @@ set(multiplayer_wire_inputs
     include/halo2/native_first_person_registry_tu15.hpp
     include/halo2/source_first_person_context_tu15.hpp
     src/gameplay/animation/source_first_person_context_tu15.cpp
+    include/halo2/source_geometry_prediction_tu15.hpp
     src/gameplay/multiplayer/native_first_person_registry_tu15.cpp
     include/halo2/source_runtime_resources.hpp
     include/halo2/transform.hpp

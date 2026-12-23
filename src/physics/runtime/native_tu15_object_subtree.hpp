@@ -25,18 +25,23 @@
 //     and the store stream (every store goes through the unit's helper).
 // Delete an adapter when its callers and children go native.
 //
-// Every child stays genuine and is entered through the unit's own original
-// route (direct body, dispatch or the required owner at its original site)
-// with the exact register, flag, XMM, x87 and stack ABI. BF0C0/BFF20 (BE850)
-// go through the required owner. C0F60's C4D30 and C0910's BCB70 children are
-// passed in by the binder; it routes them through the required owner at their
-// original sites (the light callers' binding).
+// Every child stays genuine. BE850 can send EDI directly to BF0C0 and
+// BFF20 after a private stack proof. HALO2_REFERENCE_MOVE_NODES=1 keeps
+// their checked calls. C0F60 can send the reloaded light directly to
+// the World's native C4D30 under an unobserved private frame. The ordinary
+// binder retains both that required call and C0910's BCB70 boundary.
+// HALO2_REFERENCE_FRAME_LIGHT_RECONNECT=1 retains the required call.
+// BE610 can pass the component and velocity scratch to the frame's two
+// channel reads. HALO2_REFERENCE_FRAME_PHANTOM_CHANNELS=1 keeps the calls.
 // HALO2_REFERENCE_OBJECT_SUBTREE=1 restores the translated bodies.
 // HALO2_VERIFY_OBJECT_SUBTREE=1 records each admitted native call (children
 // genuine, run once) and replays the unmodified translated body against it,
 // as in native_tu15_object_tick.hpp. A summary is printed at exit.
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_object_subtree_systems.hpp"
+#include "physics/runtime/native_tu15_light_reconnect_transfer.hpp"
+#include "physics/runtime/native_tu15_move_nodes_transfer.hpp"
+#include "physics/runtime/native_tu15_frame_object_updates.hpp"
 #include "physics/runtime/native_crt_stack_store.hpp"
 #include <emmintrin.h>
 
@@ -195,7 +200,17 @@ struct ObjectMoveBoundary : Port<State> {
     }
     // TEST AL,AL decided the flags; PUSH EDI; BF0C0 (required owner).
     void rebuild_node_matrices(Kept &m) {
-        keep(m,m.object);this->push(0xbe891u,this->gp[edi]);this->call_routed(required,0xbe892u,0xbe897u,0xbf0c0u);take(m,m.object);
+        keep(m,m.object);
+        if(native_move_nodes::update(*this,m.handle,native_move_nodes::Operation::matrices).direct) {
+            // The paired stores already published their PCs. Retain the
+            // ordinary PUSH edge without overwriting the child's final PC.
+            if(this->previous==0xbe883u)this->reached(j_nodes);
+            this->previous=0xbe892u;
+        } else {
+            this->push(0xbe891u,this->gp[edi]);
+            this->call_routed(required,0xbe892u,0xbe897u,0xbf0c0u);
+        }
+        take(m,m.object);
     }
     // MOV EDX/ECX the byte and dword counts; XOR EAX; LEA EDI,[ESP+10];
     // REP STOSD; AND ECX,3; REP STOSB; each step in the live direction flag.
@@ -219,8 +234,15 @@ struct ObjectMoveBoundary : Port<State> {
     void move_types(Kept &m){keep(m,m.object);this->call(0xbe916u,0xbe91bu,0x10dd80u,types);take(m,m.object);}
     // PUSH EDI; BFF20 (required owner); AL = the bounds changed.
     std::uint8_t update_bounds(Kept &m) {
-        keep(m,m.object);this->push(0xbe940u,this->gp[edi]);this->call_routed(required,0xbe941u,0xbe946u,0xbff20u);take(m,m.object);
-        return std::uint8_t(this->gp[eax]);
+        keep(m,m.object);
+        const auto bounds=native_move_nodes::update(*this,m.handle,native_move_nodes::Operation::bounds);
+        if(bounds.direct)this->previous=0xbe941u;
+        else {
+            this->push(0xbe940u,this->gp[edi]);
+            this->call_routed(required,0xbe941u,0xbe946u,0xbff20u);
+        }
+        take(m,m.object);
+        return bounds.direct?std::uint8_t(bounds.changed):std::uint8_t(this->gp[eax]);
     }
     // TEST AL,AL; C0F60(handle, 1, 1, 0, 0).
     void refresh_attachments(Kept &m) {
@@ -334,11 +356,17 @@ struct ClusterMoveBoundary : Port<State> {
     // 1D9EC0 (dispatch). The cluster move lives in EBX (handle), EDI (object)
     // and EBP (record).
     std::uint8_t update_phantom(Kept &c) {
+        namespace updates=native_frame_object_updates;
         auto &gp=this->gp;
         gp[ebx]=c.handle;gp[edi]=c.object;
-        this->push(0xbe653u,gp[ebp]);gp[eax]&=0xffffu;gp[ebp]=this->flags.plus(c.record-gp[edx],gp[edx],4);
-        this->push(0xbe661u,gp[esi]);gp[esi]=gp[ebp];
-        this->call_routed(dispatch,0xbe664u,0xbe669u,0x1d9ec0u);
+        if (!updates::transfer(*this,updates::Island{updates::cluster_site,c.record})) {
+            updates::saved(*this,0xbe653u,gp[ebp]);
+            gp[eax]&=0xffffu;gp[ebp]=this->flags.plus(c.record-gp[edx],gp[edx],4);
+            updates::saved(*this,0xbe661u,gp[esi]);gp[esi]=gp[ebp];
+            updates::saved(*this,0xbe664u,0xbe669u);
+            this->enter(0x1d9ec0u,[&](State &v){dispatch(v,0x1d9ec0u,0xbe664u);});
+        }
+        this->at(0xbe669u);this->test8(gp[eax]);
         c.handle=gp[ebx];c.object=gp[edi];c.record=gp[ebp];
         return std::uint8_t(gp[eax]);
     }
@@ -387,20 +415,27 @@ struct ClusterMoveBoundary : Port<State> {
         this->call(0xbe701u,0xbe706u,0xb9460u,collide);
         c.handle=gp[esi];c.record=gp[ebp];
     }
-    // LEA ECX,[ESP+28]; XOR EAX; MOV EDX,EBP; XOR EDI (the flags); 1D8C80 (dispatch).
-    void move_phantom(Kept &c) {
+    // BE70E / BE727. The second channel is requested only after BE71D
+    // reloads the component flags. Do not carry its descriptor across calls.
+    void read_channel(Kept &c,bool angular) {
+        namespace updates=native_frame_object_updates;
         auto &gp=this->gp;
-        gp[esi]=c.handle;gp[ebp]=c.record;gp[ecx]=gp[esp]+0x28u;gp[eax]=0;gp[edx]=gp[ebp];gp[edi]=0;this->test32(0);
-        this->call_routed(dispatch,0xbe718u,0xbe71du,0x1d8c80u);
+        gp[esi]=c.handle;gp[ebp]=c.record;
+        if(!angular)gp[edi]=0;
+        const auto site=angular?updates::angular_site:updates::linear_site;
+        const auto output=gp[esp]+(angular?0x1cu:0x28u);
+        this->at(site);
+        if(!updates::transfer(*this,updates::Channel{site,c.record,output})) {
+            gp[ecx]=output;gp[eax]=0;gp[edx]=c.record;this->test32(0);
+            updates::saved(*this,site,site+5u);
+            const auto target=angular?0x1d8d80u:0x1d8c80u;
+            this->enter(target,[&](State &v){dispatch(v,target,site);});
+        }
+        if(angular)gp[edi]=gp[ecx]; // BE734
         c.handle=gp[esi];c.record=gp[ebp];
     }
-    // LEA ECX,[ESP+1C]; XOR EAX (the flags); MOV EDX,EBP; 1D8D80 (dispatch); MOV EDI,ECX.
-    void move_second_phantom(Kept &c) {
-        auto &gp=this->gp;
-        gp[esi]=c.handle;gp[ebp]=c.record;gp[ecx]=gp[esp]+0x1cu;gp[eax]=0;gp[edx]=gp[ebp];this->test32(0);
-        this->call_routed(dispatch,0xbe72fu,0xbe734u,0x1d8d80u);
-        gp[edi]=gp[ecx];c.handle=gp[esi];c.record=gp[ebp];
-    }
+    void move_phantom(Kept &c) { read_channel(c,false); }
+    void move_second_phantom(Kept &c) { read_channel(c,true); }
     // B9770: EAX = the handle (from EBX or ESI, wherever the walk keeps it);
     // ECX = [ESP+28] when the phantom moved (ECX/EDI otherwise hold the
     // default). PUSH 0; B9770 (dispatch, RET 4); the object is read back from
@@ -410,8 +445,12 @@ struct ClusterMoveBoundary : Port<State> {
         if(moved)gp[ecx]=gp[esp]+0x28u;
         else gp[ecx]=gp[edi]=fallback;
         gp[eax]=c.handle;
-        this->push(0xbe74cu,0);
-        this->call_routed(dispatch,0xbe74eu,0xbe753u,0xb9770u);
+        // BE71D -> BE74C is also the one-phantom coverage edge.
+        this->at(0xbe74cu);
+        if(!native_frame_object_updates::transfer(*this,
+                native_frame_object_updates::Velocity{c.handle,gp[ecx],gp[edi]})) {
+            native_frame_object_updates::checked(*this,dispatch,0xbe74cu,0,0xbe74eu,0xbe753u,0xb9770u);
+        }
         gp[edi]=this->read(0xbe753u,gp[esp]+0x14u,4);c.object=gp[edi];
     }
     // TEST AL,1 (the release bit) decided the flags; EAX = the cluster
@@ -656,7 +695,11 @@ struct AttachmentRefreshBoundary : Port<State,Observed,Literal> {
     void detach_light(Kept &r){keep_node(r);this->call(0xc0fffu,0xc1004u,0xc5250u,first);take_node(r);}
     // PUSH ECX (the light, read again); C4D30 (the flags of TEST AL,AL).
     void reconnect_light(Kept &r,std::uint32_t light) {
-        keep_node(r);this->gp[ecx]=light;this->push(0xc100eu,this->gp[ecx]);this->call(0xc100fu,0xc1014u,0xc4d30u,second);take_node(r);
+        keep_node(r);this->gp[ecx]=light;
+        if constexpr(!Observed || Literal) {
+            if(native_light_reconnect_transfer::reconnect<Observed>(*this,light))return;
+        }
+        this->push(0xc100eu,this->gp[ecx]);this->call(0xc100fu,0xc1014u,0xc4d30u,second);take_node(r);
     }
     // C3750(handle, detach, reconnect): the arguments are read from the frame.
     void place(Kept &r) {

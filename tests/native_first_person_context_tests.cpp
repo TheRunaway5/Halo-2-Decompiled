@@ -1,5 +1,7 @@
 #include "halo2/multiplayer_world.hpp"
 #include "halo2/multiplayer_object_runtime.hpp"
+#include "halo2/source_geometry_prediction_tu15.hpp"
+#include "halo2/source_match_authority.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
 #include <algorithm>
 #include <bit>
@@ -127,12 +129,17 @@ int main(int argc,char**argv)try {
     memory.read(retained,input.look);memory.read(inspect.word(0x4f3cd8u),std::as_writable_bytes(std::span(input.initial_rng)));
     if(!context){
       seed_native_predictions();
-      std::optional<PhysicsLiveWorldTu15::AuthorityCheckpoint> before_bitmap;
+      std::optional<SourceMatchAuthority::Checkpoint> before_bitmap;
+      // One in-process test recipient, like source_match_continuation_tests.
+      // Its player pool and simulation reference the same native allocation.
+      constexpr SourceMatchAuthority::AuthorityDigest fixture{std::byte{0x15},std::byte{0x53}};
+      std::optional<SourceMatchAuthority> authority;
       if(!world.cache->is_mcc()) {
         // Let whole12F720 create a real original image request, then retire
         // the independent World state through its complete native transaction.
         // No synthetic queue row, cache handle, ready bit or GPU load is used.
-        try {before_bitmap.emplace(native.authority_checkpoint());}
+        authority.emplace(match,*world.source_objects);
+        try {before_bitmap.emplace(authority->checkpoint(fixture));}
         catch(const std::exception& e){throw FormatError(std::string("Original bitmap fixture checkpoint: ")+e.what());}
         bool seeded{};const auto table=inspect.word(0x4f0414u);
         for(const auto& tag:world.cache->select_tags({.group=tag_groups::bitmap,.require_address=true})) {
@@ -165,18 +172,57 @@ int main(int argc,char**argv)try {
       }
       if(before_bitmap) {
         try {
-          if(!native.commit_authority(native.prepare_authority(*before_bitmap)))
+          if(!authority->commit(authority->prepare(*before_bitmap,fixture)))
             throw FormatError("Actual independent World bitmap checkpoint restoration failed");
         }catch(const std::exception& e){throw FormatError(std::string("Original bitmap fixture restore: ")+e.what());}
         before_bitmap.reset();
         prediction_inputs["bitmap"]["world_restored_after_private_birth"]=true;
       }
+      // The same catalog drives first-person queue admission and display
+      // resource ownership. Its structural inputs must survive actual load,
+      // link and queue retirement, including the selected LTMP bucket.
+      using Record=SourceGeometryPredictionRecordTu15;
+      using Extent=std::pair<std::uint32_t,std::size_t>;
+      std::vector<Extent> structural;
+      const auto catalog=source_geometry_prediction_catalog_tu15(*world.cache,memory,
+          [&](auto at,auto bytes){structural.emplace_back(at,bytes);});
+      if(std::ranges::adjacent_find(catalog,std::greater_equal{},&Record::header)!=catalog.end() ||
+         !std::ranges::is_sorted(structural))
+        throw FormatError("Geometry prediction catalog lost its unique header order");
+      const auto require_record=[&](std::uint32_t base,std::uint32_t stride,std::uint32_t offset) {
+        const auto header=base+offset;
+        const auto record=std::ranges::lower_bound(catalog,header,{},&Record::header);
+        if(record==catalog.end() || record->header!=header || record->base!=base || record->stride!=stride)
+          throw FormatError("Geometry prediction omitted or rebound an authored resource record");
+        const auto half=std::ranges::lower_bound(structural,header+0x1cu,{},&Extent::first);
+        if(half==structural.end() || half->first!=header+0x1cu || half->second!=2 ||
+           (half+1!=structural.end() && (half+1)->first<header+0x24u))
+          throw FormatError("Geometry prediction confused the signed fixup with mutable cache state");
+      };
+      require_record(inherited_geometry_header-0x38u,0x5cu,0x38u);
+      require_record(inherited_lightmap_header-0xcu,0x38u,0xcu);
+      const auto bsp=initial.word(0x4ecc18u);
+      for(const auto& [field,stride]:{std::pair{0x9cu,0xb0u},std::pair{0x138u,0xc8u}}) {
+        const auto count=initial.word(bsp+field),first=initial.word(bsp+field+4u);
+        for(unsigned i=0;i<count;++i)require_record(first+i*stride,stride,0x28u);
+      }
+      const auto structural_bytes=[&] {
+        std::vector<std::byte> bytes;
+        for(const auto& [at,size]:structural) {
+          bytes.resize(bytes.size()+size);
+          memory.read(at,std::span(bytes).last(size));
+        }
+        return bytes;
+      };
+      const auto before_drain=structural_bytes();
       for(unsigned step=0;step<8u && ((initial.word(inherited_geometry_header+0x1cu)|
           initial.word(inherited_lightmap_header+0x1cu))&0x04000000u);++step) {
         auto call=native.prepare_source_call();native.run_actual(0x130720u,call);
       }
       if((initial.word(inherited_geometry_header+0x1cu)|initial.word(inherited_lightmap_header+0x1cu))&0x04000000u)
         throw FormatError("Whole native130720 did not drain the actual World geometry prediction");
+      if(structural_bytes()!=before_drain)
+        throw FormatError("Geometry prediction bindings contained a mutable resource field");
       prediction_inputs["geometry"]["world_queued_after_private_birth"]=false;
       prediction_inputs["lightmap"]["world_queued_after_private_birth"]=false;
     }

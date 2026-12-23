@@ -1,6 +1,11 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_census_admission.hpp"
+#include "physics/runtime/native_tu15_body_island_transfer.hpp"
+#include "physics/runtime/native_tu15_frame_body_snapshot.hpp"
+#include "physics/runtime/native_tu15_frame_fixed_queries.hpp"
+#include "physics/runtime/native_tu15_frame_wake.hpp"
+#include "physics/runtime/native_tu15_frame_object_updates.hpp"
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 
@@ -58,7 +63,8 @@ class Frame {
     void call_motion_type(Word pc,Word resume,Register table) {
         const auto target=load(pc,reg(table)+motion_method);
         state_.push(pc,resume);
-        dispatch_(state_,target,pc,false);
+        if (!native_frame_fixed_queries::complete(state_,cursor_,pc,target))
+            dispatch_(state_,target,pc,false);
     }
     __m128 load_scalar(Word pc,Word address) {
         return _mm_set_ss(physics_step_detail::f(load(pc,address)));
@@ -83,16 +89,24 @@ class Frame {
         at(0x1d6fbbu);
         return !state_.flags.zf;
     }
+public:
     bool has_active_body() {
-        push(0x1d6fc1u,esi);
-        at(0x1d6fc2u);
-        reg(esi)=reg(edi);
-        call(0x1d6fc4u,0x1d6fc9u,0x1d9ec0u);
+        namespace updates = native_frame_object_updates;
+        if (!updates::attempt(state_,cursor_,state_.gp,updates::Island{updates::tick_site,reg(edi)})) {
+            at(0x1d6fc1u);
+            native_committed_store::push_word(state_,0x1d6fc1u,reg(esi));
+            at(0x1d6fc2u);
+            reg(esi)=reg(edi);
+            at(0x1d6fc4u);
+            native_committed_store::push_word(state_,0x1d6fc4u,0x1d6fc9u);
+            dispatch_(state_,0x1d9ec0u,0x1d6fc4u,false);
+        }
         at(0x1d6fc9u);
         state_.flags.logic(reg(eax)&0xffu,1);
         at(0x1d6fcbu);
         return !state_.flags.zf;
     }
+private:
     void publish_object_and_acceleration() {
         auto &x=state_.xmm;
         reg(ecx)=load(0x1d6fd1u,0x51df54u);
@@ -108,7 +122,10 @@ class Frame {
         at(0x1d6ff9u);
         x[0]=_mm_sub_ss(x[0],x[1]);
         store_scalar(0x1d6ffdu,stack(0x34u),x[0]);
-        call(0x1d7003u,0x1d7008u,0xbda50u);
+        at(0x1d7003u);
+        state_.push(0x1d7003u,0x1d7008u);
+        if (!native_frame_wake::complete(state_,cursor_,0x1d7003u))
+            dispatch_(state_,0xbda50u,0x1d7003u,false);
     }
     void vehicle_force() {
         reg(eax)=load(0x1d7008u,reg(edi)+component_flags);
@@ -292,15 +309,22 @@ class Frame {
     }
 
     bool publish_body_and_check_island() {
-        push(0x1d71e8u,edi);
-        at(0x1d71e9u); reg(eax)=reg(ebp);
-        call(0x1d71ebu,0x1d71f0u,0x1d7260u);
+        if (!native_frame_body_snapshot::publish(state_,cursor_,{reg(edi),reg(ebp)})) {
+            push(0x1d71e8u,edi);
+            at(0x1d71e9u); reg(eax)=reg(ebp);
+            call(0x1d71ebu,0x1d71f0u,0x1d7260u);
+        }
         reg(ecx)=load(0x1d71f0u,reg(edi)+component_rows);
         reg(ecx)=load(0x1d71f3u,reg(ecx)+reg(ebx)+motion_row);
         at(0x1d71f7u); reg(edx)=stack(0xfu);
-        push(0x1d71fbu,edx);
-        call(0x1d71fcu,0x1d7201u,0x315c90u);
-        const auto active=load(0x1d7201u,reg(eax),1);
+        Word active;
+        if (!native_body_island_transfer::query(state_,cursor_,state_.gp,state_.flags,
+                {0x1d71fcu,reg(ecx),reg(edx)},active,
+                [&]{dispatch_(state_,0x315c90u,0x1d71fcu,false);})) {
+            push(0x1d71fbu,edx);
+            call(0x1d71fcu,0x1d7201u,0x315c90u);
+            active=load(0x1d7201u,reg(eax),1);
+        }
         state_.flags.minus(active,0,1);
         at(0x1d7204u);
         return !state_.flags.zf;
@@ -321,6 +345,7 @@ class Frame {
         at(0x1d7222u);
         if (state_.flags.zf) return;
 
+        if (native_frame_body_snapshot::accelerate(state_,cursor_,{reg(edi),reg(ebp),stack(0x30u)})) return;
         reg(ecx)=load(0x1d7224u,reg(edi)+component_rows);
         reg(edx)=load(0x1d7227u,reg(ecx)+reg(ebx)+motion_row);
         state_.set(eax,load(0x1d722bu,reg(edx)+body_fixed,1),1);

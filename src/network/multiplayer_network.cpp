@@ -12,6 +12,9 @@
 #include "halo2/source_object_loop_emitter_wire_tu15.hpp"
 #include "halo2/multiplayer_sound_journal_tu15.hpp"
 #include "halo2/multiplayer_object_runtime.hpp"
+#include "halo2/multiplayer_theater.hpp"
+#include "halo2/theater_film.hpp"
+#include <zlib.h>
 #include "halo2/source_camera.hpp"
 #include "halo2/source_match_authority.hpp"
 #include "halo2/source_authority_binding.hpp"
@@ -2318,6 +2321,64 @@ MultiplayerState decode_state(Reader &r,std::span<const unsigned> local_ids,unsi
   return s;
 }
 struct RawLanAddress { std::string endpoint; LanPacketAuth::Key host_key; };
+// Lossless 30 Hz recording. The network's bandwidth-oriented stream can
+// stagger pose delivery. Films retain every completed byte instead, using a
+// bounded XOR chain so that static map objects compress away between ticks.
+constexpr std::size_t film_key_interval=150;
+constexpr std::size_t film_budget=512ull*1024*1024;
+Packet theater_packet(const Packet &body,std::span<const std::byte> previous) {
+  if(body.empty() || body.size()>snapshot_limit)throw FormatError("Oversize Theater snapshot");
+  Packet result;
+  put(result,protocol_version,2);
+  put(result,!previous.empty(),1);
+  put(result,body.size(),4);
+  Packet residual;
+  if(!previous.empty()) {
+    residual=body;
+    for(std::size_t i=0;i<std::min(body.size(),previous.size());++i)residual[i]^=previous[i];
+  }
+  auto bytes=compressBound(uLong(body.size()));
+  const auto offset=result.size();
+  result.resize(offset+bytes);
+  const auto &source=previous.empty()?body:residual;
+  if(compress2(reinterpret_cast<Bytef*>(result.data()+offset),&bytes,
+      reinterpret_cast<const Bytef*>(source.data()),uLong(source.size()),Z_BEST_SPEED)!=Z_OK)
+    throw FormatError("Could not compress Theater snapshot");
+  // Do not retain compressBound bytes of capacity for every tiny delta.
+  return Packet(result.begin(),result.begin()+std::ptrdiff_t(offset+bytes));
+}
+Packet unpack_theater_packet(const Packet &packet,const Packet &previous) {
+  Reader header{packet};
+  if(header.get(2)!=protocol_version)throw FormatError("Unsupported Theater snapshot protocol");
+  const auto delta=header.get(1),size=header.get(4);
+  if(delta>1 || (delta && previous.empty()) || !size || size>snapshot_limit ||
+      packet.size()-header.at>compressBound(uLong(size)))
+    throw FormatError("Invalid Theater snapshot header");
+  Packet result(size);
+  uLongf bytes=uLongf(size);
+  uLong input=uLong(packet.size()-header.at);
+  if(uncompress2(reinterpret_cast<Bytef*>(result.data()),&bytes,
+      reinterpret_cast<const Bytef*>(packet.data()+header.at),&input)!=Z_OK ||
+      bytes!=size || input!=packet.size()-header.at)
+    throw FormatError("Corrupt Theater snapshot");
+  if(delta)for(std::size_t i=0;i<std::min(result.size(),previous.size());++i)result[i]^=previous[i];
+  return result;
+}
+std::vector<unsigned> theater_slots(std::uint64_t mask) {
+  if(!mask)throw FormatError("Empty Theater roster");
+  std::vector<unsigned> result;
+  for(unsigned slot=0;slot<multiplayer_capacity;++slot)if(mask&(1u<<slot))result.push_back(slot);
+  return result;
+}
+Packet theater_baseline(const TheaterFilm &film,std::size_t index) {
+  auto first=index;
+  while(first && index-first<film_key_interval && film.snapshots[first].body.size()>2 &&
+        film.snapshots[first].body[2]==std::byte{1})--first;
+  if(index-first>=film_key_interval)throw FormatError("Unbounded Theater snapshot chain");
+  Packet body;
+  for(;first<=index;++first)body=unpack_theater_packet(film.snapshots[first].body,body);
+  return body;
+}
 RawLanAddress authenticated_lan_address(const std::string &address) {
   const auto marker=address.find('#');
   if(marker==std::string::npos || address.size()-marker-1!=64)
@@ -2360,6 +2421,89 @@ sockaddr_in resolve(std::string address) {
   return at;
 }
 } // namespace
+bool MultiplayerFilmWriter::append(TheaterFilm &film,const MultiplayerState &state,unsigned subject) {
+  std::uint16_t mask{};
+  for(unsigned slot=0;slot<state.players.size();++slot)
+    if(state.players[slot].connected)mask|=std::uint16_t(1u<<slot);
+  if(!mask)return true;
+  const auto slots=theater_slots(mask);
+  const auto tick=state.tick-first_.value_or(state.tick);
+  if(tick>=TheaterFilm::max_ticks)return false;
+  // An accepted refresh at the same simulation tick supersedes its previous
+  // publication. Restart the delta chain at the replacement, never at the
+  // discarded packet.
+  const bool refresh=!film.snapshots.empty() && tick==film.snapshots.back().tick;
+  if(!film.snapshots.empty() && tick<film.snapshots.back().tick)return false;
+  Packet body;
+  put(body,mask,2);
+  encode_state(body,state,slots);
+  const bool key=refresh || film.snapshots.size()%film_key_interval==0;
+  auto packet=theater_packet(body,key?std::span<const std::byte>{}:std::span<const std::byte>(previous_));
+  constexpr unsigned frame_header=8;
+  const auto retained=bytes_-(refresh?frame_header+film.snapshots.back().body.size():0u);
+  if(frame_header+packet.size()>film_budget-retained)return false;
+  const auto total=retained+frame_header+packet.size();
+  if(refresh)film.snapshots.back().body=std::move(packet);
+  else film.snapshots.push_back({tick,std::move(packet)});
+  previous_=std::move(body);bytes_=total;
+  if(!first_ || !tick) {
+    first_=state.tick;
+    film.initial_subject=subject<multiplayer_capacity && state.players[subject].connected?subject:slots.front();
+  }
+  film.players=std::max(film.players,unsigned(slots.size()));
+  return true;
+}
+std::optional<MultiplayerState> MultiplayerFilmReader::read(const TheaterFilm &film,unsigned tick) {
+  const auto it=std::lower_bound(film.snapshots.begin(),film.snapshots.end(),tick,
+      [](const auto &frame,unsigned time){return frame.tick<time;});
+  if(it==film.snapshots.end() || it->tick!=tick)return {};
+  const auto index=std::size_t(it-film.snapshots.begin());
+  // Random access requires at most one keyframe interval of deltas.
+  auto body=index_ && *index_+1==index ? unpack_theater_packet(it->body,previous_) : theater_baseline(film,index);
+  Reader reader{body};
+  const auto mask=reader.get(2);
+  const auto slots=theater_slots(mask);
+  auto state=decode_state(reader,slots);
+  reader.end();
+  for(unsigned slot=0;slot<state.players.size();++slot)
+    if(state.players[slot].connected!=bool(mask&(1u<<slot)))
+      throw FormatError("Theater snapshot roster mismatch");
+  if(slots.size()>film.players)throw FormatError("Theater roster exceeds the recorded capacity");
+  // Scene idle phases start at the original object's birth, and cannot
+  // be initialized from a caller-supplied unbounded native clock.
+  if(state.tick>24u*60*60*30)throw FormatError("Theater source clock outside the supported range");
+  previous_=std::move(body);index_=index;
+  return state;
+}
+void trim_theater_snapshots(TheaterFilm &film,unsigned first,unsigned end) {
+  if(film.snapshots.empty() || film.snapshots.front().tick || end<=first || end>film.ticks())
+    throw FormatError("Invalid Theater snapshot cut");
+  const auto at=[&](unsigned tick){
+    return std::prev(std::upper_bound(film.snapshots.begin(),film.snapshots.end(),tick,
+        [](unsigned time,const auto &frame){return time<frame.tick;}));
+  };
+  const auto begin=at(first),last=at(end-1);
+  MultiplayerFilmReader reader;
+  const auto initial=reader.read(film,begin->tick);
+  if(!initial)throw FormatError("Missing Theater opening state");
+  // Re-encode only the boundary packets. The intervening deltas are relative
+  // to exact packet bytes, so keep those bytes verbatim at the new baseline.
+  const auto absolute_body=[&](auto frame) {
+    return theater_packet(theater_baseline(film,std::size_t(frame-film.snapshots.begin())),{});
+  };
+  std::vector<TheaterSnapshot> cut;
+  cut.reserve(std::size_t(last-begin)+2);
+  cut.push_back({0,absolute_body(begin)});
+  const bool hold=last->tick<end-1 && end-first>1;
+  auto tail=hold?absolute_body(last):Packet{};
+  for(auto frame=begin+1;frame<=last;++frame)cut.push_back({frame->tick-first,std::move(frame->body)});
+  if(hold)cut.push_back({end-first-1,std::move(tail)});
+  if(!initial->players.at(film.initial_subject).connected)
+    for(unsigned id=0;id<multiplayer_capacity;++id)if(initial->players[id].connected) {
+      film.initial_subject=id;break;
+    }
+  film.snapshots=std::move(cut);
+}
 LanSessionDescription query_lan_session(const std::string &address,std::chrono::milliseconds timeout) {
   const auto selected=authenticated_lan_address(address);
   Udp udp(0);return query_session(udp,resolve(selected.endpoint),timeout,&selected.host_key);
@@ -2997,6 +3141,16 @@ LanHost::LanHost(MultiplayerMatch &m, unsigned port, std::uint64_t f)
   impl_->start_configuration_service();
 }
 LanHost::~LanHost() = default;
+void LanHost::theater_cameras(MultiplayerState &state) const {
+  for(const auto &peer:impl_->peers)if(peer.vehicle_camera_tick==state.tick)
+    for(unsigned view=0;view<peer.ids.size();++view) {
+      auto &player=state.players.at(peer.ids[view]);
+      if(!player.connected)continue;
+      player.source_player_camera=peer.player_views[view];
+      player.source_vehicle_camera=peer.vehicle_views[view];
+      player.source_death_camera=peer.death_views[view];
+    }
+}
 LanHost::LanHost(MultiplayerMatch &m,unsigned port,std::uint64_t f,const UiVariant &variant,std::string_view map)
     :impl_(std::make_unique<Impl>(m,port,f)) {
   impl_->session_configuration=encode_session_variant(variant,map);impl_->start_configuration_service();

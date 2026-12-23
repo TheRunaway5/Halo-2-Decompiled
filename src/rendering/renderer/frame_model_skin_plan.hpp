@@ -1,11 +1,13 @@
 #pragma once
 #include "halo2/model_skin_submission.hpp"
 #include "rendering/models/model_skin_gpu.hpp"
+#include "rendering/models/retained_foreground_layout.hpp"
 #include "halo2/native_parallel.hpp"
 #include <atomic>
 #include <bit>
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -23,8 +25,10 @@ class FrameModelSkinPlan {
         std::span<const Vertex> vertices;
         std::shared_ptr<const ModelSkinGeometry> geometry;
         std::uint32_t palette{};
-        std::vector<std::size_t> mapped;
+        std::vector<std::uint64_t> mapped;
         unsigned view{};
+        std::shared_ptr<const RetainedForegroundLayout> layout;
+        std::size_t copies{},weighted{};
     };
     struct DestinationRange {std::uint64_t first{},end{};};
     struct PendingRun {
@@ -36,13 +40,13 @@ class FrameModelSkinPlan {
     std::vector<std::array<float,12>> palette_;
     std::vector<ModelSkinGpuRecord> records_;
     std::vector<DestinationRange> destinations_;
-    std::size_t expected_{},mapped_{};
+    std::size_t expected_{},mapped_{},weighted_{},post_identity_{};
     bool appending_{},frame_active_{};
     void clear_frame(std::size_t retain_limit)noexcept {
         // Release every borrowed source and shared owner, including rejected
         // frames. Only empty vector storage can cross a frame boundary.
         sources_.clear();palettes_.clear();palette_.clear();records_.clear();destinations_.clear();
-        expected_=mapped_=0;appending_=false;
+        expected_=mapped_=weighted_=post_identity_=0;appending_=false;
         if(retained_bytes()>retain_limit) {
             decltype(sources_){}.swap(sources_);decltype(palette_){}.swap(palette_);
             decltype(records_){}.swap(records_);decltype(destinations_){}.swap(destinations_);
@@ -86,7 +90,10 @@ class FrameModelSkinPlan {
                !same_binding(geometry.bindings[first],geometry.bindings[next]))
                 throw FormatError("frame model skin repeated source ordinal changes its local vertex/binding");
         };
-        if(!count)return;
+        // The common filtered source stream is strictly increasing. This
+        // proves uniqueness directly, even for sparse or very high ordinals.
+        const auto &ids=geometry.source_vertices;
+        if(std::adjacent_find(ids.begin(),ids.end(),std::greater_equal<>{})==ids.end())return;
         const auto largest=*std::max_element(geometry.source_vertices.begin(),geometry.source_vertices.end());
         // Expanded ordinals normally occupy a compact original vertex bank.
         // One dense index avoids a heap node for every vertex. Sparse/malformed
@@ -144,6 +151,21 @@ public:
         return FrameScope(*this,retain_limit);
     }
     void add_bank(std::span<const Vertex> vertices,std::span<const ModelSkinSubmission> submissions,unsigned view=0) {
+        register_bank(vertices,submissions,view,{});
+    }
+    std::span<const detail::FrameGeometryRun> add_foreground_bank(std::span<const Vertex> vertices,
+        std::span<const ModelSkinSubmission> submissions,unsigned view=0) {
+        const auto layout=submissions.size()==2?submissions.front().foreground_layout:nullptr;
+        if(!layout || !layout->matches(vertices,submissions)) {
+            add_bank(vertices,submissions,view);
+            return {};
+        }
+        register_bank(vertices,submissions,view,layout);
+        return layout->runs();
+    }
+private:
+    void register_bank(std::span<const Vertex> vertices,std::span<const ModelSkinSubmission> submissions,
+                       unsigned view,const std::shared_ptr<const RetainedForegroundLayout> &layout) {
         if(appending_)throw FormatError("frame model skin bank registered after append began");
         address(vertices);
         if(submissions.empty())return;
@@ -163,9 +185,9 @@ public:
             // its arithmetic and expanded-ordinal scan for another bank.
             if(!palettes.contains(&geometry))geometry_valid(geometry);
             const auto source=vertices.subspan(submission.first,count);
-            // An immutable submission may own the draw's storage itself.
-            // Distinct copies still need the full local-attribute check.
-            if(source.data()!=geometry.vertices.data()) {
+            // A joined layout owns this exact copy of both immutable source
+            // banks. All other distinct copies still need the attribute check.
+            if(!layout && source.data()!=geometry.vertices.data()) {
                 constexpr std::size_t band=4096;
                 const auto bands=(count+band-1)/band;
                 std::atomic<bool> mismatch{false};
@@ -192,7 +214,8 @@ public:
             if(count>std::numeric_limits<std::size_t>::max()-expected)
                 throw FormatError("frame model skin source count overflows");
             expected+=count;
-            pending.push_back({source,submission.geometry,palette->second,std::vector<std::size_t>(count),view});
+            pending.push_back({source,submission.geometry,palette->second,
+                               std::vector<std::uint64_t>(count/64+bool(count%64)),view,layout});
         }
         if(pending.size()>sources_.max_size()-sources_.size())
             throw FormatError("frame model skin source count exceeds its storage width");
@@ -212,6 +235,7 @@ public:
         for(auto &source:pending)sources_.push_back(std::move(source));
         palettes_=std::move(palettes);expected_=expected;
     }
+public:
     bool contains(std::span<const Vertex> vertices)const {
         const auto range=address(vertices);
         for(const auto &source:sources_)if(overlaps(range,address(source.vertices)))return true;
@@ -239,7 +263,7 @@ public:
             if(count && (destination>std::numeric_limits<std::uint32_t>::max() ||
                 count-1>std::numeric_limits<std::uint32_t>::max()-destination))
                 throw FormatError("frame model skin destination exceeds its index width");
-            if(source.vertices.data()!=source.geometry->vertices.data())
+            if(!source.layout && source.vertices.data()!=source.geometry->vertices.data())
                 for(std::size_t i=0;i<count;++i)
                     if(!same_local(source.vertices[input+i],source.geometry->vertices[input+i]))
                         throw FormatError("frame model skin source changed after registration");
@@ -277,16 +301,37 @@ public:
             destinations_.reserve(std::max(range_required,grown));
         }
         for(const auto &entry:pending) {
-            const auto &source=sources_[entry.source];
-            for(std::size_t i=0;i<entry.count;++i) {
-                const auto &binding=source.geometry->bindings[entry.vertex+i];
-                ModelSkinGpuRecord record;
-                record.destination=std::uint32_t(entry.destination.first+i);record.palette=source.palette;
-                for(unsigned j=0;j<4;++j)record.bones[j]=binding.bones[j];
-                record.weights=binding.weights;record.palette_count=std::uint32_t(source.geometry->palette.size());
-                record.post_identity_placement=source.geometry->post_identity_placement;
-                records_.push_back(record);
-                auto &count=sources_[entry.source].mapped[entry.vertex+i];if(!count)++mapped_;++count;
+            auto &source=sources_[entry.source];
+            const auto count=entry.count;
+            const auto *bindings=source.geometry->bindings.data()+entry.vertex;
+            const auto palette=source.palette;
+            const auto palette_count=std::uint32_t(source.geometry->palette.size());
+            const auto post=std::uint32_t(source.geometry->post_identity_placement);
+            const auto first=std::uint32_t(entry.destination.first);
+            std::size_t weighted{};
+            const auto start=records_.size();
+            records_.resize(start+count);
+            auto *out=records_.data()+start;
+            for(std::size_t i=0;i<count;++i) {
+                const auto &b=bindings[i];
+                out[i]={std::uint32_t(first+i),palette,{b.bones[0],b.bones[1],b.bones[2],b.bones[3]},
+                        b.weights,post,palette_count};
+                // Either signed zero is inert. Keep the original bit test on all four lanes.
+                const auto bits=std::bit_cast<std::array<std::uint32_t,4>>(b.weights);
+                weighted+=((bits[0]|bits[1]|bits[2]|bits[3])&0x7fffffffu)!=0;
+            }
+            source.copies+=count;source.weighted+=weighted;
+            weighted_+=weighted;
+            if(post)post_identity_+=count;
+            // Every draw contributes records, even if an earlier part already
+            // used these vertices. Source coverage needs just one bit per ordinal.
+            const auto end=entry.vertex+count;
+            for(auto index=entry.vertex;index<end;) {
+                const auto offset=index%64,remaining=std::min(end-index,64-offset);
+                const auto mask=(~std::uint64_t{}>>(64-remaining))<<offset;
+                auto &bits=source.mapped[index/64];
+                mapped_+=std::popcount(mask&~bits);
+                bits|=mask;index+=remaining;
             }
             const auto range=entry.destination;
             auto next=std::lower_bound(destinations_.begin(),destinations_.end(),range.first,
@@ -315,17 +360,11 @@ public:
     std::span<const std::array<float,12>> palette()const{return palette_;}
     std::size_t expected_vertices()const{return expected_;}
     std::size_t mapped_vertices()const{return mapped_;}
+    std::size_t weighted_vertices()const{return weighted_;}
+    std::size_t post_identity_vertices()const{return post_identity_;}
     template<class Observer> void observe_mapped_owners(const Observer &observe)const {
         for(const auto &source:sources_) {
-            std::size_t vertices{},weighted{};
-            for(std::size_t i=0;i<source.mapped.size();++i) {
-                const auto copies=source.mapped[i];vertices+=copies;
-                if(copies && std::any_of(source.geometry->bindings[i].weights.begin(),
-                    source.geometry->bindings[i].weights.end(),[](float weight) {
-                        return (std::bit_cast<std::uint32_t>(weight)&0x7fffffffu)!=0;
-                    }))weighted+=copies;
-            }
-            if(vertices)observe(source.view,*source.geometry,vertices,weighted);
+            if(source.copies)observe(source.view,*source.geometry,source.copies,source.weighted);
         }
     }
     void validate_complete()const {

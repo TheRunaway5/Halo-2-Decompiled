@@ -1,4 +1,5 @@
 #include "halo2/renderer.hpp"
+#include "helpers/await_lens_queries.hpp"
 #include "halo2/source_lens_query_geometry_tu15.hpp"
 #include "halo2/source_lens_query_tu15.hpp"
 #include "halo2/source_lens_query_frame_tu15.hpp"
@@ -24,6 +25,60 @@ std::vector<std::byte> bytes(const std::string &hex) {
 std::vector<char> file_bytes(const std::filesystem::path &path) {
     std::ifstream f(path,std::ios::binary);check(bool(f),"Missing query capture");
     return {std::istreambuf_iterator<char>(f),{}};
+}
+void prepared_world_draw(Renderer &renderer,const Camera &camera,const ModelView &view,
+                         const std::filesystem::path &output) {
+    const auto draw=[&](const Renderer::WorldDrawable& drawable,const std::filesystem::path& path={}) {
+        return renderer.draw(camera,path,{},false,{},{},{},std::span{&view,1},
+            {},{},nullptr,nullptr,false,nullptr,nullptr,false,&drawable);
+    };
+    const auto reject=[&](const Renderer::WorldDrawable& drawable,const char* reason) {
+        try{(void)draw(drawable);}catch(const FormatError&){return;}
+        throw FormatError(reason);
+    };
+    const auto prepare=[&] {
+        Renderer::WorldDrawable sample;
+        check(renderer.prepare_world_targets({},&sample) && sample.width>0 && sample.height>0,
+              "Renderer did not publish its actual world drawable");
+        return sample;
+    };
+    reject({},"A default drawable admitted an unprepared world draw");
+    auto altered=prepare();++altered.width;
+    reject(altered,"A modified world drawable extent was admitted");
+    altered=prepare();altered.polled_queries=!altered.polled_queries;
+    reject(altered,"A modified world query receipt was admitted");
+    const auto before_resize=prepare();
+    renderer.resized();
+    reject(before_resize,"A resize left the previous world drawable usable");
+    Renderer::WorldDrawable rebuilt;
+    const auto command=std::this_thread::get_id();
+    bool serviced{};
+    check(renderer.prepare_world_targets([&] {
+        check(std::this_thread::get_id()==command,"Rebuilding moved SDL input service off its command executor");
+        serviced=true;
+    },&rebuilt) && serviced,"World target recreation did not complete");
+    const auto sample=prepare();
+    reject(rebuilt,"A superseded drawable of the same target generation was admitted");
+    const auto replay=sample;
+    std::exception_ptr failure;
+    std::thread display([&] {
+        try {
+            bool rejected{};
+            try{(void)renderer.prepare_world_targets();}catch(const FormatError&){rejected=true;}
+            check(rejected,"Display executor prepared its own SDL targets");
+            check(draw(sample,output/"prepared.ppm"),"Prepared display draw failed");
+        }catch(...){failure=std::current_exception();}
+    });
+    display.join();
+    if(failure)std::rethrow_exception(failure);
+    reject(replay,"A copied world drawable replayed the same submission");
+    for(const auto *suffix:{"",".depth-d24-low24.bin",".stencil-u8.bin"})
+        check(file_bytes(output/(std::string("baseline.ppm")+suffix))==
+              file_bytes(output/(std::string("prepared.ppm")+suffix)),
+              "Display executor changed the submitted world color, depth or stencil");
+    const auto intervened=prepare();
+    check(renderer.draw(camera,{}, {},false,{},{},{},std::span{&view,1}),"Ordinary world draw failed");
+    reject(intervened,"Ordinary submission preserved an unused earlier drawable");
 }
 SourceLensQueryDraw original_quad(const nlohmann::json &fixture,const nlohmann::json &c,unsigned id) {
     SourceRuntimeMemory memory;
@@ -88,11 +143,25 @@ int main(int argc,char **argv)try {
         ModelView view;view.camera=camera;view.width=640;view.height=480;
         view.full_surface=true;view.vertices=mesh.vertices;view.atmosphere=fog;
         check(renderer.draw(camera,output/"baseline.ppm",{},false,{},{},{},std::span{&view,1}),"Baseline query scene was not submitted");
+        prepared_world_draw(renderer,camera,view,output);
         view.lens_queries=queries;
         check(renderer.draw(camera,output/"queries.ppm",{},false,{},{},{},std::span{&view,1}),"Original query scene was not submitted");
+        Renderer::WorldDrawable drawable;
+        const auto executor=std::this_thread::get_id();
+        unsigned polls{};
+        const auto service=[&] {
+            check(std::this_thread::get_id()==executor,"Query poll moved the input executor");
+            if(drawable.polled_queries)++polls;
+        };
+        check(renderer.prepare_world_targets(service,&drawable,true) && drawable.polled_queries && polls==1,
+              "Submitted lens queries did not release the input executor");
         auto results=renderer.take_lens_query_results();
+        check(renderer.prepare_world_targets(service,&drawable,true) && !drawable.polled_queries && polls==1 &&
+              renderer.take_lens_query_results().empty(),"Completed lens poll was repeated or delivered twice");
         check(results.size()==queries.size(),"Submitted original queries lack completed GPU results");
         report={{"samples",nlohmann::json::array()},{"gpu",renderer.device_name()}};
+        report["prepared_world_drawable"]={{"worker_color_depth_stencil_equal",true},
+            {"foreign_preparation_rejected",true},{"resize_supersession_and_replay_rejected",true}};
         for(const auto &result:results) {
             check(result.id<expected.size() && result.generation==1,"GPU query result lost its retained identity");
             check(result.samples==expected[result.id],"GPU query did not distinguish original visible, occluded and empty geometry");
@@ -104,9 +173,39 @@ int main(int argc,char **argv)try {
                 "Occlusion queries changed actual world depth/stencil pixels");
         check(renderer.take_lens_query_results().empty(),"GPU query result was delivered twice");
         for(auto &q:queries)q.generation=2;
+        // Reuse the physical IDs with opposite coverage so that accepting
+        // the previous generation under a fresh label cannot pass.
+        std::swap(queries[0].vertices,queries[1].vertices);
         check(renderer.draw(camera,output/"reuse.ppm",{},false,{},{},{},std::span{&view,1}),"Reused original query identities failed submission");
+#ifdef HALO2_VULKAN_LENS_POLL_CONTROL
+        // The pools are deliberately readable. Neither early poll may use
+        // them while the submission fence presented to it is unsignaled.
+        begin_vulkan_lens_deferred_poll();
+        const auto direct=renderer.take_lens_query_results();
+        const bool targeted=renderer.prepare_world_targets(service,&drawable,true);
+        const auto overlap=renderer.take_lens_query_results();
+        const auto deferred=end_vulkan_lens_deferred_poll();
+        check(direct.empty() && targeted && drawable.polled_queries && polls==2 && overlap.empty() &&
+              deferred.not_ready==2 && !deferred.reads && !deferred.waits,
+              "A pending submission allowed early lens results, duplicate polling or a blocking wait");
+        report["deferred_poll"]={{"not_ready",deferred.not_ready},{"pool_reads",deferred.reads},{"waits",deferred.waits}};
+#endif
+#ifdef HALO2_VULKAN_LENS_RETIREMENT_OBSERVER
+        begin_vulkan_lens_retirement_observation();
+#endif
         results=renderer.take_lens_query_results();check(results.size()==queries.size(),"Reused query results are absent");
-        for(const auto &result:results)check(result.generation==2 && result.samples==expected[result.id],"Reused query returned a stale result");
+#ifdef HALO2_VULKAN_LENS_RETIREMENT_OBSERVER
+        const auto poll=end_vulkan_lens_retirement_observation();
+        check(poll.fence_checks==1 && poll.fence_ready==1 && poll.waits==0 && poll.query_reads==2*queries.size(),
+            "Early lens poll did not check the producing fence and read each completed pool once");
+#endif
+        std::array<bool,3> reused{};
+        for(const auto &result:results) {
+            check(result.id<reused.size() && !reused[result.id] && result.generation==2 &&
+                  result.samples==expected[result.id<2 ? 1-result.id : result.id],"Reused query returned a stale result");
+            reused[result.id]=true;
+        }
+        std::swap(queries[0].vertices,queries[1].vertices);
         // Every authored query definition and both full/split projected banks
         // use the same actual native rasterizer. With no world occluder, its
         // original bounded sample area must match precise GPU coverage.
@@ -139,7 +238,7 @@ int main(int argc,char **argv)try {
             check(renderer.draw(camera,{}, {},false,{},{},{},std::span{&view,1}),"Pre-handoff query scene was not submitted");
             bool rejected{};try{owner.rebind(bad);}catch(const FormatError &){rejected=true;}
             check(rejected,"Unretired native query bank was admitted");
-            results=renderer.take_lens_query_results();check(results.size()==queries.size(),"Rejected handoff retired the live GPU owner");
+            results=test::await_lens_queries(renderer);check(results.size()==queries.size(),"Rejected handoff retired the live GPU owner");
             for(const auto &result:results)check(result.generation==4,"Rejected handoff changed old GPU generations");
             for(auto &query:queries)query.generation=5;
             check(renderer.draw(camera,{}, {},false,{},{},{},std::span{&view,1}),"Pending old query scene was not submitted");
@@ -151,7 +250,7 @@ int main(int argc,char **argv)try {
             check(rejected,"Incoming query owner committed the same world twice");
             for(auto &query:queries)query.generation=1;
             check(renderer.draw(camera,{}, {},false,{},{},{},std::span{&view,1}),"Replacement query identities were not submitted");
-            results=renderer.take_lens_query_results();check(results.size()==queries.size(),"Replacement GPU results are absent");
+            results=test::await_lens_queries(renderer);check(results.size()==queries.size(),"Replacement GPU results are absent");
             for(const auto &result:results){
                 if(result.id>=expected.size()||result.generation!=1||result.samples!=expected[result.id])
                     std::cout<<"replacement query="<<result.id<<" generation="<<result.generation<<" samples="<<result.samples
@@ -190,15 +289,15 @@ int main(int argc,char **argv)try {
             check(end_vulkan_lens_retirement_observation().total()==0,
                 "Cancelling GPU retirement destroyed the live owner");
 #endif
-            verify(renderer.take_lens_query_results(),10);
+            verify(test::await_lens_queries(renderer),10);
             auto stale_draw=renderer.prepare_lens_query_retirement();
             submit(11);
             check(!renderer.lens_query_retirement_ready(stale_draw)&&
                 !renderer.commit_lens_query_retirement(std::move(stale_draw)),
                 "GPU retirement accepted intervening renderer work");
-            verify(renderer.take_lens_query_results(),11);
+            verify(test::await_lens_queries(renderer),11);
             submit(12);auto stale_harvest=renderer.prepare_lens_query_retirement();
-            verify(renderer.take_lens_query_results(),12);
+            verify(test::await_lens_queries(renderer),12);
             check(!renderer.lens_query_retirement_ready(stale_harvest)&&
                 !renderer.commit_lens_query_retirement(std::move(stale_harvest)),
                 "GPU retirement accepted intervening query harvest");
@@ -207,7 +306,7 @@ int main(int argc,char **argv)try {
             check(!renderer.lens_query_retirement_ready(stale_resize)&&
                 !renderer.commit_lens_query_retirement(std::move(stale_resize)),
                 "GPU retirement accepted an intervening resize");
-            verify(renderer.take_lens_query_results(),13);
+            verify(test::await_lens_queries(renderer),13);
             submit(14);auto stale_retire=renderer.prepare_lens_query_retirement();
             renderer.retire_lens_queries();
             check(!renderer.lens_query_retirement_ready(stale_retire)&&
@@ -242,7 +341,7 @@ int main(int argc,char **argv)try {
             check(renderer.take_lens_query_results().empty(),"Prepared retirement exposed old cached/pending queries");
             // The new owner must work while the old owner is still retained.
             // Reuse the original IDs/generation to catch old-pool aliasing.
-            submit(1);verify(renderer.take_lens_query_results(),1);
+            submit(1);verify(test::await_lens_queries(renderer),1);
 #ifdef HALO2_VULKAN_LENS_RETIREMENT_OBSERVER
             begin_vulkan_lens_retirement_observation();
 #endif

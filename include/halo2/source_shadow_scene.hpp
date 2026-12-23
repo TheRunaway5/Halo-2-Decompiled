@@ -42,6 +42,26 @@ private:
     std::vector<SourceShadowModelPartCommand> model_commands_;
     std::size_t empty_descriptors_{};
 };
+// Captured at the native root callback, before the next root can overwrite
+// the geometry arena. This packet never borrows the World or a target lease.
+// Consume it once on the producing display lane, using the same Scene.
+class SourceShadowSealedRoot {
+public:
+    SourceShadowSealedRoot(SourceShadowSealedRoot&&) noexcept;
+    SourceShadowSealedRoot& operator=(SourceShadowSealedRoot&&) noexcept;
+    SourceShadowSealedRoot(const SourceShadowSealedRoot&)=delete;
+    SourceShadowSealedRoot& operator=(const SourceShadowSealedRoot&)=delete;
+    ~SourceShadowSealedRoot();
+    bool has_receiver_draws() const;
+private:
+    friend class SourceShadowScene;
+    struct Impl;
+    explicit SourceShadowSealedRoot(std::shared_ptr<Impl>);
+    void require_producer() const;
+    // Only the move-only root can commit. A worker draft pins the exact
+    // input it read, even if the display abandons that root.
+    std::shared_ptr<Impl> impl_;
+};
 // Immutable raw resources and fixed Generate0/Apply4 pass residency are loaded
 // before Renderer construction. This owner never selects roots, runs source
 // GPU calls, activates shadow storage or supplies a successful1CAA0 return.
@@ -72,14 +92,43 @@ public:
     SourceShadowSceneRoot draw(PhysicsLiveWorldTu15&,const SourceLiveShadowRootTu15&,
         const SourceShadowUniforms&,const SourceLiveShadowPhaseInputsTu15&,
         const RendererTargets::Use&) const;
+    // Complete all live reads and bitmap callbacks synchronously. Only host
+    // packet construction and validation may follow gameplay publication.
+    [[nodiscard]] SourceShadowSealedRoot seal(PhysicsLiveWorldTu15&,
+        const SourceLiveShadowRootTu15&,const SourceShadowUniforms&,
+        const SourceLiveShadowPhaseInputsTu15&,const RendererTargets::Use&) const;
+    // Issue work on the display lane after gameplay release. A worker can
+    // build only the two private raw draw lists. The display still consumes
+    // the returned root with finish(), in the original query order.
+    class PacketJob {
+        friend class SourceShadowScene;
+        SourceShadowSealedRoot root_;
+        explicit PacketJob(SourceShadowSealedRoot&&);
+    public:
+        [[nodiscard]] SourceShadowSealedRoot build() &&;
+        // Speculative builds leave the source intact for a context retry.
+        // Only the issuing display may accept the retained attempt.
+        class Draft;
+        [[nodiscard]] Draft draft() const &;
+        [[nodiscard]] SourceShadowSealedRoot adopt(Draft) &&;
+    };
+    [[nodiscard]] PacketJob packet_job(SourceShadowSealedRoot) const;
+    [[nodiscard]] SourceShadowSceneRoot finish(SourceShadowSealedRoot) const;
 private:
+    friend struct SourceShadowSealedRoot::Impl;
     using PhaseProvider=std::function<const SourceShadowScenePhaseInput&(
         SourceShadowPhase,const SourceLiveShadowPassTu15&,unsigned,const SourceShadowMaterial&)>;
     using CameraProvider=std::function<std::array<ShaderVector,12>()>;
+    SourceShadowSceneRoot draw_live(PhysicsLiveWorldTu15&,const SourceLiveShadowRootTu15&,
+        const SourceShadowUniforms&,const SourceLiveShadowPhaseInputsTu15&,
+        const RendererTargets::Use&,SourceShadowSealedRoot::Impl*) const;
     SourceShadowSceneRoot draw_with_phase(PhysicsLiveWorldTu15&,const SourceLiveShadowRootTu15&,
         const SourceShadowUniforms&,const PhaseProvider&,const CameraProvider&,
-        const std::array<SourceShadowScenePhaseInput,2>* diagnostic_inputs) const;
+        const std::array<SourceShadowScenePhaseInput,2>* diagnostic_inputs,
+        SourceShadowSealedRoot::Impl* pending=nullptr) const;
+    void validate_root(const SourceShadowSceneRoot&,const std::array<ShaderVector,12>&,
+        bool fresh) const;
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
 };
 } // namespace halo2

@@ -13,6 +13,7 @@
 // HALO2_VERIFY_OBJECT_MODEL_VIEW=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_object_updates.hpp"
 #include "rendering/models/native_tu15_object_model_view_systems.hpp"
 
 namespace halo2::native_object_model_view_detail {
@@ -118,7 +119,9 @@ template<class State,class Route> struct ModelView : Port<State> {
     void pushed_target(std::uint32_t target){this->gp[edx]=target;save(0x212cf4u,target);}         // LEA EDX,[ESI+8]; PUSH EDX
     void fill_from(Kept &kept) {
         auto &gp=this->gp;
-        this->call_routed(route,0x212cf8u,0x212cfdu,0xbc190u);depth-=4u;
+        if(!native_frame_object_updates::transfer(*this,native_frame_object_updates::Frame{0x212cf8u,gp[eax],gp[edx],true}))
+            this->call_routed(route,0x212cf8u,0x212cfdu,0xbc190u);
+        depth-=4u;
         kept={gp[esi],gp[ebp],gp[edi],gp[ebx]};
     }
     void restored_model(){restore(0x212d11u,ebp);}

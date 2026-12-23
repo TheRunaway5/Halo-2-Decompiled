@@ -16,10 +16,13 @@
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include <array>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
 #include <thread>
+#include <type_traits>
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include "physics/runtime/native_tu15_mopp_ray_caller_frame.hpp"
+#include "rendering/native_tu15_model_unit_push.hpp"
 #endif
 
 namespace halo2::native_model_hierarchy_detail {
@@ -58,6 +61,22 @@ inline constexpr std::uint32_t submit_model_entry=0x136a80u;
 inline constexpr std::uint32_t model_build_entry=0x4b5c0u;
 
 #if defined(__x86_64__) && !defined(_MSC_VER)
+inline void record_submission_copy(bool grouped) {
+    static const bool enabled=[] {
+        const auto *p=std::getenv("HALO2_RECEIVER_TRANSFER_STATS");
+        return p && *p;
+    }();
+    if(!enabled)return;
+    struct Totals {
+        unsigned long long grouped{},scalar{};
+        ~Totals() {
+            std::fprintf(stderr,"Model hierarchy transfers: grouped=%llu scalar=%llu\n",grouped,scalar);
+        }
+    };
+    thread_local Totals totals;
+    ++(grouped?totals.grouped:totals.scalar);
+}
+
 inline __m128 addss(__m128 a,__m128 b){asm volatile("addss %1,%0":"+x"(a):"x"(b):"memory");return a;}
 inline __m128 subss(__m128 a,__m128 b){asm volatile("subss %1,%0":"+x"(a):"x"(b):"memory");return a;}
 inline __m128 mulss(__m128 a,__m128 b){asm volatile("mulss %1,%0":"+x"(a):"x"(b):"memory");return a;}
@@ -386,6 +405,13 @@ public:
         case LocalCopy::child:pc=0x13694bu;break;
         }
         r(ecx)=0x79u;r(esi)=src;r(edi)=dst;
+        if constexpr(std::is_same_v<Before,Noop>) {
+            const bool grouped=!native_mopp_ray_caller_detail::reference_words() &&
+                !native_raw_x87_detail::scoped_access_reference() &&
+                native_model_unit_push::Scope::try_submission(s_,pc);
+            record_submission_copy(grouped);
+            if(grouped)return;
+        }
         const auto delta=(s_.other_flags&0x400u)?0xfffffffcu:4u;
         while(r(ecx)){
             at(pc);

@@ -1,12 +1,32 @@
 #include "halo2/source_prt.hpp"
 #include "halo2/model.hpp"
+#include "bitmap_cache_internal.hpp"
+#include "models/retained_prt_lighting.hpp"
 #include <map>
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace halo2 {
 namespace {
+struct PrtBatchStats {
+    unsigned long long samples{},shared_samples{},prior_samples{};
+    unsigned long long projections{},shared_projections{},prior_projections{};
+    ~PrtBatchStats(){
+        std::fprintf(stderr,"Object PRT lighting samples=%llu shared_samples=%llu prior_samples=%llu "
+            "projections=%llu shared_projections=%llu prior_projections=%llu\n",
+            samples,shared_samples,prior_samples,projections,shared_projections,prior_projections);
+    }
+};
+PrtBatchStats* prt_batch_stats(){
+    static const bool enabled=std::getenv("HALO2_LOCAL_PUBLICATION_STATS")!=nullptr;
+    if(!enabled)return nullptr;
+    thread_local PrtBatchStats stats;
+    return &stats;
+}
 float projection_dot(std::span<const float> a,const std::array<float,9>&b){
     // 23CA0's MULPS/ADDPS reduction, not a sequential scalar dot product.
     const float x=(a[0]*b[0]+a[4]*b[4])+(a[2]*b[2]+a[6]*b[6]);
@@ -53,11 +73,33 @@ std::optional<std::vector<SourcePrtVertex>> Cache::load_source_prt_vertex_stream
     return source_prt_vertex_stream(*d,lod,section,b.u16(sections.offset+section*0x5c+4));
 }
 std::vector<std::uint8_t> Cache::source_prt_section_nodes(std::uint32_t datum,unsigned section)const {
+    const bool retain=bitmap_cache_->published(vista_,mcc_);
+    const BitmapCache::Section key{datum,section};
+    if(retain) {
+        std::lock_guard lock(bitmap_cache_->mutex);
+        if(const auto it=bitmap_cache_->prt_nodes.find(key);it!=bitmap_cache_->prt_nodes.end()) {
+            if(bitmap_cache_->lookup_stats) {
+                ++bitmap_cache_->node_hits;
+                bitmap_cache_->section_bytes+=it->second.resource_size;
+            }
+            return it->second.nodes;
+        }
+    }
     const Bytes b(cache_bytes());const auto t=query_tag({.handle=TagHandle{datum}, .group=tag_groups::render_model, .require_address=true});
     if(!t)throw FormatError("PRT section render model missing");
     const auto p=metadata_offset(t->address,0x4c);const auto sections=TagAddressSpace(b, metadata_magic_).block(p+0x24, 0x5c, 1000000);
     if(section>=sections.count)throw FormatError("PRT node map section outside model");
-    const auto s=sections.offset+section*0x5c;const auto raw=raw_data(b.u32(s+0x38),b.u32(s+0x3c));const Bytes data(raw);
+    const auto s=sections.offset+section*0x5c;
+    const auto pointer=b.u32(s+0x38),size=b.u32(s+0x3c);
+    const auto raw=raw_data(pointer,size);const Bytes data(raw);
+    // Read and validate the entire section before publishing a local map.
+    // Shared files are opened independently and may no longer be present.
+    const auto remember=[&](const std::vector<std::uint8_t>& nodes) {
+        if(!retain || (pointer>>30)!=0 || nodes.size()>256)return;
+        std::lock_guard lock(bitmap_cache_->mutex);
+        if(bitmap_cache_->prt_nodes.size()<8192)
+            bitmap_cache_->prt_nodes.try_emplace(key,nodes,size);
+    };
     const auto header=b.u32(s+0x44);if(std::uint64_t(header)+4>raw.size())throw FormatError("invalid PRT section raw header");
     const auto base=raw.size()-header-4;const auto count=data.u16(0x6c);
     if(count){
@@ -65,11 +107,15 @@ std::vector<std::uint8_t> Cache::source_prt_section_nodes(std::uint32_t datum,un
         for(unsigned i=0;i<resources.count;++i){const auto r=resources.offset+i*16;if(b.u16(r+4)!=100)continue;
             if(!nodes.empty() || b.u32(r+8)<count)throw FormatError("invalid PRT section node map");
             for(const auto v:data.slice(base+b.u32(r+12),count))nodes.push_back(std::to_integer<std::uint8_t>(v));}
-        if(nodes.size()!=count)throw FormatError("missing PRT section node map");return nodes;
+        if(nodes.size()!=count)throw FormatError("missing PRT section node map");
+        remember(nodes);
+        return nodes;
     }
     //137800's no-map palette: section+24 count, or min(model nodes,40).
     unsigned n=std::to_integer<unsigned>(b.slice(s+0x24,1)[0]);if(!n)n=std::min(b.u32(p+0x48),40u);
-    std::vector<std::uint8_t> nodes(n);for(unsigned i=0;i<n;++i)nodes[i]=std::uint8_t(i);return nodes;
+    std::vector<std::uint8_t> nodes(n);for(unsigned i=0;i<n;++i)nodes[i]=std::uint8_t(i);
+    remember(nodes);
+    return nodes;
 }
 SourcePrtSh source_prt_node_lighting(const RenderModel&model,unsigned node,const Transform&world_node,const SourcePrtLighting&lighting){
     if(node>=model.bones.size())throw FormatError("PRT section references a missing model node");
@@ -193,26 +239,103 @@ std::vector<ShaderVector> source_prt_project(const SourcePrtDefinition& d,unsign
                 projection_dot(std::span(d.cluster_basis).subspan(base+27+std::size_t(i)*27+channel*9,9),sh.coefficients[channel]));
     }return result;
 }
+SourcePrtSh PrtLightingBatch::sample(const RenderModel& model,unsigned node,const Transform& world)const {
+    if(node>=model.bones.size())throw FormatError("PRT section references a missing model node");
+    const auto& bone=model.bones[node];
+    const auto before=ModelPoseEffects::capture();
+    auto* stats=prt_batch_stats();
+    const auto matches=[&](const RetainedPrtLighting::Sample& s){
+        return s.node==node && !std::memcmp(&s.world,&world,sizeof(world)) &&
+            !std::memcmp(s.inverse.data(),bone.inverse.data(),sizeof(s.inverse)) &&
+            !std::memcmp(&s.inverse_scale,&bone.inverse_scale,sizeof(float)) &&
+            s.effects.covered_by(before);
+    };
+    for(const auto& s:next.samples)if(matches(s)) {
+        if(stats)++stats->shared_samples;
+        return s.rotated;
+    }
+    const bool room=next.samples.size()<RetainedPrtLighting::max_entries;
+    if(prior)for(const auto& s:prior->samples)if(matches(s)) {
+        if(room)next.samples.push_back(s);
+        if(stats)++stats->prior_samples;
+        return s.rotated;
+    }
+    const auto sh=source_prt_node_lighting(model,node,world,lighting);
+    if(room) {
+        ModelPoseEffects effects;
+        effects.record(before);
+        next.samples.push_back({node,world,bone.inverse,bone.inverse_scale,sh,effects});
+    }
+    if(stats)++stats->samples;
+    return sh;
+}
+void PrtLightingBatch::append(std::vector<ShaderVector>& out,unsigned lod,const SourcePrtSh& sh)const {
+    if(definition.lods.empty() || lod>5)throw FormatError("unsupported source PRT coefficient dimensions");
+    const auto basis=definition.lods[std::min<std::size_t>(definition.lods.size()-1,5-lod)].cluster_basis_offset;
+    const auto before=ModelPoseEffects::capture();
+    auto* stats=prt_batch_stats();
+    // 23CA0 consumes the three coefficient arrays, independently of the
+    // incident. 24040 publishes the final ordered incident separately at c68.
+    const auto matches=[&](const RetainedPrtLighting::Projection& p){
+        return p.basis==basis &&
+            !std::memcmp(p.coefficients.data(),sh.coefficients.data(),sizeof(p.coefficients)) &&
+            p.effects.covered_by(before);
+    };
+    const auto append_values=[&](const auto& v){out.insert(out.end(),v.begin(),v.end());};
+    const auto room=[&](std::size_t count){
+        return next.projections.size()<RetainedPrtLighting::max_entries &&
+            count<=RetainedPrtLighting::max_vectors-next.vectors;
+    };
+    for(const auto& p:next.projections)if(matches(p)) {
+        append_values(*p.values);
+        if(stats)++stats->shared_projections;
+        return;
+    }
+    if(prior)for(const auto& p:prior->projections)if(matches(p)) {
+        append_values(*p.values);
+        if(room(p.values->size())) {
+            next.projections.push_back(p);next.vectors+=unsigned(p.values->size());
+        }
+        if(stats)++stats->prior_projections;
+        return;
+    }
+    auto values=source_prt_project(definition,lod,sh);
+    if(room(values.size())) {
+        ModelPoseEffects effects;
+        effects.record(before);
+        auto stored=std::make_shared<const std::vector<ShaderVector>>(std::move(values));
+        append_values(*stored);
+        next.projections.push_back({basis,sh.coefficients,stored,effects});next.vectors+=unsigned(stored->size());
+    } else append_values(values);
+    if(stats)++stats->projections;
+}
 std::shared_ptr<const VertexProgramBank> source_prt_bank(const SourcePrtDefinition&d,unsigned lod,std::span<const SourcePrtSh> nodes){
     if(nodes.empty() || nodes.size()>2)throw FormatError("unsupported source PRT node palette count");
     if(!nodes.back().incident_valid)throw FormatError("PRT bank requires retained source incident for an empty SH bank");
     return source_prt_bank(d,lod,nodes,nodes.back().incident);
 }
-std::shared_ptr<const VertexProgramBank> source_prt_bank(const SourcePrtDefinition&d,unsigned lod,
-    std::span<const SourcePrtSh> nodes,Vec3 incident){
+namespace {
+std::shared_ptr<const VertexProgramBank> make_prt_bank(const SourcePrtDefinition&d,unsigned lod,
+    std::span<const SourcePrtSh> nodes,Vec3 incident,const PrtLightingBatch* batch){
     if(nodes.empty() || nodes.size()>2)throw FormatError("unsupported source PRT node palette count");
     auto result=std::make_shared<VertexProgramBank>();result->first_constant=68;result->prt_inputs=true;
     //c68.w is adjacent cache metadata and is not consumed by any admitted
     //PRT program.23CA0 likewise leaves each ambient padding word unwritten.
     result->constants.push_back({incident.x,incident.y,incident.z,0});
     result->constants.push_back(source_prt_scale_constants());
-    for(const auto&node:nodes){auto values=source_prt_project(d,lod,node);
-        result->constants.insert(result->constants.end(),values.begin(),values.end());}
+    for(const auto&node:nodes) {
+        if(batch)batch->append(result->constants,lod,node);
+        else {
+            auto values=source_prt_project(d,lod,node);
+            result->constants.insert(result->constants.end(),values.begin(),values.end());
+        }
+    }
     return result;
 }
-std::vector<SourcePrtSectionBank> source_prt_section_banks(const Cache&cache,const RenderModel&model,
+std::vector<SourcePrtSectionBank> make_prt_sections(const Cache&cache,const RenderModel&model,
     const SourcePrtDefinition&definition,unsigned lod,std::span<const unsigned> sections,
-    std::span<const Transform> world_nodes,const SourcePrtLighting&lighting,std::optional<Vec3> retained_incident){
+    std::span<const Transform> world_nodes,const SourcePrtLighting&lighting,std::optional<Vec3> retained_incident,
+    const PrtLightingBatch* batch){
     std::vector<std::vector<SourcePrtSh>> selected;Vec3 incident=retained_incident.value_or(Vec3{});
     bool incident_valid=retained_incident.has_value();
     for(const auto section:sections){
@@ -220,7 +343,8 @@ std::vector<SourcePrtSectionBank> source_prt_section_banks(const Cache&cache,con
         std::vector<SourcePrtSh> bank;
         for(unsigned i=0;i<std::min<std::size_t>(nodes.size(),2);++i){
             const auto node=nodes[i];if(node>=world_nodes.size())throw FormatError("source PRT world node bank missing");
-            auto sh=source_prt_node_lighting(model,node,world_nodes[node],lighting);
+            auto sh=batch?batch->sample(model,node,world_nodes[node]):
+                source_prt_node_lighting(model,node,world_nodes[node],lighting);
             if(sh.incident_valid){incident=sh.incident;incident_valid=true;}
             bank.push_back(std::move(sh));
         }selected.push_back(std::move(bank));
@@ -228,8 +352,22 @@ std::vector<SourcePrtSectionBank> source_prt_section_banks(const Cache&cache,con
     if(!incident_valid)throw FormatError("source PRT object incident requires retained caller state");
     std::vector<SourcePrtSectionBank> result;
     for(unsigned i=0;i<sections.size();++i)if(!selected[i].empty())
-        result.push_back({sections[i],source_prt_bank(definition,lod,selected[i],incident)});
+        result.push_back({sections[i],make_prt_bank(definition,lod,selected[i],incident,batch)});
     return result;
+}
+}
+std::shared_ptr<const VertexProgramBank> source_prt_bank(const SourcePrtDefinition&d,unsigned lod,
+    std::span<const SourcePrtSh> nodes,Vec3 incident){
+    return make_prt_bank(d,lod,nodes,incident,nullptr);
+}
+std::vector<SourcePrtSectionBank> source_prt_section_banks(const Cache&cache,const RenderModel&model,
+    const SourcePrtDefinition&definition,unsigned lod,std::span<const unsigned> sections,
+    std::span<const Transform> world_nodes,const SourcePrtLighting&lighting,std::optional<Vec3> retained_incident){
+    return make_prt_sections(cache,model,definition,lod,sections,world_nodes,lighting,retained_incident,nullptr);
+}
+std::vector<SourcePrtSectionBank> PrtLightingBatch::sections(const Cache& cache,const RenderModel& model,
+    unsigned lod,std::span<const unsigned> selected,std::span<const Transform> world_nodes)const {
+    return make_prt_sections(cache,model,definition,lod,selected,world_nodes,lighting,{},this);
 }
 std::optional<SourcePrtDefinition> Cache::load_source_prt_definition(std::uint32_t datum)const {
     const Bytes b(cache_bytes());const auto t=query_tag({.handle=TagHandle{datum}, .group=tag_groups::render_model, .require_address=true});

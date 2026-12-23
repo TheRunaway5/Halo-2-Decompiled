@@ -46,9 +46,24 @@ inline long double load_operand(std::uint32_t bits) {
 #endif
 }
 
+// 2E43A7 is the last x87 instruction on the positive-trace path.
+// Its FSTP m32 sets C1 for an upward rounding of the significand.
+// The diagonal path ends in FSTP ST(0), which clears it.
+inline std::uint32_t positive_spill(long double x,std::uint16_t &status) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    const auto stored=native_live_support::x87::store_single(x);
+    status=std::uint16_t((status&~0x200u)|(stored.rounded_up?0x200u:0u));
+    return std::uint32_t(stored.bits);
+#else
+    (void)status;
+    return fp_math::u(fp_math::spill(x));
+#endif
+}
+
 template<class State>
 struct Adapter : Port<State> {
     std::uint32_t saved_output{};
+    std::uint16_t *verified_exceptions{};
     Adapter(State &state,std::uint32_t *cursor,Trace<State> *trace)
         :Port<State>(state,cursor,trace,{}){}
     std::uint32_t instruction(Access role,std::uint32_t)const{return sites[unsigned(role)];}
@@ -99,6 +114,7 @@ struct Adapter : Port<State> {
     }
     void swap_top(){std::swap(this->s.fp.st(0),this->s.fp.st(1));}
     std::uint32_t word(){return fp_math::u(fp_math::spill(this->s.fp.st(0)));}
+    std::uint32_t positive_word(){return positive_spill(this->s.fp.st(0),this->s.fp.status);}
     void compare(std::uint32_t bits,unsigned pops){this->s.fp.comparison(load_operand(bits),pops);}
     void save_comparison(){auto &accumulator=this->gp[eax];accumulator=(accumulator&0xffff0000u)|this->s.fp.word();}
     bool comparison_is_greater() {
@@ -149,32 +165,28 @@ struct Adapter : Port<State> {
         saved_output=this->gp[esp]=this->flags.minus(this->gp[esp],0x10u,4);
         Memory<Adapter> memory{*this};
         logic::convert(memory,*this,this->gp[ecx]);
+        if(verified_exceptions)
+            *verified_exceptions=physics_contact_runtime_detail::source_x87_exception_flags();
     }
 };
 
 template<class State,class Reference>
 bool bridge(State &state,Reference reference) {
-    using halo2::physics_contact_runtime_detail::source_load_x87_exception_flags;
-    using halo2::physics_contact_runtime_detail::source_x87_exception_flags;
     const auto verify=verify_mode();
-    const auto entry_exceptions=verify?source_x87_exception_flags():std::uint16_t{0};
-    // FCOM publishes exception bits raised before it. Give replay the same
-    // entry hardware flags so a later native FSQRT cannot affect that FCOM.
+    // execute() restores the entry x87 environment before replay, so
+    // sample the native sticky flags inside the completed native call.
+    // Registers::capture includes the logical condition bits and TOP.
+    std::uint16_t live_exceptions{};
     const auto replay=[&](State &original) {
-        const auto live_exceptions=source_x87_exception_flags();
-        source_load_x87_exception_flags(entry_exceptions);
-        try {
-            reference(original);
-        } catch(...) {
-            source_load_x87_exception_flags(live_exceptions);
-            throw;
-        }
-        const auto expected_exceptions=source_x87_exception_flags();
-        source_load_x87_exception_flags(live_exceptions);
-        if(live_exceptions!=expected_exceptions)
+        reference(original);
+        if(live_exceptions!=physics_contact_runtime_detail::source_x87_exception_flags())
             throw std::runtime_error("Native rotation quaternion x87 exceptions differ");
     };
     return run_owner(state,0x2e4350u,0x2e4467u,reference_mode(),verify,coverage(),summary(),replay,
-        [](State &value,std::uint32_t *cursor,Trace<State> *trace){return Adapter<State>{value,cursor,trace};});
+        [&](State &value,std::uint32_t *cursor,Trace<State> *trace){
+            Adapter<State> adapter{value,cursor,trace};
+            if(trace)adapter.verified_exceptions=&live_exceptions;
+            return adapter;
+        });
 }
 } // namespace halo2::native_rotation_quaternion_detail

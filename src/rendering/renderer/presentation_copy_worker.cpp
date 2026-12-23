@@ -14,7 +14,8 @@ namespace {
 // against owned bytes at its physical vertex offset, independent of how the
 // caller split or grouped the same stream this frame.
 class VertexPrefix {
-    static constexpr std::size_t limit=16u*1024u*1024u,block=64;
+    using Changes=PresentationCopyWorker::Changes;
+    static constexpr auto limit=Changes::bytes,block=Changes::block;
     std::bitset<limit/(block*sizeof(Vertex))+1> invalid_;
     static constexpr std::size_t maximum=(limit-sizeof(invalid_))/sizeof(Vertex);
     std::unique_ptr<std::byte[]> bytes_;
@@ -42,7 +43,7 @@ public:
         }
         return true;
     }
-    std::size_t upload(FrameVertexChunks chunks,void* destination,std::size_t count) {
+    std::size_t upload(FrameVertexChunks chunks,void* destination,std::size_t count,Changes &changes) {
         auto* out=static_cast<std::byte*>(destination);
         std::size_t first{},written{};
         for(auto part:chunks) {
@@ -54,6 +55,7 @@ public:
                     std::memcpy(out+offset,part.data(),size);
                     std::memcpy(saved,part.data(),size);
                     written+=n;
+                    changes.dirty[first/block]=true;
                 }
                 first+=n;part=part.subspan(n);
             }
@@ -97,11 +99,12 @@ struct PresentationCopyWorker::Impl {
             lock.unlock();
             const auto begin=now();std::exception_ptr failure;
             std::size_t uploaded=job_count;
+            Changes changes;
             try {
-                if(prefix.prepare(job_generation,job_count))uploaded=prefix.upload(job_source,job_destination,job_count);
-                else job_copy(job_source,job_destination,job_count);
+                if(prefix.prepare(job_generation,job_count))uploaded=prefix.upload(job_source,job_destination,job_count,changes);
+                else {job_copy(job_source,job_destination,job_count);changes.dirty.set();}
             } catch(...) {prefix.invalidate();failure=std::current_exception();}
-            const Result finished{std::this_thread::get_id(),job_count,uploaded,begin,now()};
+            const Result finished{std::this_thread::get_id(),job_count,uploaded,begin,now(),changes};
             lock.lock();
             result=finished;error=failure;complete=true;
             done.notify_all();

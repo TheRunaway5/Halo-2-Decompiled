@@ -57,6 +57,7 @@ enum class NativeCampaignSaveRequestTu15;
 // coverage counters from recompiling unrelated live-world users.
 struct NativeTu15PhysicsFrameExecutionStats;
 class Cache;
+class CollisionWorld;
 struct TagHandle;
 struct SourceTextureCameraScenePrefixTu15;
 class SdlSoundPlatform;
@@ -239,6 +240,7 @@ public:
 // One fresh TU1.5 bank and its native process/arena/pool resources. Source
 // constructors own all allocator, renderer, world and body state. The host
 // process binding is explicit; it is not a claim of complete Xbox boot.
+class SourceTextureScheduleTu15;
 class PhysicsLiveWorldTu15 {
 public:
     // Ordinary native startup uses compiled, individually declared TU1.5
@@ -291,6 +293,10 @@ public:
     // Explicit caller input, including retained native stack scratch. The
     // journal owns a copy; arbitrary memory writes remain unrecorded work.
     void write_source_call_input(std::uint32_t,std::span<const std::byte>);
+    using CallInput = std::pair<std::uint32_t,std::span<const std::byte>>;
+    // Borrow the sources synchronously. Keep the supplied store order,
+    // including the fault boundary and journal entry of each input.
+    void write_source_call_inputs(std::span<const CallInput> writes);
     // Optional owner-supplied correction of a completed 3DAF0 lighting bank,
     // called by the model builder with the built object, its lighting metric
     // and the returned bank address before the builder copies that bank. The
@@ -316,6 +322,10 @@ public:
     // Publishes the same completed main-camera borrow after all producers.
     NativeTu15PhysicsFrameFp run_native_command_frame_tu15(std::uint32_t selector=0,
         bool projected_light_stores=false);
+    // 41C10's marker attachments. A refusal leaves the caller stack
+    // untouched for the ordinary prepare_source_call and run_actual.
+    bool try_run_native_render_attachment_tu15(std::uint32_t mode,std::uint32_t object,
+        NativeTu15PhysicsFrameFp&);
     // The 3BC20 callers consume count, stack position and complete descriptors.
     void run_command_selection_tu15(SourcePhysicsWorldRuntimeAbi&);
     // A separately typed source2B770/2B9F0 CPU-prefix scope. The genuine
@@ -369,6 +379,10 @@ public:
     std::uint32_t source_object_pool() const;
     std::uint32_t source_player_pool() const;
     std::uint32_t source_object_body(std::uint32_t full_datum) const;
+    // Renderers validate the full datum and body extent before reading the
+    // fixed TU1.5 header row. Only the ordinary 12-byte layout can share it.
+    std::uint32_t render_object_body(std::uint32_t full_datum) const;
+    void validate_render_objects(const SourceObjectAdmission&) const;
     // Original1717B0 requests authored sections;130980 owns allocation,
     // real cache-sector I/O and22A680 pointer publication on this same bank.
     void preload_render_model(std::uint32_t render_model);
@@ -405,6 +419,9 @@ public:
     // This differs from the collision WORLD bank (notably the finger nodes).
     // Present only after this frame's actual model builder requests it.
     std::optional<std::vector<Transform>> rendered_world_nodes(std::uint32_t object) const;
+    // Same full-datum and current-frame check when the renderer already
+    // holds that owner's immutable presented bank.
+    bool has_rendered_world_nodes(std::uint32_t object) const;
     // Native BF640 completion for network body publication. Returns an owned
     // WORLD copy while restoring every native write, including lazy BFB90
     // finger/LOCAL/cache work. No geometry/resource collector is constructed.
@@ -467,8 +484,7 @@ public:
     void observe_sound_submissions(SourceSoundSubmitObserverTu15);
     void observe_sound_requests(SourceSoundRequestObserverTu15);
     void observe_sound_requests_with_context(SourceSoundRequestContextObserverTu15);
-    // Match publication remains active on muted and headless hosts. Zoom
-    // has its own recipient journal, independent of these world impulses.
+    // Optional read-only traces. These cannot replace the match journal.
     void observe_multiplayer_sound_requests(SourceSoundRequestObserverTu15);
     // Committed native CABC0 decision before its local-user sound gate.
     // Independent of sound tracing/output so nonlocal resets remain visible.
@@ -555,6 +571,8 @@ public:
     // throttle/facing inputs synchronously. The actual controller solves motion.
     void deliver_unit_input(std::uint32_t unit,Vec3 throttle,Vec3 facing);
     void step_objects(SourceEngineFrameOwnerTu15 = SourceEngineFrameOwnerTu15::World);
+    // One local display subscriber. Releasing the receiver stops capture.
+    std::shared_ptr<SourceTextureScheduleTu15> open_display_texture_schedule();
     // Actual15EBA0 teleporter phase: registered engine, raw mode !=4,
     // whole1A6830 before player callbacks and world movement. No clock advance.
     std::vector<SourceTeleporterActivationTu15> step_teleporters(
@@ -575,6 +593,8 @@ public:
     // Rebase the native player's retained source input through18A2A0 using
     // its completed unit forward. Raw native look deltas keep their baseline.
     void reorient_player_look(std::uint32_t player,std::uint32_t unit);
+    // An authored Forge spawn or exit supplies its own horizontal facing.
+    void reorient_player_look(std::uint32_t player,std::uint32_t unit,float yaw);
     // Original13AA28's complete179DF0 particle phase. The caller delivers its
     // actual frame delta once per frame. Other13A9B0 owners remain separate.
     void advance_effect_particles(float frame_seconds,const SourceFirstPersonPhaseObserverTu15& observer={});
@@ -603,6 +623,7 @@ public:
     // Borrowed until replaced or cleared with nullptr; see SourceHitscanQueryTu15.
     // Configuration only: install before stepping and clear before the owner dies.
     void set_hitscan_rewind_owner(SourceHitscanRewindOwnerTu15 *);
+    void set_forge_collision(std::shared_ptr<const CollisionWorld>);
     std::vector<MeleeImpact> take_melee_impacts();
     std::vector<UnitDamageEffectEvent> take_unit_damage_effects();
     SourceWeaponEffectPresentation request_weapon_effect(const WeaponEffectInput &);
@@ -773,12 +794,25 @@ public:
     bool commit_authority(PreparedAuthority &&) noexcept;
 private:
     friend class NativeVehicleCamera;
+    friend class SourcePresentedModelPoseScopeTu15;
+    // Only the render pose scope owns the exclusion of temporary source
+    // stack stores from its rollback journal.
+    void set_presented_object_position(std::uint32_t,Vec3,const void *journal);
     void publish_completed_main_camera_tu15();
     std::array<std::byte,0x5c> collect_native_input(std::uint32_t player,unsigned view,
         float frame_seconds,float game_seconds,SourceCameraControllerState &,SourceObserverState &);
     friend class MccScriptSoundWorldAccess;
     friend class SourceNativePublication;
     friend class MultiplayerObjectRuntime;
+    friend class MultiplayerMatch;
+    // Deterministic match outputs inside the originating native call. Only
+    // the match may own these writes, including on muted and headless hosts.
+    struct MatchSoundJournal {
+        SourceSoundRequestObserverTu15 request;
+        SourceWeaponZoomSoundObserverTu15 zoom;
+        SourceWeaponZoomResetObserverTu15 reset;
+    };
+    void bind_match_sound_journal(MatchSoundJournal);
     void require_publication_provider(const MccSoundVariationProvider&,const Cache&)const;
     // Borrowed component only: the enclosing owning native publication must
     // retain this World, and must release timing/SDL before destroying it.

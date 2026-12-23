@@ -1,7 +1,7 @@
 #pragma once
 
 #include "gameplay/native_tu15_small_queries_common.hpp"
-#include "physics/runtime/native_tu15_matrix_leaves.hpp"
+#include "physics/runtime/native_tu15_portal_predicate_leaves.hpp"
 
 namespace halo2::native_convex_process_prefix_detail {
 using native_object_tick_detail::Trace;
@@ -15,6 +15,15 @@ struct ClockSamples {
     std::array<std::uint64_t,3> values{};
     unsigned recorded{}, replayed{};
     void record(std::uint64_t value) { values.at(recorded++) = value; }
+    bool live{};
+    template<class State> std::uint64_t read(State &s) {
+        if (live) {
+            if (!s.services.timestamp_counter)
+                throw std::runtime_error("Required original contact RDTSC owner unavailable");
+            return s.services.timestamp_counter();
+        }
+        return read();
+    }
     std::uint64_t read() {
         if (replayed == recorded)
             throw std::runtime_error("Convex process timestamp replay exhausted");
@@ -33,7 +42,9 @@ constexpr Profile separation_profile{
 constexpr Profile transform_profile{
     0x41cd34u,0x2f8c5du,0x2f8c63u,0x2f8c65u,0x2f8c69u,0x2f8c6du,0x2f8c73u,0x14u,eax};
 
-template<class State,bool Record = true>
+// Observers may stop between any two instructions. Replay records memory
+// operations separately. The ordinary cursor path needs neither extra state.
+template<class State, bool Record = true, bool Observe = false>
 struct ConvexProcess : Port<State> {
     ClockSamples &clocks;
     Continuation &next;
@@ -43,12 +54,21 @@ struct ConvexProcess : Port<State> {
     // Use Port only for ordered memory and optional replay. Keep the live
     // architectural state current before every provider/observer boundary.
     void load() {}
+    void step(std::uint32_t pc) {
+        if constexpr (Observe) this->s.instruction_literal(pc);
+    }
     void push(std::uint32_t pc,std::uint32_t value) {
+        if constexpr (Observe) {
+            step(pc);
+            this->s.push(pc,value);
+            return;
+        }
         const auto address = this->s.gp[esp] -= 4u;
         this->store(pc,address,value);
     }
     void at(std::uint32_t pc) {
-        if constexpr (Record)
+        if constexpr (Observe) step(pc);
+        else if constexpr (Record)
             Port<State>::at(pc);
         else if (this->cursor)
             *this->cursor = pc;
@@ -106,6 +126,7 @@ struct ConvexProcess : Port<State> {
         save(site.save,site.scratch,g[eax]);
         g[site.stamp_register] = local(site.restore,site.scratch);
         this->store(site.stamp,g[ecx] + 4u,g[site.stamp_register]);
+        step(site.advance - 3u);
         g[ecx] = this->s.flags.plus(g[ecx],12u,4);
         this->store(site.advance,0x48c974u,g[ecx]);
     }
@@ -115,16 +136,17 @@ struct ConvexProcess : Port<State> {
     void open_frame() {
         auto &g = this->s.gp;
         this->push(first,g[ebp]);
-        g[ebp] = g[esp];
-        g[esp] = this->s.flags.logic(g[esp] & 0xfffffff0u,4);
-        g[esp] = this->s.flags.minus(g[esp],0x224u,4);
+        step(0x2f8b61); g[ebp] = g[esp];
+        step(0x2f8b63); g[esp] = this->s.flags.logic(g[esp] & 0xfffffff0u,4);
+        step(0x2f8b66); g[esp] = this->s.flags.minus(g[esp],0x224u,4);
         g[eax] = this->read(0x2f8b6cu,0x48c978u,4);
         this->push(0x2f8b71u,g[ebx]);
         this->push(0x2f8b72u,g[esi]);
-        g[esi] = g[ecx];
+        step(0x2f8b73); g[esi] = g[ecx];
         g[ecx] = this->read(0x2f8b75u,0x48c974u,4);
-        this->s.flags.minus(g[ecx],g[eax],4);
+        step(0x2f8b7b); this->s.flags.minus(g[ecx],g[eax],4);
         this->push(0x2f8b7du,g[edi]);
+        step(0x2f8b7e);
         if (this->s.flags.cf) {
             branch(0);
             profile(entry_profile);
@@ -135,8 +157,8 @@ struct ConvexProcess : Port<State> {
     }
     void set_ax_from_status() {
         auto &a = this->s.gp[eax];
-        a = (a & 0xffff0000u) | this->s.fp.word();
-        this->s.flags.logic((a >> 8u) & 0x41u,1);
+        step(0x2f8c44); a = (a & 0xffff0000u) | this->s.fp.word();
+        step(0x2f8c46); this->s.flags.logic((a >> 8u) & 0x41u,1);
     }
     bool prepared_shapes_need_projection() {
         auto &g = this->s.gp;
@@ -147,9 +169,10 @@ struct ConvexProcess : Port<State> {
         g[edi] = this->read(0x2f8baau,g[ebp] + 8u,4);
         g[edx] = this->read(0x2f8badu,g[edi],4);
         save(0x2f8bafu,0x1cu,g[eax]);
-        g[eax] = (g[eax] & 0xffff0000u) | this->s.fp.word();
+        step(0x2f8bb3); g[eax] = (g[eax] & 0xffff0000u) | this->s.fp.word();
         save(0x2f8bb5u,0x18u,g[edx]);
-        this->s.flags.logic((g[eax] >> 8u) & 0x41u,1);
+        step(0x2f8bb9); this->s.flags.logic((g[eax] >> 8u) & 0x41u,1);
+        step(0x2f8bbc);
         return this->s.flags.zf;
     }
     bool separated_after_motion() {
@@ -159,6 +182,7 @@ struct ConvexProcess : Port<State> {
         auto &x = this->s.xmm;
         auto &fp = this->s.fp;
         compare_limit(0x2f8bc2u);
+        step(0x2f8bc8);
         if (this->s.flags.cf) {
             branch(1);
             profile(separation_profile);
@@ -173,36 +197,50 @@ struct ConvexProcess : Port<State> {
         x[1] = this->read_vector(0x2f8bfau,g[esi] + 0x20u);
         g[edx] = this->read(0x2f8bfeu,g[edi] + 8u,4);
         fp.st(0) = add(fp.st(0),scalar(0x2f8c01u,g[edx] + 12u));
-        x[2] = _mm_sub_ps(x[2],x[0]);
+        // Project the relative displacement onto the retained separating
+        // direction. Preserve the physical destination for dual NaNs.
+        using native_tu15_leaves::ordered_add_ss;
+        step(0x2f8c04); x[2] = _mm_sub_ps(x[2],x[0]);
         x[0] = this->read_vector(0x2f8c07u,g[ecx]);
-        x[3] = _mm_sub_ps(x[3],x[0]);
-        x[0] = ordered_mul_ps(_mm_sub_ps(x[3],x[2]),x[1]);
-        x[1] = _mm_add_ss(_mm_shuffle_ps(x[0],x[0],85),x[0]);
-        g[eax] = g[esp] + 0x14u;
-        x[2] = _mm_add_ss(_mm_shuffle_ps(x[0],x[0],170),x[1]);
+        step(0x2f8c0a); x[3] = _mm_sub_ps(x[3],x[0]);
+        step(0x2f8c0d); x[0] = x[3];
+        step(0x2f8c10); x[0] = _mm_sub_ps(x[0],x[2]);
+        step(0x2f8c13); x[0] = ordered_mul_ps(x[0],x[1]);
+        step(0x2f8c16); x[1] = x[0];
+        step(0x2f8c19); x[1] = _mm_shuffle_ps(x[1],x[0],85);
+        step(0x2f8c1d); x[2] = x[0];
+        step(0x2f8c20); g[eax] = g[esp] + 0x14u;
+        step(0x2f8c24); x[1] = ordered_add_ss(x[1],x[0]);
+        step(0x2f8c28); x[2] = _mm_shuffle_ps(x[2],x[0],170);
+        step(0x2f8c2c); x[2] = ordered_add_ss(x[2],x[1]);
         save(0x2f8c30u,0x14u,u(_mm_cvtss_f32(x[2])));
         fp.st(0) = add(fp.st(0),scalar(0x2f8c34u,g[esp] + 0x14u));
         fp.st(0) = sub(scalar(0x2f8c38u,g[esi] + 0x2cu),fp.st(0));
         this->at(0x2f8c3bu);
-        this->store(0x2f8c3bu,g[esi] + 0x2cu,u(spill(fp.st(0))));
+        if constexpr (Observe)
+            w(this->s.memory,this->s.observe,0x2f8c3bu,g[esi] + 0x2cu,4,u(spill(fp.st(0))));
+        else
+            this->store(0x2f8c3bu,g[esi] + 0x2cu,u(spill(fp.st(0))));
         compare_distance(0x2f8c3eu);
         set_ax_from_status();
+        step(0x2f8c49);
         return this->s.flags.zf;
     }
     void stage_transforms() {
         auto &g = this->s.gp;
         compare_limit(0x2f8c55u);
+        step(0x2f8c5b);
         if (this->s.flags.cf) {
             branch(2);
             profile(transform_profile);
         }
         g[ecx] = this->read(0x2f8c79u,g[ebx] + 8u,4);
         g[edx] = this->read(0x2f8c7cu,g[edi] + 8u,4);
-        g[ecx] = this->s.flags.plus(g[ecx],0x20u,4);
+        step(0x2f8c7f); g[ecx] = this->s.flags.plus(g[ecx],0x20u,4);
         this->push(0x2f8c82u,g[ecx]);
-        g[edx] = this->s.flags.plus(g[edx],0x20u,4);
+        step(0x2f8c83); g[edx] = this->s.flags.plus(g[edx],0x20u,4);
         this->push(0x2f8c86u,g[edx]);
-        g[ecx] = g[esp] + 0x88u;
+        step(last); g[ecx] = g[esp] + 0x88u;
     }
     void run() {
         open_frame();
@@ -211,14 +249,14 @@ struct ConvexProcess : Port<State> {
             if (separated_after_motion()) {
                 branch(4);
                 next = Continuation::remove_cached;
-                this->at(0x2f8c49u);
+                if constexpr (!Observe) this->at(0x2f8c49u);
                 return;
             }
             this->s.gp[ecx] = this->read(0x2f8c4fu,0x48c974u,4);
         }
         stage_transforms();
         next = Continuation::compose_transforms;
-        this->at(last);
+        if constexpr (!Observe) this->at(last);
     }
 };
 
@@ -233,7 +271,12 @@ Continuation prefix(State &s,Reference reference) {
     using native_small_queries_detail::flag;
     static const bool force_reference = flag("HALO2_REFERENCE_CONVEX_PROCESS_PREFIX_2F8B60");
     static const bool verify = flag("HALO2_VERIFY_CONVEX_PROCESS_PREFIX_2F8B60");
-    if (force_reference || s.image != SourcePhysicsContactImage::TitleUpdate15 ||
+    if (force_reference) {
+        ClockSamples samples;
+        samples.live = true;
+        return reference(s,samples);
+    }
+    if (s.image != SourcePhysicsContactImage::TitleUpdate15 ||
         s.active_mmx || (_mm_getcsr() & 0x1f80u) != 0x1f80u)
         return Continuation::retained;
 
@@ -241,8 +284,7 @@ Continuation prefix(State &s,Reference reference) {
     if (s.services.instruction) {
         const auto *cursor = s.live_instruction_cursor();
         if (!cursor || !s.literal_service_sites || !State::has_literal_service_sites(*cursor) ||
-            (cursor->first_trace && *cursor->first_trace) ||
-            (cursor->second_trace && *cursor->second_trace) ||
+            cursor->first_trace || cursor->second_trace ||
             (s.observe && !cursor->observation_only_stores))
             return Continuation::retained;
         position = cursor->position;

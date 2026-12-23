@@ -52,7 +52,9 @@ bool positive(Scalar a) {
 }
 NativeTu15PartPacket45cd0 detail::command_part_prepare(const SourcePhysicsContactMemory& memory,
     std::uint32_t unit,std::uint32_t part,std::uint32_t matrix,const std::array<std::byte,44>& initial,
-    NativeTu15PhysicsFrameFp& fp,CommandArithmeticPolicy policy,std::optional<std::uint32_t> packet_address) {
+    NativeTu15PhysicsFrameFp& fp,CommandArithmeticPolicy policy,std::optional<std::uint32_t> packet_address,
+    std::optional<std::uint32_t>* prepared_parts) {
+    if(prepared_parts)prepared_parts->reset();
     const PartInputs m{memory,packet_address};
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     NativeTu15PartPacket45cd0 out;out.bytes=initial;
@@ -80,7 +82,10 @@ NativeTu15PartPacket45cd0 detail::command_part_prepare(const SourcePhysicsContac
     const auto original_control=fp.control_word;auto arithmetic=fp;
     {
         CommandArithmeticScope environment(arithmetic,policy);
-        const auto p=read(m,geometry+4u)+72u*std::uint32_t(half(part));
+        // Retain the array, not p. 45CD0 sign-extends the part index while
+        // 460C0 and 41030 use the original full-width index.
+        const auto parts=read(m,geometry+4u);
+        const auto p=parts+72u*std::uint32_t(half(part));
         store(0x45d8cu,0x10,0);
         const auto lod=read(m,p+0x2cu);store(0x45daeu,0x28,positive(scalar(lod))?lod:read(m,0x46a0d0u));
         const auto material=read(m,(model==0xffffffffu?bsp+0xa8u:definition+0x64u))+
@@ -144,6 +149,8 @@ NativeTu15PartPacket45cd0 detail::command_part_prepare(const SourcePhysicsContac
             }
             out.accepted=true;
         }
+        if(prepared_parts && out.accepted && packet_address && policy==CommandArithmeticPolicy::RetainedSse)
+            *prepared_parts=parts;
     }
     arithmetic.control_word=original_control;fp=arithmetic;return out;
 #else

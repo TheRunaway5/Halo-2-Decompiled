@@ -3,6 +3,7 @@
 // HALO2_REFERENCE_VEHICLE_SUSPENSION_UPDATE=1 restores the translated body.
 // HALO2_VERIFY_VEHICLE_SUSPENSION_UPDATE=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_wake_tree.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_vehicle_suspension_update_systems.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
@@ -608,8 +609,10 @@ struct Adapter : Port<State> {
     }
 
     void call_bda50_notify(Kept &kept) {
-        auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
-        this->call_routed(route, 0xf90e7u, 0xf90ecu, 0xbda50u);
+        if (!native_frame_wake_tree::transfer_port(*this, 0xf90e7u, 0xf90ecu, this->gp[eax])) {
+            auto route = [&](State &v, std::uint32_t t, std::uint32_t site) { dispatch(v, t, site); };
+            this->call_routed(route, 0xf90e7u, 0xf90ecu, 0xbda50u);
+        }
         refresh(kept);
     }
 

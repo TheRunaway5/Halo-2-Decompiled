@@ -128,11 +128,11 @@ inline constexpr SurfaceMaterialResponse surface_material_response(SourceSurface
 // Perceptual GGX roughness at the dark and bright ends of the original
 // specular mask. These are art-direction choices, not measured constants.
 // Keep the live environment colors and scale both strengths together.
-struct CharacterResponse {
+struct FinishResponse {
     SurfaceMaterialResponse matte;
     float polished;
 };
-inline constexpr CharacterResponse character_response(CharacterFinish finish) {
+inline constexpr FinishResponse character_response(CharacterFinish finish) {
     switch(finish) {
     case CharacterFinish::Paint:return {{255,255,.56f,.42f,.66f},.24f};
     case CharacterFinish::Visor:return {{255,255,.19f},.095f};
@@ -149,6 +149,59 @@ inline constexpr CharacterResponse character_response(CharacterFinish finish) {
     case CharacterFinish::RedShell:return {{255,255,.49f},.215f};
     case CharacterFinish::DullMetal:return {{255,255,.68f,.28f,.44f},.38f};
     case CharacterFinish::AmberMetal:return {{255,255,.35f,.40f,.54f},.17f};
+    default:return {};
+    }
+}
+// A separate bit keeps diffuse-retention bytes distinct from Chief's
+// undersuit parameters. The original texture, tint, UVs and opacity stay
+// owned by the source pass. Only its light response changes.
+inline constexpr std::uint32_t cinematic_pbr_flag=1u<<29;
+inline FinishResponse cinematic_response(const Material& material) {
+    using Class=SourceSurfaceMaterial;
+    const auto name=std::string_view(material.name);
+    // The trial uses the Elite model, the branding sequence uses Dervish.
+    // Never substitute these more general finishes for the hero profiles.
+    if(name=="objects\\characters\\elite\\shaders\\teeth" ||
+       name=="objects\\characters\\marine\\shaders\\teeth" ||
+       name=="objects\\characters\\prophet\\shaders\\teeth" ||
+       name=="objects\\characters\\dervish\\shaders\\dervish_teeth" ||
+       name=="objects\\characters\\miranda\\shaders\\teeth" ||
+       name=="objects\\characters\\lord_hood\\shaders\\teeth_lord_hood" ||
+       name=="objects\\characters\\jackal\\shaders\\jackal_teethandspikes")
+        return {{255,255,.39f,.05f,.12f},.28f};
+    if(name=="objects\\characters\\brute\\shaders\\elite_skull")return {{255,255,.73f,.04f,.08f},.56f};
+    if(name=="objects\\characters\\miranda\\shaders\\hair_miranda")return {{240,255,.69f,.06f,.14f},.43f};
+    if(name=="scenarios\\shaders\\nature\\trees\\alder_bark")return {{244,244,.91f,.035f,.08f},.78f};
+    if(name=="scenarios\\shaders\\nature\\trees\\palm_frond_a" ||
+       name=="scenarios\\shaders\\nature\\trees\\alder_leaf")return {{237,255,.78f,.05f,.12f},.55f};
+    if(name.starts_with("objects\\characters\\masterchief\\") ||
+       (name.starts_with("objects\\characters\\dervish\\") &&
+        !name.starts_with("objects\\characters\\dervish\\shaders\\dervish_nude_")))return {};
+    if(!(name.starts_with("objects\\characters\\") || name.starts_with("objects\\cinematics\\") ||
+         name.starts_with("objects\\vehicles\\banshee\\") || name.starts_with("objects\\vehicles\\longsword\\") ||
+         name.starts_with("objects\\vehicles\\gravity_throne\\") ||
+         name=="objects\\weapons\\melee\\gravity_hammer\\shaders\\hammer" ||
+         name.starts_with("scenarios\\objects\\covenant\\military\\capital_ship\\") ||
+         name.starts_with("scenarios\\objects\\covenant\\military\\battle_cruiser\\") ||
+         name.starts_with("scenarios\\objects\\forerunner\\industrial\\halo") ||
+         name.starts_with("scenarios\\objects\\solo\\spacestation\\") ||
+         name.starts_with("scenarios\\shaders\\covenant\\military\\") ||
+         name.starts_with("scenarios\\shaders\\forerunner\\industrial\\metals\\") ||
+         name.starts_with("scenarios\\shaders\\human\\military\\metals\\") ||
+         name.starts_with("scenarios\\shaders\\human\\urban\\metals\\") ||
+         name.starts_with("scenarios\\shaders\\solo\\highcharity\\") ||
+         name.starts_with("scenarios\\shaders\\solo\\spacestation\\") ||
+         name=="incompetent\\shaders\\generic_grey"))return {};
+    const auto matte=surface_material_response(material.source_surface_material);
+    switch(material.source_surface_material) {
+    case Class::Metal:return {matte,.29f};
+    case Class::CoatedMetal:return {matte,.235f};
+    case Class::Polished:return {matte,.14f};
+    case Class::Skin:return {matte,.47f};
+    case Class::Lens:return {matte,.105f};
+    case Class::Rubber:return {matte,.76f};
+    case Class::Fabric:return {matte,.79f};
+    case Class::Polymer:return {matte,.49f};
     default:return {};
     }
 }
@@ -169,8 +222,25 @@ inline constexpr std::uint32_t pack_surface_material_response(
         (std::uint32_t(second.normal)<<16)|(std::uint32_t(second.grazing)<<24);
 }
 inline void apply_surface_material_response(const Material& material,SurfaceFamily family,
-    std::array<std::uint32_t,4>& detail,std::array<float,4>& response,CharacterFinish character) {
-    const auto profile=character_response(character);
+    std::array<std::uint32_t,4>& detail,std::array<float,4>& response,CharacterFinish character,
+    std::uint32_t& flags) {
+    auto profile=character_response(character);
+    if(!profile.polished && !uses_terrain_blend(family)) {
+        profile=cinematic_response(material);
+        if(profile.polished) {
+            flags|=cinematic_pbr_flag;
+            // The medal mux uses T2 for coverage and preserves gloss on
+            // surviving texels. Ordinary cutout alpha is coverage only.
+            const bool gloss=family==SurfaceFamily::TextureDetail || family==SurfaceFamily::DynamicDetail ||
+                family==SurfaceFamily::TextureHonorGuard || family==SurfaceFamily::TextureTwoChangeColor ||
+                family==SurfaceFamily::TextureFourChangeColor || family==SurfaceFamily::DynamicOneChangeColor ||
+                family==SurfaceFamily::OpaqueDetail || (flags&(destination_alpha_flag|environment_mask_flag));
+            if(bump_gloss_cutout(family)) {
+                profile.matte.roughness=.76f;
+                profile.polished=.225f;
+            } else if(!gloss || (flags&9u))profile.polished=profile.matte.roughness;
+        }
+    }
     const auto root=profile.polished?profile.matte:surface_material_response(material.source_surface_material);
     auto first=root,second=root;
     if(uses_terrain_blend(family)) {

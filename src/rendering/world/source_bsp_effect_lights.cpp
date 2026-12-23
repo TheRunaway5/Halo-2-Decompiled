@@ -6,6 +6,7 @@
 #include "halo2/source_live_shadow_selection_tu15.hpp"
 #include "halo2/source_campaign_view_tu15.hpp"
 #include "halo2/source_live_shadow_main_inputs_tu15.hpp"
+#include "halo2/native_tu15_command_walk.hpp"
 #include "halo2/source_live_shadow_storage_tu15.hpp"
 #include "halo2/source_live_effect_light_commands_tu15.hpp"
 #include "halo2/source_model_effect_lights.hpp"
@@ -23,6 +24,8 @@
 #include "halo2/native_tu15_render_lighting.hpp"
 #include "halo2/detail/native_tu15_arithmetic_environment.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
+#include "retained_bsp_frustum.hpp"
+#include "source_bsp_sphere_variants.hpp"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -58,8 +61,14 @@ struct SourceBspEffectLights::Impl {
         std::shared_ptr<const MenuWorldSourceSection> raw;
         SourceBspRangeGeometry ranges;
         SourceOpaqueGeometryMetadata metadata;
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+        // Bound after insertion, when the map owns the stable section.
+        std::optional<detail::RetainedBspFrustum> frustum;
+#endif
     };
     std::map<SectionKey,Section> sections;
+    std::uint64_t bsp_culls{},bsp_cull_hits{};
+    std::uint64_t diffuse_builds{},diffuse_hits{},specular_builds{},specular_hits{},diffuse_variants{};
     using ModelKey=std::pair<std::uint32_t,unsigned>;
     struct ModelSection {
         SourceBspRangeGeometry ranges;
@@ -67,10 +76,11 @@ struct SourceBspEffectLights::Impl {
         std::unique_ptr<SourceModelEffectLights> draw;
     };
     std::map<ModelKey,ModelSection> models;
+    MenuWorldSourceBindingCache model_inputs{cache};
     SourceMainFrustumCullTu15 main_frustum;
     std::unique_ptr<pstencil::PointCasterBank> pstencil_casters;
     using MaterialKey=std::tuple<std::uint32_t,std::uint32_t,unsigned,unsigned>;
-    struct Slot {unsigned material;Material authored;MenuWorldSourcePass pass;};
+    struct Slot {unsigned material;detail::BspSphereVariants sphere;MenuWorldSourcePass pass;};
     std::map<MaterialKey,Slot> slots;
     std::set<std::pair<std::uint32_t,std::uint32_t>> preloaded_bsp_shader_lights;
     std::vector<std::uint32_t> resident_model_ids;
@@ -181,10 +191,13 @@ struct SourceBspEffectLights::Impl {
                 for(const auto& [id,definition]:missing)try {
                     EffectLightState state;state.size=1;state.brightness=1;
                     const auto uniforms=source_effect_light_view_uniforms(*definition,state,{},{1,0,0},{0,0,1},{1,1,1,1,1},1,{});
-                    auto prepared=prepare_effect_light_diffuse_material(cache,authored,*definition,uniforms);
+                    std::vector<ResidentSpherePass> resident;
+                    auto prepared=preload_sphere_passes(cache,authored,*definition,uniforms,resident);
                     for(unsigned pass=0;pass<prepared.size();++pass) {
                         const auto slot=unsigned(mesh.materials.size());mesh.materials.push_back(std::move(prepared[pass]));
-                        slots.emplace(MaterialKey{id,shader_id,lod,pass},Slot{slot,authored,load_menu_world_source_pass(cache,shader_id,{lod,12,pass,1})});
+                        slots.emplace(MaterialKey{id,shader_id,lod,pass},Slot{slot,
+                            {authored,resident.at(pass),resident.size()==1},
+                            load_menu_world_source_pass(cache,shader_id,{lod,12,pass,1})});
                     }
                 }catch(const FormatError& e){unavailable.push_back(std::to_string(id)+"/"+std::to_string(shader_id)+": "+e.what());}
                 for(const auto& [id,definition]:missing)try {pstencil_materials.preload(authored,id,*definition);}
@@ -570,6 +583,12 @@ struct SourceBspEffectLights::Impl {
 #endif
     }
     ~Impl() {
+        if(const auto* p=std::getenv("HALO2_NATIVE_CULL_WALK_STATS");p&&*p)
+            std::cerr<<"Native BSP frustum: entries="<<bsp_culls<<" reused="<<bsp_cull_hits<<'\n';
+        if(const auto* p=std::getenv("HALO2_NATIVE_LIGHT_MATERIAL_STATS");p&&*p)
+            std::cerr<<"BSP light materials: diffuse_builds="<<diffuse_builds<<" diffuse_hits="<<diffuse_hits
+                <<" specular_builds="<<specular_builds<<" specular_hits="<<specular_hits
+                <<" diffuse_variants="<<diffuse_variants<<'\n';
         if(const auto* p=std::getenv("HALO2_NATIVE_LARGE_SPHERE_STATS");p&&*p)
             std::cerr<<"Sphere mode0 stats: receivers="<<mode0_receivers<<" entries="<<mode0_entries<<
                 " model_entries="<<mode0_model_entries<<" exhausted="<<mode0_exhausted<<
@@ -614,8 +633,18 @@ struct SourceBspEffectLights::Impl {
             if(unit.words[7]) {
                 transform.emplace();std::memcpy(&*transform,memory.view(unit.words[7],sizeof(Transform)).data(),sizeof(Transform));
             }
-            detail::NativeTu15ArithmeticEnvironment environment(fp);
-            source_bsp_frustum_cull_entry(unit,{&found->second.ranges,true,transform},arena,{0,0,0,0,arena_at},*visibility,entry);
+            static const bool reference=[]{
+                const auto* p=std::getenv("HALO2_REFERENCE_BSP_CULL_REUSE");return p&&*p&&*p!='0';
+            }();
+            ++bsp_culls;
+            if(reference) {
+                detail::NativeTu15ArithmeticEnvironment environment(fp);
+                source_bsp_frustum_cull_entry(unit,{&found->second.ranges,true,transform},arena,{0,0,0,0,arena_at},*visibility,entry);
+            } else {
+                auto& section=found->second;
+                if(!section.frustum)section.frustum.emplace(section.ranges);
+                bsp_cull_hits+=section.frustum->run(unit,arena,arena_at,*visibility,entry,transform,fp);
+            }
             return true;
         };
         main_frustum.run(world,visibility,native_bsp);
@@ -788,10 +817,8 @@ std::vector<EffectLightRawDraw> SourceBspEffectLights::draw(const SourceEffectLi
         else if(!reference_commands)objects->main_commands=[&](SourcePhysicsWorldRuntimeAbi& abi,const std::function<void()>&) {
             i.main_commands_native(objects->world,abi);
         };
-        // The shadow roots' secondary-context40E80 calls can take the same
-        // kernel (HALO2_NATIVE_SHADOW_COMMANDS=1). Whole-World cases exercise
-        // the nonzero mode; this remains opt-in pending a live shadow-root
-        // workload reaching that branch.
+        // The shadow call site's ordinary native route shares its enclosing
+        // store scope. Preserve the older main-context override for comparison.
         static const bool native_shadow_commands=[]{const auto* p=std::getenv("HALO2_NATIVE_SHADOW_COMMANDS");return p && *p;}();
         if(native_shadow_commands && !commands_census && !commands_containment && !commands_oracle && !reference_commands)
             objects->secondary_commands=[&](SourcePhysicsWorldRuntimeAbi& abi,const std::function<void()>&) {
@@ -804,12 +831,25 @@ std::vector<EffectLightRawDraw> SourceBspEffectLights::draw(const SourceEffectLi
                 if(selected)selected(abi,translated);else translated();
                 i.trace_command_banks(objects->world,selector,abi);
             };
+            if(const auto* flag=std::getenv("HALO2_COMMAND_BANKS_TRACE_SHADOW");flag && *flag && *flag!='0') {
+                auto secondary=std::move(objects->secondary_commands);
+                objects->secondary_commands=[&,secondary=std::move(secondary)](SourcePhysicsWorldRuntimeAbi& abi,
+                    const std::function<void()>& translated) {
+                    const auto selector=abi.gp[0];
+                    if(secondary)secondary(abi,translated);
+                    else source_command_frame_site_tu15(objects->world,abi,SourceCommandFrameSiteTu15::shadow);
+                    i.trace_command_banks(objects->world,selector,abi);
+                };
+            }
         }
         if(objects->main_collected)objects->main_collected(admission,objects->main,context);
     }
     i.main_arena=i.units.arena;
     const auto& [lights,receivers]=objects && objects->current_lights?objects->current_lights():
         SourceEffectLightModelViewTu15::CurrentLights{initial_lights,initial_receivers};
+    // The main pass and live-light callbacks above also run for an empty
+    // receiver list. With a validated camera bank there is no further work.
+    if(receivers.empty() && submitting_constants)return output;
     SourceBspPartCommandWorld command_world{i.cluster_commands,i.definition_commands,i.instance_definitions,
         i.materials,current_visibility?std::span<const std::byte>(*current_visibility):std::span<const std::byte>(i.visibility),
         std::int16_t(i.bsp_index),[&](auto datum)->const SourceBspCommandShader&{return i.shaders.at(datum);}};
@@ -971,9 +1011,17 @@ std::vector<EffectLightRawDraw> SourceBspEffectLights::draw(const SourceEffectLi
         // Bind the actual raw source inputs before accepting1CAA0's range
         // continuation. A declaration/program/resource failure is not success.
         std::map<unsigned,MenuWorldSourceBinding> bindings;
-        std::map<unsigned,Material> completed;
+        // One receiver fixes the light definition and the completed C31..39
+        // bank. Its immutable slot identifies the exact shader, LOD and pass.
+        // Commands still bind their own geometry and ranges in source order.
+        struct Completed {
+            Material diffuse;
+            std::optional<std::shared_ptr<const std::vector<EffectLightDraw>>> specular;
+        };
+        std::map<const Impl::Slot*,Completed> completed;
         std::map<unsigned,EffectLightRawDraw> model_bindings;
-        const auto ranges=source_effect_light_ordered_ranges(commands,i.units.units,selected,i.units.arena,
+        std::map<std::pair<unsigned,unsigned>,SourceModelEffectLights::Packet> prepared_models;
+        auto ranges=source_effect_light_ordered_ranges(commands,i.units.units,selected,i.units.arena,
             Impl::light_arena_token,[&](unsigned command,unsigned unit,unsigned vertex_class) {
                 const auto& c=commands.storage.at(command).words;const auto& u=i.units.units.at(unit);
                 if(u.words[1]!=0xffffffffu) {
@@ -998,16 +1046,27 @@ std::vector<EffectLightRawDraw> SourceBspEffectLights::draw(const SourceEffectLi
                     input.raster.regions[0]={viewport[1],viewport[0],viewport[3],viewport[2]};
                     const auto depth=menu_world_depth_clip_planes({.015625f,1024.f,MenuWorldDepthBoundary::none,0,false});
                     input.clip_range={0,16777215.f,depth.minimum_w,depth.maximum_w};input.fog_parameters={1,1};
+                    if(objects->deferred_lights) {
+                        if(auto packet=section.draw->prepare(input,i.model_inputs)) {
+                            prepared_models.emplace(std::pair{command,vertex_class},std::move(*packet));
+                            return SourceOpaqueRangeGeometry{&section.ranges,true};
+                        }
+                    }
                     model_bindings.emplace(command,section.draw->draw(input));
                     return SourceOpaqueRangeGeometry{&section.ranges,true};
                 }
                 const auto& section=i.sections.at(i.key(u));
                 const auto slot=i.slots.find({light->definition_identity,c[2],(c[5]>>8)&255u,c[5]&255u});
                 if(slot==i.slots.end())throw FormatError("Selected BSP light material was not admitted during preload");
-                auto prepared=prepare_effect_light_diffuse_material(i.cache,slot->second.authored,*light->definition,uniforms);
-                const auto pass_index=c[5]&255u;if(pass_index>=prepared.size())throw FormatError("Selected BSP light pass missing");
-                auto& material=completed.emplace(command,std::move(prepared[pass_index])).first->second;
-                const auto source_constants=source_effect_light_raw_constants(constants,material);
+                const auto [at,first]=completed.try_emplace(&slot->second);
+                if(first) {
+                    const bool deferred=objects && objects->deferred_lights && !objects->light_commands &&
+                        !objects->light_command_observer && !objects->completed_campaign_main;
+                    at->second.diffuse=slot->second.sphere.complete(i.cache,*light->definition,uniforms,
+                        deferred,&i.diffuse_variants);
+                    ++i.diffuse_builds;
+                } else ++i.diffuse_hits;
+                const auto source_constants=source_effect_light_raw_constants(constants,at->second.diffuse);
                 const auto part=c[3]&255u;const auto topology=source_effect_light_part_ranges(u,section.ranges,part,i.units.arena,Impl::light_arena_token).topology;
                 const bool instance=u.words[0]&0x1000u;
                 MenuWorldSourceOwner owner{instance?MenuWorldSourceOwnerKind::bsp_instance:MenuWorldSourceOwnerKind::bsp_cluster,section.raw->owner_datum(),instance?(u.words[3]>>18&2047u):section.raw->section(),{}};
@@ -1017,9 +1076,14 @@ std::vector<EffectLightRawDraw> SourceBspEffectLights::draw(const SourceEffectLi
                 return SourceOpaqueRangeGeometry{&section.ranges,true};
             });
         MenuWorldRasterContext raster;raster.viewport_reset(surface);raster.game_initialize_offset();raster.layer_begin(MenuWorldRasterLayer::sphere_diffuse_12);
-        for(const auto& range:ranges) {
+        for(auto& range:ranges) {
             const auto& c=commands.storage.at(range.command).words;const auto& u=i.units.units.at(range.unit);
             if(u.words[1]!=0xffffffffu) {
+                if(auto prepared=prepared_models.find({range.command,range.vertex_class});prepared!=prepared_models.end()) {
+                    objects->deferred_lights->add(output.size(),prepared->second,std::move(range.selected.ranges),
+                        runtime.identity,light->definition_identity,runtime.position);
+                    continue;
+                }
                 const auto& bound=model_bindings.at(range.command);
                 for(const auto& indices:range.selected.ranges) {
                     auto packet=bound;packet.light_identity=runtime.identity;packet.light_definition=light->definition_identity;
@@ -1032,7 +1096,7 @@ std::vector<EffectLightRawDraw> SourceBspEffectLights::draw(const SourceEffectLi
                 continue;
             }
             const auto& slot=i.slots.at({light->definition_identity,c[2],(c[5]>>8)&255u,c[5]&255u});
-            const auto& bound=bindings.at(range.command);const auto& completed_material=completed.at(range.command);
+            const auto& bound=bindings.at(range.command);auto& material=completed.at(&slot);
             raster.entry_begin(menu_world_raster_entry_from_source_flags(u.words[0],false,false));
             auto packet=raster.snapshot({MenuWorldRasterPrimitive::ordinary_triangles,MenuWorldRasterPolygon::fill,std::array<std::int32_t,2>{1,1},true});raster.entry_end();
             // The view owns the original player rectangle. The raw vertex
@@ -1043,14 +1107,17 @@ std::vector<EffectLightRawDraw> SourceBspEffectLights::draw(const SourceEffectLi
             for(const auto& indices:range.selected.ranges) {
                 auto draw=bound.draw();draw.range=indices;
                 auto binding=menu_world_source_binding_class(i.cache,bound.owner(),std::move(draw),bound.vertex_shader(),range.vertex_class,bound.constants());
-                auto completed_draw=source_effect_light_raw_draw(slot.material,completed_material,slot.pass,std::move(binding),packet,
+                auto completed_draw=source_effect_light_raw_draw(slot.material,material.diffuse,slot.pass,std::move(binding),packet,
                     {0,16777215.f,depth.minimum_w,depth.maximum_w},{1,1});
                 completed_draw.light_identity=runtime.identity;completed_draw.light_definition=light->definition_identity;
                 completed_draw.point_light_position=runtime.position;
                 completed_draw.pstencil_casts_shadow=pstencil::shadow_casting_part(
                     completed_draw.source.draw().geometry->parts().at(completed_draw.source.draw().part).type);
-                completed_draw.pstencil_specular=i.pstencil_materials.complete(c[2],(c[5]>>8)&255u,
-                    light->definition_identity,uniforms);
+                if(!material.specular) {
+                    material.specular=i.pstencil_materials.complete(c[2],(c[5]>>8)&255u,light->definition_identity,uniforms);
+                    ++i.specular_builds;
+                } else ++i.specular_hits;
+                completed_draw.pstencil_specular=*material.specular;
                 output.push_back(std::move(completed_draw));
             }
         }

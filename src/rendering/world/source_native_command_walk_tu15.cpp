@@ -42,7 +42,7 @@ struct SiteStats {
 struct Stats {
     SiteStats light_site,shadow_site;
     std::atomic<std::uint64_t> frames{},geometry{},parts{},emits{};
-    std::atomic<std::uint64_t> packet_batches{},bank_batches{};
+    std::atomic<std::uint64_t> packet_batches{},bank_batches{},plane_inspections{},plane_reuses{};
     std::atomic<std::uint64_t> material_prefixes{},material_rows{},shader_hits{};
     std::atomic<std::uint64_t> native_parts{},reference_parts{},residual_parts{},model_parts{},plane_hits{},comparisons{},mismatches{};
     std::atomic<std::uint64_t> native_emits{},reference_emits{},residual_emits{},bank_appends{},transparent_appends{};
@@ -54,8 +54,13 @@ struct Stats {
     ~Stats(){
         if(const auto* v=std::getenv("HALO2_NATIVE_MATERIAL_PREFIX_STATS");v&&*v)
             std::cerr<<"Native3BAA0 prefixes: walks="<<material_prefixes<<" candidates="<<material_rows<<" shader_hits="<<shader_hits<<'\n';
-        if(const auto* v=std::getenv("HALO2_NATIVE_COMMAND_STORE_BATCH_STATS");v&&*v)
+        if(const auto* v=std::getenv("HALO2_NATIVE_COMMAND_STORE_BATCH_STATS");v&&*v) {
+            if(auto* fields=detail::command_field_counts())
+                std::cerr<<"Native40E80 command fields: planes="<<fields->planes
+                    <<" banks="<<fields->banks<<" transparent="<<fields->transparent<<'\n';
             std::cerr<<"Native40E80 store batches: packets="<<packet_batches<<" banks="<<bank_batches<<'\n';
+            std::cerr<<"Native40E80 plane storage: inspected="<<plane_inspections<<" reused="<<plane_reuses<<'\n';
+        }
         if(const auto* v=std::getenv("HALO2_NATIVE_COMMAND_SITE_STATS");v&&*v) {
             light_site.report("light");shadow_site.report("shadow");
         }
@@ -85,6 +90,15 @@ struct Stats {
     }
 };
 Stats& stats(){static Stats s;return s;}
+bool flag_set(const char* key) {const char* p=std::getenv(key);return p && *p;}
+bool reference_memory_calls() {
+    static const bool enabled=flag_set("HALO2_REFERENCE_WORLD_MEMORY_CALLS");
+    return enabled;
+}
+bool walk_stats() {
+    static const bool enabled=flag_set("HALO2_NATIVE_COMMAND_WALK_STATS");
+    return enabled;
+}
 void invoke(PhysicsLiveWorldTu15& world,std::uint32_t entry,SourcePhysicsContactRuntimeAbi& abi,NativeTu15PhysicsFrameFp& arithmetic) {
     abi.x87_status=arithmetic.status;
     abi.floating_point=SourcePhysicsFactoryFloatingPoint{arithmetic.control_word,arithmetic.mxcsr};
@@ -101,6 +115,7 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
     static const bool material_reference=enabled("HALO2_REFERENCE_MATERIAL_SELECTION");
     static const bool reference_prefix=enabled("HALO2_REFERENCE_MATERIAL_PREFIX");
     static const bool prefix_stats=enabled("HALO2_NATIVE_MATERIAL_PREFIX_STATS");
+    static const bool material_stats=flag_set("HALO2_NATIVE_MATERIAL_SELECTION_STATS");
     auto& counters=stats().selection;
     if(reference) {++counters.reference;return false;}
     const auto residual=[&] {++counters.residual;return false;};
@@ -141,7 +156,11 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
         SourceRuntimeNativeWriteRange{output,bytes}};
     const auto writes=std::span(ranges).first(bytes?2u:1u);
 
-    std::vector<SourceOpaqueSortRecord> descriptors(limit-first);
+    // Keep allocation failures ahead of the first source store. Grow only
+    // at a new high-water mark and never keep a view across a child call.
+    // Every selected row is overwritten by the complete live sort record.
+    thread_local std::vector<SourceOpaqueSortRecord> descriptors;
+    if(descriptors.size()<limit-first)descriptors.resize(limit-first);
     const auto select=[&](SourcePhysicsContactRuntimeAbi& result) {
         auto child=result;
         std::uint32_t accepted=0;
@@ -164,10 +183,12 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
                 // Only ECX and EDX survive the selector epilogue. A later
                 // callback gets its complete register file from its own row.
                 child.gp[1]=category;child.gp[2]=prefix.shader;
-                stats().material_native+=prefix.candidates();
-                stats().material_accepted+=accepted;
-                if(prefix.class_rejected)stats().material_class_rejected+=prefix.class_rejected;
-                if(prefix.post_rejected)stats().material_post_rejected+=prefix.post_rejected;
+                if(material_stats) {
+                    stats().material_native+=prefix.candidates();
+                    stats().material_accepted+=accepted;
+                    if(prefix.class_rejected)stats().material_class_rejected+=prefix.class_rejected;
+                    if(prefix.post_rejected)stats().material_post_rejected+=prefix.post_rejected;
+                }
             }
             if(prefix_stats) {
                 ++stats().material_prefixes;stats().material_rows+=prefix.candidates();
@@ -208,13 +229,17 @@ bool source_native_command_selection_3baa0(PhysicsLiveWorldTu15& world,SourcePhy
                     }
                     child.gp[0]=selected->accepted;
                     child.gp[4]+=0x20u;
-                    ++stats().material_native;
-                    if(selected->accepted)++stats().material_accepted;
-                    else if(selected->class_rejected)++stats().material_class_rejected;
-                    else ++stats().material_post_rejected;
+                    if(material_stats) {
+                        ++stats().material_native;
+                        if(selected->accepted)++stats().material_accepted;
+                        else if(selected->class_rejected)++stats().material_class_rejected;
+                        else ++stats().material_post_rejected;
+                    }
                 } else {
-                    ++stats().material_reference;
-                    if(!material_reference)++stats().material_residual;
+                    if(material_stats) {
+                        ++stats().material_reference;
+                        if(!material_reference)++stats().material_residual;
+                    }
                     world.run_actual(target,child);
                 }
                 if(child.gp[4]!=stack-0x1cu)throw FormatError("Native3BAA0 selector escaped its original call frame");
@@ -378,13 +403,18 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
     // while this frame's source call runs. Taking it once avoids two
     // call-gate mutex operations per access per part. HALO2_REFERENCE_WORLD_MEMORY_CALLS=1
     // keeps one accessor call per use.
-    static const bool reference_memory_calls=[]{const auto* p=std::getenv("HALO2_REFERENCE_WORLD_MEMORY_CALLS");return p&&*p;}();
-    SourceRuntimeMemory *const cached_memory=reference_memory_calls?nullptr:&world.memory();
+    SourceRuntimeMemory *const cached_memory=reference_memory_calls()?nullptr:&world.memory();
     const auto bank=[&world,cached_memory]()->SourceRuntimeMemory& {return cached_memory?*cached_memory:world.memory();};
     static const bool reference_part=[]{const auto* p=std::getenv("HALO2_REFERENCE_PART_PREPARE");return p&&*p;}();
     static const bool oracle_part=[]{const auto* p=std::getenv("HALO2_PART_PREPARE_ORACLE");return p&&*p;}();
     static const bool reference_emit=[]{const auto* p=std::getenv("HALO2_REFERENCE_COMMAND_EMIT");return p&&*p&&*p!='0';}();
+    static const bool reference_planes=[]{const auto* p=std::getenv("HALO2_REFERENCE_COMMAND_PLANE_STORAGE");return p&&*p&&*p!='0';}();
     static const bool batch_stats=[]{const auto* p=std::getenv("HALO2_NATIVE_COMMAND_STORE_BATCH_STATS");return p&&*p;}();
+    static const bool reference_rows=flag_set("HALO2_REFERENCE_COMMAND_PART_ROWS");
+    static const bool part_stats=flag_set("HALO2_NATIVE_PART_PREPARE_STATS");
+    static const bool emit_stats=flag_set("HALO2_NATIVE_COMMAND_EMIT_STATS");
+    static const bool group_stats=flag_set("HALO2_NATIVE_TRANSPARENT_COLLECTION_STATS");
+    const bool count_group=group && group_stats;
     // 40E80's pure staging helpers read this exact retained bank. Packet
     // overlays only access staged bytes or this same provider. Every store,
     // callback and residual child remains outside the shorter FP scopes.
@@ -393,40 +423,58 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
         !detail::reference_command_x87_scope() && !source_execution_inputs(*cached_memory)?
         Arithmetic::RetainedSse:Arithmetic::Full;
     if(arithmetic_policy!=Arithmetic::RetainedSse || reference_part || reference_emit)publication=nullptr;
-    if(publication)s.finish_stores=[publication]{publication->release();};
-    s.prepare_45cd0=[&world,bank,packet,frame,group,admitted_store_memory,arithmetic_policy,publication,
+    if(publication) {
+        s.finish_stores=[publication]{publication->release();};
+        if(!reference_rows)s.prepared_parts=&publication->prepared_parts();
+    }
+    s.prepare_45cd0=[&world,bank,packet,frame,count_group,admitted_store_memory,arithmetic_policy,publication,
         planes=std::optional<SourceLiveShadowStorageTu15>{}]
         (auto unit,auto part,auto matrix,auto& arithmetic) mutable {
-        ++stats().parts;
-        if(group)++stats().group_parts;
+        if(walk_stats())++stats().parts;
+        if(count_group)++stats().group_parts;
         const auto actual=[&] {
             if(publication)publication->release();
-            ++stats().reference_parts;auto abi=frame(0x45cd0u,std::array{part,matrix});
+            if(part_stats)++stats().reference_parts;
+            auto abi=frame(0x45cd0u,std::array{part,matrix});
             abi.gp[0]=packet;abi.gp[1]=unit;invoke(world,0x45cd0u,abi,arithmetic);return (abi.gp[0]&255u)!=0;
         };
-        const auto residual=[&] {++stats().residual_parts;if(group)++stats().group_residual_parts;return actual();};
+        const auto residual=[&] {
+            if(part_stats)++stats().residual_parts;
+            if(count_group)++stats().group_residual_parts;
+            return actual();
+        };
         if(reference_part)return actual();
 #if !(defined(__i386__) || defined(__x86_64__)) || defined(_MSC_VER)
         return residual();
 #else
         const auto before_fp=arithmetic;std::array<std::byte,44> initial{};bank().read(packet,initial);
         std::optional<NativeTu15PartPacket45cd0> result;
+        std::optional<std::uint32_t> parts;
         bool model{};
         try {
             const auto at=0x4c6958u+32u*std::uint32_t(std::bit_cast<std::int16_t>(std::uint16_t(unit)));
             std::uint32_t datum{};bank().read(at+4u,std::as_writable_bytes(std::span(&datum,1)));model=datum!=0xffffffffu;
             if(!model) {
-                // Revalidation runs the active backing and permission guards.
-                if(publication)publication->release();
-                if(!planes)planes=source_live_shadow_storage_frame_tu15(world);
-                else source_live_shadow_storage_validate_tu15(bank(),*planes);
+                if(!reference_planes && planes && publication && publication->planes_current(*planes)) {
+                    if(batch_stats)++stats().plane_reuses;
+                } else {
+                    // Guards and callbacks must run outside the packet lease.
+                    if(publication)publication->release();
+                    if(!planes)planes=source_live_shadow_storage_frame_tu15(world);
+                    else source_live_shadow_storage_validate_tu15(bank(),*planes);
+                    if(batch_stats)++stats().plane_inspections;
+                }
             }
-            result=detail::command_part_prepare(bank(),unit,part,matrix,initial,arithmetic,arithmetic_policy,packet);
+            result=detail::command_part_prepare(bank(),unit,part,matrix,initial,arithmetic,arithmetic_policy,packet,
+                publication && !reference_rows?&parts:nullptr);
         }catch(const std::invalid_argument&) {arithmetic=before_fp;return residual();}
          catch(const std::out_of_range&) {arithmetic=before_fp;return residual();}
-        ++stats().native_parts;if(group)++stats().group_native_parts;
-        if(model)++stats().model_parts;
-        else if(result->accepted&&result->bytes[0x14]!=std::byte{})++stats().plane_hits;
+        if(count_group)++stats().group_native_parts;
+        if(part_stats) {
+            ++stats().native_parts;
+            if(model)++stats().model_parts;
+            else if(result->accepted&&result->bytes[0x14]!=std::byte{})++stats().plane_hits;
+        }
         if(oracle_part) {
             const auto native_fp=arithmetic;arithmetic=before_fp;const auto accepted=actual();
             std::array<std::byte,44> original{};bank().read(packet,original);++stats().comparisons;
@@ -437,7 +485,7 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
             return accepted;
         }
         if(publication) {
-            if(publication->packet(*result)) {
+            if(publication->packet(*result,parts)) {
                 if(batch_stats)++stats().packet_batches;
                 return true;
             }
@@ -448,30 +496,39 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
         return result->accepted;
 #endif
     };
-    s.emit_41030=[&world,bank,frame,group,admitted_store_memory,arithmetic_policy,publication]
+    s.emit_41030=[&world,bank,frame,count_group,admitted_store_memory,arithmetic_policy,publication]
         (const NativeTu15CommandEmitArgs& args,NativeTu15PhysicsFrameFp& arithmetic) {
-        ++stats().emits;
-        if(group)++stats().group_emits;
+        if(walk_stats())++stats().emits;
+        if(count_group)++stats().group_emits;
         const auto actual=[&] {
             if(publication)publication->release();
-            ++stats().reference_emits;
+            if(emit_stats)++stats().reference_emits;
             auto abi=frame(0x41030u,std::array{args.mode,args.coverage,args.packet,args.shader,args.grouped,args.mask,args.add});
             abi.gp[1]=args.part;abi.gp[2]=args.unit;invoke(world,0x41030u,abi,arithmetic);
         };
-        const auto residual=[&] {++stats().residual_emits;if(group)++stats().group_residual_emits;actual();};
+        const auto residual=[&] {
+            if(emit_stats)++stats().residual_emits;
+            if(count_group)++stats().group_residual_emits;
+            actual();
+        };
         if(reference_emit){actual();return;}
         auto pending_fp=arithmetic;
         std::optional<NativeTu15CommandEmitStores> pending;
         try {
-            pending=detail::command_emit(bank(),args,pending_fp,arithmetic_policy);
+            pending=detail::command_emit(bank(),args,pending_fp,arithmetic_policy,
+                publication?publication->prepared_parts():std::nullopt);
         } catch(const std::invalid_argument&) {residual();return;}
           catch(const std::out_of_range&) {residual();return;}
         if(publication && !pending->rows().empty()) {
+            if(publication->transparent(pending->rows())) {
+                if(emit_stats){++stats().transparent_appends;++stats().native_emits;}
+                arithmetic=pending_fp;return;
+            }
             if(publication->banks(pending->rows())) {
                 const auto appends=pending->rows().size()/9u;
                 if(batch_stats)stats().bank_batches+=appends;
-                stats().bank_appends+=appends;
-                arithmetic=pending_fp;++stats().native_emits;return;
+                if(emit_stats){stats().bank_appends+=appends;++stats().native_emits;}
+                arithmetic=pending_fp;return;
             }
             publication->release();
         }
@@ -480,10 +537,15 @@ NativeTu15CommandPartServices part_services(PhysicsLiveWorldTu15& world,std::uin
         for(const auto& store:pending->rows())bank().validate_mutable_view(store.address,store.width);
         for(const auto& store:pending->rows()) {
             publish_part_store(world,admitted_store_memory,store.address,store.value,store.width);
-            if(store.instruction==0x3ba38u) {++stats().bank_appends;if(group)++stats().group_appends;}
-            if(store.instruction==0x1e2d0u)++stats().transparent_appends;
+            if(store.instruction==0x3ba38u) {
+                if(emit_stats)++stats().bank_appends;
+                if(count_group)++stats().group_appends;
+            }
+            if(emit_stats && store.instruction==0x1e2d0u)++stats().transparent_appends;
         }
-        arithmetic=pending_fp;++stats().native_emits;if(group)++stats().group_native_emits;
+        arithmetic=pending_fp;
+        if(emit_stats)++stats().native_emits;
+        if(count_group)++stats().group_native_emits;
     };
     return s;
 }
@@ -500,13 +562,21 @@ NativeTu15PhysicsFrameFp source_native_command_frame_tu15(PhysicsLiveWorldTu15& 
     world.prepare_source_call(retained);
     static const bool reference=[]{const auto* p=std::getenv("HALO2_REFERENCE_RENDER_PREPARE");return p&&*p;}();
     static const bool scalar=[]{const auto* p=std::getenv("HALO2_REFERENCE_COMMAND_STORE_BATCHES");return p&&*p&&*p!='0';}();
-    detail::CommandPublication publication(admitted_store_memory,camera_receipts,packet);
+    static const bool prepare_stats=flag_set("HALO2_NATIVE_RENDER_PREPARE_STATS");
+    // Only 44AB0 uses this publication. It releases before a residual child,
+    // an unbatched write, a callback or a queue producer can replace backing.
+    detail::CommandPublication publication(admitted_store_memory,camera_receipts,packet,true);
     NativeTu15CommandFrameServices s;
     s.parts=part_services(world,packet,[&world](auto,std::span<const std::uint32_t> args) {
         return world.prepare_source_call(args);
     },false,admitted_store_memory,admitted_store_memory && !reference && !scalar?&publication:nullptr);
     s.parts.geometry_449d0=[&](auto unit,auto owner,auto& arithmetic) {
-        ++stats().geometry;
+        if(walk_stats())++stats().geometry;
+        // 44AB0 always passes request=0. Its native lookup cannot enter
+        // the resource owner. Use the enclosing World bank directly unless
+        // diagnostics require the geometry service or individual call gates.
+        if(!reference && admitted_store_memory && !reference_memory_calls() && !prepare_stats)
+            return native_tu15_render_geometry_449d0(*admitted_store_memory,unit,0,std::uint8_t(owner),arithmetic);
         if(!reference)return source_native_render_geometry_tu15(world,unit,0,std::uint8_t(owner),arithmetic);
         auto abi=world.prepare_source_call(std::array{owner});
         abi.gp[0]=unit;abi.gp[2]=0;invoke(world,0x449d0u,abi,arithmetic);return abi.gp[0];
@@ -522,7 +592,9 @@ NativeTu15PhysicsFrameFp source_native_command_frame_tu15(PhysicsLiveWorldTu15& 
     s.producer_42090=[&](auto& arithmetic){queue_sections(world,QueueProducer::camouflage,0,arithmetic);};
     s.producer_42750=[&](auto mask,auto& arithmetic){queue_sections(world,QueueProducer::sections,mask,arithmetic);};
     s.producer_41630=[&](auto& arithmetic){no_args(0x41630u,arithmetic);};
-    native_tu15_command_frame_40e80(world.memory(),selector,fp,s);++stats().frames;return fp;
+    native_tu15_command_frame_40e80(world.memory(),selector,fp,s);
+    if(walk_stats())++stats().frames;
+    return fp;
 }
 
 void source_command_frame_site_tu15(PhysicsLiveWorldTu15& world,SourcePhysicsContactRuntimeAbi& call,

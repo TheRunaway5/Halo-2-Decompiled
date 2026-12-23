@@ -8,11 +8,12 @@ REGIONS=((0x61000000,16384),(0x62000000,4096))
 INPUTS=('include/halo2/native_tu15_sphere_frustum_kernel.hpp','src/rendering/native_tu15_sphere_frustum_abi.hpp','tests/native_tu15_sphere_frustum_tests.cpp','include/halo2/native_tu15_sphere_frustum_value.hpp','tests/native_tu15_sphere_frustum_value_reference.inc','src/rendering/world/source_visibility.cpp','include/halo2/source_visibility.hpp','tools/validate_native_sphere_frustum_tu15.py','src/physics/runtime/native_tu15_raw_x87_scope.hpp','src/physics/runtime/physics_contact_runtime_internal.hpp','src/physics/runtime/physics_world_runtime_internal.hpp','src/physics/runtime/physics_step_internal.hpp','src/physics/runtime/physics_solver_internal.hpp','tools/native_sphere_frustum_replacements.py','src/rendering/effects/source_effect_particle_draw_tu15_generated.cpp')
 INPUTS+=('cmake/NativeTu15SphereFrustum.cmake','tools/specialize_native_operands.py','tools/generate_physics_live_support_tu15.py','tools/native_selected_operand_binding.py','tools/validate_native_tu15_prt_helpers.py','tools/observe_native_campaign_ai_vector_math_tu15.cpp')
 INPUTS+=('src/physics/runtime/native_tu15_sse_mmx_scope.hpp','tools/native_sphere_frustum_mmx_original.py')
+INPUTS+=('include/halo2/physics_contact_record.hpp','include/halo2/physics_contact_runtime.hpp','tools/generated_routine_ownership.py')
 def prepare(scratch,unit,require_binding):
  import native_sphere_frustum_replacements as binding
  from generated_routine_ownership import function_bodies
  from specialize_native_operands import specialize
- body=lambda source:next(b for signature,b in function_bodies(source)if int(signature[1],16)==0x184690)
+ body=lambda source:next(b for signature,b in function_bodies(source)if signature[1]=='184690')
  current=body(unit);original=binding.canonical_body(current);bound=binding.replace_sphere_frustum(unit)
  if require_binding and bound!=unit:raise ValueError('Production sphere/frustum binding missing')
  if binding.replace_sphere_frustum(bound)!=bound:raise ValueError('Nonidempotent sphere binding')
@@ -50,6 +51,11 @@ def semantic_mutants(scratch,command,fixture,env,mmx=False):
   ('plane4-containment',kernel,'{0u,1u,2u,3u,5u}','{0u,1u,2u,3u,4u,5u}'),
   ('plane5-multiply-order',kernel,'frame.multiply(d.scratch,normal)','frame.multiply(normal,d.scratch)'),
   ('pre-read-publication',adapter,'complete(d);const auto axis=d.axis','const auto axis=d.axis'),
+  ('grouped-center-offset',adapter,'case Read::center_z:return load(center+8u);','case Read::center_z:return load(center+4u);'),
+  ('grouped-plane-register',adapter,'x[accumulator_register(d.plane)]=d.accumulator;','x[accumulator_register(d.plane)]=d.scratch;'),
+  ('grouped-direct-offset',adapter,'page->bytes+(address&4095u)','page->bytes+(address&4092u)'),
+  ('grouped-cursor-alias',adapter,' || overlaps(pc,sizeof *pc,&s_,sizeof s_)',''),
+  ('grouped-silent-hook',adapter,'!native_raw_x87_detail::skip_hook<Before>() || reference_inputs()','reference_inputs()'),
   ('unprotected-provider',adapter,'scope_.io([&]{s_.memory.read(address,bytes);});','s_.memory.read(address,bytes);'),
   ('rejection-flags',adapter,'s_.gp[0]=s_.flags.logic(0,4)','s_.gp[0]=0'),
   ('cached-clear-guard-removed',adapter,'if(!s.services.instruction&&(s.instruction_cursor||s.literal_service_sites))return false;','(void)0;'))
@@ -73,7 +79,7 @@ def semantic_mutants(scratch,command,fixture,env,mmx=False):
  return results
 def corpus():
  rng=random.Random(0x184690);rows=[];live=('0000000000000080ff3f','00000000000000000080','35c26821a2da0fc90040','45230100000000c0ff7f','01000000000000000000','00000000000000800040','00000000000000000000','0000000000000080ffbf')
- for family in range(25):
+ for family in range(26):
   for variant in range(12):
    n=len(rows);banks=[bytearray(rng.randbytes(size))for _,size in REGIONS];frustum=0x61000100+n%4;center=0x61001000+n%4;sp=0x62000800+n%4
    def put(at,v):
@@ -86,6 +92,14 @@ def corpus():
    elif family<6:bounds[(family-3)*2]=2.
    elif family<12:planes[family-6][3]=-2.
    elif family<18:planes[family-12][3]=0.
+   elif family==25:
+    # With round-to-nearest, (Z + Y) + X gives 0.5, while (Y + X) + Z
+    # gives 0.5000011324882507 and culls. Exercise all six planes.
+    point=[128.,-128.,0.8660274]
+    radius=f32(0.5)
+    bounds=[-256.,256.]*3
+    planes=[[0.,0.,1.,128.]for _ in range(6)]
+    planes[variant%6]=[0.5773502588272095]*3+[0.]
    for axis,v in enumerate(point):put(center+axis*4,f32(v))
    for i,v in enumerate(bounds):put(frustum+0x60+i*4,f32(v))
    for i,p in enumerate(planes):
@@ -133,7 +147,7 @@ def main():
  if hashlib.sha256(reference.encode()).hexdigest()!=binding.PUBLIC_PIN:raise ValueError('World native-native reference body drift')
  from generated_routine_ownership import function_bodies
  unit=(ROOT/'src/rendering/effects/source_effect_particle_draw_tu15_generated.cpp').read_text()
- canonical=next(body for signature,body in function_bodies(unit)if int(signature[1],16)==0x184690)
+ canonical=next(body for signature,body in function_bodies(unit)if signature[1]=='184690')
  if hashlib.sha256(binding.canonical_body(canonical).encode()).hexdigest()!=binding.BODY_PIN:raise ValueError('Complete original classifier source body drift')
  rejected=prepare(scratch,unit,args.require_binding)
  sys.path.insert(0,str(ROOT/'tools/reference/halo2-decompiled/tools'));from xbe import Xbe
@@ -170,6 +184,8 @@ def main():
   mmx_authorities.append(mmx_authority);rows+=mmx_rows;physical['cases']+=mmx['cases']
  for row,observed in zip(rows,physical['cases'],strict=True):
   row.update({key:observed[key]for key in('boundary_gp','boundary_eflags','boundary_xmm','after_fp','reads','calls')});row['expected_pc']=observed['boundary']['instruction']if row.get('fault')else(0x184874 if observed['boundary_gp'][0]==0 else 0x18489f)
+  if row['name']=='family-25-variant-0' and row['boundary_gp'][0]!=1:
+   raise ValueError('Original rounded plane boundary no longer intersects')
   for call in row['calls']:
    assert call.pop('arguments')==[]
   assert observed['live_x87_unchanged']and not observed['writes']
@@ -180,6 +196,10 @@ def main():
  result=subprocess.run(cmd,capture_output=True,text=True)
  if result.returncode:raise ValueError('Sphere compile failed: '+result.stderr[:7000])
  env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0');env.pop('HALO2_REFERENCE_SPHERE_FRUSTUM',None)
+ env.pop('HALO2_REFERENCE_SPHERE_FRUSTUM_INPUTS',None)
+ env.pop('HALO2_REFERENCE_SCOPED_ACCESS',None)
+ env.pop('HALO2_SPHERE_FRUSTUM_MMX_CANDIDATE',None)
+ env.pop('HALO2_SPHERE_FRUSTUM_REFERENCE_TEST',None)
  if args.mmx_candidate:env['HALO2_SPHERE_FRUSTUM_MMX_CANDIDATE']='1'
  cached_clear=subprocess.run([str(binary),'--cached-clear',str(fixture)],capture_output=True,text=True,env=env)
  if cached_clear.returncode:

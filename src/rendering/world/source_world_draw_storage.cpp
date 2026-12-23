@@ -77,6 +77,7 @@ struct SourceWorldDrawStorage::Impl {
             VkDescriptorPoolCreateInfo create{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
             create.maxSets=std::uint32_t(requested);create.poolSizeCount=3;create.pPoolSizes=sizes;
             check(vkCreateDescriptorPool(context.device,&create,nullptr,&pool),"create queued world descriptor pool");
+            if(context.descriptor_stats)++context.descriptor_stats->pools;
         } catch(...) {
             clear_uploads();
             throw;
@@ -87,6 +88,7 @@ struct SourceWorldDrawStorage::Impl {
         reserve(count);
         if(!context.reuse_descriptor_sets) {
             check(vkResetDescriptorPool(context.device,pool,0),"reset retired world descriptors");
+            if(context.descriptor_stats)++context.descriptor_stats->resets;
             sets.clear();initialized_sets=0;
         }
         if(sets.size()>=count)return;
@@ -97,6 +99,10 @@ struct SourceWorldDrawStorage::Impl {
         VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         allocation.descriptorPool=pool;allocation.descriptorSetCount=std::uint32_t(missing);allocation.pSetLayouts=layouts.data();
         check(vkAllocateDescriptorSets(context.device,&allocation,added.data()),"allocate queued world descriptors");
+        if(auto *stats=context.descriptor_stats) {
+            ++stats->allocation_calls;
+            stats->allocated_sets+=missing;
+        }
         sets.insert(sets.end(),added.begin(),added.end());
     }
     std::span<const VkDescriptorSet> upload(std::span<const SourceWorldDrawUpload> draws) {
@@ -165,6 +171,11 @@ struct SourceWorldDrawStorage::Impl {
                 }
                 vkUpdateDescriptorSets(context.device,3,image_writes,0,nullptr);
             }
+        }
+        if(auto *stats=context.descriptor_stats) {
+            ++stats->uploads;
+            stats->uploaded_sets+=draws.size();
+            stats->reused_sets+=std::min(initialized_sets,draws.size());
         }
         initialized_sets=std::max(initialized_sets,draws.size());
         return std::span<const VkDescriptorSet>(sets).first(draws.size());

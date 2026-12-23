@@ -10,6 +10,7 @@
 #include "halo2/source_effect_location.hpp"
 #include "halo2/particle_movement.hpp"
 #include "halo2/particle_collision.hpp"
+#include "halo2/first_person_particle_pose.hpp"
 #include <memory>
 
 namespace halo2 {
@@ -122,6 +123,7 @@ public:
   void stage_pose(std::uint32_t weapon,const Markers &,const MuzzleEffectView &);
   // Retained object attachment: repeat flag2, zero initial interval, and
   // current completed object-function scalars. It owns a separate lifetime.
+  bool attachment_requires_gameplay(std::uint32_t effect) const;
   std::uint32_t attachment(std::uint32_t effect,std::uint32_t weapon,std::uint32_t tick,SourceEffectControls,bool enabled=true);
   std::uint32_t attachment(std::uint32_t effect,std::uint32_t weapon,std::uint32_t tick,
       SourceEffectControls,bool enabled,std::uint32_t authored_marker_alias);
@@ -136,8 +138,25 @@ public:
   std::vector<std::uint32_t> marker_names(std::uint32_t effect) const;
   struct Sound {EffectSoundCue cue;std::uint32_t owner{};std::optional<Vec3> position;};
   std::vector<Sound> take_sounds();
+  // Acquire while the completed emitter chains belong to this executor.
+  // The display can then apply its final first-person pose independently,
+  // including after the source instances or their owner have retired.
+  class PresentationInput {
+  public:
+    ~PresentationInput();
+    PresentationInput(PresentationInput &&) noexcept;
+    PresentationInput &operator=(PresentationInput &&) noexcept;
+    std::vector<ParticleDraw> draw(std::span<const FirstPersonParticlePose> poses={}) const;
+  private:
+    friend class NativeMuzzleEffects;
+    struct Data;
+    explicit PresentationInput(std::unique_ptr<const Data>) noexcept;
+    std::unique_ptr<const Data> data_;
+  };
+  PresentationInput acquire_presentation(std::uint32_t weapon,const MuzzleEffectView &,
+      std::uint32_t tick,float fraction,float tick_seconds) const;
   std::vector<ParticleDraw> draw(std::uint32_t weapon,const MuzzleEffectView &,
-      std::uint32_t tick,float fraction,float tick_seconds);
+      std::uint32_t tick,float fraction,float tick_seconds,std::span<const FirstPersonParticlePose> poses={});
   std::vector<ParticleDraw> draw(std::uint32_t weapon,const Marker &,
       const MuzzleEffectView &,std::uint32_t tick,float fraction,float tick_seconds);
   std::vector<ParticleDraw> draw(std::uint32_t weapon,const Transform &camera_local_marker,

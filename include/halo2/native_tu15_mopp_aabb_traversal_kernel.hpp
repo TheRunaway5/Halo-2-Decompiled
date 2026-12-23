@@ -66,7 +66,11 @@ template<class Frame>class Traversal {
         d_.array=read(Read::leaf_array);d_.count=read(Read::leaf_count);d_.capacity=read(Read::leaf_capacity)&0x7fffffffu;
         event(Event::leaf_test);
         if(d_.count==d_.capacity){const auto resumed=frame_.grow(d_);d_.key=resumed.key;d_.array=resumed.array;}
-        d_.count=read(Read::leaf_index);d_.data=read(Read::leaf_data);write(Write::leaf_key,d_.key);
+        d_.count=read(Read::leaf_index);d_.data=read(Read::leaf_data);
+        if constexpr(requires {frame_.try_append(d_);}) {
+            if(frame_.try_append(d_))return;
+        }
+        write(Write::leaf_key,d_.key);
         d_.current=read(Read::leaf_current);event(Event::leaf_count_ready);write(Write::leaf_count,d_.current+1u);event(Event::leaf_finish);
     }
 public:
@@ -77,6 +81,9 @@ public:
             d_.opcode=read(Read::opcode);event(Event::decoded);
             if(d_.opcode==0){event(Event::finish);return;}
             if(d_.opcode>=1u&&d_.opcode<=4u){
+                if constexpr(requires {frame_.try_scale(d_);}) {
+                    if(frame_.try_scale(d_)){advance(d_.program+4u,Flow::scale);continue;}
+                }
                 for(unsigned axis=0;axis<3;++axis){
                     d_.value=byte(Encoding::scale,axis+1u,axis);const auto old=read(Read::scale_translation,axis);
                     d_.translation[axis]=(old+d_.value)<<d_.opcode;write(Write::scale_translation,d_.translation[axis],axis);

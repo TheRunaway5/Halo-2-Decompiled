@@ -8,6 +8,7 @@
 // unmodified translated body against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/objects/native_tu15_object_material_lookup_systems.hpp"
+#include "physics/runtime/native_tu15_frame_object_body.hpp"
 
 namespace halo2::native_object_material_lookup_detail {
 using native_object_tick_detail::Trace;
@@ -79,7 +80,8 @@ template<class State, class UnitLookup> struct Adapter : Port<State> {
 
     std::uint32_t query_unit_object() {
         this->push(0x18b4fcu, logic::unit_query_type_mask);
-        this->call(0x18b4feu, 0x18b503u, 0xbcdf0u, unit_lookup);
+        if (!native_frame_object_body::transfer_port(*this, 0x18b4feu, 0x18b503u))
+            this->call(0x18b4feu, 0x18b503u, 0xbcdf0u, unit_lookup);
         this->flags.logic(this->gp[eax] & this->gp[eax], 4);
         return this->gp[eax];
     }

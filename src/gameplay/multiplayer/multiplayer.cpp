@@ -1,5 +1,8 @@
 #include "halo2/native_player_profile.hpp"
 #include "halo2/multiplayer.hpp"
+#include "halo2/forge_world.hpp"
+#include "halo2/nonhost_movement_prediction.hpp"
+#include "halo2/native_tu15_object_motion.hpp"
 #include "halo2/multiplayer_sound_route_tu15.hpp"
 #include "halo2/multiplayer_sound_listeners_tu15.hpp"
 #include "halo2/kernels.hpp"
@@ -15,6 +18,7 @@
 #include "halo2/original_data.hpp"
 #include "halo2/vista_player_birth.hpp"
 #include "halo2/source_player_damage.hpp"
+#include "halo2/source_physics_entry_observation.hpp"
 #include "halo2/multiplayer_object_runtime.hpp"
 #include "halo2/script_clock_builtin.hpp"
 #include "halo2/source_script_rumble_tu15.hpp"
@@ -685,6 +689,7 @@ MultiplayerMatch::MultiplayerMatch(const LevelContent &content, std::size_t bsp,
     weapon_effect_journal_.push_back(std::move(completed));
     if(weapon_effect_journal_.size()>64)weapon_effect_journal_.erase(weapon_effect_journal_.begin());
   });
+  PhysicsLiveWorldTu15::MatchSoundJournal sound_journal;
   if(simulation_.source_physics_movement_) {
     const auto publish_zoom=[this](NativeWeaponZoomAudioEventTu15 event) {
       if(event.player==null_datum)return;
@@ -696,14 +701,14 @@ MultiplayerMatch::MultiplayerMatch(const LevelContent &content, std::size_t bsp,
       weapon_zoom_audio_journal_.push_back(std::move(event));
       if(weapon_zoom_audio_journal_.size()>64)weapon_zoom_audio_journal_.erase(weapon_zoom_audio_journal_.begin());
     };
-    source_object_world_->tu15_world().observe_weapon_zoom_sounds([publish_zoom](const auto &source) {
+    sound_journal.zoom=[publish_zoom](const auto &source) {
       NativeWeaponZoomAudioEventTu15 event;event.tick=source.tick;event.unit=source.unit;event.player=source.player;
       event.sound=source.sound;event.request=source.request;event.control_bits=Bytes(source.request).u32(0x10);publish_zoom(std::move(event));
-    });
-    source_object_world_->tu15_world().observe_weapon_zoom_resets([publish_zoom](const auto &source) {
+    };
+    sound_journal.reset=[publish_zoom](const auto &source) {
       NativeWeaponZoomAudioEventTu15 event;event.tick=source.tick;event.unit=source.reset.unit;event.player=source.reset.player;
       event.sound=source.sound;event.control_bits=source.control_bits;event.forced_reset=true;publish_zoom(std::move(event));
-    });
+    };
   }
   // Original191DF0 registers the new-map roster through13A920 before
   //15AFB0 chooses round roles. Native joins follow this constructor, so
@@ -799,8 +804,7 @@ MultiplayerMatch::MultiplayerMatch(const LevelContent &content, std::size_t bsp,
     }
   }
   if(source_object_world_ && source_object_world_->owns_physics()) {
-    source_object_world_->tu15_world().observe_multiplayer_sound_requests(
-        [this](std::uint32_t sound,std::span<const std::byte,160> raw) {
+    sound_journal.request=[this](std::uint32_t sound,std::span<const std::byte,160> raw) {
       if(sound==null_datum || !(sound>>16))return;
       const bool centered=(std::to_integer<unsigned>(raw[15])&15u)==0;
       // Every native authority binds its immutable cache before joining.
@@ -827,7 +831,8 @@ MultiplayerMatch::MultiplayerMatch(const LevelContent &content, std::size_t bsp,
       if(source_sound_events_.size()==multiplayer_sound_event_capacity)
         source_sound_events_.erase(source_sound_events_.begin());
       source_sound_events_.push_back({++source_sound_serial_,simulation_.ticks(),sound,*payload});
-    });
+    };
+    source_object_world_->tu15_world().bind_match_sound_journal(std::move(sound_journal));
   }
 }
 namespace {
@@ -854,9 +859,11 @@ std::unique_ptr<NativeLagCompensation> MultiplayerMatch::make_lag_compensation(N
   if(!netcode_capable_ || mode==NetcodeMode::original)throw FormatError("Lag compensation requires a host-capable TU1.5 world");
   std::optional<BspSurfaceLighting> structure;
   if(mode==NetcodeMode::balanced)structure=netcode_cache_->load_bsp_surface_lighting(netcode_bsp_);
-  return std::make_unique<NativeLagCompensation>(*netcode_world_,mode,
+  auto lag=std::make_unique<NativeLagCompensation>(*netcode_world_,mode,
       lag_compensated_projectiles(content_),netcode_cache_->load_source_bsp_admission(netcode_bsp_).clusters.size(),
       std::move(structure),30u,attach);
+  if(forge_)lag->set_forge_collision(forge_->solid_view());
+  return lag;
 }
 void MultiplayerMatch::set_remote_view(unsigned slot,std::optional<NetcodeViewTime> view) {
   if(slot>=multiplayer_capacity)throw FormatError("Remote view slot outside the native roster");
@@ -875,7 +882,7 @@ MultiplayerMatch::~MultiplayerMatch() {
     world.observe_player_scoreboard({});
   }
   if(source_object_world_ && source_object_world_->owns_physics()) {
-    source_object_world_->tu15_world().observe_multiplayer_sound_requests({});
+    source_object_world_->tu15_world().bind_match_sound_journal({});
     source_object_world_->publish_body_impulses({});
     source_object_world_->retire_projectile_effects();
   }
@@ -1066,6 +1073,422 @@ Unit &MultiplayerMatch::unit_mutable(unsigned id) {
 }
 const Unit &MultiplayerMatch::unit(unsigned id) const {
   return const_cast<MultiplayerMatch *>(this)->unit_mutable(id);
+}
+namespace {
+// Only scripted marker actions and explicit starts write motion. The
+// TU1.5 structure collision shape owns all contacts with rigid pieces.
+void publish_forge_motion(MultiplayerObjectRuntime &objects, Unit &unit, const Body &native,
+                          std::optional<float> facing) {
+  const auto object = unit.source_datum;
+  auto &world = objects.tu15_world();
+  if (length(unit.body.position - native.position) > .00001f)
+    world.set_object_position(object, unit.body.position);
+  if (length(unit.body.velocity - native.velocity) > .00001f) {
+    auto &memory = world.memory();
+    if (native_tu15_object_velocities_unsupported(memory, object, &unit.body.velocity, nullptr).empty()) {
+      const auto frame = world.prepare_source_call();
+      native_tu15_set_object_velocities(memory, object, &unit.body.velocity, nullptr, *frame.floating_point);
+    } else {
+      unit.body.velocity = native.velocity;
+    }
+  }
+  if (facing) {
+    world.reorient_player_look(unit.source_player, object, *facing);
+    unit.yaw = *facing;
+    unit.pitch = 0;
+  }
+}
+
+std::array<Body, multiplayer_capacity> forge_occupants(const MultiplayerMatch &match, unsigned slot) {
+  std::array<Body, multiplayer_capacity> bodies{};
+  for (unsigned i = 0; i < bodies.size(); ++i) {
+    const auto &p = match.player(i);
+    if (i == slot || !p.connected || p.source_current_object == null_datum) continue;
+    const auto &u = match.unit(i);
+    if (u.exists && !u.vitality.dead && u.source_datum == p.source_current_object)
+      bodies[i] = u.body;
+  }
+  return bodies;
+}
+
+// TU1.5 D91D0 gets one request before enumerating targets. The Lockout
+// projectile caller (return 101B89) supplied scale 1 at request+54 and
+// jpt! radius 1.75 (+04), acceleration 2.25 (+40). The presentation
+// history also includes bounce effects and cannot identify blasts.
+std::optional<ForgeBlast> forge_blast(const SourceRuntimeMemory &memory, const SourcePhysicsWorldRuntimeAbi &state) {
+  const auto data = Bytes(memory.view(state.gp[4] + 4, 4)).u32(0);
+  const Bytes request(memory.view(data, 0x58));
+  const auto damage = request.u32(0);
+  if (damage == null_datum) return {};
+  const auto table = Bytes(memory.view(0x4f0414u, 4)).u32(0);
+  const Bytes tag(memory.view(table + (damage & 0xffffu) * 16, 16));
+  if (tag.u32(0) != tag_groups::damage_effect.value || tag.u32(4) != damage || tag.u32(12) < 0x44)
+    return {};
+  const Bytes def(memory.view(tag.u32(8), 0x44));
+  // Restrict destruction to the damaging radius. The native broad phase
+  // also includes secondary fields that extend beyond the damage region.
+  const auto radius = def.f32(4);
+  const auto acceleration = def.f32(0x40);
+  const auto scale = request.f32(0x54);
+  if (!(radius > 0 && acceleration > 0 && scale > 0 && def.f32(0x24) > 0) || def.f32(0x2c) != 0)
+    return {};
+  const Vec3 center{request.f32(0x24), request.f32(0x28), request.f32(0x2c)};
+  return ForgeBlast{center, radius, acceleration * scale};
+}
+
+std::vector<Body> forge_contacts(const MultiplayerMatch &match, MultiplayerObjectRuntime &objects,
+                                 const std::array<Controls, multiplayer_capacity> &controls) {
+  std::vector<Body> contacts;
+  const auto &content = match.level_content();
+  for (unsigned i = 0; i < controls.size(); ++i) {
+    const auto &p = match.player(i);
+    if (!p.connected || p.source_current_object == null_datum) continue;
+    const auto &unit = match.unit(i);
+    if (!unit.exists || unit.vitality.dead || unit.source_parent != null_datum) continue;
+    auto body = unit.body;
+    // At a resting wall the native solver removed the normal velocity.
+    // Keep grounded input pressure in the contact passed to movable pieces.
+    const auto &input = controls[i];
+    if (body.grounded && (input.forward || input.right)) {
+      const auto intent = movement_intent(content.movement, {input.forward, -input.right, 0}, unit.crouch);
+      const auto facing = direction(input.yaw);
+      const auto desired = facing * intent.velocity.x + Vec3{-facing.y, facing.x, 0} * intent.velocity.y;
+      const auto along = normalized(desired);
+      body.velocity = body.velocity + along * std::max(0.f, dot(desired - body.velocity, along));
+    }
+    contacts.push_back(body);
+  }
+  for (const auto &object : match.simulation().scene().objects()) {
+    if (!object.visible || object.handle == null_datum || object.attachment_parent != null_datum)
+      continue;
+    const auto &row = content.objects.at(object.placement);
+    if (row.type != 1 && row.type != 11) continue;
+    const auto sphere = objects.object_sphere(object.handle);
+    if (sphere.radius <= 0) continue;
+    contacts.push_back({sphere.center + Vec3{0, 0, tu15_biped_origin_height - sphere.radius},
+                        objects.object_linear_velocity(object.handle), 2 * sphere.radius, sphere.radius});
+  }
+  return contacts;
+}
+
+bool place_forge_player(const MultiplayerMatch &match, ForgeWorld &forge, MultiplayerObjectRuntime &objects,
+                        unsigned slot, Unit &unit, std::optional<Spawn> start = {}) {
+  if (!unit.exists || unit.vitality.dead || unit.source_parent != null_datum)
+    return false;
+  const auto native = unit.body;
+  if (auto yaw = forge.spawn(slot, unit.body, match.simulation().collision(), start, forge_occupants(match, slot))) {
+    publish_forge_motion(objects, unit, native, yaw);
+    return true;
+  }
+  return false;
+}
+
+void place_forge_object(PhysicsLiveWorldTu15 &world, std::uint32_t handle, Vec3 position, AuthoredBasis basis) {
+  // Use the same transient caller-input area as B9960. B95D0 takes
+  // position, forward and up by address in EAX, ECX and EDX respectively.
+  constexpr std::uint32_t input = 0x60010000u;
+  static_assert(sizeof(Vec3) == 12);
+  const std::array pose{position, basis.forward, basis.up};
+  world.write_source_call_input(input, std::as_bytes(std::span(pose)));
+  auto frame = world.prepare_source_call(std::array{handle, 0u, 0u});
+  frame.gp[0] = input;
+  frame.gp[1] = input + 12;
+  frame.gp[2] = input + 24;
+  world.run_actual(0xb95d0u, frame);
+  const Vec3 rest{};
+  auto &memory = world.memory();
+  if (native_tu15_object_velocities_unsupported(memory, handle, &rest, &rest).empty())
+    native_tu15_set_object_velocities(memory, handle, &rest, &rest, *frame.floating_point);
+}
+
+bool same_forge_pose(Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+void wake_forge_object(PhysicsLiveWorldTu15 &world, std::uint32_t handle) {
+  // BBBC0 with DL clear activates the physics component and clears the
+  // at-rest flag, including for bodies created in Fixed or Phased mode.
+  auto frame = world.prepare_source_call(std::array{handle});
+  frame.gp[2] = 0;
+  world.run_actual(0xbbbc0u, frame);
+}
+
+bool anchor_forge_object(MultiplayerObjectRuntime &objects, std::uint32_t handle, Vec3 position,
+                         Vec3 rotation, ForgeMode physics) {
+  if (physics == ForgeMode::normal) return false;
+  const auto pose = objects.object_transform(handle);
+  const auto basis = forge_basis(rotation);
+  if (length(pose.position - position) < .0001f && length(pose.basis[0] - basis.forward) < .0001f &&
+      length(pose.basis[2] - basis.up) < .0001f)
+    return false;
+  place_forge_object(objects.tu15_world(), handle, position, basis);
+  return true;
+}
+
+std::uint32_t birth_forge_object(PhysicsLiveWorldTu15 &world, const ScenarioObject &row,
+                                 const ForgeObject &target) {
+  // B9960 initializes an *unowned* placement. No scenario identity or
+  // netgame equipment row is transferred from the resident template.
+  constexpr std::uint32_t request = 0x60010000u;
+  auto frame = world.prepare_source_call(std::array{row.definition, null_datum, 0u});
+  frame.gp[6] = request;
+  world.run_actual(0xb9960u, frame);
+  const auto basis = forge_basis(target.rotation);
+  const std::array pose{target.position, basis.forward, basis.up};
+  const std::uint32_t flags = target.physics == ForgeMode::normal ? 0u : 8u;
+  const std::array<PhysicsLiveWorldTu15::CallInput, 4> inputs{{
+      {request + 0x0cu, std::as_bytes(std::span(&row.variant, 1))},
+      {request + 0x18u, std::as_bytes(std::span(&flags, 1))},
+      {request + 0x1cu, std::as_bytes(std::span(pose))},
+      {request + 0x58u, std::as_bytes(std::span(&row.scale, 1))}
+  }};
+  world.write_source_call_inputs(inputs);
+  return world.call_actual(0xb9b70u, std::array{request});
+}
+
+bool adopt_forge_children(const LevelContent &content, SceneObjects &scene, MultiplayerObjectRuntime &objects,
+                          std::size_t placement, std::uint32_t parent, std::uint64_t tick) {
+  // C0790 constructed the variant children during B9B70. Resolve the
+  // actual chain by marker and full parent identity, never by template alone.
+  for (std::size_t i = 0; i < content.objects.size(); ++i) {
+    const auto &row = content.objects[i];
+    const auto &link = row.model_attachment;
+    if (!link || link->parent != placement) continue;
+    const auto child = objects.model_child_object(parent, row.definition, link->parent_marker, link->child_marker);
+    if (child == null_datum || objects.object_parent(child) != parent) return false;
+    scene.adopt_forge_placement(i, child, tick, parent);
+    if (!adopt_forge_children(content, scene, objects, i, child, tick)) return false;
+  }
+  return true;
+}
+
+void forge_vehicle_spawn(PhysicsLiveWorldTu15 &world, const ScenarioObject &row, Vec3 position) {
+  // 15D890 measures abandonment from the scenario netgame position.
+  // Keep that anchor and 15D4F0 births in the world's private runtime
+  // copy in sync even while this slot is waiting for a replacement.
+  if (row.type != 1 || row.netgame_row < 0 || row.netgame_row >= 100)
+    return;
+  const auto &memory = world.memory();
+  const auto scenario = Bytes(memory.view(0x4ecc20u, 4)).u32(0);
+  const auto rows = Bytes(memory.view(scenario + 0x120u, 8));
+  if (unsigned(row.netgame_row) >= rows.u32(0))
+    return;
+  const auto address = rows.u32(4) + unsigned(row.netgame_row) * 0x90u + 0x40u;
+  const auto bytes = std::as_bytes(std::span(&position, 1));
+  if (!std::ranges::equal(memory.view(address, bytes.size()), bytes))
+    world.write_source_call_input(address, bytes);
+}
+} // namespace
+
+bool ForgeWorld::synchronize_placements(const LevelContent &content, const SceneObjects &scene,
+                                        MultiplayerObjectRuntime &objects, const ForgeWorld *previous) {
+  if (placements_.empty() && (!previous || previous->placements_.empty()))
+    return false;
+  if (!spawns_installed_) {
+    if (previous)
+      for (const auto &[key, old] : previous->placements_)
+        if (!placements_.contains(key)) {
+          const auto &row = content.objects.at(key);
+          forge_vehicle_spawn(objects.tu15_world(), row, row.position);
+        }
+    for (const auto &[key, placement] : placements_)
+      forge_vehicle_spawn(objects.tu15_world(), content.objects.at(key), placement.position);
+    spawns_installed_ = true;
+  }
+  bool changed = false;
+  for (const auto &object : scene.objects()) {
+    if (object.handle == null_datum || object.forge_copy || object.attachment_parent != null_datum ||
+        object.placement >= content.objects.size())
+      continue;
+    const auto &row = content.objects[object.placement];
+    if (row.model_attachment || (row.type != 1 && row.type != 11))
+      continue;
+    // A random vehicle choice can give this generation a different cold
+    // template. Its netgame row still owns the single editable spawn.
+    auto key = object.placement;
+    if (row.netgame_row >= 0) {
+      if (!content.unit_interactions) continue;
+      const auto &defaults = content.unit_interactions->netgame_placements;
+      const auto entry = defaults.find(unsigned(row.netgame_row));
+      if (entry == defaults.end()) continue;
+      key = entry->second;
+    }
+    const auto next = placements_.find(key);
+    const Placement *old = nullptr;
+    if (previous) {
+      const auto prior = previous->placements_.find(key);
+      if (prior != previous->placements_.end() && prior->second.generation == object.handle)
+        old = &prior->second;
+    }
+    if (next == placements_.end() && !old) continue;
+    if (next != placements_.end()) {
+      auto &target = next->second;
+      if (old && old->physics == target.physics && same_forge_pose(old->position, target.position) &&
+          same_forge_pose(old->rotation, target.rotation))
+        target.generation = object.handle;
+      if (target.generation == object.handle && target.physics == ForgeMode::normal) continue;
+    }
+    // A retired generation may remain in the scene until publication.
+    // Never move its replacement by slot or synthesize a missing birth.
+    if (!scene.object_lifetimes().contains(object.handle) ||
+        (row.netgame_row >= 0 && objects.netgame_object(unsigned(row.netgame_row)) != object.handle) ||
+        objects.object_definition(object.handle) != row.definition ||
+        objects.object_parent(object.handle) != null_datum)
+      continue;
+    if (next == placements_.end()) {
+      place_forge_object(objects.tu15_world(), object.handle, row.position, authored_basis(row.rotation));
+    } else {
+      auto &target = next->second;
+      if (target.generation == object.handle) {
+        changed |= anchor_forge_object(objects, object.handle, target.position, target.rotation, target.physics);
+        continue;
+      }
+      place_forge_object(objects.tu15_world(), object.handle, target.position, forge_basis(target.rotation));
+      if (old && old->physics != ForgeMode::normal && target.physics == ForgeMode::normal)
+        wake_forge_object(objects.tu15_world(), object.handle);
+      target.generation = object.handle;
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+std::uint32_t ForgeWorld::copy_handle(unsigned id) const {
+  const auto at = copies_.find(id);
+  return at == copies_.end() ? null_datum : at->second.generation;
+}
+
+bool ForgeWorld::synchronize_copies(const LevelContent &content, SceneObjects &scene,
+                                    MultiplayerObjectRuntime &objects, std::uint64_t tick,
+                                    const ForgeWorld *previous) {
+  bool changed = false;
+  const auto alive = [&](std::uint32_t handle) {
+    return handle != null_datum && scene.object_lifetimes().contains(handle);
+  };
+  if (previous) {
+    for (const auto &[id, old] : previous->copies_) {
+      const auto next = copies_.find(id);
+      if (next == copies_.end() || next->second.target.placement != old.target.placement) {
+        if (alive(old.generation)) {
+          scene.destroy(old.generation); // BA490 also retires any model children.
+          changed = true;
+        }
+        continue;
+      }
+      auto &copy = next->second;
+      copy.generation = old.generation;
+      copy.retry_at = old.retry_at;
+      const auto &target = copy.target;
+      if (alive(copy.generation) && (target.physics != old.target.physics ||
+          !same_forge_pose(target.position, old.target.position) ||
+          !same_forge_pose(target.rotation, old.target.rotation))) {
+        place_forge_object(objects.tu15_world(), copy.generation, target.position, forge_basis(target.rotation));
+        if (old.target.physics != ForgeMode::normal && target.physics == ForgeMode::normal)
+          wake_forge_object(objects.tu15_world(), copy.generation);
+        changed = true;
+      }
+    }
+  }
+  for (auto &[id, copy] : copies_) {
+    const auto &target = copy.target;
+    if (copy.generation != null_datum) {
+      if (alive(copy.generation)) {
+        changed |= anchor_forge_object(objects, copy.generation, target.position, target.rotation, target.physics);
+      } else {
+        // These have no 15D890 timer. After ordinary game deletion use
+        // a 30-second replacement delay, independent of editor revisions.
+        copy.generation = null_datum;
+        copy.retry_at = tick + 30u * 30u;
+      }
+      continue;
+    }
+    if (tick < copy.retry_at) continue;
+    const auto &row = content.objects.at(target.placement);
+    const auto handle = birth_forge_object(objects.tu15_world(), row, target);
+    if (handle == null_datum) {
+      copy.retry_at = tick + 30;
+      continue;
+    }
+    scene.adopt_forge_placement(target.placement, handle, tick);
+    if (!adopt_forge_children(content, scene, objects, target.placement, handle, tick)) {
+      scene.destroy(handle);
+      copy.retry_at = tick + 30;
+      continue;
+    }
+    copy.generation = handle;
+    changed = true;
+  }
+  return changed;
+}
+
+std::uint32_t MultiplayerMatch::forge_copy_handle(unsigned id) const {
+  if (!forge_ || source_replica_) return null_datum;
+  const auto handle = forge_->copy_handle(id);
+  return simulation_.scene().object_lifetimes().contains(handle) ? handle : null_datum;
+}
+
+std::span<const ForgeObject> MultiplayerMatch::forge_moving() const {
+  return forge_ ? forge_->moving() : std::span<const ForgeObject>{};
+}
+
+std::span<const unsigned> MultiplayerMatch::forge_broken() const {
+  return forge_ ? forge_->broken() : std::span<const unsigned>{};
+}
+
+void MultiplayerMatch::forge_move_replica(std::span<const ForgeObject> poses, std::span<const unsigned> broken) {
+  NativeAuthorityBoundary::Call active(authority_calls_);
+  if (forge_ && source_replica_ && forge_->move_replica(poses, broken)) {
+    ++authority_calls_.mutations;
+    publish_forge_collision();
+  }
+}
+
+void MultiplayerMatch::publish_forge_collision() {
+  const auto solids = forge_->solid_view();
+  simulation_.set_forge_collision(solids);
+  if (lag_compensation_)
+    lag_compensation_->set_forge_collision(solids);
+  if (source_object_world_ && source_object_world_->owns_physics())
+    source_object_world_->tu15_world().set_forge_collision(solids);
+}
+
+void MultiplayerMatch::apply_forge(const ForgeVariant &variant, bool respawn, std::optional<Spawn> start) {
+  NativeAuthorityBoundary::Call active(authority_calls_);
+  if ((!source_replica_ && (!source_engine_owned_ || !source_object_world_)) ||
+      source_game_context_.game_type != 2)
+    throw FormatError("Forge requires a TU1.5 multiplayer world");
+  const auto previous = forge_;
+  forge_ = std::make_shared<ForgeWorld>(variant, source_replica_ ? nullptr : &content_);
+  forge_->sync_motion(variant, previous.get());
+  publish_forge_collision();
+  if (!source_replica_) {
+    bool changed = forge_->synchronize_copies(content_, simulation_.scene_, *source_object_world_,
+                                               simulation_.ticks(), previous.get());
+    changed |= forge_->synchronize_placements(content_, simulation_.scene_, *source_object_world_, previous.get());
+    if (changed) {
+      publish_source_scene_physics(simulation_.scene_, source_object_world_->memory(), source_object_world_->object_pool());
+      simulation_.synchronize_props();
+    }
+  }
+  ++authority_calls_.mutations;
+  if (respawn && !source_replica_)
+    for (unsigned i = 0; i < players_.size(); ++i)
+      if (players_[i].connected && players_[i].source_current_object != null_datum)
+        place_forge_player(*this, *forge_, *source_object_world_, i, unit_mutable(i),
+                           i == 0 ? start : std::nullopt);
+}
+void MultiplayerMatch::forge_test_player(unsigned slot, std::optional<Spawn> start) {
+  NativeAuthorityBoundary::Call active(authority_calls_);
+  if (!forge_ || source_replica_ || !source_engine_owned_ || !source_object_world_ ||
+      source_game_context_.game_type != 2 || slot >= players_.size())
+    return;
+  auto &player = players_[slot];
+  if (!player.connected || (player.source_flags & 2u) || player.source_current_object == null_datum ||
+      player.source_current_object != unit(slot).source_datum)
+    return;
+  if (place_forge_player(*this, *forge_, *source_object_world_, slot, unit_mutable(slot), start)) {
+    ++player.source_teleport_serial;
+    player.source_teleport_sound = null_datum;
+    ++authority_calls_.mutations;
+  }
 }
 std::vector<Transform> MultiplayerMatch::source_world_nodes(std::uint32_t object)const {
   if(!source_object_world_)throw FormatError("Match has no retained source object world");
@@ -1872,13 +2295,20 @@ void MultiplayerMatch::synchronize_source_engine(bool bindings) {
 }
 void MultiplayerMatch::adopt_source_player_units() {
   const DatumPool& pool=player_pool_;
+  std::array<bool, multiplayer_capacity> born{};
   for(unsigned i=0;i<players_.size();++i)if(players_[i].connected) {
     const auto row=Bytes(std::as_bytes(pool.lookup(players_[i].source_datum)));
     const auto current=row.u32(0x2c);
     players_[i].source_membership=std::bit_cast<std::int8_t>(std::uint8_t(row.u16(0xc0)));
     if(current!=null_datum && current!=players_[i].source_current_object)
-      spawn(i,false,current);
+      born[i] = spawn(i,false,current);
   }
+  // Simultaneous local births must see every stock fallback position before
+  // claiming starts. Then each accepted move protects its new destination.
+  if (forge_)
+    for (unsigned i = 0; i < born.size(); ++i)
+      if (born[i])
+        place_forge_player(*this, *forge_, *source_object_world_, i, unit_mutable(i));
 }
 bool MultiplayerMatch::spawn(unsigned id, bool initial,std::uint32_t completed_source_unit) {
   const Spawn *selected = nullptr;
@@ -2492,6 +2922,15 @@ void MultiplayerMatch::step(
       rewind_views?SourceExecutionCallKind::MatchStepViews:SourceExecutionCallKind::MatchStep,[&]{
         return rewind_views?source_execution_arguments(controls,netcode_mode_,remote_views_):source_execution_arguments(controls);});
   NativeAuthorityBoundary::Call active(authority_calls_);++authority_calls_.mutations;
+  std::vector<ForgeBlast> forge_blasts;
+  std::optional<SourceAreaDamageBindingTu15> observe_blasts;
+  if (forge_ && source_engine_owned_ && !source_replica_ && source_object_world_) {
+    const auto *memory = &source_object_world_->memory();
+    observe_blasts.emplace(*memory, [memory, &forge_blasts](const SourcePhysicsWorldRuntimeAbi &state) {
+      if (const auto blast = forge_blast(*memory, state))
+        forge_blasts.push_back(*blast);
+    });
+  }
   const bool custom_physical=simulation_.source_physics_movement_ &&
       source_game_context_.game_type==2 && (rules_.custom!=CustomSlayer::none || rules_.defusal);
   const auto flush_custom_completion=[&] {
@@ -2872,6 +3311,10 @@ void MultiplayerMatch::step(
       simulation_.melee_impacts_.erase(simulation_.melee_impacts_.begin(),simulation_.melee_impacts_.end()-64);
     // Present this tick's original 15D4F0 births before solving the scene.
     if(simulation_.source_netgame_rows_)simulation_.adopt_source_netgame_rows();
+    if (forge_ && !source_replica_) {
+      forge_->synchronize_copies(content_, simulation_.scene_, *source_object_world_, simulation_.ticks());
+      forge_->synchronize_placements(content_, simulation_.scene_, *source_object_world_);
+    }
     publish_source_scene_physics(simulation_.scene_,source_object_world_->memory(),source_object_world_->object_pool());
     adopt_source_devices();
     simulation_.synchronize_props();
@@ -2957,6 +3400,23 @@ void MultiplayerMatch::step(
     u.crouch=motion.crouch;
     u.body.height=capsule_segment_height(u.definition.height,u.definition.crouch_height,
         u.body.radius,u.crouch,(u.definition.physics_flags&2)!=0)+2*u.body.radius;
+    if (forge_ && !departed && !u.vitality.dead && motion.parent == null_datum &&
+        motion.physical_state == 1) {
+      const auto native = u.body;
+      const auto facing = forge_->markers(i, u.body, simulation_.collision(), forge_occupants(*this, i));
+      publish_forge_motion(*source_object_world_, u, native, facing);
+      if (facing) {
+        // Cut camera and skin interpolation even across a short pad pair.
+        ++p.source_teleport_serial;
+        p.source_teleport_sound = null_datum;
+      }
+    }
+  }
+  observe_blasts.reset();
+  if (forge_ && !source_replica_ && (!forge_->moving().empty() || !forge_blasts.empty())) {
+    const auto contacts = forge_contacts(*this, *source_object_world_, controls);
+    if (forge_->step_motion(simulation_.collision(), contacts, &simulation_.structure_collision(), forge_blasts))
+      publish_forge_collision();
   }
   if(simulation_.source_physics_movement_)for(auto &item:weapon_pickups_) {
     if(item.handle==null_datum)continue;
@@ -3174,7 +3634,7 @@ std::uint32_t MultiplayerMatch::create_world_object(std::size_t placement) {
   NativeAuthorityBoundary::Call active(authority_calls_);++authority_calls_.mutations;
   if(!source_object_world_ || !source_object_world_->owns_physics() || placement>=content_.objects.size())
     throw FormatError("World object placement requires its authored definition and retained source world");
-  for(const auto& object:simulation_.scene_.objects())if(object.handle!=null_datum && object.placement==placement)return object.handle;
+  for(const auto& object:simulation_.scene_.objects())if(object.handle!=null_datum && !object.forge_copy && object.placement==placement)return object.handle;
   const auto handle=simulation_.scene_.create_placement(placement,simulation_.ticks());
   if(content_.objects[placement].model_attachment) {
     const auto parent=source_object_world_->object_parent(handle);
@@ -3541,7 +4001,7 @@ MultiplayerState MultiplayerMatch::state() const {
   if(source_object_world_ && source_object_world_->owns_physics()) {
     result.source_scene_roots_authoritative=true;
     const auto render_clusters=source_object_world_->render_cluster_memberships();
-    for(const auto &object:simulation_.scene().objects())if(object.handle!=null_datum &&
+    for(const auto &object:simulation_.scene().objects())if(object.handle!=null_datum && !object.forge_copy &&
         content_.objects.at(object.placement).type!=1) {
       if(!object.solved_transform || !object.solved_nodes)
         throw FormatError("Source scene snapshot lacks its completed root or WORLD bank");
@@ -3563,7 +4023,11 @@ MultiplayerState MultiplayerMatch::state() const {
           source_object_world_->object_sphere(object.handle)});
     }
     std::set<std::uint32_t> placed;
-    for(const auto &object:simulation_.scene().objects())if(object.handle!=null_datum)placed.insert(object.handle);
+    // A Forge prop borrows its definition from a stock placement, never
+    // its name or region owner. Publish it in the free dynamic bank by
+    // generation. Vehicle copies use the normal WORLD vehicle channel.
+    for(const auto &object:simulation_.scene().objects())
+      if(object.handle!=null_datum && !object.forge_copy)placed.insert(object.handle);
     SourceModelResourceWorld visibility;auto &bank=source_object_world_->memory();
     visibility.banks.objects=source_object_world_->source_object_pool();
     visibility.banks.read=[&bank](auto p,auto n){return bank.view(p,n);};

@@ -1,4 +1,330 @@
 #include "physics/runtime/native_tu15_arena_world_publication.hpp"
+#include "physics/runtime/native_tu15_collection_exchange.hpp"
+#include "physics/runtime/native_tu15_frame_weld.hpp"
+#include "physics/runtime/native_tu15_frame_tick.hpp"
+#include "physics/runtime/native_tu15_frame_cache_clock.hpp"
+#include "physics/runtime/native_tu15_collision_ray_arguments.hpp"
+#include "gameplay/objects/native_tu15_frame_first_person_models.hpp"
+#include "gameplay/objects/native_tu15_object_scalar_transfer.hpp"
+#ifdef HALO2_ACCOUNT_REQUIRED_CALLS
+#include "halo2/detail/native_frame_accounting.hpp"
+#endif
+#ifdef HALO2_NATIVE_FRAME_TICK
+#include "physics/runtime/native_tu15_frame_search_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_record_step_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_convex_bounds_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_hull_support_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_iterator_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_definition_kernel.hpp"
+#include "gameplay/weapons/native_tu15_frame_weapon_dispatch_kernel.hpp"
+#include "gameplay/weapons/native_tu15_frame_marker_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_descriptor_nodes_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_channel_position_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_resource_query_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_geometry_read_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_slots_kernel.hpp"
+#ifdef HALO2_NATIVE_FRAME_PLAYER_WALK
+#include "physics/runtime/native_tu15_frame_player_walk_kernel.hpp"
+#endif
+#include "physics/runtime/native_tu15_frame_marked_submission_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_effect_update_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_effect_systems_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_effect_transfer_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_effect_event_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_effect_iterator_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_pair_cache_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_simplex_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_stores_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_collision_ray.hpp"
+#include "physics/runtime/native_tu15_frame_particle_root.hpp"
+#include "physics/runtime/native_tu15_frame_mopp_ray_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_ray_program.hpp"
+#include "physics/runtime/native_tu15_frame_bound_sweep_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_instance_polygon.hpp"
+#include "physics/runtime/native_tu15_frame_steering_power_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vehicle_contact_scope.hpp"
+#include "physics/runtime/native_tu15_frame_camera_aim_scope.hpp"
+#include "physics/runtime/native_tu15_frame_player_sphere_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_facing_basis_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_updates_scope.hpp"
+#include "physics/runtime/native_tu15_frame_inverse_scope.hpp"
+#include "physics/runtime/native_tu15_frame_body_query_scope.hpp"
+#include "physics/runtime/native_tu15_frame_orientation_scope.hpp"
+#include "physics/runtime/native_tu15_frame_kind_slot_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_override_scope.hpp"
+#include "physics/runtime/native_tu15_frame_slot_kinds_scope.hpp"
+#include "physics/runtime/native_tu15_frame_emitter_flags_scope.hpp"
+#include "physics/runtime/native_tu15_frame_wake_chain_scope.hpp"
+#include "physics/runtime/native_tu15_frame_item_notice_scope.hpp"
+#include "physics/runtime/native_tu15_frame_motion_kind_scope.hpp"
+#include "physics/runtime/native_tu15_frame_resource_resident_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_position_scope.hpp"
+#include "physics/runtime/native_tu15_frame_root_point_scope.hpp"
+#include "physics/runtime/native_tu15_frame_light_shape_source_scope.hpp"
+#include "physics/runtime/native_tu15_frame_hostility_relation_scope.hpp"
+#include "physics/runtime/native_tu15_frame_wake_tree_scope.hpp"
+#include "physics/runtime/native_tu15_frame_seat_mode_scope.hpp"
+#include "physics/runtime/native_tu15_frame_datum_visit_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vehicle_contact_active_scope.hpp"
+#include "physics/runtime/native_tu15_frame_light_shape_scope.hpp"
+#include "physics/runtime/native_tu15_frame_component_velocities_scope.hpp"
+#include "physics/runtime/native_tu15_frame_countdown_step_scope.hpp"
+#include "physics/runtime/native_tu15_frame_root_flag_scope.hpp"
+#include "physics/runtime/native_tu15_frame_root_words_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_velocity_scope.hpp"
+#include "physics/runtime/native_tu15_frame_packed_color_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vector3_normalize_scope.hpp"
+#include "physics/runtime/native_tu15_frame_cluster_pairs_scope.hpp"
+#include "physics/runtime/native_tu15_frame_perpendicular_scope.hpp"
+#include "physics/runtime/native_tu15_frame_quaternion_matrix_scope.hpp"
+#include "physics/runtime/native_tu15_frame_session_variant_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_direction_table_scope.hpp"
+#include "physics/runtime/native_tu15_frame_transform_product_scope.hpp"
+#include "physics/runtime/native_tu15_frame_basis_matrix_scope.hpp"
+#include "physics/runtime/native_tu15_frame_rotation_quaternion_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_chain_scope.hpp"
+#include "physics/runtime/native_tu15_frame_charge_gate_scope.hpp"
+#include "physics/runtime/native_tu15_frame_variant_option_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_body_scope.hpp"
+#include "physics/runtime/native_tu15_frame_affine_inverse_scope.hpp"
+#include "physics/runtime/native_tu15_frame_child_unit_scope.hpp"
+#include "physics/runtime/native_tu15_frame_datum_try_get_scope.hpp"
+#include "physics/runtime/native_tu15_frame_compute_perpendicular_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vector_normalize_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_root_scope.hpp"
+#include "physics/runtime/native_tu15_frame_stack_probe_scope.hpp"
+#include "physics/runtime/native_tu15_frame_body_island_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_transform_mul_scope.hpp"
+#include "physics/runtime/native_tu15_frame_seconds_to_ticks_scope.hpp"
+#include "physics/runtime/native_tu15_frame_datum_delete_scope.hpp"
+#include "physics/runtime/native_tu15_frame_normalize_vector3_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_hierarchy_root_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_root_flag_scope.hpp"
+#include "physics/runtime/native_tu15_frame_record_search_scope.hpp"
+#include "physics/runtime/native_tu15_frame_damage_data_init_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_falling_check_scope.hpp"
+#include "physics/runtime/native_tu15_frame_datum_allocate_scope.hpp"
+#include "physics/runtime/native_tu15_frame_component_island_scope.hpp"
+#include "physics/runtime/native_tu15_frame_safe_divide_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vehicle_max_speed_scope.hpp"
+#include "physics/runtime/native_tu15_frame_cluster_recent_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_seated_check_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_weapon_slot_scope.hpp"
+#include "physics/runtime/native_tu15_frame_pack_unit_vector_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_garbage_state_scope.hpp"
+#include "physics/runtime/native_tu15_frame_return_eight_scope.hpp"
+#include "physics/runtime/native_tu15_frame_noop_ret4_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_has_parent_node_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_attachment_root_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_flagged_weapon_slot_scope.hpp"
+#include "physics/runtime/native_tu15_frame_indexed_datum_gate_scope.hpp"
+#include "physics/runtime/native_tu15_frame_bsp_point_leaf_scope.hpp"
+#include "physics/runtime/native_tu15_frame_point_location_scope.hpp"
+#include "physics/runtime/native_tu15_frame_normalize_vector2_scope.hpp"
+#include "physics/runtime/native_tu15_frame_noop_ret0_scope.hpp"
+#include "physics/runtime/native_tu15_frame_dirty_islands_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_memory_pressure_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_weapon_ready_scope.hpp"
+#include "physics/runtime/native_tu15_frame_player_is_active_alive_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_function_value_scope.hpp"
+#include "physics/runtime/native_tu15_frame_camera_command_validate_scope.hpp"
+#include "physics/runtime/native_tu15_frame_rotate_inverse_vector_scope.hpp"
+#include "physics/runtime/native_tu15_frame_return_twenty_scope.hpp"
+#include "physics/runtime/native_tu15_frame_lens_resource_scope.hpp"
+#include "physics/runtime/native_tu15_frame_page_stride_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vector3_length_scope.hpp"
+#include "physics/runtime/native_tu15_frame_relative_transform_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_action_bitmask_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_seat_aim_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_action_timer_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_ik_chain_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_phantom_force_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_contact_point_store_scope.hpp"
+#include "physics/runtime/native_tu15_frame_receiver_request_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_weapon_action_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vehicle_ground_effect_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_phantom_overlap_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_broadphase_update_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_simplex_face_refine_scope.hpp"
+#include "physics/runtime/native_tu15_frame_cache_bitmap_view_scope.hpp"
+#include "physics/runtime/native_tu15_frame_model_light_cache_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_effect_color_blend_scope.hpp"
+#include "physics/runtime/native_tu15_frame_effect_system_update_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_effect_event_parts_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mp_player_flags_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_channel_update_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mopp_aabb_traversal_scope.hpp"
+#include "physics/runtime/native_tu15_frame_u16_ne_ret8_scope.hpp"
+#include "physics/runtime/native_tu15_frame_box_support_scope.hpp"
+#include "physics/runtime/native_tu15_frame_box_aabb_scope.hpp"
+#include "physics/runtime/native_tu15_frame_collector_flush_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_polygon_support_scope.hpp"
+#include "physics/runtime/native_tu15_frame_simplex_initialize_scope.hpp"
+#include "physics/runtime/native_tu15_frame_effect_event_timers_scope.hpp"
+#include "physics/runtime/native_tu15_frame_effect_event_start_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mp_gametype_slot_scope.hpp"
+#include "physics/runtime/native_tu15_frame_weapon_firing_check_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_collector_init_scope.hpp"
+#include "physics/runtime/native_tu15_frame_inverse_transform_point_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_orientation_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mp_round_timer_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_team_hostility_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_graph_search_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_world_matrix_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_activation_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_quaternion_transform_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_graph_lookup_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mp_team_enabled_scope.hpp"
+#include "physics/runtime/native_tu15_frame_datum_iterator_next_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_sync_flag_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_state_valid_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_try_get_typed_scope.hpp"
+#include "physics/runtime/native_tu15_frame_weapon_damage_source_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_channel_flags_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_phantom_tick_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_scratch_allocator_reset_scope.hpp"
+#include "physics/runtime/native_tu15_frame_convex_translate_support_scope.hpp"
+#include "physics/runtime/native_tu15_frame_body_constraint_find_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_static_addr_check_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mp_variant_property_scope.hpp"
+#include "physics/runtime/native_tu15_frame_wcsncmp_crt_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mp_engine_data_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mp_object_sync_scope.hpp"
+#include "physics/runtime/native_tu15_frame_game_stat_add_scope.hpp"
+#include "physics/runtime/native_tu15_frame_tls_havok_slot_scope.hpp"
+#include "physics/runtime/native_tu15_frame_player_iterator_next_scope.hpp"
+#include "physics/runtime/native_tu15_frame_lcg_random_unit_scope.hpp"
+#include "physics/runtime/native_tu15_frame_lcg_random_range_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unpack_rgb888_scope.hpp"
+#include "physics/runtime/native_tu15_frame_pack_rgb888_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_scan_next_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_body_wake_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_network_event_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_crc32_update_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_game_stat_dual_add_scope.hpp"
+#include "physics/runtime/native_tu15_frame_body_transform_copy_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_wcsncpy_crt_scope.hpp"
+#include "physics/runtime/native_tu15_frame_wcsncpy_terminate_scope.hpp"
+#include "physics/runtime/native_tu15_frame_matrix3x3_to_quaternion_scope.hpp"
+#include "physics/runtime/native_tu15_frame_scenario_color_lookup_scope.hpp"
+#include "physics/runtime/native_tu15_frame_bsp_cluster_portal_test_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_seat_bytes_valid_scope.hpp"
+#include "physics/runtime/native_tu15_frame_game_globals_flag_byte_scope.hpp"
+#include "physics/runtime/native_tu15_frame_player_team_store_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_action_clear_fast_scope.hpp"
+#include "physics/runtime/native_tu15_frame_scenario_team_color_lookup_scope.hpp"
+#include "physics/runtime/native_tu15_frame_game_mode_is_client_scope.hpp"
+#include "physics/runtime/native_tu15_frame_player_datum_lookup_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_channel_init_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vector3_dominant_axis_scope.hpp"
+#include "physics/runtime/native_tu15_frame_sound_class_definition_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_body_property_pair_scope.hpp"
+#include "physics/runtime/native_tu15_frame_game_stat_dual_set_scope.hpp"
+#include "physics/runtime/native_tu15_frame_mp_team_index_by_flag_scope.hpp"
+#include "physics/runtime/native_tu15_frame_camera_sample_push_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_inv_transform_vec_scope.hpp"
+#include "physics/runtime/native_tu15_frame_wcslen_crt_scope.hpp"
+#include "physics/runtime/native_tu15_frame_difficulty_parameter_scope.hpp"
+#include "physics/runtime/native_tu15_frame_current_difficulty_parameter_scope.hpp"
+#include "physics/runtime/native_tu15_frame_crt_clearfp_scope.hpp"
+#include "physics/runtime/native_tu15_frame_crt_controlfp_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_damage_owner_lookup_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_controlling_player_lookup_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_velocity_set_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vehicle_effect_ratio_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_bounding_height_get_scope.hpp"
+#include "physics/runtime/native_tu15_frame_damage_material_lookup_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_flag_byte_set_scope.hpp"
+#include "physics/runtime/native_tu15_frame_sound_gain_to_db_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_transform_point_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_property_find_2001_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_world_island_iter_next_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_property_remove_scope.hpp"
+#include "physics/runtime/native_tu15_frame_player_slot_mask_next_scope.hpp"
+#include "physics/runtime/native_tu15_frame_session_peer_id_find_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_state_reset_scope.hpp"
+#include "physics/runtime/native_tu15_frame_bsp_render_entry_lookup_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_seat_weapon_ready_scope.hpp"
+#include "physics/runtime/native_tu15_frame_crt_ftol2_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_placement_data_init_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_sync_flag_by_handle_scope.hpp"
+#include "physics/runtime/native_tu15_frame_vector3_normalize_with_fallback_scope.hpp"
+#include "physics/runtime/native_tu15_frame_body_linear_velocity_get_scope.hpp"
+#include "physics/runtime/native_tu15_frame_body_angular_velocity_get_scope.hpp"
+#include "physics/runtime/native_tu15_frame_unit_ai_active_flag_get_scope.hpp"
+#include "physics/runtime/native_tu15_frame_havok_property_find_2002_scope.hpp"
+#include "physics/runtime/native_tu15_frame_strrchr_crt_scope.hpp"
+#include "physics/runtime/native_tu15_frame_object_is_vehicle_tag_scope.hpp"
+#include "physics/runtime/native_tu15_frame_tls_havok_slot_set_scope.hpp"
+#include "physics/runtime/native_tu15_frame_player_spawn_ready_check_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_slot_triple_reset_scope.hpp"
+#include "physics/runtime/native_tu15_frame_anim_channel_has_valid_state_scope.hpp"
+#include "rendering/effects/native_tu15_particle_curve_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_lift_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_gather_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_attachment_kernel.hpp"
+#include "physics/runtime/native_tu15_light_reconnect_transfer_kernel.hpp"
+#include "physics/runtime/native_tu15_node_rebuild_transfer_kernel.hpp"
+#include "physics/runtime/native_tu15_first_person_transfer_kernel.hpp"
+#include "physics/runtime/native_tu15_sphere_flood_transfer_kernel.hpp"
+#include "physics/runtime/native_tu15_type_update.hpp"
+#include "physics/runtime/native_tu15_frame_update_scope.hpp"
+#include "physics/runtime/native_tu15_move_nodes_transfer_kernel.hpp"
+#include "physics/runtime/native_tu15_motion_position_kernel.hpp"
+#include "physics/runtime/native_tu15_body_island_transfer_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_body_snapshot_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_body_rotation_kernel.hpp"
+#include "rendering/effects/native_tu15_frame_particle_direction_kernel.hpp"
+#include "rendering/effects/native_tu15_frame_swarm_inputs_kernel.hpp"
+#include "gameplay/animation/native_tu15_frame_channel_seek_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_fixed_queries_scope.hpp"
+#include "physics/runtime/native_tu15_frame_contact_material_scope.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries_scope.hpp"
+#include "physics/runtime/native_tu15_frame_machine_property_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_instance_query_scope.hpp"
+#ifdef HALO2_NATIVE_FRAME_EFFECT_DATUM
+#include "physics/runtime/native_tu15_frame_effect_datum_scope.hpp"
+#endif
+#ifdef HALO2_NATIVE_FRAME_SCENE
+#include "physics/runtime/native_tu15_frame_wake_scope.hpp"
+#include "physics/runtime/native_tu15_frame_light_model_scope.hpp"
+#include "physics/runtime/native_tu15_frame_item_detach_scope.hpp"
+#ifdef HALO2_NATIVE_FRAME_MOTION_VECTOR
+#include "physics/runtime/native_tu15_frame_motion_vector_scope.hpp"
+#endif
+#endif
+#include "physics/runtime/native_tu15_frame_body_matrix_scope.hpp"
+#include "physics/runtime/native_tu15_frame_cast_controls_scope.hpp"
+#include "physics/runtime/native_tu15_frame_contact_key_scope.hpp"
+#ifdef HALO2_NATIVE_PAIR_SIMPLEX
+#include "physics/runtime/native_tu15_frame_moving_shape_types_scope.hpp"
+#endif
+#include "physics/runtime/native_tu15_frame_hud_reserve_scope.hpp"
+#include "physics/runtime/native_tu15_frame_emitter_basis_scope.hpp"
+#include "physics/runtime/native_tu15_frame_loop_root.hpp"
+#include "physics/runtime/native_tu15_frame_query_ray_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_aim_targets_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_camera_inputs_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_attachment_inputs_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_curve_remainder_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_first_person_models_kernel.hpp"
+#include "physics/runtime/native_tu15_player_relation_transfer_kernel.hpp"
+#include "gameplay/objects/native_tu15_indexed_gate_transfer_kernel.hpp"
+#include "gameplay/objects/native_tu15_object_scalar_transfer_kernel.hpp"
+#include "audio/native_tu15_object_sound_transfer_kernel.hpp"
+#include "audio/native_tu15_frame_audio_root_scope.hpp"
+#include "rendering/shadows/native_tu15_light_scalar_transfer_kernel.hpp"
+#include "physics/runtime/native_tu15_frame_node_chain_kernel.hpp"
+#include "gameplay/objects/native_tu15_deferred_nodes.hpp"
+#include "physics/runtime/native_tu15_frame_codec_kernel.hpp"
+#include "physics/runtime/native_tu15_presented_transform_kernel.hpp"
+#include "rendering/native_tu15_display_cache_kernel.hpp"
+#include "gameplay/weapons/native_tu15_frame_effect_reset_kernel.hpp"
+#include "gameplay/weapons/native_tu15_frame_interval_kernel.hpp"
+#include "gameplay/weapons/native_tu15_frame_trigger_kernel.hpp"
+#include "rendering/models/native_tu15_frame_bitmap_kernel.hpp"
+#include "rendering/native_tu15_bitmap_stamp.hpp"
+#endif
 #include "physics/runtime/native_tu15_animation_channel.hpp"
 #include "physics/runtime/native_tu15_animation_descriptor.hpp"
 #include "physics/runtime/native_tu15_animation_vector_sample.hpp"
@@ -8,7 +334,12 @@
 #include "campaign/native_tu15_level_handle_comparator.hpp"
 #include "physics/runtime/native_tu15_effect_transform_copy_1eeaa0.hpp"
 #include "physics/runtime/native_tu15_effect_transform_e7f30.hpp"
+#include "physics/runtime/native_tu15_isotropic_motion_step.hpp"
+#include "physics/runtime/native_tu15_presented_placement.hpp"
+#include "physics/runtime/rendered_model_nodes_tu15.hpp"
 #include "runtime/native_tu15_diagnostic_logger_owner.hpp"
+#include "runtime/source_runtime_object_lookup.hpp"
+#include "rendering/models/live_object_rows_tu15.hpp"
 #include "halo2/native_weapon_effect_birth_color_observer.hpp"
 #include "halo2/native_object_factory_core_tu15.hpp"
 #include "halo2/native_object_factory_havok_tu15.hpp"
@@ -30,6 +361,10 @@
 #include "halo2/source_first_person_action_tu15.hpp"
 #include "halo2/source_sound_timing_input_observation_tu15.hpp"
 #include "halo2/physics_live_world_tu15.hpp"
+#include "halo2/collision.hpp"
+#include "halo2/forge_physics.hpp"
+#include "halo2/native_tu15_constraint_effect_location.hpp"
+#include "physics/runtime/forge_collision_binding.hpp"
 #include "halo2/source_objective_waypoint_tu15.hpp"
 #include "halo2/native_tu15_command_walk.hpp"
 #include "halo2/native_tu15_data_array_delete.hpp"
@@ -37,12 +372,20 @@
 #include "halo2/source_geometry_resource_request.hpp"
 #include "halo2/native_tu15_render_lighting.hpp"
 #include "halo2/native_tu15_draw_units.hpp"
+#include "halo2/detail/native_tu15_model_unit_read.hpp"
 #include "halo2/native_tu15_sphere_rectangle.hpp"
 #include "halo2/native_tu15_light_parent_biped.hpp"
 #include "halo2/native_tu15_light_receiver_flags.hpp"
 #include "halo2/effect_light_receiver.hpp"
 #include "rendering/native_tu15_receiver_transfers.hpp"
+#include "rendering/native_tu15_model_unit_push.hpp"
+#include "rendering/shadows/native_tu15_shadow_classify_direct.hpp"
+#include "rendering/shadows/native_tu15_shadow_root_setup.hpp"
 #include "rendering/models/native_tu15_live_prt.hpp"
+#include "rendering/models/native_tu15_model_section_writes.hpp"
+#include "rendering/models/native_tu15_model_slot_writes.hpp"
+#include "rendering/models/model_page_reads.hpp"
+#include "rendering/models/model_cache_link.hpp"
 #include "rendering/world/native_tu15_empty_attachments.hpp"
 #include "halo2/raw_datum_pool.hpp"
 #include "halo2/native_campaign_ai_queries_tu15_binding.hpp"
@@ -157,6 +500,7 @@
 #include "campaign/ai/native_campaign_ai_behavior_129_active_direction.hpp"
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
 #include "physics/runtime/native_tu15_object_disconnect.hpp"
+#include "physics/runtime/native_tu15_object_queries_frame.hpp"
 #include "physics/runtime/native_tu15_liquid_widget.hpp"
 #include "campaign/ai/native_campaign_ai_workspace_clear.hpp"
 #include "campaign/ai/native_campaign_ai_path_edge_ring.hpp"
@@ -293,7 +637,9 @@
 #include "halo2/native_mcc_script_builtin.hpp"
 #include "halo2/source_runtime_image.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
-#include "halo2/source_runtime_undo_journal.hpp"
+#include "halo2/detail/source_runtime_word_watch.hpp"
+#include "halo2/detail/source_runtime_render_fields.hpp"
+#include "runtime/completed_body_pose_fields.hpp"
 #include "halo2/source_view_projection.hpp"
 #include "halo2/native_threads.hpp"
 #include "halo2/cache.hpp"
@@ -427,6 +773,7 @@
 #include <exception>
 #include <atomic>
 #include "halo2/source_execution_inputs.hpp"
+#include "halo2/source_texture_schedule_tu15.hpp"
 #include "halo2/source_execution_calls.hpp"
 #if defined(__i386__) || defined(__x86_64__)
 #include <immintrin.h>
@@ -648,6 +995,7 @@ struct MainReceiptAuthority {
     std::shared_ptr<MainReceiptFrame> frame;
     const void*owner{};
     bool watching{};
+    SourceRuntimeWordWatch writes{[this](auto p,auto n){if(anchors(p,n))retire();}};
     MainReceiptAuthority(SourceRuntimeMemory& memory,const void*owner):bank(memory),owner(owner) {
         static const bool eager_watch=[] {
             const auto *p=std::getenv("HALO2_REFERENCE_EAGER_MAIN_RECEIPT_WATCH");return p && *p;
@@ -658,7 +1006,11 @@ struct MainReceiptAuthority {
         // Only actual receipt observers can issue a frame. The ordinary
         // campaign has no receipt anchors to test on its simulation stores.
         if(watching)return;
-        source_runtime_register_write_observer(bank,this,[this](auto p,auto n){if(anchors(p,n))retire();});
+        static const bool reference=[] {
+            const auto *p=std::getenv("HALO2_REFERENCE_MAIN_RECEIPT_WRITES");return p && *p;
+        }();
+        if(reference)source_runtime_register_write_observer(bank,this,[this](auto p,auto n){writes(p,n);});
+        else source_runtime_register_write_observer(bank,this,std::ref(writes));
         try{source_runtime_register_topology_observer(bank,this,[this](auto p,auto n) noexcept {if((!p&&!n) || anchors(p,n))retire();});}
         catch(...){source_runtime_unregister_write_observer(bank,this);throw;}
         watching=true;
@@ -670,12 +1022,15 @@ struct MainReceiptAuthority {
             source_runtime_unregister_write_observer(bank,this);
         }
     }
+    static auto anchor_words(std::uint32_t clock) noexcept {
+        return std::array{0x4c6854u,0x51df54u,0x4ecc18u,clock+8u};
+    }
     bool anchors(std::uint32_t p,std::size_t n)const noexcept {
         if(!frame)return false;
         const auto overlaps=[&](std::uint32_t q){return std::uint64_t(p)<std::uint64_t(q)+4 && std::uint64_t(q)<std::uint64_t(p)+n;};
-        return overlaps(0x4c6854u)||overlaps(0x51df54u)||overlaps(0x4ecc18u)||overlaps(frame->clock+8u);
+        return std::ranges::any_of(anchor_words(frame->clock),overlaps);
     }
-    void retire()noexcept{if(frame)frame->active=false;frame.reset();}
+    void retire()noexcept{if(frame){frame->active=false;frame.reset();writes.reset();}}
     void close()noexcept{retire();if(life)life->active=false;life.reset();}
     void begin() {
         retire();const auto clock=word(bank,0x51df54u),bsp=word(bank,0x4ecc18u);
@@ -683,6 +1038,7 @@ struct MainReceiptAuthority {
         (void)bank.native_address(clock,12);(void)bank.native_address(bsp,4);
         watch();
         frame=std::make_shared<MainReceiptFrame>(life,owner,word(bank,0x4c6854u),word(bank,clock+8u),bsp,clock);
+        writes.reset(anchor_words(clock));
     }
 };
 } //detail
@@ -813,6 +1169,18 @@ struct PhysicsLiveWorldTu15::Impl {
         SourceGeometryResourceRequestServices requests;
         requests.acquire=[&](auto resource,bool blocking,bool selective,std::int32_t priority) {
             ++geometry_request_stats.acquire;
+#ifdef HALO2_NATIVE_FRAME_TICK
+            static const bool shadow=source_shadow_frame_tu15_owns_entry(0x130eb0u);
+            if (shadow && !observed && !body_pose_publication_active && !execution_depth &&
+                std::this_thread::get_id()==main_thread && !detail::reference_shadow_dispatch() &&
+                unobserved_render_context(0)) {
+                require_executor();
+                auto direct=caller_abi();direct.gp[0]=std::uint32_t(blocking);
+                native_frame_geometry::Root<Impl> call(*this,effect_frame_owner(),services(),direct,
+                    {resource,std::uint32_t(selective),std::bit_cast<std::uint32_t>(priority)});
+                if (call.publish()) { invoke(0x130eb0u,direct); return; }
+            }
+#endif
             auto abi=frame(std::array{resource,std::uint32_t(selective),std::bit_cast<std::uint32_t>(priority)});
             abi.gp[0]=std::uint32_t(blocking);invoke(0x130eb0u,abi);
         };
@@ -914,6 +1282,7 @@ struct PhysicsLiveWorldTu15::Impl {
     std::optional<NativeMccScriptBuiltinProfile> mcc_script_profile;
     SourceRuntimeResources resources;
     std::uint32_t tick_adjustment{};
+    native_frame_cache_clock::Samples cache_samples;
     std::uint64_t cycle_adjustment{};
     std::uint64_t utc_adjustment{};
     mutable std::recursive_mutex call_gate;
@@ -957,11 +1326,23 @@ struct PhysicsLiveWorldTu15::Impl {
         std::optional<SourceRuntimeSoundDmaResources::CallScope> sound_dma_scope;
         std::optional<SourceRuntimeSoundResetResources::CallScope> sound_reset_scope;
         std::optional<NativeMccScriptBuiltinBinding> script_scope;
+        std::optional<ForgePhysics::Binding> placed_geometry;
+        std::optional<ForgeCollisionBinding> forge_scope;
         explicit Execution(Impl &owner):owner(owner){
             owner.require_executor();dsp_scope.emplace(owner.dsp_section.get());sdk_scope.emplace(owner.sound_sdk_resources.get());
             sound_dma_scope.emplace(owner.sound_dma.get());sound_reset_scope.emplace(owner.sound_reset.get());
             if(owner.mcc_script_profile && owner.mcc_script_profile->calls())
                 script_scope.emplace(owner.bank,*owner.mcc_script_profile);
+            if(owner.forge_solids)
+                forge_scope.emplace(owner.bank,[this,&owner](auto start,auto delta,auto result) {
+                    if(!owner.trace_forge(start,delta,result))return false;
+                    // Some non-physics roots immediately resolve the returned
+                    // instance (14DBA8 -> 14D790). Expose its tables through
+                    // the end of that call, then restore the authored BSP for
+                    // subsequent roots, including first-person streaming.
+                    if(!placed_geometry)placed_geometry.emplace(owner.forge_surfaces,owner.bank);
+                    return true;
+                });
             ++owner.execution_depth;
         }
         ~Execution(){if(std::uncaught_exceptions()>exceptions)owner.continuation_fault=true;--owner.execution_depth;}
@@ -986,6 +1367,7 @@ struct PhysicsLiveWorldTu15::Impl {
     // arena and executes native exits before unbinding, then releases the bank.
     std::shared_ptr<SourceExecutionInputs> execution_inputs;
     std::unique_ptr<SourceExecutionInputBinding> execution_input_binding;
+    std::weak_ptr<SourceTextureScheduleTu15> display_texture_schedule;
     std::unique_ptr<SourceEffectCompiledSymbolsTu15> effect_compiled_symbols;
     std::unique_ptr<SourceVehicleCompiledSymbolsTu15> vehicle_compiled_symbols;
     std::unique_ptr<SourceWeaponAnimationQuerySymbolsTu15> weapon_animation_query_symbols;
@@ -1034,6 +1416,7 @@ struct PhysicsLiveWorldTu15::Impl {
     std::unique_ptr<NativeTu15RendererPalette> renderer_palette;
     WorldMutationObserver mutations{bank};
     detail::MainReceiptAuthority main_receipts{bank,this};
+    native_receiver_transfers::ShadowSphereCache shadow_spheres;
     SourceRuntimeHostVirtualMemory virtual_memory;
     SourcePhysicsPoolHostStorage pool_storage;
     PhysicsPlatformLocks locks;
@@ -1066,7 +1449,7 @@ struct PhysicsLiveWorldTu15::Impl {
     std::uint32_t delivered_players{};
     std::map<std::pair<unsigned,std::uint32_t>,SourceObjectDrawCollector> model_collectors;
     std::map<std::uint32_t,SourceObjectAttachmentTu15> model_attachments;
-    std::map<std::uint32_t,std::vector<Transform>> rendered_model_nodes;
+    detail::RenderedModelNodesTu15 rendered_model_nodes;
     std::uint64_t next_model_collector=0x62000000u;
     std::function<void(std::uint32_t,float,std::uint32_t,SourceRuntimeMemory&)> model_lighting_correction;
     static constexpr std::uint32_t model_scratch=0x60400000u;
@@ -1112,10 +1495,13 @@ struct PhysicsLiveWorldTu15::Impl {
     // Native lag-compensation owner (borrowed) and the instantaneous
     // projectile whose FF15C -> FDEB0 movement is currently running.
     SourceHitscanRewindOwnerTu15 *hitscan_owner{};
+    ForgePhysics forge_surfaces;
+    std::shared_ptr<const CollisionWorld> forge_solids;
     std::uint32_t hitscan_projectile=0xffffffffu;
     SourceFirstPersonPhaseObserverTu15 first_person_phase_observer;
     SourceSoundSubmitObserverTu15 sound_submit_observer;
     SourceSoundRequestObserverTu15 sound_request_observer;
+    MatchSoundJournal match_sound_journal;
     SourceSoundRequestObserverTu15 multiplayer_sound_observer;
     SourceSoundRequestContextObserverTu15 sound_request_context_observer;
     SourceWeaponZoomResetObserverTu15 weapon_zoom_reset_observer;
@@ -2173,7 +2559,9 @@ struct PhysicsLiveWorldTu15::Impl {
             if(p==0x33b595u) {
                 if(execution_inputs)execution_inputs->require_executor();
                 put(bank,native_tick_count,std::uint32_t(source_execution_input(bank,SourceExecutionInputKind::Milliseconds,0,
-                    [this]{return std::uint32_t(clocks->milliseconds()+tick_adjustment);} )));
+                    [this]{return cache_samples.sample([this]{
+                        return std::uint32_t(clocks->milliseconds()+tick_adjustment);
+                    });} )));
             }
         };
         // The environment is fixed for the process; read these switches once.
@@ -2297,6 +2685,16 @@ struct PhysicsLiveWorldTu15::Impl {
         const auto job=std::uint32_t(next_resource_read);
         if(!resource_reads.emplace(job,read).second)throw FormatError("TU1.5 native resource-read alias reused");
         ++next_resource_read;return job;
+    }
+    // 130F68 publishes a completion byte only after the cache write and
+    // resource job both succeed. Keep this order on both calling paths.
+    std::uint32_t submit_geometry_read(std::uint32_t descriptor,std::uint32_t tracking,
+        std::uint32_t encoded,std::uint32_t destination,std::uint32_t size) {
+        const auto bytes=resources.load(encoded,size);
+        bank.write(destination,bytes);
+        const auto job=retain_resource_read({descriptor,destination,size});
+        const std::array done{std::byte{1}};bank.write(tracking+2u,done);
+        return job;
     }
     void capture_projectile_effect(SourceProjectileDetonationTu15& event,std::uint32_t instance) {
         const auto effect=record(word(bank,0x4f720cu),instance);
@@ -2452,6 +2850,45 @@ struct PhysicsLiveWorldTu15::Impl {
         default:return false;
         }
         return word(memory,abi.gp[4]+offset)==0x13f059u;
+    }
+    NativeTu15DrawUnitDetails draw_model_unit(SourcePhysicsContactMemory& m,std::uint32_t sp,
+        const NativeTu15DrawUnitCall& input,NativeTu15PhysicsFrameFp& arithmetic,
+        const SourcePhysicsContactRecordObserver& o,native_model_unit_push::ArgumentUpdates* updates) {
+        auto& stats=geometry_request_stats;
+        ++stats.bank_model;
+        CallerFrame nested(*this,sp);
+        SourcePhysicsContactRecordObserver observed;
+        if(o)observed=[&](const auto& event){last_instruction=event.instruction;o(event);};
+        NativeTu15DrawUnitServices calls;
+        calls.lighting.request=[&](auto header,auto& state) {
+            ++stats.bank_model_requests;return geometry_resource_request(3u,header,state,observed);
+        };
+        calls.argument_write=[&](auto pc,unsigned index,auto value) {
+            last_instruction=pc;
+            if(updates){updates->write(index,value);return;}
+            const auto at=sp+4u+4u*index;
+            std::array<std::byte,4> bytes;for(unsigned n=0;n<4;++n)bytes[n]=std::byte(value>>(8u*n));
+            if(!observed){m.write(at,bytes);return;}
+            SourcePhysicsContactRecordStore event{pc,at,std::vector<std::byte>(4),std::vector<std::byte>(bytes.begin(),bytes.end())};
+            m.read(at,event.before);m.write(at,bytes);observed(event);
+        };
+        NativeTu15DrawUnitDetails result;last_instruction=0x2cbd0u;
+        native_tu15_draw_unit_2cbd0(m,input,arithmetic,calls,observed,&result);
+        stats.bank_model_early_refusals+=result.early_refusal;
+        stats.bank_model_geometry_refusals+=result.geometry_refusal;
+        stats.bank_model_rectangles+=result.rectangle;
+        return result;
+    }
+    NativeTu15DrawUnitDetails submit_model_part(std::uint32_t sp,const NativeTu15DrawUnitCall& input,
+        NativeTu15PhysicsFrameFp& arithmetic,native_model_unit_push::ArgumentUpdates& updates) {
+        const auto section=input.stack[10]&31u;
+        auto& stats=geometry_request_stats;
+        stats.bank_model_sections+=section!=31u;
+        stats.bank_model_overrides+=section!=31u && input.stack[8]!=0xffffffffu;
+        ++stats.bank_model_stack_records;
+        const auto result=draw_model_unit(bank,sp,input,arithmetic,{},&updates);
+        stats.bank_model_units+=!result.early_refusal && !result.geometry_refusal;
+        return result;
     }
     void required(SourcePhysicsContactMemory&m,const SourcePhysicsContactRuntimeCall&c,
         SourcePhysicsWorldRuntimeAbi&a,const SourcePhysicsContactRecordObserver&o) {
@@ -2991,10 +3428,11 @@ struct PhysicsLiveWorldTu15::Impl {
             }
             ++native_builds;
             traced([&] {
-                const auto world=model_build_world(view,players,modifier,true);
-                CallerFrame nested(*this,sp);
-                source_model_build(word(m,sp+4u),std::bit_cast<float>(word(m,sp+8u)),std::bit_cast<float>(word(m,sp+12u)),
-                    word(m,sp+16u),word(m,sp+24u),a.gp[1],a.gp[2],world);
+                with_model_build_world(view,players,modifier,true,[&](const auto &world) {
+                    CallerFrame nested(*this,sp);
+                    source_model_build(word(m,sp+4u),std::bit_cast<float>(word(m,sp+8u)),std::bit_cast<float>(word(m,sp+12u)),
+                        word(m,sp+16u),word(m,sp+24u),a.gp[1],a.gp[2],world);
+                });
                 a.gp[4]=sp+0x1cu;
             });
             return;
@@ -3020,28 +3458,14 @@ struct PhysicsLiveWorldTu15::Impl {
                 const auto after=word(m,0x4cd398u);if(after>before)stats.bank_model_reference_units+=after-before;
                 return;
             }
-            ++stats.bank_model;
-            CallerFrame nested(*this,sp);
             auto control=a.floating_point.value_or(fp);
             NativeTu15PhysicsFrameFp arithmetic{control.x87_control_word,a.x87_status,control.mxcsr};
             const auto carry=[&]{a.x87_status=arithmetic.status;control.mxcsr=arithmetic.mxcsr;a.floating_point=control;};
             NativeTu15DrawUnitCall input{a.gp[0],a.gp[1],a.gp[2],{}};
-            for(unsigned index=0;index<input.stack.size();++index)input.stack[index]=word(m,sp+4u+4u*index);
-            SourcePhysicsContactRecordObserver observed;
-            if(o)observed=[&](const auto& event){last_instruction=event.instruction;o(event);};
-            NativeTu15DrawUnitServices calls;
-            calls.lighting.request=[&](auto header,auto& state) {
-                ++stats.bank_model_requests;return geometry_resource_request(3u,header,state,observed);
-            };
-            calls.argument_write=[&](auto pc,unsigned index,auto value) {
-                last_instruction=pc;const auto at=sp+4u+4u*index;
-                std::array<std::byte,4> bytes;for(unsigned n=0;n<4;++n)bytes[n]=std::byte(value>>(8u*n));
-                if(!observed){m.write(at,bytes);return;}
-                SourcePhysicsContactRecordStore event{pc,at,std::vector<std::byte>(4),std::vector<std::byte>(bytes.begin(),bytes.end())};
-                m.read(at,event.before);m.write(at,bytes);observed(event);
-            };
-            NativeTu15DrawUnitDetails result;last_instruction=0x2cbd0u;
-            try{native_tu15_draw_unit_2cbd0(m,input,arithmetic,calls,observed,&result);}
+            detail::read_model_unit_arguments_tu15(m,sp,input,&m!=&bank || o || execution_inputs,
+                [&](std::uint32_t at){return word(m,at);});
+            NativeTu15DrawUnitDetails result;
+            try{result=draw_model_unit(m,sp,input,arithmetic,o,nullptr);}
             catch(...){carry();throw;}
             carry();a.gp[0]=result.return_word;a.gp[4]=sp+0x58u;
             // XMM values are dead at136CE5, including the child4B5C0
@@ -3051,8 +3475,6 @@ struct PhysicsLiveWorldTu15::Impl {
             if(result.rectangle)for(unsigned lane=1;lane<4;++lane)a.xmm[1][lane]=0;
             // EBX/EBP/ESI/EDI and the live caller frame are preserved;
             // ECX/EDX/EFLAGS are overwritten by the continuation.
-            stats.bank_model_early_refusals+=result.early_refusal;stats.bank_model_geometry_refusals+=result.geometry_refusal;
-            stats.bank_model_rectangles+=result.rectangle;
             const auto after=word(m,0x4cd398u);if(after>before)stats.bank_model_units+=after-before;
             return;
         }
@@ -3079,7 +3501,8 @@ struct PhysicsLiveWorldTu15::Impl {
             a.eflags=(a.eflags&~0x8d5u)|flags;a.x87_status=native_fp.status;
             control.mxcsr=native_fp.mxcsr;a.floating_point=control;a.gp[4]+=4u;return;
         }
-        if((sound_request_context_observer || multiplayer_sound_observer || weapon_zoom_sound_observer) &&
+        if((match_sound_journal.request || match_sound_journal.zoom ||
+            sound_request_context_observer || multiplayer_sound_observer || weapon_zoom_sound_observer) &&
             (c.target==0xcabc0u || (c.target==0x18c000u && c.instruction==0xc8106u && !c.tail))) {
             struct ZoomScope {
                 std::optional<std::uint32_t> &unit;
@@ -3344,8 +3767,16 @@ struct PhysicsLiveWorldTu15::Impl {
             return job;
         };
     }
+    // Only 126200 and 1DD9A0 need a copy of the parent registers. A direct
+    // B9460 caller can keep its live state until one of them actually runs.
+    template<class Parent>
+    static SourcePhysicsWorldRuntimeAbi node_parent_packet(const Parent& parent) {
+        if constexpr(std::is_same_v<Parent,SourcePhysicsWorldRuntimeAbi>)return parent;
+        else return parent.save();
+    }
+    template<class Parent>
     native_object_factory_tu15::AnimationResourceRequester node_resource_requester(
-        const SourcePhysicsWorldRuntimeAbi& parent,NativeTu15PhysicsFrameFp& arithmetic,
+        const Parent& parent,NativeTu15PhysicsFrameFp& arithmetic,
         SourcePhysicsContactRecordObserver observer={}) {
         return [this,&parent,&arithmetic,observer=std::move(observer)](const SourcePhysicsContactMemory& memory,
             const native_object_factory_tu15::AnimationResourceTouch& touch) {
@@ -3359,7 +3790,7 @@ struct PhysicsLiveWorldTu15::Impl {
             // mode-unload site instead executes XOR CL,CL. Run the resource
             // controller below the still-active source caller.
             CallerFrame nested(*this,parent.gp[4]);
-            auto abi=parent;
+            auto abi=node_parent_packet(parent);
             const auto sp=caller_abi().gp[4];
             abi.gp[0]=touch.row;abi.gp[1]=(touch.table&0xffffff00u)|(mode_unload?0u:1u);
             abi.gp[2]=touch.graph;abi.gp[4]=sp;
@@ -3426,6 +3857,9 @@ struct PhysicsLiveWorldTu15::Impl {
             const auto requester=node_resource_requester(parent,arithmetic);
             const native_object_factory_tu15::AnimationResourceRequesterScope requesting(bank,requester,false);
             Execution execution(*this);
+#ifdef HALO2_NATIVE_FRAME_TICK
+            const native_deferred_nodes::Binding deferred(*this,mode==NodeRebuildMode::native);
+#endif
             return native_object_factory_tu15::object_deferred_node_matrices(bank,object,selected,nodes,arithmetic);
         };
         if(mode==NodeRebuildMode::native){last_instruction=0xbf640u;const auto result=native();++node_rebuild_stats.native;return result;}
@@ -3715,6 +4149,189 @@ struct PhysicsLiveWorldTu15::Impl {
         if(!(light_caller_stats.compared%8192u))light_caller_stats.report("progress");
         return true;
     }
+    template<class Parent,class Update>
+    void with_node_havok(SourcePhysicsContactMemory& m,const Parent& parent,
+        const SourcePhysicsContactRecordObserver& o,Update update) {
+        const auto sp=parent.gp[4];
+        const native_object_factory_tu15::HavokPairContactCleanup cleanup=[&o](auto& memory,
+            auto receiver,auto owner,auto scratch_end,auto& state) {
+            native_tu15_cleanup_object_factory_contact(memory,receiver,owner,scratch_end,state,
+                native_object_factory_tu15::havok_allocator(memory),o);
+        };
+        const native_object_factory_tu15::HavokModelConstraintRemoval remove_constraint=[&o](
+            auto& memory,auto constraint,auto scratch,auto& state) {
+            const auto services=native_tu15_bind_model_constraint_removal(memory,0u,scratch,0x200u,o);
+            native_tu15_remove_model_constraint(memory,constraint,state,0u,services,o);
+        };
+        const native_object_factory_tu15::HavokVehicleShapeRefresh refresh_vehicle=[&](
+            auto component,auto body,auto rows,bool active,auto& state) {
+            constexpr std::uint32_t call_site=0x1d7458u,return_site=0x1d745du;
+            // The native callers keep their locals on the host. Reserve
+            // source stack space below their frame for the aligned vehicle
+            // descriptor and 1DDBF0's 0x4E84-byte group workspace.
+            const auto frame=(sp-0x400u)&~15u;
+            if(sp<0x60006000u || sp>=0x60100000u)
+                throw FormatError("TU1.5 vehicle refresh requires an owned World stack");
+            auto child=node_parent_packet(parent);
+            child.gp[0]=child.gp[6]=component;
+            child.gp[1]=child.gp[2]=1u;
+            child.gp[3]=body;
+            child.gp[4]=frame-4u;
+            child.gp[7]=rows;
+            // 1D7416 tests the active header bit before the vehicle jump.
+            child.eflags=(child.eflags&~0x8d5u)|(active?0u:0x44u);
+            child.x87_status=state.status;
+            const SourcePhysicsFactoryFloatingPoint controls{state.control_word,state.mxcsr};
+            child.floating_point=controls;
+            physics_step_detail::w(m,o,call_site,child.gp[4],4u,return_site);
+            source_run_physics_live_support_tu15(m,0x1dd9a0u,child,controls,services(),o);
+            if(child.gp[4]!=frame)
+                throw FormatError("TU1.5 vehicle refresh returned an unbalanced frame");
+            state.status=child.x87_status;
+            if(child.floating_point)state.mxcsr=child.floating_point->mxcsr;
+        };
+        const native_object_factory_tu15::HavokComponentRemovalScope live_havok(
+            &cleanup,&remove_constraint,&refresh_vehicle);
+        update();
+    }
+#ifdef HALO2_NATIVE_FRAME_TICK
+    // 118096 alone can run the live 2835B0 sampler. WorldState always
+    // publishes floating-point controls, so admission needs only its live
+    // depth and MMX alias and never has to serialize the register file.
+    void node_rebuild_from_device(const physics_world_runtime_detail::WorldState& parent,
+        std::uint32_t object,NativeTu15PhysicsFrameFp& arithmetic) {
+        with_node_animation(parent,arithmetic,[&] {
+            with_node_havok(bank,parent,{},[&] {
+                std::optional<native_frame_codec::Scope> sample;
+                if(!native_frame_nodes::Provider::current && !native_frame_codec::Provider::current &&
+                   !body_pose_publication_active && !parent.fp.count && !parent.active_mmx &&
+                   unobserved_render_context(1)) {
+                    const auto owner=effect_frame_owner();
+                    sample.emplace(native_frame_codec::Owner{bank,mutations.serial,&main_receipts,owner.unwatched});
+                }
+                native_object_factory_tu15::object_rebuild_nodes(bank,object,arithmetic);
+            });
+        });
+    }
+    // B959C and both BE850 calls carry the live object and have already
+    // published the source stack. Keep each owner's lookup and request
+    // scopes separate across any intervening type or cluster callback.
+    template<class Parent>
+    void node_rebuild_from_parent(const Parent& parent,std::uint32_t object,
+        NativeTu15PhysicsFrameFp& arithmetic) {
+        with_node_animation(parent,arithmetic,[&] {
+            with_node_havok(bank,parent,{},[&] {
+                native_object_factory_tu15::object_rebuild_nodes(bank,object,arithmetic);
+            });
+        });
+    }
+    template<class Parent>
+    bool move_nodes_from_parent(const Parent& parent,std::uint32_t object,
+        NativeTu15PhysicsFrameFp& arithmetic,bool bounds) {
+        bool changed=false;
+        with_node_animation(parent,arithmetic,[&] {
+            if(!bounds)
+                native_object_factory_tu15::object_update_node_matrices(bank,object,arithmetic);
+            else with_node_havok(bank,parent,{},[&] {
+                changed=native_object_factory_tu15::object_update_bounds(bank,object,arithmetic);
+            });
+        });
+        return changed;
+    }
+    template<class Parent,class Update>
+    void with_node_animation(const Parent& parent,NativeTu15PhysicsFrameFp& arithmetic,Update update) {
+        const native_object_factory_tu15::ObjectFunctionNamespace function_names(
+            source_object_function_compiled_symbol_tu15(bank,0xbcbd9u,0x30005a6u)!=0x30005a6u);
+        const native_object_factory_tu15::weapon_animation::QueryNamespace animation_names(cache_owner.is_mcc());
+        const auto reader=node_resource_reader();
+        const native_object_factory_tu15::AnimationResourceReaderScope reading(reader);
+        const auto requester=node_resource_requester(parent,arithmetic);
+        const native_object_factory_tu15::AnimationResourceRequesterScope requesting(bank,requester,false);
+        update();
+    }
+#endif
+    template<class Parent,class Update>
+    void with_first_person_residuals(SourcePhysicsContactMemory& m,const Parent& a,
+        const SourcePhysicsContactRecordObserver& o,const SourcePhysicsFactoryFloatingPoint& control,
+        NativeTu15PhysicsFrameFp& arithmetic,bool sampling,Update update) {
+        const auto sp=a.gp[4];
+        // 16A4DD, 16AD45: user, slot; RET 8. 169C46: user; RET 4. 169863:
+        // EAX key; user, slot, stop sound; RET 0xC. Their residual
+        // owners outside the object factory (17A570 effects, 171440
+        // resource prediction, 128E70 sound stop, 18BE50 event sound)
+        // run through their own call sites, on a frame below the
+        // callers' dead locals, with the native's current FP controls.
+        const auto residual=[&](std::uint32_t site,std::uint32_t target,std::initializer_list<std::uint32_t> args,
+            const std::function<void(SourcePhysicsWorldRuntimeAbi&)>& registers) {
+            auto b=node_parent_packet(a);
+            const auto frame=(sp-0x400u)&~15u;
+            std::uint32_t at=frame;
+            for(const auto arg:args){put(m,at,arg);at+=4u;}
+            put(m,frame-4u,site+5u);
+            b.gp[4]=frame-4u;
+            registers(b);
+            b.x87_status=arithmetic.status;
+            auto controls=control;controls.mxcsr=arithmetic.mxcsr;controls.x87_control_word=arithmetic.control_word;
+            b.floating_point=controls;
+            required_entry(m,{site,target,false},b,o);
+            if(b.gp[4]!=at)throw FormatError("TU1.5 native first-person residual returned an unbalanced frame");
+            arithmetic.status=b.x87_status;
+            if(b.floating_point)arithmetic.mxcsr=b.floating_point->mxcsr;
+            return b.gp[0];
+        };
+        native_object_factory_tu15::FirstPersonResiduals residuals;
+        residuals.effects=[&](std::uint32_t user,std::uint32_t object,bool attach) {
+            residual(attach?0x16b237u:0x16b223u,0x17a570u,{user,object,attach?1u:0u},
+                [&](auto& b){b.gp[3]=a.gp[3];b.gp[7]=object;});
+        };
+        residuals.predict=[&](std::uint32_t block) {
+            residual(0x16b30au,0x171440u,{block},[&](auto& b){b.gp[3]=a.gp[3];b.gp[7]=a.gp[7]&0xffff0000u;});
+        };
+        residuals.sound_stop=[&](std::uint32_t sound) {
+            residual(0x169a7du,0x128e70u,{},[&](auto& b){b.gp[3]=sound;b.gp[7]=a.gp[7];});
+        };
+        // 169BA2's 169C02: EAX [0x474D08], ECX [0x474CE8], EBX sound;
+        // object, -1, 1.0; the sound handle in EAX.
+        residuals.sound_start=[&](std::uint32_t sound,std::uint32_t object,std::uint32_t position,std::uint32_t direction) {
+            return residual(0x169c02u,0x18be50u,{object,0xffffffffu,0x3f800000u},
+                [&](auto& b){b.gp[0]=position;b.gp[1]=direction;b.gp[3]=sound;});
+        };
+        // The translated 16A4DD publishes its inputs to the private FP
+        // context's composition observer at entry (169C46's 16A47E
+        // return). The native update does the same before each native
+        // sampler call, in native mode only (the differential's
+        // original run publishes them itself).
+        if(sampling)residuals.sampler_entry=[&](std::uint32_t user,std::uint32_t slot) {
+            auto b=node_parent_packet(a);
+            // The sampler sees the original entry controls even if an
+            // intervening resource or sound call changed the host controls.
+            if constexpr(!std::is_same_v<Parent,SourcePhysicsWorldRuntimeAbi>)b.floating_point=control;
+            const auto frame=(sp-0x400u)&~15u;
+            put(m,frame,0x16a47eu);put(m,frame+4u,user);put(m,frame+8u,slot);
+            b.gp[4]=frame;
+            SourceFirstPersonCompositionObserverTu15::entry(m,b);
+        };
+        const native_object_factory_tu15::FirstPersonResidualScope binding(residuals);
+        update();
+    }
+    static bool first_person_update_reference() {
+        static const bool reference=[]{const auto* p=std::getenv("HALO2_REFERENCE_FIRST_PERSON_UPDATE_TU15");return p && *p && *p!='0';}();
+        return reference;
+    }
+#ifdef HALO2_NATIVE_FRAME_TICK
+    void first_person_from_parent(const physics_world_runtime_detail::WorldState& parent,
+        const native_first_person_transfer::Arguments& args,NativeTu15PhysicsFrameFp& arithmetic) {
+        const SourcePhysicsFactoryFloatingPoint control{arithmetic.control_word,arithmetic.mxcsr};
+        const bool sync=args.caller==native_first_person_transfer::Caller::update;
+        with_node_animation(parent,arithmetic,[&] {
+            with_first_person_residuals(bank,parent,{},control,arithmetic,sync,[&] {
+                if(sync)native_object_factory_tu15::first_person_update(bank,args.user,arithmetic);
+                else native_object_factory_tu15::first_person_state(bank,parent.gp[0],args.user,args.slot,
+                    (args.stop&0xffu)!=0,arithmetic);
+            });
+        });
+    }
+#endif
     void node_rebuild_native(SourcePhysicsContactMemory&m,const SourcePhysicsContactRuntimeCall&c,
         SourcePhysicsWorldRuntimeAbi&a,const SourcePhysicsContactRecordObserver&o,bool publish=false) {
         if(a.x87_depth || a.active_mmx)throw FormatError("TU1.5 node rebuild call has live x87/MMX state");
@@ -3737,52 +4354,26 @@ struct PhysicsLiveWorldTu15::Impl {
         const native_object_factory_tu15::AnimationResourceRequesterScope requesting(m,requester,(a.eflags&0x400u)!=0);
         if(c.target==0xbf0c0u)native_object_factory_tu15::object_update_node_matrices(m,object,arithmetic);
         else if(c.target==0xbff20u || c.target==0xbf050u) {
-            const native_object_factory_tu15::HavokPairContactCleanup cleanup=[&o](auto& memory,
-                auto receiver,auto owner,auto scratch_end,auto& state) {
-                native_tu15_cleanup_object_factory_contact(memory,receiver,owner,scratch_end,state,
-                    native_object_factory_tu15::havok_allocator(memory),o);
-            };
-            const native_object_factory_tu15::HavokModelConstraintRemoval remove_constraint=[&o](
-                auto& memory,auto constraint,auto scratch,auto& state) {
-                const auto services=native_tu15_bind_model_constraint_removal(memory,0u,scratch,0x200u,o);
-                native_tu15_remove_model_constraint(memory,constraint,state,0u,services,o);
-            };
-            const native_object_factory_tu15::HavokVehicleShapeRefresh refresh_vehicle=[&](
-                auto component,auto body,auto rows,bool active,auto& state) {
-                constexpr std::uint32_t call_site=0x1d7458u,return_site=0x1d745du;
-                // The native callers keep their locals on the host. Reserve
-                // source stack space below their frame for the aligned vehicle
-                // descriptor and 1DDBF0's 0x4E84-byte group workspace.
-                const auto frame=(sp-0x400u)&~15u;
-                if(sp<0x60006000u || sp>=0x60100000u)
-                    throw FormatError("TU1.5 vehicle refresh requires an owned World stack");
-                auto child=a;
-                child.gp[0]=child.gp[6]=component;
-                child.gp[1]=child.gp[2]=1u;
-                child.gp[3]=body;
-                child.gp[4]=frame-4u;
-                child.gp[7]=rows;
-                // 1D7416 tests the active header bit before the vehicle jump.
-                child.eflags=(child.eflags&~0x8d5u)|(active?0u:0x44u);
-                child.x87_status=state.status;
-                auto controls=control;
-                controls.x87_control_word=state.control_word;
-                controls.mxcsr=state.mxcsr;
-                child.floating_point=controls;
-                physics_step_detail::w(m,o,call_site,child.gp[4],4u,return_site);
-                source_run_physics_live_support_tu15(m,0x1dd9a0u,child,controls,services(),o);
-                if(child.gp[4]!=frame)
-                    throw FormatError("TU1.5 vehicle refresh returned an unbalanced frame");
-                state.status=child.x87_status;
-                if(child.floating_point)state.mxcsr=child.floating_point->mxcsr;
-            };
-            const native_object_factory_tu15::HavokComponentRemovalScope live_havok(
-                &cleanup,&remove_constraint,&refresh_vehicle);
-            if(c.target==0xbf050u)native_object_factory_tu15::object_rebuild_nodes(m,object,arithmetic);
-            else {
-                const bool changed=native_object_factory_tu15::object_update_bounds(m,object,arithmetic);
-                a.gp[0]=(a.gp[0]&0xffffff00u)|(changed?1u:0u);
-            }
+            with_node_havok(m,a,o,[&] {
+                if(c.target==0xbf050u) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+                    // The live device sampler also uses 2835B0, without the
+                    // presentation owner or any of its deferred node outputs.
+                    std::optional<native_frame_codec::Scope> sample;
+                    if(c.instruction==0x118096u && publish && !o && &m==&bank &&
+                       !native_frame_nodes::Provider::current && !native_frame_codec::Provider::current &&
+                       !body_pose_publication_active && unobserved_render_root(a)) {
+                        const auto owner=effect_frame_owner();
+                        sample.emplace(native_frame_codec::Owner{bank,mutations.serial,&main_receipts,owner.unwatched});
+                    }
+#endif
+                    native_object_factory_tu15::object_rebuild_nodes(m,object,arithmetic);
+                }
+                else {
+                    const bool changed=native_object_factory_tu15::object_update_bounds(m,object,arithmetic);
+                    a.gp[0]=(a.gp[0]&0xffffff00u)|(changed?1u:0u);
+                }
+            });
         } else if(c.target==0x1d5840u) {
             // 1D5840: manager, -, weight, mask, orientations, -, -; ESI count; RET 0x1C.
             native_object_factory_tu15::animation_sample_channels(m,object,word(m,sp+12u),word(m,sp+16u),word(m,sp+20u),
@@ -3800,69 +4391,17 @@ struct PhysicsLiveWorldTu15::Impl {
             native_object_factory_tu15::animation_sample_channel(m,a.gp[3],word(m,sp+4u),word(m,sp+8u),word(m,sp+12u),
                 word(m,sp+16u),arithmetic);
         } else if(c.target==0x16a4ddu || c.target==0x169c46u || c.target==0x16ad45u || c.target==0x169863u) {
-            // 16A4DD, 16AD45: user, slot; RET 8. 169C46: user; RET 4. 169863:
-            // EAX key; user, slot, stop sound; RET 0xC. Their residual
-            // owners outside the object factory (17A570 effects, 171440
-            // resource prediction, 128E70 sound stop, 18BE50 event sound)
-            // run through their own call sites, on a frame below the
-            // callers' dead locals, with the native's current FP controls.
-            const auto residual=[&](std::uint32_t site,std::uint32_t target,std::initializer_list<std::uint32_t> args,
-                const std::function<void(SourcePhysicsWorldRuntimeAbi&)>& registers) {
-                auto b=a;
-                const auto frame=(sp-0x400u)&~15u;
-                std::uint32_t at=frame;
-                for(const auto arg:args){put(m,at,arg);at+=4u;}
-                put(m,frame-4u,site+5u);
-                b.gp[4]=frame-4u;
-                registers(b);
-                b.x87_status=arithmetic.status;
-                auto controls=control;controls.mxcsr=arithmetic.mxcsr;controls.x87_control_word=arithmetic.control_word;
-                b.floating_point=controls;
-                required_entry(m,{site,target,false},b,o);
-                if(b.gp[4]!=at)throw FormatError("TU1.5 native first-person residual returned an unbalanced frame");
-                arithmetic.status=b.x87_status;
-                if(b.floating_point)arithmetic.mxcsr=b.floating_point->mxcsr;
-                return b.gp[0];
-            };
-            native_object_factory_tu15::FirstPersonResiduals residuals;
-            residuals.effects=[&](std::uint32_t user,std::uint32_t object,bool attach) {
-                residual(attach?0x16b237u:0x16b223u,0x17a570u,{user,object,attach?1u:0u},
-                    [&](auto& b){b.gp[3]=a.gp[3];b.gp[7]=object;});
-            };
-            residuals.predict=[&](std::uint32_t block) {
-                residual(0x16b30au,0x171440u,{block},[&](auto& b){b.gp[3]=a.gp[3];b.gp[7]=a.gp[7]&0xffff0000u;});
-            };
-            residuals.sound_stop=[&](std::uint32_t sound) {
-                residual(0x169a7du,0x128e70u,{},[&](auto& b){b.gp[3]=sound;b.gp[7]=a.gp[7];});
-            };
-            // 169BA2's 169C02: EAX [0x474D08], ECX [0x474CE8], EBX sound;
-            // object, -1, 1.0; the sound handle in EAX.
-            residuals.sound_start=[&](std::uint32_t sound,std::uint32_t object,std::uint32_t position,std::uint32_t direction) {
-                return residual(0x169c02u,0x18be50u,{object,0xffffffffu,0x3f800000u},
-                    [&](auto& b){b.gp[0]=position;b.gp[1]=direction;b.gp[3]=sound;});
-            };
-            // The translated 16A4DD publishes its inputs to the private FP
-            // context's composition observer at entry (169C46's 16A47E
-            // return). The native update does the same before each native
-            // sampler call, in native mode only (the differential's
-            // original run publishes them itself).
-            if(publish && c.target==0x169c46u)residuals.sampler_entry=[&](std::uint32_t user,std::uint32_t slot) {
-                auto b=a;
-                const auto frame=(sp-0x400u)&~15u;
-                put(m,frame,0x16a47eu);put(m,frame+4u,user);put(m,frame+8u,slot);
-                b.gp[4]=frame;
-                SourceFirstPersonCompositionObserverTu15::entry(m,b);
-            };
-            const native_object_factory_tu15::FirstPersonResidualScope binding(residuals);
-            if(c.target==0x16a4ddu)
-                native_object_factory_tu15::first_person_animation(m,word(m,sp+4u),word(m,sp+8u),arithmetic);
-            else if(c.target==0x16ad45u)
-                native_object_factory_tu15::first_person_rebuild(m,word(m,sp+4u),word(m,sp+8u),arithmetic);
-            else if(c.target==0x169863u) {
-                native_object_factory_tu15::first_person_state(m,a.gp[0],word(m,sp+4u),word(m,sp+8u),
-                    (word(m,sp+12u)&0xffu)!=0,arithmetic);
-            }
-            else native_object_factory_tu15::first_person_update(m,word(m,sp+4u),arithmetic);
+            with_first_person_residuals(m,a,o,control,arithmetic,publish && c.target==0x169c46u,[&] {
+                if(c.target==0x16a4ddu)
+                    native_object_factory_tu15::first_person_animation(m,word(m,sp+4u),word(m,sp+8u),arithmetic);
+                else if(c.target==0x16ad45u)
+                    native_object_factory_tu15::first_person_rebuild(m,word(m,sp+4u),word(m,sp+8u),arithmetic);
+                else if(c.target==0x169863u) {
+                    native_object_factory_tu15::first_person_state(m,a.gp[0],word(m,sp+4u),word(m,sp+8u),
+                        (word(m,sp+12u)&0xffu)!=0,arithmetic);
+                }
+                else native_object_factory_tu15::first_person_update(m,word(m,sp+4u),arithmetic);
+            });
         } else {
             // BFB90: EAX count, ECX mask, EDX object; stack mode, manager,
             // orientations; RET 0xC.
@@ -3897,8 +4436,7 @@ struct PhysicsLiveWorldTu15::Impl {
         // HALO2_REFERENCE_FIRST_PERSON_UPDATE_TU15=1 keeps their translated
         // routes; HALO2_NATIVE_FIRST_PERSON_UPDATE_TU15 is accepted for
         // compatibility. The differential compares them in every mode.
-        static const bool update_reference=[]{const auto* p=std::getenv("HALO2_REFERENCE_FIRST_PERSON_UPDATE_TU15");return p && *p && *p!='0';}();
-        if(mode==NodeRebuildMode::native && update_reference && (c.target==0x169c46u || c.target==0x169863u))
+        if(mode==NodeRebuildMode::native && first_person_update_reference() && (c.target==0x169c46u || c.target==0x169863u))
             mode=NodeRebuildMode::translated;
         if(mode==NodeRebuildMode::translated){original(a);return;}
         ++node_rebuild_stats.sites[c.instruction];
@@ -4046,15 +4584,87 @@ struct PhysicsLiveWorldTu15::Impl {
         });
         return {bank,*query_data,retained};
     }
+    // Both the typed request and the World callback capture the same
+    // pre-submit location and emitter. Only a successful return may notify
+    // the mixer or change the loop's completion byte.
+    template<class Submit>
+    void deliver_loop_sound_request(SourcePhysicsContactMemory& m,SourcePhysicsWorldRuntimeAbi& a,
+        std::uint32_t site,SourceLoopSoundRequestTu15& request,Submit submit) {
+        m.read(request.arguments[4],request.location);
+        if(site==0x18d7fau || site==0x18d93bu) {
+            const auto loop=record(word(m,0x4f9b5cu),request.arguments[2]);
+            if(loop && (word(m,loop+3u,1)&15u)==1u) {
+                if(word(m,loop+0xcu)!=request.arguments[0])
+                    throw FormatError("Original attached loop lost its definition owner");
+                request.emitter_owner=word(m,loop+0x10u);
+            }
+        }
+        submit();
+        // 18D5A0 frees a row when 220C60 returns true (AL).
+        bool finished=false;
+        if(loop_sound_finished && (site==0x18d7fau || site==0x18d93bu) && !(a.gp[0]&0xffu)) {
+            SourceExecutionObserverScope read_only(bank);finished=loop_sound_finished(request);
+        }
+        if(finished)a.gp[0]=(a.gp[0]&~0xffu)|1u;
+        SourceExecutionObserverScope read_only(bank);
+        loop_sound_request_observer(request);
+    }
     void required_entry_original(SourcePhysicsContactMemory&m,const SourcePhysicsContactRuntimeCall&c,
         SourcePhysicsWorldRuntimeAbi&a,const SourcePhysicsContactRecordObserver&o) {
+#ifdef HALO2_ACCOUNT_REQUIRED_CALLS
+        execution_accounting::RequiredCall required_access(c.instruction,c.target,c.tail,&m,a.gp[4],&last_instruction);
+        execution_accounting::RequiredRegisters changed_registers(required_access,a);
+#endif
         if(&m!=&bank)throw std::runtime_error("TU1.5 live world bank owner differs");
+#ifdef HALO2_NATIVE_FRAME_TICK
+        // The type walk published both source words before dispatch. Keep
+        // required-call accounting and the original per-owner child bindings.
+        if(c.instruction==0x10dd5bu && native_type_update::Pending::current &&
+           !node_rebuild_bypass && !c.tail && !o && image==SourcePhysicsContactImage::TitleUpdate15) {
+            const auto &owner=services();
+            const auto permit=effect_frame_owner();
+            if(valid_frame_transfer(this,permit,owner) &&
+               native_type_update::Pending::enter(m,owner,c,a,last_instruction)) {
+                native_frame_updates::with_children(*this,permit,owner,c.target,a.gp[4],fp,[&] {
+                    if(c.target==native_type_update::death)
+                        source_run_death_cycle_runtime_tu15(m,c.target,a,fp,owner,o);
+                    else source_run_scene_device_constructor_tu15(m,c.target,a,fp,owner,o);
+                });
+                return;
+            }
+        }
+#endif
         if(node_rebuild_bypass)node_rebuild_bypass=false;
         else if(bool birth=false;image==SourcePhysicsContactImage::TitleUpdate15 && !c.tail && node_rebuild_site(c,birth)) {
             node_rebuild_call(m,c,a,o,birth);return;
         }
         if(image==SourcePhysicsContactImage::TitleUpdate15 && !c.tail && light_caller_site(c) && light_caller(m,c,a,o))return;
         if(image==SourcePhysicsContactImage::TitleUpdate15) {
+            if(!c.tail && (c.target==native_tu15_isotropic_motion::accumulator_entry ||
+                           c.target==native_tu15_isotropic_motion::integrate_entry)) {
+                last_instruction=c.target;
+                physics_step_detail::FpScope controls(a.floating_point.value_or(fp));
+                physics_world_runtime_detail::WorldState state(m,o,services(),image);
+                state.load(a);
+                try {
+                    native_tu15_isotropic_motion::MotionStep step(state);
+                    if(c.target==native_tu15_isotropic_motion::integrate_entry)step.integrate();
+                    else step.build_accumulator();
+                } catch(...) {
+                    a=state.save();
+                    throw;
+                }
+                a=state.save();
+                return;
+            }
+            // The fixed-result owners have identical call and tail entries.
+            // Keep the required-call boundary above, including observation
+            // scopes, and avoid searching the remaining provider registry.
+            if(const auto value=native_object_queries::result_for(c.target);
+               value && native_object_queries::admitted(image)) {
+                native_object_queries::required_result(m,a,fp,services(),o,c.target,value);
+                return;
+            }
             constexpr auto &sort_calls=native_crt_qsort_detail::cmp_sites;
             const bool sort_compare=(c.target==0x26cf00u || c.target==0x1a61e0u) &&
                 (c.instruction==c.target || c.instruction==0x32b512u ||
@@ -4766,7 +5376,20 @@ struct PhysicsLiveWorldTu15::Impl {
                     event.birth_locations=source_effect_world_locations_tu15(bank,a.gp[0],event.input.effect);
                 }
             }
-            source_run_death_cycle_runtime_tu15(m,c.target,a,fp,services(),o);return;
+            // The birth publication above must finish before the first
+            // 17C370 marker pair or 17C5C0 activity check can be admitted.
+            const auto &owner=services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_indexed_gate_transfer::Scope> gate;
+            std::optional<native_object_scalar_transfer::Scope> scalar;
+            if(!o) {
+                gate.emplace(effect_frame_owner(),owner,this,valid_frame_transfer,
+                             native_indexed_gate_transfer::Unit::death_cycle);
+                scalar.emplace(effect_frame_owner(),owner,this,valid_frame_transfer,
+                               native_object_scalar_transfer::Unit::effect);
+            }
+#endif
+            source_run_death_cycle_runtime_tu15(m,c.target,a,fp,owner,o);return;
         }
         if(c.instruction==0x1796e5u&&c.target==0x178e30u&&!c.tail&&!weapon_effect_captures.empty()) {
             auto& capture=weapon_effect_captures.back();
@@ -4806,7 +5429,17 @@ struct PhysicsLiveWorldTu15::Impl {
                 throw FormatError("MCC CPU bitmap lookup lost its exact original caller");
             if(!cpu_bitmap_projection)cpu_bitmap_projection=std::make_unique<private_cpu_bitmap::WorldProjection>(cache_owner,bank,*canonical_cache);
             if(c.instruction==0x1185f3u)cpu_bitmap_projection->lookup_dimensions(a,fp,services(),o);
-            else cpu_bitmap_projection->lookup(a,fp,services(),o);
+            else {
+#ifdef HALO2_NATIVE_FRAME_TICK
+                // D5506 can publish a retained row's cache stamp under one
+                // permission lease. The lookup and alias record stay live.
+                std::optional<private_cpu_bitmap::StampScope> stamp;
+                if(!o && unobserved_render_root(a) &&
+                   WorldRequiredOwner::matches(services().required_owner,this))
+                    stamp.emplace(*cpu_bitmap_projection,effect_frame_owner());
+#endif
+                cpu_bitmap_projection->lookup(a,fp,services(),o);
+            }
             return;
         }
         if(c.target==0x21f590u && canonical_cache){run_sound_duration(c,a,o);return;}
@@ -4823,6 +5456,12 @@ struct PhysicsLiveWorldTu15::Impl {
             required(m,{c.target,c.target,false},a,o);
             observer(false,a,bank);return;
         }
+        // The separate sandbox dispatch lacks the inline D91D0 entry
+        // observation used by live support. Direct roots already pass
+        // through run_bound_entry. Observe the external caller once, even
+        // if an effect diagnostic below redispatches the same call.
+        if(c.target==0xd91d0u && c.instruction!=c.target)
+            SourceAreaDamageBindingTu15::observe(m,[&]{return a;});
         if(c.instruction==0x17d8dau && c.target==0xd91d0u && !c.tail && effect_damage_observer) {
             const auto sp=a.gp[4],effect=a.gp[3],part=a.gp[5];
             const auto pool=word(m,0x4f720cu),rows=word(m,pool+0x44u);
@@ -4959,24 +5598,10 @@ struct PhysicsLiveWorldTu15::Impl {
             if(word(m,sp)!=c.instruction+5u)throw FormatError("Original loop sound caller differs");
             SourceLoopSoundRequestTu15 request;
             for(unsigned i=0;i<request.arguments.size();++i)request.arguments[i]=word(m,sp+4u+i*4u);
-            m.read(request.arguments[4],request.location);
-            if(c.instruction==0x18d7fau || c.instruction==0x18d93bu) {
-                const auto loop=record(word(m,0x4f9b5cu),request.arguments[2]);
-                if(loop && (word(m,loop+3u,1)&15u)==1u) {
-                    if(word(m,loop+0xcu)!=request.arguments[0])
-                        throw FormatError("Original attached loop lost its definition owner");
-                    request.emitter_owner=word(m,loop+0x10u);
-                }
-            }
-            required(m,{c.target,c.target,false},a,o);
-            // 18D5A0 frees a row when 220C60 returns true (AL).
-            bool finished=false;
-            if(loop_sound_finished && (c.instruction==0x18d7fau || c.instruction==0x18d93bu) && !(a.gp[0]&0xffu)) {
-                SourceExecutionObserverScope read_only(bank);finished=loop_sound_finished(request);
-            }
-            if(finished)a.gp[0]=(a.gp[0]&~0xffu)|1u;
-            SourceExecutionObserverScope read_only(bank);
-            loop_sound_request_observer(request);return;
+            deliver_loop_sound_request(m,a,c.instruction,request,[&] {
+                required(m,{c.target,c.target,false},a,o);
+            });
+            return;
         }
         if(image==SourcePhysicsContactImage::TitleUpdate15 && c.instruction==0x2b0229u &&
             c.target==0x2b0229u && !c.tail) {
@@ -5025,13 +5650,15 @@ struct PhysicsLiveWorldTu15::Impl {
             native_tu15_attached_speech_callback(m,a,*a.floating_point,services(),o);return;
         }
         if(c.instruction==0x18cefcu && c.target==0x223b20u && !c.tail &&
-            (sound_submit_observer || sound_request_observer || sound_request_context_observer ||
+            (match_sound_journal.request || match_sound_journal.zoom || sound_submit_observer ||
+             sound_request_observer || sound_request_context_observer ||
              multiplayer_sound_observer || weapon_zoom_sound_observer)) {
             const auto sp=a.gp[4],request=a.gp[0],sound=word(m,sp+4u);
             if(word(m,sp)!=0x18cf01u)throw FormatError("Original sound submit caller differs");
             const auto raw=bank.view(request,160);
             std::array<std::byte,160> caller;
-            const bool observe_request=sound_request_observer || sound_request_context_observer ||
+            const bool observe_request=match_sound_journal.request || match_sound_journal.zoom ||
+                sound_request_observer || sound_request_context_observer ||
                 multiplayer_sound_observer || weapon_zoom_sound_observer;
             if(observe_request)std::copy(raw.begin(),raw.end(),caller.begin());
             const bool was_active=first_person_phase_active;
@@ -5047,14 +5674,23 @@ struct PhysicsLiveWorldTu15::Impl {
                 std::span(first_person_phase_trace).subspan(trace_begin),
                 std::span(first_person_phase_cpu).subspan(cpu_begin));
             if(observe_request) {
-                SourceExecutionObserverScope read_only(bank);
-                if(multiplayer_sound_observer && !zoom_sound_unit)multiplayer_sound_observer(sound,caller);
-                if(sound_request_observer)sound_request_observer(sound,caller);
-                if(sound_request_context_observer)sound_request_context_observer(sound,caller,zoom_sound_unit);
-                if(weapon_zoom_sound_observer && zoom_sound_unit && !zoom_sound_forced_reset) {
+                // The enclosing native call reproduces the match journal
+                // during replay. Traces remain read-only, even with a journal.
+                if(match_sound_journal.request && !zoom_sound_unit)match_sound_journal.request(sound,caller);
+                if(multiplayer_sound_observer || sound_request_observer || sound_request_context_observer) {
+                    SourceExecutionObserverScope read_only(bank);
+                    if(multiplayer_sound_observer && !zoom_sound_unit)multiplayer_sound_observer(sound,caller);
+                    if(sound_request_observer)sound_request_observer(sound,caller);
+                    if(sound_request_context_observer)sound_request_context_observer(sound,caller,zoom_sound_unit);
+                }
+                if((match_sound_journal.zoom || weapon_zoom_sound_observer) && zoom_sound_unit && !zoom_sound_forced_reset) {
                     SourceWeaponZoomSoundEventTu15 event{word(m,word(m,0x51df54u)+8u),*zoom_sound_unit,
                         word(m,object_body(*zoom_sound_unit)+0x13cu),sound,caller};
-                    weapon_zoom_sound_observer(event);
+                    if(match_sound_journal.zoom)match_sound_journal.zoom(event);
+                    if(weapon_zoom_sound_observer) {
+                        SourceExecutionObserverScope read_only(bank);
+                        weapon_zoom_sound_observer(event);
+                    }
                 }
             }
             return;
@@ -5277,11 +5913,8 @@ struct PhysicsLiveWorldTu15::Impl {
                 word(m,sp+12u)!=0 || word(m,sp+16u)!=tracking+2u ||
                 word(m,sp+20u)!=4u || word(m,sp+24u)!=a.gp[3])
                 throw FormatError("TU1.5 geometry resource I/O differs from its actual source cache allocation");
-            const auto bytes=resources.load(a.gp[1],size);
-            bank.write(destination,bytes);
-            const auto job=retain_resource_read({descriptor,destination,size});
-            const std::array done{std::byte{1}};bank.write(tracking+2u,done);
-            a.gp[0]=job;a.gp[4]+=28u;return;
+            a.gp[0]=submit_geometry_read(descriptor,tracking,a.gp[1],destination,size);
+            a.gp[4]+=28u;return;
         }
         if(source_try_animation_cache_io_tu15(m,bank,c,a,main_thread,
             [this](auto descriptor){return resources.animation(descriptor);},
@@ -5352,9 +5985,8 @@ struct PhysicsLiveWorldTu15::Impl {
         }
         if(native_weapon_effect_dispatch_tu15_owns_entry(c.target)) {
             NativeWeaponZoomResetObserverTu15 reset;
-            if(weapon_zoom_reset_observer)reset=[&](const auto &decision) {
+            if(match_sound_journal.reset || weapon_zoom_reset_observer)reset=[&](const auto &decision) {
                 SourceWeaponZoomResetEventTu15 event{decision,word(m,word(m,0x51df54u)+8u)};
-                SourceExecutionObserverScope read_only(bank);
                 if(decision.player!=0xffffffffu) {
                     if(decision.weapon_scoped && !decision.request) {
                         const auto definition=word(m,object_body(decision.weapon));
@@ -5363,7 +5995,11 @@ struct PhysicsLiveWorldTu15::Impl {
                     }else event.sound=word(m,word(m,word(m,0x4ecc1cu)+0x134u)+0xd0u);
                     if(event.sound!=0xffffffffu)event.control_bits=word(m,0x46a0d0u);
                 }
-                weapon_zoom_reset_observer(event);
+                if(match_sound_journal.reset)match_sound_journal.reset(event);
+                if(weapon_zoom_reset_observer) {
+                    SourceExecutionObserverScope read_only(bank);
+                    weapon_zoom_reset_observer(event);
+                }
             };
             native_weapon_effect_dispatch_tu15_run(m,c.target,a,services(),o,reset);return;
         }
@@ -5494,6 +6130,13 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_vehicle_director_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(c.target!=0x33b3acu && source_sandbox_special_tu15_owns_entry(c.target)) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_frame_camera_aim::Scope> aim;
+            if(!o && !c.tail && &m==&bank && c.target==0xcd4a0u &&
+               (c.instruction==0x244fa5u || c.instruction==0x2450f8u))
+                aim.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,a.gp[4],
+                            native_frame_camera_aim::enter).bind_sandbox_basis();
+#endif
             source_run_sandbox_special_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_player_departure_tu15_owns_entry(c.target)) {
@@ -5503,15 +6146,46 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_contrail_geometry_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_combat_action_tu15_owns_entry(c.target)) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_frame_query_ray::Scope> ray;
+            if(c.target==0x24fcc0u && !c.tail && !o && &m==&bank &&
+               image==SourcePhysicsContactImage::TitleUpdate15 &&
+               (c.instruction==0x16de12u || c.instruction==0x16dfaau))
+                ray.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,a,c.instruction);
+            // Combat owns BD080 both as a root and under 153BA0. Only
+            // its pinned BD114 call can stage a Shadow flood.
+            std::optional<native_frame_sphere_flood::Scope> sphere;
+            if((c.target==0xbd080u || c.target==0x153ba0u) && !c.tail && !o &&
+               image==SourcePhysicsContactImage::TitleUpdate15 && &m==&bank &&
+               !native_frame_sphere_flood::Provider::current)
+                sphere.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,fp);
+            std::optional<native_frame_aim_targets::Scope> aim_targets;
+            if(c.target==0x1adf60u && c.instruction==c.target && !c.tail && !o && &m==&bank &&
+               image==SourcePhysicsContactImage::TitleUpdate15 && a.gp[4]==stack)
+                aim_targets.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,a.gp[4]);
+            // A created effect can enter 17BA50 inside 17E460. Existing
+            // particle roots already cover their own location updates.
+            std::optional<native_frame_effect_transfer::Scope> matrix;
+            if((c.target==0x17e460u || c.target==0x17ba50u) && !c.tail && !o &&
+               !native_frame_effect_transfer::Provider::current && &m==&bank)
+                matrix.emplace(effect_frame_owner(),services(),this,valid_frame_transfer);
+#endif
             if(canonical_cache && c.target==0x17e460u && c.instruction==0x179012u && !c.tail) {
                 if(&m!=&bank || word(m,a.gp[4])!=0x179017u)
                     throw FormatError("D5610 bitmap projection lost its retained 17E460 caller");
-                const NativeD5610BitmapRowBindingTu15 binding(bank,[this](auto bitmap,auto root,auto raw) {
+                const NativeD5610BitmapRowBindingTu15 binding(bank,[&,this](auto bitmap,auto root,auto raw) {
                     if(word(bank,root+0x48u)!=raw)
                         throw FormatError("D5610 bitmap projection lost its canonical first row");
                     if(!cpu_bitmap_projection)
                         cpu_bitmap_projection=std::make_unique<private_cpu_bitmap::WorldProjection>(cache_owner,bank,*canonical_cache);
+#ifdef HALO2_NATIVE_FRAME_TICK
+                    using Stamp=private_cpu_bitmap::InlineBitmapStamp;
+                    return Stamp::read(*cpu_bitmap_projection,TagHandle{bitmap},root,effect_frame_owner(),
+                        Stamp::Caller::combat,!o && last_instruction==0xd563bu && unobserved_render_root(a) &&
+                            WorldRequiredOwner::matches(services().required_owner,this)).row;
+#else
                     return cpu_bitmap_projection->first_row_for_canonical_root(TagHandle{bitmap},root);
+#endif
                 });
                 source_run_combat_action_tu15(m,c.target,a,fp,services(),o);return;
             }
@@ -5541,7 +6215,23 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_receiver_request_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_death_cycle_runtime_tu15_owns_entry(c.target)) {
-            source_run_death_cycle_runtime_tu15(m,c.target,a,fp,services(),o);return;
+            const auto &owner=services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+            // Event publication reaches 17BA50 through the internal
+            // 17BB10 owner, without another trip through the World.
+            std::optional<native_frame_effect_transfer::Scope> matrix;
+            if((c.target==0x17beb0u || c.target==0x17ba50u) && !c.tail && !o &&
+               !native_frame_effect_transfer::Provider::current && &m==&bank)
+                matrix.emplace(effect_frame_owner(),owner,this,valid_frame_transfer);
+            std::optional<native_indexed_gate_transfer::Scope> gate;
+            if(!o)gate.emplace(effect_frame_owner(),owner,this,valid_frame_transfer,
+                               native_indexed_gate_transfer::Unit::death_cycle);
+            std::optional<native_object_scalar_transfer::Scope> scalar;
+            if(!o && (c.target==0x17c370u || c.target==0x17c6e0u))
+                scalar.emplace(effect_frame_owner(),owner,this,valid_frame_transfer,
+                               native_object_scalar_transfer::Unit::effect);
+#endif
+            source_run_death_cycle_runtime_tu15(m,c.target,a,fp,owner,o);return;
         }
         // Reuse the already-verified compiled CRT leaves used by native startup.
         if(c.target==0x3817f0u) {
@@ -5552,7 +6242,13 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_environment_crt_pair_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_map_world_support_tu15_owns_entry(c.target)) {
-            source_run_map_world_support_tu15(m,c.target,a,fp,services(),o);return;
+            const auto &owner=services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_player_relation_transfer::Scope> ancestry;
+            if(!o && native_player_relation_transfer::entry(c.target))
+                ancestry.emplace(effect_frame_owner(),owner,this,valid_frame_transfer);
+#endif
+            source_run_map_world_support_tu15(m,c.target,a,fp,owner,o);return;
         }
         if(source_ui_script_startup_tu15_owns_entry(c.target)) {
             source_run_ui_script_startup_tu15(m,c.target,a,fp,services(),o);return;
@@ -5561,6 +6257,16 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_network_session_startup_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_scene_device_constructor_tu15_owns_entry(c.target)) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+            // 10DD10 enters the machine through its type callback. Only
+            // 117CDF inside that frame can hand the query to Shadow.
+            std::optional<native_frame_sphere_flood::Scope> machine_query;
+            if(c.instruction==0x10dd5bu && c.target==0x1179c0u && !c.tail && !o &&
+               image==SourcePhysicsContactImage::TitleUpdate15 && &m==&bank &&
+               !native_frame_sphere_flood::Provider::current)
+                machine_query.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,fp,
+                                      native_frame_sphere_flood::Caller::machine,a.gp[4]);
+#endif
             if(c.target==0xf0e70u) {
                 SourcePhysicsEntryObservation diagnostic(m,c.target,[&]{return a;});
                 source_run_scene_device_constructor_tu15(m,c.target,a,fp,services(),o);return;
@@ -5571,15 +6277,7 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_first_person_light_pose_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_model_render_tu15_owns_entry(c.target)) {
-            // Native 3DAF0 reaches its D3D90 query owner directly; both roots
-            // retain the same D5610 first-row projection.
-            if(canonical_cache && (c.target==0x3daf0u || c.target==0xd3d90u)) {
-                if(!cpu_bitmap_projection)cpu_bitmap_projection=std::make_unique<private_cpu_bitmap::WorldProjection>(cache_owner,bank,*canonical_cache);
-                private_cpu_bitmap::run_model_3daf0_with_inline_cpu_bitmaps(bank,a,fp,services(),o,
-                    [this](TagHandle requested,unsigned root){return cpu_bitmap_projection->first_row_for_canonical_root(requested,root);},c.target);
-                return;
-            }
-            source_run_model_render_tu15(m,c.target,a,fp,services(),o);return;
+            run_model_entry(c.target,a,o);return;
         }
         if(source_collision_instance_storage_tu15_owns_entry(c.target)) {
             source_run_collision_instance_storage_tu15(m,c.target,a,fp,services(),o);return;
@@ -5648,7 +6346,14 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_cinematic_shadow_control_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_shadow_frame_tu15_owns_entry(c.target)) {
-            source_run_shadow_frame_tu15(m,c.target,a,fp,services(),o);return;
+            const auto &owner=services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_light_scalar_transfer::Scope> light_scale;
+            if(!o && !c.tail && c.instruction==0x41a31u && c.target==0xc0700u &&
+               image==SourcePhysicsContactImage::TitleUpdate15 && light_caller_mode()==LightCallerMode::native)
+                light_scale.emplace(effect_frame_owner(),owner,this,valid_frame_transfer,light_caller_stats);
+#endif
+            source_run_shadow_frame_tu15(m,c.target,a,fp,owner,o);return;
         }
         if(source_shadow_array_swap_tu15_owns_entry(c.target)) {
             source_run_shadow_array_swap_tu15(m,c.target,a,fp,services(),o);return;
@@ -5722,6 +6427,12 @@ struct PhysicsLiveWorldTu15::Impl {
         if(image==SourcePhysicsContactImage::TitleUpdate15 &&
            source_try_replication_entity_allocator_tu15(m,c,a,fp,services(),o))return;
         if(source_physics_live_support_tu15_owns_entry(c.target)) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_frame_camera_aim::Scope> aim;
+            if(!o && !c.tail && &m==&bank && c.target==0xcd4a0u &&
+               (c.instruction==0x244fa5u || c.instruction==0x2450f8u))
+                aim.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,a.gp[4]);
+#endif
             source_run_physics_live_support_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_vehicle_bv_agent_tu15_owns_entry(c.target)) {
@@ -5776,7 +6487,13 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_effect_particle_frame_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_effect_particle_draw_tu15_owns_entry(c.target)) {
-            source_run_effect_particle_draw_tu15(m,c.target,a,fp,services(),o);return;
+            const auto &owner=services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_indexed_gate_transfer::Scope> gate;
+            if(!o)gate.emplace(effect_frame_owner(),owner,this,valid_frame_transfer,
+                               native_indexed_gate_transfer::Unit::particle_draw);
+#endif
+            source_run_effect_particle_draw_tu15(m,c.target,a,fp,owner,o);return;
         }
         if(source_state_context_startup_tu15_owns_entry(c.target)) {
             source_run_state_context_startup_tu15(m,c.target,a,fp,services(),o);return;
@@ -5853,6 +6570,13 @@ struct PhysicsLiveWorldTu15::Impl {
             source_run_ctf_flag_position_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_multiplayer_engines_tu15_owns_entry(c.target)) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+            // Only the player phase enters the bound 15082A search.
+            std::optional<native_frame_player_sphere::Scope> player_sphere;
+            if(c.target==0x1503d0u && c.instruction==c.target && !c.tail && !o &&
+               image==SourcePhysicsContactImage::TitleUpdate15 && &m==&bank)
+                player_sphere.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,a.gp[4],fp);
+#endif
             source_run_multiplayer_engines_tu15(m,c.target,a,fp,services(),o);return;
         }
         if(source_teleporter_tu15_owns_entry(c.target)) {
@@ -6044,6 +6768,17 @@ struct PhysicsLiveWorldTu15::Impl {
                 source_run_process_heap_with_native_platform(bank,e.canonical,a,image,fp,
                     services(),virtual_memory,locks,lock_services(),o);return;
             case Module::Phantom: {
+#ifdef HALO2_NATIVE_FRAME_TICK
+                std::optional<native_frame_steering_power::Scope> steering;
+                std::optional<native_frame_vehicle_contact::Scope> contact;
+                if (!o && !c.tail && &m==&bank && c.instruction==0x10dd5bu &&
+                    c.target==0xf2340u && e.actual==0xf2340u)
+                    steering.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,
+                                     a.gp[4],native_frame_steering_power::enter,
+                                     native_frame_steering_power::transfer);
+                if (steering) contact.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,
+                                              a.gp[4],native_frame_vehicle_contact::run,wheel_member_call());
+#endif
                 auto control=a.floating_point.value_or(fp);
                 source_run_physics_phantom_world_tu15_runtime(m,e.actual,a,control,services(),o);
                 a.floating_point=control;return;
@@ -6308,6 +7043,7 @@ struct PhysicsLiveWorldTu15::Impl {
     NativeTu15LookPipelineActivity native_look_pipeline;
     std::uint64_t native_world_residual_calls{};
     void step_native_physics_frame() {
+        ForgePhysics::Binding placed_geometry(forge_surfaces,bank);
         // The world phase is a genuine standalone host call: no caller reads
         // the old root's volatile registers. Keep the true fresh FP/live-value
         // boundary and marshal only the residual owners' proved arguments.
@@ -6342,14 +7078,1224 @@ struct PhysicsLiveWorldTu15::Impl {
                     services().timestamp_counter,[this]{
                         return source_execution_input(bank,SourceExecutionInputKind::UtcFiletime,0,
                             [this]{return clocks->utc_filetime()+utc_adjustment;});
+                    },[this](const NativeTu15CollectionInputs &inputs,auto &actual) {
+                        run_actual(inputs.entry,actual,{},false,nullptr,nullptr,&inputs);
                     });
             });
     }
+    void run_model_entry(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi& a,
+                         const SourcePhysicsContactRecordObserver& observe) {
+        // Both 3DAF0 and its D3D90 query must retain D5610's authenticated
+        // first-row projection, physical resource publication and observers.
+        if(canonical_cache && (entry==0x3daf0u || entry==0xd3d90u)) {
+            if(!cpu_bitmap_projection)cpu_bitmap_projection=std::make_unique<private_cpu_bitmap::WorldProjection>(cache_owner,bank,*canonical_cache);
+            private_cpu_bitmap::run_model_3daf0_with_inline_cpu_bitmaps(bank,a,fp,services(),observe,
+                [&,this](TagHandle requested,unsigned root) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+                    // The adapter has just authenticated D45A5, D563B and the
+                    // actual directory operand. Never authorize the whole call.
+                    using Stamp=private_cpu_bitmap::InlineBitmapStamp;
+                    return Stamp::read(*cpu_bitmap_projection,requested,root,effect_frame_owner(),
+                        Stamp::Caller::model,!observe && last_instruction==0xd563bu && unobserved_render_root(a) &&
+                            WorldRequiredOwner::matches(services().required_owner,this)).row;
+#else
+                    return cpu_bitmap_projection->first_row_for_canonical_root(requested,root);
+#endif
+                },entry);
+        } else source_run_model_render_tu15(bank,entry,a,fp,services(),observe);
+    }
+
+    bool unobserved_render_root(const SourcePhysicsWorldRuntimeAbi& a,std::size_t expected_depth=1) {
+        return a.floating_point && !a.x87_depth && !a.active_mmx && unobserved_render_context(expected_depth);
+    }
+    bool unobserved_render_context(std::size_t expected_depth) {
+        if(image!=SourcePhysicsContactImage::TitleUpdate15 || nested_caller_frame ||
+           execution_depth!=expected_depth || execution_inputs || physics_store_observer ||
+           first_person_phase_active || weapon_effect_phase_active || node_rebuild_bypass ||
+           !vehicle_input_resets.empty() || instruction_census_path() || nested_owner_census_target ||
+           source_execution_inputs(bank) || source_physics_entry_observers().contains(&bank) ||
+           std::endian::native!=std::endian::little)
+            return false;
+        const auto& owner=services();
+        return owner.immutable_instruction_cursor.identifies(owner) &&
+               owner.instruction_cursor.position==&last_instruction;
+    }
+    bool run_shadow_root(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi& a) {
+        if(detail::reference_shadow_dispatch() || !unobserved_render_root(a) || a.x87_status ||
+           a.floating_point->x87_control_word!=fp.x87_control_word || a.floating_point->mxcsr!=fp.mxcsr)
+            return false;
+        const auto& g=a.gp;
+        const auto& owner=services();
+        // Keep the existing TU1.5 native fade, extent and shape owners and
+        // their per-owner comparison controls. Only these specific frames
+        // come from source_live_shadow_root_frames_tu15.
+        if((entry==0x3d7e0u && g[4]==stack-0x110u) ||
+           (entry==0x31f40u && g[4]==stack-0x118u) ||
+           (entry==0xc3ab0u && g[4]==stack && g[1]==0x48c530u && g[2]==stack-0x100u)) {
+            if(word(bank,g[4])!=0x60300000u)return false;
+            using Scope=native_model_unit_push::Scope;
+            std::optional<Scope> fade;
+            if(entry==0x3d7e0u)fade.emplace(bank,mutations.serial,owner,main_receipts,Scope::ShadowFade{g[4]});
+            source_run_shadow_frame_tu15(bank,entry,a,fp,owner,{});
+            return true;
+        }
+        if(entry==0x134c00u) {
+            if(g[4]!=stack-0x320u || g[0]!=2u || g[1]!=1u ||
+               native_receiver_transfers::reference() ||
+               !native_receiver_transfers::Scope::owns_shadow_root(bank,g[4]))return false;
+            native_receiver_transfers::Scope::ObjectRun run;
+            native_receiver_transfers::Scope transfers(bank,mutations.serial,owner,g[4],main_receipts,&shadow_spheres,&run);
+            source_run_shadow_frame_tu15(bank,entry,a,fp,owner,{});
+            return true;
+        }
+        if(g[4]!=stack || word(bank,stack)!=0x60300000u)return false;
+        if(entry==0x168900u) {
+            const auto& frame=main_receipts.frame;
+            const auto words=main_receipts.anchor_words(frame?frame->clock:0);
+            if(g[7]!=0x5598f8u ||
+               !detail::try_shadow_classify_direct(bank,a,&main_receipts,mutations.serial,last_instruction,
+                    std::span(words).first(frame?words.size():0)))
+                return false;
+            if(auto* stats=detail::shadow_collection_stats())++stats->direct_queues;
+            return true;
+        }
+        if(main_receipts.anchors(stack-0x100u,0x100u))return false;
+        const detail::ShadowRootSetup setup{bank,a,mutations.serial,&main_receipts,last_instruction};
+        switch(entry) {
+        case 0x3d7b0u:return setup.eligible();
+        case 0x3dc80u:return setup.lighting(owner);
+        case 0xc3960u:return setup.project();
+        default:return false;
+        }
+    }
+    static bool reset_live_model_slots(void* context) {
+        auto& live=*static_cast<Impl*>(context);
+        constexpr auto first=model_slot_writes::first,bytes=model_slot_writes::bytes;
+        if(live.main_receipts.anchors(first,bytes))return false;
+        const std::array ranges{SourceRuntimeNativeWriteRange{first,bytes}};
+        SourceRuntimeNativeWriteWindow window(live.bank,ranges,live.mutations.serial,
+            std::array<const void*,1>{&live.main_receipts});
+        if(!window)return false;
+        model_slot_writes::reset([&](auto at,std::uint32_t value,unsigned width,auto) {
+            if(!window.store(at,std::as_bytes(std::span(&value,1)).first(width)))
+                throw std::logic_error("Model slot reset escaped the retained bank");
+        });
+        ++live.model_timings.slot_windows;
+        return true;
+    }
+
+    // Only the render caller constructs these frames. Route them to the
+    // same TU1.5 kernels as required_entry_original without installing the
+    // simulation event handlers. Children still use the real World services.
+    // In particular 136230 must see 4B5C0's secondary model publication and
+    // 3D2B0 must complete 168DED before the light and ordinary model passes.
+#ifdef HALO2_NATIVE_FRAME_TICK
+    static constexpr std::uint32_t frame_stack_floor=0x600c0000u;
+#if defined(HALO2_NATIVE_FRAME_UPDATE_CALLS) && (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    static native_frame_mopp_ray::Launch mopp_program_call() {
+        static const bool selected=source_death_cycle_runtime_tu15_owns_entry(0x30aa70u);
+        return selected ? native_frame_mopp_ray::program::launch : nullptr;
+    }
+#else
+    static native_frame_mopp_ray::Launch mopp_program_call() { return nullptr; }
+#endif
+#if defined(HALO2_NATIVE_PAIR_SIMPLEX) && (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    static constexpr native_frame_collection::Entry mopp_shape_call=native_frame_collection::enter;
+#else
+    static constexpr native_frame_collection::Entry mopp_shape_call=nullptr;
+#endif
+    static native_frame_vehicle_contact::Member wheel_member_call() {
+#if defined(HALO2_NATIVE_PAIR_SIMPLEX) && (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+        static const bool selected=[] {
+            const auto *entry=live_entry(0x1dd710u);
+            return entry && entry->module==physics_live_entries_tu15::Module::World &&
+                   entry->canonical==0x1d8e50u && !source_physics_live_support_tu15_owns_entry(0x1dd710u) &&
+                   !source_sandbox_special_tu15_owns_entry(0x1dd710u);
+        }();
+        return selected ? native_frame_vehicle_contact::enter_member : nullptr;
+#else
+        return nullptr;
+#endif
+    }
+    static native_frame_hull_support::Entry swept_support_call() {
+        static const bool selected=[] {
+            const auto *entry=live_entry(0x2e5db0u);
+            return entry && entry->module==physics_live_entries_tu15::Module::World &&
+                   entry->canonical==0x2e22b0u && !source_physics_live_support_tu15_owns_entry(0x2e5db0u) &&
+                   !source_sandbox_special_tu15_owns_entry(0x2e5db0u);
+        }();
+        return selected ? native_frame_hull_support::enter_world : nullptr;
+    }
+    static native_frame_hull_support::Entry box_support_call() {
+        static const bool selected=source_physics_live_support_tu15_owns_entry(0x306790u) &&
+                                    !source_sandbox_special_tu15_owns_entry(0x306790u);
+        return selected ? native_frame_hull_support::enter_box : nullptr;
+    }
+    static native_frame_convex_bounds::Entry convex_bounds_call() {
+        static const bool selected=source_physics_live_support_tu15_owns_entry(0x306760u) &&
+                                    !source_sandbox_special_tu15_owns_entry(0x306760u);
+        return selected ? native_frame_convex_bounds::enter : nullptr;
+    }
+    static native_frame_record_step::Entry record_step_call() {
+        static const bool selected=source_physics_live_support_tu15_owns_entry(0x1e5250u) &&
+                                    !source_sandbox_special_tu15_owns_entry(0x1e5250u);
+        return selected ? native_frame_record_step::enter : nullptr;
+    }
+    static bool valid_frame_transfer(const void *context,const native_frame_tick::Owner &permit,
+                                     const SourcePhysicsWorldRuntimeServices &active) noexcept {
+        // A preceding child can enter arbitrary services. Check the current
+        // World, instruction policy and receipt authority on every transfer.
+        const auto &world=*static_cast<const Impl*>(context);
+        const auto *current=world.built_services.load(std::memory_order_acquire);
+        return current && &current->services==&active && current->main_thread==world.main_thread &&
+            &permit.bank==&world.bank && &permit.serial==&world.mutations.serial &&
+            permit.receipts==&world.main_receipts && &permit.cursor==&world.last_instruction &&
+            active.immutable_instruction_cursor.identifies(active) &&
+            WorldRequiredOwner::matches(active.required_owner,&world) &&
+            !world.node_rebuild_bypass &&
+            !world.execution_inputs && !source_execution_inputs(world.bank) &&
+            !world.physics_store_observer && !source_physics_entry_observers().contains(&world.bank) &&
+            !world.nested_owner_census_target && !instruction_census_path();
+    }
+#ifdef HALO2_NATIVE_FRAME_UPDATE_CALLS
+    static bool selected_damage_update() {
+        static const bool matches=[] {
+            const auto *entry=live_entry(native_frame_updates::damage);
+            return entry && entry->module==physics_live_entries_tu15::Module::Damage && entry->canonical==0xd73e0u;
+        }();
+        return matches;
+    }
+#endif
+    native_frame_tick::Owner effect_frame_owner() {
+        return {bank,mutations.serial,&main_receipts,last_instruction,frame_stack_floor,0x60100000u,
+                [](const void* authority,std::uint32_t at,std::size_t bytes) noexcept {
+                    return !static_cast<const detail::MainReceiptAuthority*>(authority)->anchors(at,bytes);
+                }};
+    }
+#endif
+    bool run_render_root(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi& a) {
+        const auto& g=a.gp;
+        switch(entry) {
+        case 0x333f0u: // 335D0's output and two arguments, below the main caller
+            if(g[4]!=stack-0x298u) return false;
+            break;
+        case 0x31570u:case 0xc3dc0u:case 0x134c00u:
+            if(g[4]!=stack-0x3000u)return false;
+            break;
+        case 0x1373f0u:case 0x136ea0u:case 0x130890u:
+        case 0x17ead0u:case 0x1378e0u:case 0x180520u:case 0x179df0u:
+        case 0x20680u:case 0x20700u:case 0x172200u:case 0x174bf0u:
+        case 0x179a40u:case 0x179b40u:case 0x1770c0u:case 0x41630u:
+        case 0x22830u:case 0x3f3e0u:
+        case 0x2c470u:case 0x1be90u:case 0x3d2b0u:case 0xc35d0u:
+        case 0x226b0u:case 0x335b0u:case 0x136230u:
+        case 0xd7230u:case 0x41970u:case 0xd3d90u:case 0x13de70u:
+        case 0x44e80u:case 0x2e7c40u:
+            if(g[4]!=stack)return false;
+            break;
+        default:return false;
+        }
+        static const bool reference=[] {
+            const auto* p=std::getenv("HALO2_REFERENCE_LIVE_RENDER_DISPATCH");
+            return p && *p && *p!='0';
+        }();
+        if(reference || a.fs_base!=tls || !unobserved_render_root(a) ||
+           word(bank,g[4])!=0x60300000u)return false;
+        const auto& owner=services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+        // These display roots bypass run_bound_entry. Both use the same
+        // TU1.5 World transform product as their ordinary required child.
+        std::optional<native_frame_gather::Scope> transform_gather;
+        if((entry==0x3d2b0u || entry==0x41970u) &&
+           WorldRequiredOwner::matches(owner.required_owner,this))
+            transform_gather.emplace(effect_frame_owner(),owner);
+        std::optional<native_frame_inverse::Scope<Impl>> display_inverses;
+        if(entry==0x3d2b0u && transform_gather)
+            display_inverses.emplace(effect_frame_owner(),owner,*this);
+#ifdef HALO2_NATIVE_FIRST_PERSON_FRAME
+        std::optional<native_frame_first_person_models::Scope<Impl>> first_person_models;
+        std::optional<native_frame_record_step::Scope<Impl>> record_step;
+        std::optional<native_frame_camera_inputs::Scope<Impl>> camera_inputs;
+        std::optional<native_frame_attachment_inputs::Scope<Impl>> attachment_inputs;
+        if(entry==0x3d2b0u && transform_gather) {
+            record_step.emplace(effect_frame_owner(),owner,*this,record_step_call());
+            camera_inputs.emplace(effect_frame_owner(),owner,*this);
+            attachment_inputs.emplace(effect_frame_owner(),owner,*this);
+        }
+        if (entry == 0x3d2b0u && transform_gather)
+            first_person_models.emplace(effect_frame_owner(), owner, *this, native_frame_first_person_models::enter);
+#endif
+#endif
+        switch(entry) {
+        // The particle view resets the main context in EDX and then
+        // supplies it as an argument for BSP admission. Projected views
+        // still enter these leaves beneath their own 134C00 receiver.
+        case 0x1373f0u:
+            if(g[2]!=0x556e18u)return false;
+            break;
+        case 0x136ea0u:
+            if(word(bank,stack+4u)!=0x556e18u)return false;
+            break;
+        case 0x130890u:
+            source_run_geometry_cache_frame_tu15(bank,entry,a,fp,owner,{});return true;
+        // 13A9B0 advances contrails, decals and the environment for
+        // positive intervals. The effect frame also receives zero.
+        case 0x17ead0u:case 0x1378e0u: {
+            const auto interval=word(bank,stack+4u);
+            if(!interval || interval>=0x7f800000u)return false;
+            if(entry==0x17ead0u) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+                native_object_scalar_transfer::Scope scalar(effect_frame_owner(),owner,this,valid_frame_transfer,
+                                                            native_object_scalar_transfer::Unit::contrails,stack,
+                                                            native_object_scalar_transfer::run_authored);
+#endif
+                source_run_contrail_geometry_tu15(bank,entry,a,fp,owner,{});
+            } else source_run_campaign_environment_tu15(bank,entry,a,fp,owner,{});
+            return true;
+        }
+        case 0x179df0u: {
+            // Only CABC0 consumes the zoom reset observer. 179DF0 calls
+            // advance_effect_frame without it, and nested calls still
+            // resolve their own observers through the World services.
+            if(word(bank,stack+4u)>=0x7f800000u)return false;
+#ifdef HALO2_NATIVE_FRAME_TICK
+            // This unobserved top-level frame bypasses run_bound_entry.
+            // Nested effect births need the same checked write authority.
+            native_frame_effect_reset::Scope effects(effect_frame_owner(),native_frame_interval::sample);
+            native_frame_effect_transfer::IteratorScope locations(effect_frame_owner(),owner,this,
+                valid_frame_transfer,native_frame_effect_transfer::Iterator::run);
+            native_frame_effect_systems::Scope systems(effect_frame_owner(),owner,this,valid_frame_transfer,stack);
+            native_frame_effect_transfer::Scope transfers(effect_frame_owner(),owner,this,valid_frame_transfer,
+                                                          stack,&fp,source_run_effect_particle_frame_tu15);
+#endif
+            native_weapon_effect_dispatch_tu15_run(bank,entry,a,owner,{});return true;
+        }
+        case 0x172200u:case 0x180520u:
+            if(entry==0x172200u && g[1]>=4u)return false;
+            source_run_combat_action_tu15(bank,entry,a,fp,owner,{});return true;
+        case 0x20680u:case 0x20700u:case 0x179b40u:
+            if(entry==0x20700u && g[0]>=4u)return false;
+            source_run_lens_flare_tu15(bank,entry,a,fp,owner,{});return true;
+        case 0x174bf0u:case 0x1770c0u: {
+            // The lens packet is 0x100 above ESP *after* the 172200 RET.
+            if(entry==0x174bf0u ? g[6]!=stack+4u+0x100u : word(bank,stack+4u)>1u)return false;
+#ifdef HALO2_NATIVE_FRAME_TICK
+            native_indexed_gate_transfer::Scope gate(effect_frame_owner(),owner,this,valid_frame_transfer,
+                                                      native_indexed_gate_transfer::Unit::particle_draw);
+#endif
+            source_run_effect_particle_draw_tu15(bank,entry,a,fp,owner,{});return true;
+        }
+        // 179A40 is also present in the lens translation. Preserve the
+        // precedence used by required_entry_original for the 40E80 caller.
+        case 0x179a40u:case 0x41630u:
+            break;
+        case 0x22830u: {
+            model_slot_writes::Scope slots(bank,this,reset_live_model_slots);
+            run_model_entry(entry,a,{});return true;
+        }
+        case 0x3f3e0u:
+            source_run_effect_particle_frame_tu15(bank,entry,a,fp,owner,{});return true;
+        case 0x2c470u:
+            if(!g[0] || g[0]>4u)return false;
+            native_tu15_camera_frame_policy_root_run(bank,a,{});return true;
+        case 0x3d2b0u:
+            source_run_first_person_light_pose_tu15(bank,entry,a,fp,owner,{});return true;
+        case 0xc35d0u:
+            source_run_effect_light_view_tu15(bank,entry,a,fp,owner,{});return true;
+        case 0xd7230u:case 0x41970u:case 0xd3d90u:
+            run_model_entry(entry,a,{});return true;
+        case 0x13de70u:
+            source_run_physics_live_support_tu15(bank,entry,a,fp,owner,{});return true;
+        case 0x31570u:
+            if(word(bank,g[4]+4u)!=stack-0x100u)return false;
+            pstencil_run_native_light_portal_tu15(bank,entry,a,fp,owner,{});return true;
+        case 0x134c00u:case 0xc3dc0u: {
+            using Scope=native_receiver_transfers::Scope;
+            const bool camera=entry==native_receiver_transfers::camera_entry;
+            if(native_receiver_transfers::reference())return false;
+            if(camera) {
+                if(!Scope::owns_camera_root(bank,g[4]))return false;
+            } else if(g[0]!=1u || (g[1]!=1u && g[1]!=6u) || word(bank,g[4]+8u)!=stack-0x2000u)
+                return false;
+            Scope transfers(bank,mutations.serial,owner,g[4],camera?Scope::Root::Camera:Scope::Root::View);
+            source_run_shadow_frame_tu15(bank,entry,a,fp,owner,{});return true;
+        }
+        case 0x333f0u:
+            if(word(bank,g[4]+4u)!=stack-0x280u || word(bank,g[4]+8u) ||
+               g[3]!=word(bank,0x556e2cu))return false;
+            break;
+        case 0x136230u: {
+            // A shadow append propagates EBX and the BSP pass FP status.
+            // The projected light caller instead leaves EBX clear.
+            if(g[0]!=0x5598f8u || (g[3] && g[3]!=g[0]) || word(bank,stack+4u)>1u ||
+               word(bank,0x4cd3a0u)!=g[0])return false;
+            native_model_unit_push::Scope pushes(bank,mutations.serial,owner,main_receipts,
+                [this](auto sp,const auto& input,auto& arithmetic,auto& updates) {
+                    return submit_model_part(sp,input,arithmetic,updates);
+                });
+            source_run_shadow_frame_tu15(bank,entry,a,fp,owner,{});return true;
+        }
+        case 0x1be90u:case 0x226b0u:case 0x335b0u:case 0x44e80u:case 0x2e7c40u:
+            break;
+        default:return false;
+        }
+        source_run_shadow_frame_tu15(bank,entry,a,fp,owner,{});return true;
+    }
+
+    // Attribute inclusive time to the real root, separately from nested
+    // required calls. Disabled runs take no timestamps or counter lookups.
+    struct DispatchTimings {
+        struct Row { std::uint64_t calls{},direct{},ns{}; };
+        std::map<std::uint32_t,Row> rows;
+        ~DispatchTimings() {
+            for(const auto& [entry,row]:rows)
+                std::fprintf(stderr,"Live dispatch entry=%x calls=%llu direct=%llu ns=%llu\n",entry,
+                    static_cast<unsigned long long>(row.calls),static_cast<unsigned long long>(row.direct),
+                    static_cast<unsigned long long>(row.ns));
+        }
+    };
+    // A sealed WORLD snapshot supplies only the root position to B95D0.
+    // Keep all observable effects of B9460, including partition list order,
+    // BF050's resource touches and any activation effects. Only the private
+    // guest scratch frame and register traffic die at this call boundary.
+    bool run_presented_placement(SourcePhysicsWorldRuntimeAbi& a,const void *journal) {
+        static const bool reference=[] {
+            for(const char *name:{"HALO2_REFERENCE_PRESENTED_PLACEMENT","HALO2_REFERENCE_LIVE_RENDER_DISPATCH",
+                "HALO2_REFERENCE_OBJECT_PLACEMENT","HALO2_VERIFY_OBJECT_PLACEMENT",
+                "HALO2_REFERENCE_OBJECT_MOTION_UPDATE","HALO2_VERIFY_OBJECT_MOTION_UPDATE",
+                "HALO2_REFERENCE_OBJECT_CONNECT","HALO2_VERIFY_OBJECT_CONNECT",
+                "HALO2_REFERENCE_OBJECT_DISCONNECT","HALO2_VERIFY_OBJECT_DISCONNECT",
+                "HALO2_REFERENCE_OBJECT_SUBTREE","HALO2_VERIFY_OBJECT_SUBTREE",
+                "HALO2_REFERENCE_POINT_LOCATION","HALO2_VERIFY_POINT_LOCATION",
+                "HALO2_REFERENCE_OBJECT_CLUSTER_TEST","HALO2_VERIFY_OBJECT_CLUSTER_TEST",
+                "HALO2_REFERENCE_OBJECT_ACTIVATE","HALO2_VERIFY_OBJECT_ACTIVATE",
+                "HALO2_REFERENCE_WAKE_CHAIN","HALO2_VERIFY_WAKE_CHAIN",
+                "HALO2_REFERENCE_PARTITION_INSERT","HALO2_VERIFY_PARTITION_INSERT",
+                "HALO2_REFERENCE_PARTITION_REMOVAL","HALO2_VERIFY_PARTITION_REMOVAL",
+                "HALO2_REFERENCE_CLUSTER_NOTIFY","HALO2_VERIFY_CLUSTER_NOTIFY",
+                "HALO2_REFERENCE_BSP_CLUSTER_FLOOD","HALO2_REFERENCE_OBJECT_NODE_REBUILD",
+                "HALO2_REFERENCE_NODE_RESOURCE","HALO2_REFERENCE_NODE_RESOURCE_LIFECYCLE",
+                "HALO2_REFERENCE_NODE_HIERARCHY","HALO2_VERIFY_NODE_HIERARCHY"})
+                if(const auto *value=std::getenv(name);value && *value)return true;
+            return false;
+        }();
+        constexpr std::uint32_t point=0x60060000u;
+        if(reference || light_caller_mode()!=LightCallerMode::native || !unobserved_render_root(a) || node_rebuild_mode(true)!=NodeRebuildMode::native ||
+           a.gp[4]!=stack || a.gp[0]!=point || a.gp[1] || a.gp[2] || a.eflags!=2u || a.fs_base!=tls || a.x87_status ||
+           a.floating_point->x87_control_word!=fp.x87_control_word || a.floating_point->mxcsr!=fp.mxcsr ||
+           word(bank,stack)!=0x60300000u || word(bank,stack+8u) || word(bank,stack+12u))return false;
+        const auto object=word(bank,stack+4u);
+        std::uint32_t pool,header,body,type,flags;
+        std::optional<native_presented_placement::PhysicsMove> move;
+        try {
+            pool=word(bank,0x4ecbd0u);
+            if(word(bank,pool+0x24u)!=12u || word(bank,0x46aa04u)!=0xc7000000u ||
+               word(bank,0x46a530u)!=0x47000000u)return false;
+            header=record(pool,object);
+            if(!header || !(word(bank,header+2u,1)&1u) || word(bank,header+4u,2)==0xffffu)return false;
+            body=word(bank,header+8u);
+            type=word(bank,body+0xaau,1);
+            if(word(bank,header+3u,1)!=type)return false;
+            flags=word(bank,body+4u);
+            if(!(flags&0x100u) || (flags&0x20001u) || (word(bank,header+2u,1)&0x10u) ||
+               word(bank,body+0x14u)!=~0u || word(bank,body+0xd4u)!=~0u)return false;
+            move=native_presented_placement::inspect(object,body,type,
+                [&](std::uint32_t at,unsigned width){return word(bank,at,width);},
+                [&](auto table,auto handle){return record(table,handle);});
+            if(!move)return false;
+            for(unsigned i=0;i<3;++i) {
+                const auto magnitude=word(bank,point+i*4u)&0x7fffffffu;
+                // Let B9460 perform any comparisons that could set MXCSR's
+                // denormal operand flag before entering the motion child.
+                if(magnitude>0x47000000u || (magnitude && magnitude<0x800000u))return false;
+            }
+        }catch(const std::out_of_range&) {
+            // A speculative field may be outside an incomplete source
+            // bank. Leave the original fault and its prefix to B95D0.
+            return false;
+        }
+        constexpr SourceRuntimeNativeWriteRange scratch{0x60000000u,0x100000u};
+        if(main_receipts.anchors(scratch.address,scratch.bytes))return false;
+        const std::array<const void*,2> inert{&main_receipts,journal};
+        const auto lease=SourceRuntimeNativeWriteLease::for_call_boundary(bank,std::span(&scratch,1),
+            mutations.serial,inert);
+        if(!lease)return false;
+
+        namespace own=native_object_factory_tu15;
+        physics_step_detail::FpScope controls(*a.floating_point);
+        NativeTu15PhysicsFrameFp state{fp.x87_control_word,0,fp.mxcsr};
+        std::array<std::uint32_t,3> coordinates{};
+        constexpr auto local=stack-0x24u;
+        for(unsigned i=0;i<3;++i) {
+            coordinates[i]=word(bank,point+4u*i);
+            put(bank,local+4u*i,coordinates[i]);
+        }
+        own::PlacementVector position{0,&coordinates};
+        own::object_type_relocation(bank,object,position,{},{},state);
+        own::object_disconnect_from_map(bank,object,state);
+        // B9460 has nine words of arguments and its own saved registers.
+        // The typed owner writes the new coordinates. Keep both live call
+        // sites at their original stack addresses, including the animation
+        // resource controller nested below BF050.
+        own::RelocationOptions options;
+        options.keep_links=true;options.update_physics=false;options.rebuild_nodes=false;
+        if(!own::object_relocate(bank,object,position,{},{},options,state))
+            throw FormatError("Presented root escaped its admitted placement bounds");
+        auto child=a;
+        const auto require_return=[&](std::uint32_t sp) {
+            if(child.gp[4]!=sp || !child.floating_point || child.active_mmx || child.x87_depth)
+                throw FormatError("Presented placement lost its TU1.5 child return frame");
+        };
+        const native_presented_placement::Placement pose{stack,object,pool,header,body,flags};
+        const auto store=[&](auto at,auto value){put(bank,at,value);};
+        child.floating_point=SourcePhysicsFactoryFloatingPoint{state.control_word,state.mxcsr};
+        child.x87_status=state.status;
+        // The unforced notice itself has no observable stores. Only a
+        // moving component needs its child frame. Preserve the actual
+        // 1DC270 update, including the biped offset and every body slot.
+        pose.prepare_nodes(*move,coordinates[2],child,store,[&] {
+            const auto &active=services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+            const auto frame=effect_frame_owner();
+            const native_presented_transform::Scope packed{frame,lease,journal,child.gp[4],move->row};
+            const native_frame_object_updates::Scope components(frame,active,this,valid_frame_transfer,
+                native_frame_object_updates::Placement{lease,journal,child.gp[4],move->row});
+            const native_frame_inverse::Scope<Impl> inverses(frame,active,*this,
+                native_frame_inverse::Placement{lease,journal,child.gp[4],move->row});
+            const native_frame_body_matrix::Scope<Impl> matrices(frame,active,*this,fp,
+                native_frame_body_matrix::Placement{lease,journal,child.gp[4],move->row});
+            const native_motion_position::Scope position(frame,active,*this,&lease);
+            const native_body_island_transfer::Scope island(frame,active,*this,&lease);
+#endif
+            source_run_physics_live_support_tu15(bank,0x1dc270u,child,fp,active,{});
+            require_return(stack-0x80u);
+        });
+        {
+#ifdef HALO2_NATIVE_FRAME_TICK
+            const auto owner=effect_frame_owner();
+            const native_frame_nodes::Scope outputs({bank,mutations.serial,lease,journal,&main_receipts,owner.unwatched});
+            const native_frame_codec::Scope sample({bank,mutations.serial,&main_receipts,owner.unwatched,&lease,journal});
+            const native_node_rebuild_transfer::Scope rebuild(owner,services(),*this);
+            if(!rebuild.placement(child,object,stack,lease,journal))
+#endif
+                required(bank,{0xb959cu,0xbf050u,false},child,{});
+        }
+        require_return(stack-0x70u);
+        state={child.floating_point->x87_control_word,child.x87_status,child.floating_point->mxcsr};
+
+        // Re-read after rebuilding nodes. Preserve the complete live BA630
+        // for child/light reconnection and any possible Havok deactivation.
+        // Portal-based machines use their actual cluster callback.
+        const auto reconnect_presented=[&] {
+            const auto current=word(bank,body+4u);
+            if((current&0x50u) || word(bank,body+0x10u)!=~0u)return false;
+            if(type!=2u && type!=3u && !(current&2u)) {
+                const auto active=word(bank,0x4f3218u)+0x11b8u;
+                if(type!=7u || std::int16_t(word(bank,body+0x1dcu,2))<=0)
+                    return own::reconnect_presented_if_active(bank,object,header,body,active,state);
+                if(!own::object_in_active_clusters(bank,object,active))return false;
+            }
+            own::object_reconnect_to_map(bank,object,0u,state);
+            return true;
+        };
+        if(!reconnect_presented()) {
+            pose.prepare_reconnect(child,store);
+            const auto &active=services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+            // The caller already holds the placement journal's scratch
+            // exclusion. Recheck each exact C100E/C100F pair within it.
+            const native_light_reconnect_transfer::Scope reconnect(
+                effect_frame_owner(),active,*this,&lease,journal);
+#endif
+            source_run_physics_live_support_tu15(bank,0xba630u,child,fp,active,{});
+            require_return(stack-0x60u);
+        }
+        own::object_mark_for_update(bank,object);
+        last_instruction=0xb969eu;
+        return true;
+    }
+    // The static emitter caller has a resolved object and consumes only the
+    // flag. Keep the caller's original return word and the resource scopes.
+    // A refusal after that store resumes inside the same call, so even an
+    // observer that changes the header will see the caller store only once.
+    bool static_loop_root(std::uint32_t object, std::uint32_t header, std::uint32_t body) {
+        constexpr std::uint32_t entry=0xbbd50u;
+#ifdef HALO2_NATIVE_FRAME_TICK
+        if(!native_frame_loop_root::reference() && unobserved_render_context(0)) {
+            require_executor();
+            const auto initial_fp=fp;
+            put(bank,stack,0x60300000u);
+            source_execution_untracked(bank,entry);
+            Execution execution(*this);
+            const auto owner=effect_frame_owner();
+            const bool permitted=unobserved_render_context(1) &&
+                valid_frame_transfer(this,owner,services());
+            if(const auto active=native_frame_loop_root::query(owner,stack,{object,header,body},permitted))
+                return *active;
+            auto a=caller_abi();
+            a.floating_point=initial_fp;
+            a.gp[4]=stack;
+            a.gp[0]=object;
+            run_entered_actual(entry,a,{},false,nullptr,nullptr,nullptr);
+            return (a.gp[0]&255u)!=0;
+        }
+#else
+        (void)header;
+        (void)body;
+#endif
+        auto a=frame({});
+        a.gp[0]=object;
+        run_actual(entry,a);
+        return (a.gp[0]&255u)!=0;
+    }
     void run_actual(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi&a,
-                    const SourcePhysicsContactRecordObserver&o={},bool observer_is_composed=false) {
+                    const SourcePhysicsContactRecordObserver&o={},bool observer_is_composed=false,
+                    const void *presented_journal=nullptr,
+                    [[maybe_unused]] native_object_scalar_transfer::Emitter *emitter=nullptr,
+                    const NativeTu15CollectionInputs *collection=nullptr,
+                    const native_collision_ray_detail::Arguments *particle_ray=nullptr,
+                    const native_frame_first_person_models::DisplayCall *view_models=nullptr) {
         source_execution_untracked(bank,entry);Execution execution(*this);
         if(std::this_thread::get_id()!=main_thread)
             throw FormatError("TU1.5 live entry requires its retained executor thread");
+        const auto enter=[&] {
+            run_entered_actual(entry,a,o,observer_is_composed,presented_journal,emitter,collection,particle_ray,view_models);
+        };
+        if(entry==0x12f110u && native_frame_cache_clock::requested() && execution_depth==1 &&
+           image==SourcePhysicsContactImage::TitleUpdate15 && !execution_inputs &&
+           SourceTextureScheduleTu15::samples_host_clock(bank))
+            cache_samples.at_step(enter);
+        else enter();
+    }
+    void run_entered_actual(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi& a,
+                    const SourcePhysicsContactRecordObserver& o,bool observer_is_composed,
+                    const void *presented_journal,
+                    [[maybe_unused]] native_object_scalar_transfer::Emitter *emitter,
+                    const NativeTu15CollectionInputs *collection,
+                    const native_collision_ray_detail::Arguments *particle_ray=nullptr,
+                    const native_frame_first_person_models::DisplayCall *view_models=nullptr) {
+        // Full dispatch profiling keeps the shared entry for every root.
+        // The placement check only observes B95D0, so unrelated callers
+        // can use the same direct calls as an unprofiled frame.
+        enum class Timing { off, placement, all };
+        static const auto timing=std::getenv("HALO2_LIVE_DISPATCH_STATS") ? Timing::all :
+            std::getenv("HALO2_LIVE_PLACEMENT_STATS") ? Timing::placement : Timing::off;
+        const bool timed=timing==Timing::all || (timing==Timing::placement && entry==0xb95d0u);
+        using Clock=std::chrono::steady_clock;
+        const auto start=timed?Clock::now():Clock::time_point{};
+        const bool shadow=entry==0x3d7b0u || entry==0x3dc80u || entry==0xc3960u || entry==0xc3ab0u ||
+            entry==0x168900u || entry==0x134c00u || entry==0x3d7e0u || entry==0x31f40u;
+        bool completed_scale=false,completed_emitter=false;
+#ifdef HALO2_NATIVE_FRAME_TICK
+        // A B9460 descendant can arrive through either a bound simulation
+        // owner or a render root. Revalidate at B959C after every notice.
+        std::optional<native_node_rebuild_transfer::Scope<Impl>> node_transfer;
+        std::optional<native_first_person_transfer::Scope<Impl>> first_person_transfer;
+        std::optional<native_move_nodes::Scope<Impl>> move_nodes;
+        std::optional<native_motion_position::Scope<Impl>> motion_position;
+        std::optional<native_body_island_transfer::Scope<Impl>> body_island;
+        std::optional<native_frame_body_snapshot::Scope<Impl>> body_snapshot;
+        std::optional<native_frame_body_rotation::Scope<Impl>> body_rotation;
+        std::optional<native_frame_particle_direction::Scope<Impl>> particle_direction;
+        std::optional<native_frame_swarm_inputs::Scope<Impl>> swarm_inputs;
+        std::optional<native_frame_channel_seek::Scope<Impl>> channel_seek;
+        std::optional<native_frame_fixed_queries::Scope<Impl>> fixed_queries;
+        std::optional<native_frame_contact_material::Scope<Impl>> contact_material;
+        std::optional<native_frame_integer_queries::Scope<Impl>> integer_queries;
+        std::optional<native_frame_machine_property::Scope<Impl>> machine_properties;
+        std::optional<native_frame_instance_query::Scope<Impl>> instance_query;
+        std::optional<native_frame_channel_position::Scope<Impl>> channel_position;
+#ifdef HALO2_NATIVE_FRAME_EFFECT_DATUM
+        std::optional<native_frame_effect_datum::Scope<Impl>> effect_datum;
+#endif
+#ifdef HALO2_NATIVE_FRAME_SCENE
+        std::optional<native_frame_wake::Scope<Impl>> wake_tree;
+        std::optional<native_frame_item_detach::Scope<Impl>> item_detach;
+#ifdef HALO2_NATIVE_FRAME_MOTION_VECTOR
+        std::optional<native_frame_motion_vector::Scope<Impl>> motion_vectors;
+#endif
+        std::optional<native_frame_light_model::Scope<Impl>> light_model;
+#endif
+        std::optional<native_frame_body_matrix::Scope<Impl>> body_matrix;
+        std::optional<native_frame_convex_bounds::Scope<Impl>> convex_bounds;
+        std::optional<native_frame_hull_support::Scope<Impl>> hull_support;
+        std::optional<native_frame_cast_controls::Scope<Impl>> cast_controls;
+        std::optional<native_frame_contact_key::Scope<Impl>> contact_key;
+        std::optional<native_frame_hud_reserve::Scope<Impl>> hud_reserve;
+        std::optional<native_frame_emitter_basis::Scope<Impl>> emitter_basis;
+        std::optional<native_frame_unit_override::Scope<Impl>> loop_unit_override;
+        std::optional<native_frame_slot_kinds::Scope<Impl>> loop_slot_kinds;
+        std::optional<native_frame_wake_chain::Scope<Impl>> loop_wake_chain;
+        std::optional<native_frame_item_notice::Scope<Impl>> loop_item_notice;
+        std::optional<native_frame_motion_kind::Scope<Impl>> loop_motion_kind;
+        std::optional<native_frame_resource_resident::Scope<Impl>> loop_resource_resident;
+        std::optional<native_frame_object_position::Scope<Impl>> loop_object_position;
+        std::optional<native_frame_root_point::Scope<Impl>> loop_root_point;
+        std::optional<native_frame_light_shape_source::Scope<Impl>> loop_light_shape_source;
+        std::optional<native_frame_hostility_relation::Scope<Impl>> loop_hostility_relation;
+        std::optional<native_frame_wake_tree::Scope<Impl>> loop_wake_tree;
+        std::optional<native_frame_seat_mode::Scope<Impl>> loop_seat_mode;
+        std::optional<native_frame_datum_visit::Scope<Impl>> loop_datum_visit;
+        std::optional<native_frame_vehicle_contact_active::Scope<Impl>> loop_vehicle_contact_active;
+        std::optional<native_frame_light_shape::Scope<Impl>> loop_light_shape;
+        std::optional<native_frame_component_velocities::Scope<Impl>> loop_component_velocities;
+        std::optional<native_frame_countdown_step::Scope<Impl>> loop_countdown_step;
+        std::optional<native_frame_root_flag::Scope<Impl>> loop_root_flag;
+        std::optional<native_frame_root_words::Scope<Impl>> loop_root_words;
+        std::optional<native_frame_object_velocity::Scope<Impl>> loop_object_velocity;
+        std::optional<native_frame_packed_color::Scope<Impl>> loop_packed_color;
+        std::optional<native_frame_vector3_normalize::Scope<Impl>> loop_vector3_normalize;
+        std::optional<native_frame_cluster_pairs::Scope<Impl>> loop_cluster_pairs;
+        std::optional<native_frame_perpendicular::Scope<Impl>> loop_perpendicular;
+        std::optional<native_frame_quaternion_matrix::Scope<Impl>> loop_quaternion_matrix;
+        std::optional<native_frame_session_variant::Scope<Impl>> loop_session_variant;
+        std::optional<native_frame_unit_direction_table::Scope<Impl>> loop_unit_direction_table;
+        std::optional<native_frame_transform_product::Scope<Impl>> loop_transform_product;
+        std::optional<native_frame_basis_matrix::Scope<Impl>> loop_basis_matrix;
+        std::optional<native_frame_rotation_quaternion::Scope<Impl>> loop_rotation_quaternion;
+        std::optional<native_frame_unit_chain::Scope<Impl>> loop_unit_chain;
+        std::optional<native_frame_charge_gate::Scope<Impl>> loop_charge_gate;
+        std::optional<native_frame_variant_option::Scope<Impl>> loop_variant_option;
+        std::optional<native_frame_object_body::Scope<Impl>> loop_object_body;
+        std::optional<native_frame_affine_inverse::Scope<Impl>> loop_affine_inverse;
+        std::optional<native_frame_child_unit::Scope<Impl>> loop_child_unit;
+        std::optional<native_frame_datum_try_get::Scope<Impl>> loop_datum_try_get;
+        std::optional<native_frame_compute_perpendicular::Scope<Impl>> loop_compute_perpendicular;
+        std::optional<native_frame_vector_normalize::Scope<Impl>> loop_vector_normalize;
+        std::optional<native_frame_object_root::Scope<Impl>> loop_object_root;
+        std::optional<native_frame_stack_probe::Scope<Impl>> loop_stack_probe;
+        std::optional<native_frame_body_island::Scope<Impl>> loop_body_island;
+        std::optional<native_frame_havok_transform_mul::Scope<Impl>> loop_havok_transform_mul;
+        std::optional<native_frame_seconds_to_ticks::Scope<Impl>> loop_seconds_to_ticks;
+        std::optional<native_frame_datum_delete::Scope<Impl>> loop_datum_delete;
+        std::optional<native_frame_normalize_vector3::Scope<Impl>> loop_normalize_vector3;
+        std::optional<native_frame_object_hierarchy_root::Scope<Impl>> loop_object_hierarchy_root;
+        std::optional<native_frame_object_root_flag::Scope<Impl>> loop_object_root_flag;
+        std::optional<native_frame_record_search::Scope<Impl>> loop_record_search;
+        std::optional<native_frame_damage_data_init::Scope<Impl>> loop_damage_data_init;
+        std::optional<native_frame_unit_falling_check::Scope<Impl>> loop_unit_falling_check;
+        std::optional<native_frame_datum_allocate::Scope<Impl>> loop_datum_allocate;
+        std::optional<native_frame_component_island::Scope<Impl>> loop_component_island;
+        std::optional<native_frame_safe_divide::Scope<Impl>> loop_safe_divide;
+        std::optional<native_frame_vehicle_max_speed::Scope<Impl>> loop_vehicle_max_speed;
+        std::optional<native_frame_cluster_recent::Scope<Impl>> loop_cluster_recent;
+        std::optional<native_frame_unit_seated_check::Scope<Impl>> loop_unit_seated_check;
+        std::optional<native_frame_unit_weapon_slot::Scope<Impl>> loop_unit_weapon_slot;
+        std::optional<native_frame_pack_unit_vector::Scope<Impl>> loop_pack_unit_vector;
+        std::optional<native_frame_object_garbage_state::Scope<Impl>> loop_object_garbage_state;
+        std::optional<native_frame_return_eight::Scope<Impl>> loop_return_eight;
+        std::optional<native_frame_noop_ret4::Scope<Impl>> loop_noop_ret4;
+        std::optional<native_frame_object_has_parent_node::Scope<Impl>> loop_object_has_parent_node;
+        std::optional<native_frame_object_attachment_root::Scope<Impl>> loop_object_attachment_root;
+        std::optional<native_frame_unit_flagged_weapon_slot::Scope<Impl>> loop_unit_flagged_weapon_slot;
+        std::optional<native_frame_indexed_datum_gate::Scope<Impl>> loop_indexed_datum_gate;
+        std::optional<native_frame_bsp_point_leaf::Scope<Impl>> loop_bsp_point_leaf;
+        std::optional<native_frame_point_location::Scope<Impl>> loop_point_location;
+        std::optional<native_frame_normalize_vector2::Scope<Impl>> loop_normalize_vector2;
+        std::optional<native_frame_noop_ret0::Scope<Impl>> loop_noop_ret0;
+        std::optional<native_frame_dirty_islands_fast::Scope<Impl>> loop_dirty_islands_fast;
+        std::optional<native_frame_memory_pressure_fast::Scope<Impl>> loop_memory_pressure_fast;
+        std::optional<native_frame_unit_weapon_ready::Scope<Impl>> loop_unit_weapon_ready;
+        std::optional<native_frame_player_is_active_alive::Scope<Impl>> loop_player_is_active_alive;
+        std::optional<native_frame_object_function_value::Scope<Impl>> loop_object_function_value;
+        std::optional<native_frame_camera_command_validate::Scope<Impl>> loop_camera_command_validate;
+        std::optional<native_frame_rotate_inverse_vector::Scope<Impl>> loop_rotate_inverse_vector;
+        std::optional<native_frame_return_twenty::Scope<Impl>> loop_return_twenty;
+        std::optional<native_frame_lens_resource::Scope<Impl>> loop_lens_resource;
+        std::optional<native_frame_page_stride::Scope<Impl>> loop_page_stride;
+        std::optional<native_frame_vector3_length::Scope<Impl>> loop_vector3_length;
+        std::optional<native_frame_relative_transform::Scope<Impl>> loop_relative_transform;
+        std::optional<native_frame_unit_action_bitmask_fast::Scope<Impl>> loop_unit_action_bitmask_fast;
+        std::optional<native_frame_unit_seat_aim_fast::Scope<Impl>> loop_unit_seat_aim_fast;
+        std::optional<native_frame_unit_action_timer_fast::Scope<Impl>> loop_unit_action_timer_fast;
+        std::optional<native_frame_ik_chain_fast::Scope<Impl>> loop_ik_chain_fast;
+        std::optional<native_frame_phantom_force_fast::Scope<Impl>> loop_phantom_force_fast;
+        std::optional<native_frame_contact_point_store::Scope<Impl>> loop_contact_point_store;
+        std::optional<native_frame_receiver_request::Scope<Impl>> loop_receiver_request;
+        std::optional<native_frame_unit_weapon_action_fast::Scope<Impl>> loop_unit_weapon_action_fast;
+        std::optional<native_frame_vehicle_ground_effect_fast::Scope<Impl>> loop_vehicle_ground_effect_fast;
+        std::optional<native_frame_phantom_overlap_fast::Scope<Impl>> loop_phantom_overlap_fast;
+        std::optional<native_frame_broadphase_update_fast::Scope<Impl>> loop_broadphase_update_fast;
+        std::optional<native_frame_simplex_face_refine::Scope<Impl>> loop_simplex_face_refine;
+        std::optional<native_frame_cache_bitmap_view::Scope<Impl>> loop_cache_bitmap_view;
+        std::optional<native_frame_model_light_cache_fast::Scope<Impl>> loop_model_light_cache_fast;
+        std::optional<native_frame_effect_color_blend::Scope<Impl>> loop_effect_color_blend;
+        std::optional<native_frame_effect_system_update_fast::Scope<Impl>> loop_effect_system_update_fast;
+        std::optional<native_frame_effect_event_parts_fast::Scope<Impl>> loop_effect_event_parts_fast;
+        std::optional<native_frame_mp_player_flags_fast::Scope<Impl>> loop_mp_player_flags_fast;
+        std::optional<native_frame_anim_channel_update_fast::Scope<Impl>> loop_anim_channel_update_fast;
+        std::optional<native_frame_mopp_aabb_traversal::Scope<Impl>> loop_mopp_aabb_traversal;
+        std::optional<native_frame_u16_ne_ret8::Scope<Impl>> loop_u16_ne_ret8;
+        std::optional<native_frame_box_support::Scope<Impl>> loop_box_support;
+        std::optional<native_frame_box_aabb::Scope<Impl>> loop_box_aabb;
+        std::optional<native_frame_collector_flush_fast::Scope<Impl>> loop_collector_flush_fast;
+        std::optional<native_frame_polygon_support::Scope<Impl>> loop_polygon_support;
+        std::optional<native_frame_simplex_initialize::Scope<Impl>> loop_simplex_initialize;
+        std::optional<native_frame_effect_event_timers::Scope<Impl>> loop_effect_event_timers;
+        std::optional<native_frame_effect_event_start_fast::Scope<Impl>> loop_effect_event_start_fast;
+        std::optional<native_frame_mp_gametype_slot::Scope<Impl>> loop_mp_gametype_slot;
+        std::optional<native_frame_weapon_firing_check::Scope<Impl>> loop_weapon_firing_check;
+        std::optional<native_frame_havok_collector_init::Scope<Impl>> loop_havok_collector_init;
+        std::optional<native_frame_inverse_transform_point::Scope<Impl>> loop_inverse_transform_point;
+        std::optional<native_frame_object_orientation_fast::Scope<Impl>> loop_object_orientation_fast;
+        std::optional<native_frame_mp_round_timer_fast::Scope<Impl>> loop_mp_round_timer_fast;
+        std::optional<native_frame_team_hostility_fast::Scope<Impl>> loop_team_hostility_fast;
+        std::optional<native_frame_anim_graph_search::Scope<Impl>> loop_anim_graph_search;
+        std::optional<native_frame_object_world_matrix::Scope<Impl>> loop_object_world_matrix;
+        std::optional<native_frame_object_activation_fast::Scope<Impl>> loop_object_activation_fast;
+        std::optional<native_frame_quaternion_transform::Scope<Impl>> loop_quaternion_transform;
+        std::optional<native_frame_anim_graph_lookup::Scope<Impl>> loop_anim_graph_lookup;
+        std::optional<native_frame_mp_team_enabled::Scope<Impl>> loop_mp_team_enabled;
+        std::optional<native_frame_datum_iterator_next::Scope<Impl>> loop_datum_iterator_next;
+        std::optional<native_frame_object_sync_flag::Scope<Impl>> loop_object_sync_flag;
+        std::optional<native_frame_anim_state_valid::Scope<Impl>> loop_anim_state_valid;
+        std::optional<native_frame_object_try_get_typed::Scope<Impl>> loop_object_try_get_typed;
+        std::optional<native_frame_weapon_damage_source::Scope<Impl>> loop_weapon_damage_source;
+        std::optional<native_frame_anim_channel_flags::Scope<Impl>> loop_anim_channel_flags;
+        std::optional<native_frame_object_phantom_tick_fast::Scope<Impl>> loop_object_phantom_tick_fast;
+        std::optional<native_frame_scratch_allocator_reset::Scope<Impl>> loop_scratch_allocator_reset;
+        std::optional<native_frame_convex_translate_support::Scope<Impl>> loop_convex_translate_support;
+        std::optional<native_frame_body_constraint_find_fast::Scope<Impl>> loop_body_constraint_find_fast;
+        std::optional<native_frame_havok_static_addr_check::Scope<Impl>> loop_havok_static_addr_check;
+        std::optional<native_frame_mp_variant_property::Scope<Impl>> loop_mp_variant_property;
+        std::optional<native_frame_wcsncmp_crt::Scope<Impl>> loop_wcsncmp_crt;
+        std::optional<native_frame_mp_engine_data::Scope<Impl>> loop_mp_engine_data;
+        std::optional<native_frame_mp_object_sync::Scope<Impl>> loop_mp_object_sync;
+        std::optional<native_frame_game_stat_add::Scope<Impl>> loop_game_stat_add;
+        std::optional<native_frame_tls_havok_slot::Scope<Impl>> loop_tls_havok_slot;
+        std::optional<native_frame_player_iterator_next::Scope<Impl>> loop_player_iterator_next;
+        std::optional<native_frame_lcg_random_unit::Scope<Impl>> loop_lcg_random_unit;
+        std::optional<native_frame_lcg_random_range::Scope<Impl>> loop_lcg_random_range;
+        std::optional<native_frame_unpack_rgb888::Scope<Impl>> loop_unpack_rgb888;
+        std::optional<native_frame_pack_rgb888::Scope<Impl>> loop_pack_rgb888;
+        std::optional<native_frame_object_scan_next::Scope<Impl>> loop_object_scan_next;
+        std::optional<native_frame_havok_body_wake_fast::Scope<Impl>> loop_havok_body_wake_fast;
+        std::optional<native_frame_network_event_fast::Scope<Impl>> loop_network_event_fast;
+        std::optional<native_frame_crc32_update_fast::Scope<Impl>> loop_crc32_update_fast;
+        std::optional<native_frame_game_stat_dual_add::Scope<Impl>> loop_game_stat_dual_add;
+        std::optional<native_frame_body_transform_copy_fast::Scope<Impl>> loop_body_transform_copy_fast;
+        std::optional<native_frame_wcsncpy_crt::Scope<Impl>> loop_wcsncpy_crt;
+        std::optional<native_frame_wcsncpy_terminate::Scope<Impl>> loop_wcsncpy_terminate;
+        std::optional<native_frame_matrix3x3_to_quaternion::Scope<Impl>> loop_matrix3x3_to_quaternion;
+        std::optional<native_frame_scenario_color_lookup::Scope<Impl>> loop_scenario_color_lookup;
+        std::optional<native_frame_bsp_cluster_portal_test::Scope<Impl>> loop_bsp_cluster_portal_test;
+        std::optional<native_frame_unit_seat_bytes_valid::Scope<Impl>> loop_unit_seat_bytes_valid;
+        std::optional<native_frame_game_globals_flag_byte::Scope<Impl>> loop_game_globals_flag_byte;
+        std::optional<native_frame_player_team_store::Scope<Impl>> loop_player_team_store;
+        std::optional<native_frame_unit_action_clear_fast::Scope<Impl>> loop_unit_action_clear_fast;
+        std::optional<native_frame_scenario_team_color_lookup::Scope<Impl>> loop_scenario_team_color_lookup;
+        std::optional<native_frame_game_mode_is_client::Scope<Impl>> loop_game_mode_is_client;
+        std::optional<native_frame_player_datum_lookup::Scope<Impl>> loop_player_datum_lookup;
+        std::optional<native_frame_anim_channel_init::Scope<Impl>> loop_anim_channel_init;
+        std::optional<native_frame_vector3_dominant_axis::Scope<Impl>> loop_vector3_dominant_axis;
+        std::optional<native_frame_sound_class_definition::Scope<Impl>> loop_sound_class_definition;
+        std::optional<native_frame_havok_body_property_pair::Scope<Impl>> loop_havok_body_property_pair;
+        std::optional<native_frame_game_stat_dual_set::Scope<Impl>> loop_game_stat_dual_set;
+        std::optional<native_frame_mp_team_index_by_flag::Scope<Impl>> loop_mp_team_index_by_flag;
+        std::optional<native_frame_camera_sample_push::Scope<Impl>> loop_camera_sample_push;
+        std::optional<native_frame_havok_inv_transform_vec::Scope<Impl>> loop_havok_inv_transform_vec;
+        std::optional<native_frame_wcslen_crt::Scope<Impl>> loop_wcslen_crt;
+        std::optional<native_frame_difficulty_parameter::Scope<Impl>> loop_difficulty_parameter;
+        std::optional<native_frame_current_difficulty_parameter::Scope<Impl>> loop_current_difficulty_parameter;
+        std::optional<native_frame_crt_clearfp::Scope<Impl>> loop_crt_clearfp;
+        std::optional<native_frame_crt_controlfp::Scope<Impl>> loop_crt_controlfp;
+        std::optional<native_frame_object_damage_owner_lookup::Scope<Impl>> loop_object_damage_owner_lookup;
+        std::optional<native_frame_unit_controlling_player_lookup::Scope<Impl>> loop_unit_controlling_player_lookup;
+        std::optional<native_frame_object_velocity_set::Scope<Impl>> loop_object_velocity_set;
+        std::optional<native_frame_vehicle_effect_ratio::Scope<Impl>> loop_vehicle_effect_ratio;
+        std::optional<native_frame_object_bounding_height_get::Scope<Impl>> loop_object_bounding_height_get;
+        std::optional<native_frame_damage_material_lookup::Scope<Impl>> loop_damage_material_lookup;
+        std::optional<native_frame_havok_flag_byte_set::Scope<Impl>> loop_havok_flag_byte_set;
+        std::optional<native_frame_sound_gain_to_db::Scope<Impl>> loop_sound_gain_to_db;
+        std::optional<native_frame_havok_transform_point::Scope<Impl>> loop_havok_transform_point;
+        std::optional<native_frame_havok_property_find_2001::Scope<Impl>> loop_havok_property_find_2001;
+        std::optional<native_frame_havok_world_island_iter_next::Scope<Impl>> loop_havok_world_island_iter_next;
+        std::optional<native_frame_havok_property_remove::Scope<Impl>> loop_havok_property_remove;
+        std::optional<native_frame_player_slot_mask_next::Scope<Impl>> loop_player_slot_mask_next;
+        std::optional<native_frame_session_peer_id_find::Scope<Impl>> loop_session_peer_id_find;
+        std::optional<native_frame_anim_state_reset::Scope<Impl>> loop_anim_state_reset;
+        std::optional<native_frame_bsp_render_entry_lookup::Scope<Impl>> loop_bsp_render_entry_lookup;
+        std::optional<native_frame_unit_seat_weapon_ready::Scope<Impl>> loop_unit_seat_weapon_ready;
+        std::optional<native_frame_crt_ftol2::Scope<Impl>> loop_crt_ftol2;
+        std::optional<native_frame_object_placement_data_init::Scope<Impl>> loop_object_placement_data_init;
+        std::optional<native_frame_object_sync_flag_by_handle::Scope<Impl>> loop_object_sync_flag_by_handle;
+        std::optional<native_frame_vector3_normalize_with_fallback::Scope<Impl>> loop_vector3_normalize_with_fallback;
+        std::optional<native_frame_body_linear_velocity_get::Scope<Impl>> loop_body_linear_velocity_get;
+        std::optional<native_frame_body_angular_velocity_get::Scope<Impl>> loop_body_angular_velocity_get;
+        std::optional<native_frame_unit_ai_active_flag_get::Scope<Impl>> loop_unit_ai_active_flag_get;
+        std::optional<native_frame_havok_property_find_2002::Scope<Impl>> loop_havok_property_find_2002;
+        std::optional<native_frame_strrchr_crt::Scope<Impl>> loop_strrchr_crt;
+        std::optional<native_frame_object_is_vehicle_tag::Scope<Impl>> loop_object_is_vehicle_tag;
+        std::optional<native_frame_tls_havok_slot_set::Scope<Impl>> loop_tls_havok_slot_set;
+        std::optional<native_frame_player_spawn_ready_check::Scope<Impl>> loop_player_spawn_ready_check;
+        std::optional<native_frame_anim_slot_triple_reset::Scope<Impl>> loop_anim_slot_triple_reset;
+        std::optional<native_frame_anim_channel_has_valid_state::Scope<Impl>> loop_anim_channel_has_valid_state;
+        if(!o && !observer_is_composed && !presented_journal && unobserved_render_root(a)) {
+            const auto frame=effect_frame_owner();
+            const auto &active=services();
+            if(node_rebuild_mode(true)==NodeRebuildMode::native) {
+                node_transfer.emplace(frame,active,*this);
+                first_person_transfer.emplace(frame,active,*this);
+            }
+            if(node_rebuild_mode(false)==NodeRebuildMode::native)
+                move_nodes.emplace(frame,active,*this);
+            motion_position.emplace(frame,active,*this);
+            body_island.emplace(frame,active,*this);
+            body_snapshot.emplace(frame,active,*this);
+            body_rotation.emplace(frame,active,*this);
+            particle_direction.emplace(frame,active,*this);
+            swarm_inputs.emplace(frame,active,*this);
+            channel_seek.emplace(frame,active,*this,native_frame_channel_seek::enter);
+            fixed_queries.emplace(frame,active,*this,fp);
+            contact_material.emplace(frame,active,*this,fp);
+            integer_queries.emplace(frame,active,*this,fp);
+            static const bool map_machine=source_map_world_support_tu15_owns_entry(native_frame_machine_property::target) &&
+                !source_physics_live_support_tu15_owns_entry(native_frame_machine_property::target);
+            if(map_machine)machine_properties.emplace(frame,active,*this);
+            instance_query.emplace(frame,active,*this,fp,native_frame_instance_query::enter);
+            channel_position.emplace(frame,active,*this);
+#ifdef HALO2_NATIVE_FRAME_EFFECT_DATUM
+            effect_datum.emplace(frame,active,*this,fp);
+#endif
+#ifdef HALO2_NATIVE_FRAME_SCENE
+            wake_tree.emplace(frame,active,*this,fp,native_frame_wake::enter);
+            item_detach.emplace(frame,active,*this,fp);
+#ifdef HALO2_NATIVE_FRAME_MOTION_VECTOR
+            motion_vectors.emplace(frame,active,*this,fp);
+#endif
+            light_model.emplace(frame,active,*this,fp);
+#endif
+            body_matrix.emplace(frame,active,*this,fp);
+            convex_bounds.emplace(frame,active,*this,convex_bounds_call());
+            hull_support.emplace(frame,active,*this,swept_support_call(),box_support_call());
+            cast_controls.emplace(frame,active,*this);
+            contact_key.emplace(frame,active,*this);
+            hud_reserve.emplace(frame,active,*this,fp);
+            emitter_basis.emplace(frame,active,*this,fp);
+            loop_unit_override.emplace(frame,active,*this);
+            loop_slot_kinds.emplace(frame,active,*this);
+            loop_wake_chain.emplace(frame,active,*this);
+            loop_item_notice.emplace(frame,active,*this);
+            loop_motion_kind.emplace(frame,active,*this);
+            loop_resource_resident.emplace(frame,active,*this);
+            loop_object_position.emplace(frame,active,*this);
+            loop_root_point.emplace(frame,active,*this);
+            loop_light_shape_source.emplace(frame,active,*this);
+            loop_hostility_relation.emplace(frame,active,*this);
+            loop_wake_tree.emplace(frame,active,*this);
+            loop_seat_mode.emplace(frame,active,*this);
+            loop_datum_visit.emplace(frame,active,*this);
+            loop_vehicle_contact_active.emplace(frame,active,*this);
+            loop_light_shape.emplace(frame,active,*this);
+            loop_component_velocities.emplace(frame,active,*this);
+            loop_countdown_step.emplace(frame,active,*this);
+            loop_root_flag.emplace(frame,active,*this);
+            loop_root_words.emplace(frame,active,*this);
+            loop_object_velocity.emplace(frame,active,*this);
+            loop_packed_color.emplace(frame,active,*this);
+            loop_vector3_normalize.emplace(frame,active,*this);
+            loop_cluster_pairs.emplace(frame,active,*this);
+            loop_perpendicular.emplace(frame,active,*this);
+            loop_quaternion_matrix.emplace(frame,active,*this);
+            loop_session_variant.emplace(frame,active,*this);
+            loop_unit_direction_table.emplace(frame,active,*this);
+            loop_transform_product.emplace(frame,active,*this);
+            loop_basis_matrix.emplace(frame,active,*this);
+            loop_rotation_quaternion.emplace(frame,active,*this);
+            loop_unit_chain.emplace(frame,active,*this);
+            loop_charge_gate.emplace(frame,active,*this);
+            loop_variant_option.emplace(frame,active,*this);
+            loop_object_body.emplace(frame,active,*this);
+            loop_affine_inverse.emplace(frame,active,*this);
+            loop_child_unit.emplace(frame,active,*this);
+            loop_datum_try_get.emplace(frame,active,*this);
+            loop_compute_perpendicular.emplace(frame,active,*this);
+            loop_vector_normalize.emplace(frame,active,*this);
+            loop_object_root.emplace(frame,active,*this);
+            loop_stack_probe.emplace(frame,active,*this);
+            loop_body_island.emplace(frame,active,*this);
+            loop_havok_transform_mul.emplace(frame,active,*this);
+            loop_seconds_to_ticks.emplace(frame,active,*this);
+            loop_datum_delete.emplace(frame,active,*this);
+            if(!normalize_vector_diagnostics)loop_normalize_vector3.emplace(frame,active,*this);
+            loop_object_hierarchy_root.emplace(frame,active,*this);
+            loop_object_root_flag.emplace(frame,active,*this);
+            loop_record_search.emplace(frame,active,*this);
+            loop_damage_data_init.emplace(frame,active,*this);
+            loop_unit_falling_check.emplace(frame,active,*this);
+            loop_datum_allocate.emplace(frame,active,*this);
+            loop_component_island.emplace(frame,active,*this);
+            loop_safe_divide.emplace(frame,active,*this);
+            loop_vehicle_max_speed.emplace(frame,active,*this);
+            loop_cluster_recent.emplace(frame,active,*this);
+            loop_unit_seated_check.emplace(frame,active,*this);
+            loop_unit_weapon_slot.emplace(frame,active,*this);
+            loop_pack_unit_vector.emplace(frame,active,*this);
+            loop_object_garbage_state.emplace(frame,active,*this);
+            loop_return_eight.emplace(frame,active,*this);
+            loop_noop_ret4.emplace(frame,active,*this);
+            loop_object_has_parent_node.emplace(frame,active,*this);
+            loop_object_attachment_root.emplace(frame,active,*this);
+            loop_unit_flagged_weapon_slot.emplace(frame,active,*this);
+            loop_indexed_datum_gate.emplace(frame,active,*this);
+            loop_bsp_point_leaf.emplace(frame,active,*this);
+            loop_point_location.emplace(frame,active,*this);
+            loop_normalize_vector2.emplace(frame,active,*this);
+            loop_noop_ret0.emplace(frame,active,*this);
+            loop_dirty_islands_fast.emplace(frame,active,*this);
+            loop_memory_pressure_fast.emplace(frame,active,*this);
+            loop_unit_weapon_ready.emplace(frame,active,*this);
+            loop_player_is_active_alive.emplace(frame,active,*this);
+            loop_object_function_value.emplace(frame,active,*this);
+            loop_camera_command_validate.emplace(frame,active,*this);
+            loop_rotate_inverse_vector.emplace(frame,active,*this);
+            loop_return_twenty.emplace(frame,active,*this);
+            loop_lens_resource.emplace(frame,active,*this);
+            loop_page_stride.emplace(frame,active,*this);
+            loop_vector3_length.emplace(frame,active,*this);
+            loop_relative_transform.emplace(frame,active,*this);
+            loop_unit_action_bitmask_fast.emplace(frame,active,*this);
+            loop_unit_seat_aim_fast.emplace(frame,active,*this);
+            loop_unit_action_timer_fast.emplace(frame,active,*this);
+            loop_ik_chain_fast.emplace(frame,active,*this);
+            if(!phantom_phase_observer)loop_phantom_force_fast.emplace(frame,active,*this);
+            loop_contact_point_store.emplace(frame,active,*this);
+            loop_receiver_request.emplace(frame,active,*this);
+            loop_unit_weapon_action_fast.emplace(frame,active,*this);
+            loop_vehicle_ground_effect_fast.emplace(frame,active,*this);
+            loop_phantom_overlap_fast.emplace(frame,active,*this);
+            loop_broadphase_update_fast.emplace(frame,active,*this);
+            loop_simplex_face_refine.emplace(frame,active,*this);
+            loop_cache_bitmap_view.emplace(frame,active,*this);
+            loop_model_light_cache_fast.emplace(frame,active,*this);
+            loop_effect_color_blend.emplace(frame,active,*this);
+            loop_effect_system_update_fast.emplace(frame,active,*this);
+            loop_effect_event_parts_fast.emplace(frame,active,*this);
+            loop_mp_player_flags_fast.emplace(frame,active,*this);
+            loop_anim_channel_update_fast.emplace(frame,active,*this);
+            loop_mopp_aabb_traversal.emplace(frame,active,*this);
+            loop_u16_ne_ret8.emplace(frame,active,*this);
+            loop_box_support.emplace(frame,active,*this);
+            loop_box_aabb.emplace(frame,active,*this);
+            loop_collector_flush_fast.emplace(frame,active,*this);
+            loop_polygon_support.emplace(frame,active,*this);
+            loop_simplex_initialize.emplace(frame,active,*this);
+            loop_effect_event_timers.emplace(frame,active,*this);
+            loop_effect_event_start_fast.emplace(frame,active,*this);
+            loop_mp_gametype_slot.emplace(frame,active,*this);
+            loop_weapon_firing_check.emplace(frame,active,*this);
+            loop_havok_collector_init.emplace(frame,active,*this);
+            loop_inverse_transform_point.emplace(frame,active,*this);
+            loop_object_orientation_fast.emplace(frame,active,*this);
+            loop_mp_round_timer_fast.emplace(frame,active,*this);
+            loop_team_hostility_fast.emplace(frame,active,*this);
+            loop_anim_graph_search.emplace(frame,active,*this);
+            loop_object_world_matrix.emplace(frame,active,*this);
+            loop_object_activation_fast.emplace(frame,active,*this);
+            loop_quaternion_transform.emplace(frame,active,*this);
+            loop_anim_graph_lookup.emplace(frame,active,*this);
+            loop_mp_team_enabled.emplace(frame,active,*this);
+            loop_datum_iterator_next.emplace(frame,active,*this);
+            loop_object_sync_flag.emplace(frame,active,*this);
+            loop_anim_state_valid.emplace(frame,active,*this);
+            loop_object_try_get_typed.emplace(frame,active,*this);
+            loop_weapon_damage_source.emplace(frame,active,*this);
+            loop_anim_channel_flags.emplace(frame,active,*this);
+            loop_object_phantom_tick_fast.emplace(frame,active,*this);
+            loop_scratch_allocator_reset.emplace(frame,active,*this);
+            loop_convex_translate_support.emplace(frame,active,*this);
+            loop_body_constraint_find_fast.emplace(frame,active,*this);
+            loop_havok_static_addr_check.emplace(frame,active,*this);
+            loop_mp_variant_property.emplace(frame,active,*this);
+            loop_wcsncmp_crt.emplace(frame,active,*this);
+            loop_mp_engine_data.emplace(frame,active,*this);
+            loop_mp_object_sync.emplace(frame,active,*this);
+            loop_game_stat_add.emplace(frame,active,*this);
+            loop_tls_havok_slot.emplace(frame,active,*this);
+            loop_player_iterator_next.emplace(frame,active,*this);
+            loop_lcg_random_unit.emplace(frame,active,*this);
+            loop_lcg_random_range.emplace(frame,active,*this);
+            loop_unpack_rgb888.emplace(frame,active,*this);
+            loop_pack_rgb888.emplace(frame,active,*this);
+            loop_object_scan_next.emplace(frame,active,*this);
+            loop_havok_body_wake_fast.emplace(frame,active,*this);
+            loop_network_event_fast.emplace(frame,active,*this);
+            loop_crc32_update_fast.emplace(frame,active,*this);
+            loop_game_stat_dual_add.emplace(frame,active,*this);
+            loop_body_transform_copy_fast.emplace(frame,active,*this);
+            loop_wcsncpy_crt.emplace(frame,active,*this);
+            loop_wcsncpy_terminate.emplace(frame,active,*this);
+            loop_matrix3x3_to_quaternion.emplace(frame,active,*this);
+            loop_scenario_color_lookup.emplace(frame,active,*this);
+            loop_bsp_cluster_portal_test.emplace(frame,active,*this);
+            loop_unit_seat_bytes_valid.emplace(frame,active,*this);
+            loop_game_globals_flag_byte.emplace(frame,active,*this);
+            loop_player_team_store.emplace(frame,active,*this);
+            loop_unit_action_clear_fast.emplace(frame,active,*this);
+            loop_scenario_team_color_lookup.emplace(frame,active,*this);
+            loop_game_mode_is_client.emplace(frame,active,*this);
+            loop_player_datum_lookup.emplace(frame,active,*this);
+            loop_anim_channel_init.emplace(frame,active,*this);
+            loop_vector3_dominant_axis.emplace(frame,active,*this);
+            loop_sound_class_definition.emplace(frame,active,*this);
+            loop_havok_body_property_pair.emplace(frame,active,*this);
+            loop_game_stat_dual_set.emplace(frame,active,*this);
+            loop_mp_team_index_by_flag.emplace(frame,active,*this);
+            loop_camera_sample_push.emplace(frame,active,*this);
+            loop_havok_inv_transform_vec.emplace(frame,active,*this);
+            loop_wcslen_crt.emplace(frame,active,*this);
+            loop_difficulty_parameter.emplace(frame,active,*this);
+            loop_current_difficulty_parameter.emplace(frame,active,*this);
+            loop_crt_clearfp.emplace(frame,active,*this);
+            loop_crt_controlfp.emplace(frame,active,*this);
+            loop_object_damage_owner_lookup.emplace(frame,active,*this);
+            loop_unit_controlling_player_lookup.emplace(frame,active,*this);
+            loop_object_velocity_set.emplace(frame,active,*this);
+            loop_vehicle_effect_ratio.emplace(frame,active,*this);
+            loop_object_bounding_height_get.emplace(frame,active,*this);
+            loop_damage_material_lookup.emplace(frame,active,*this);
+            loop_havok_flag_byte_set.emplace(frame,active,*this);
+            loop_sound_gain_to_db.emplace(frame,active,*this);
+            loop_havok_transform_point.emplace(frame,active,*this);
+            loop_havok_property_find_2001.emplace(frame,active,*this);
+            loop_havok_world_island_iter_next.emplace(frame,active,*this);
+            loop_havok_property_remove.emplace(frame,active,*this);
+            loop_player_slot_mask_next.emplace(frame,active,*this);
+            loop_session_peer_id_find.emplace(frame,active,*this);
+            loop_anim_state_reset.emplace(frame,active,*this);
+            loop_bsp_render_entry_lookup.emplace(frame,active,*this);
+            loop_unit_seat_weapon_ready.emplace(frame,active,*this);
+            loop_crt_ftol2.emplace(frame,active,*this);
+            loop_object_placement_data_init.emplace(frame,active,*this);
+            loop_object_sync_flag_by_handle.emplace(frame,active,*this);
+            loop_vector3_normalize_with_fallback.emplace(frame,active,*this);
+            loop_body_linear_velocity_get.emplace(frame,active,*this);
+            loop_body_angular_velocity_get.emplace(frame,active,*this);
+            loop_unit_ai_active_flag_get.emplace(frame,active,*this);
+            loop_havok_property_find_2002.emplace(frame,active,*this);
+            loop_strrchr_crt.emplace(frame,active,*this);
+            loop_object_is_vehicle_tag.emplace(frame,active,*this);
+            loop_tls_havok_slot_set.emplace(frame,active,*this);
+            loop_player_spawn_ready_check.emplace(frame,active,*this);
+            loop_anim_slot_triple_reset.emplace(frame,active,*this);
+            loop_anim_channel_has_valid_state.emplace(frame,active,*this);
+        }
+        std::optional<native_object_scalar_transfer::Scope> loop_scale;
+        std::optional<native_object_sound_transfer::Scope> loop_sound;
+        if(((entry==0xbcb70u && emitter) || entry==0x18f9b0u) && !o && !observer_is_composed &&
+           !presented_journal && a.gp[4]==stack && unobserved_render_root(a)) {
+            const auto &owner=services();
+            loop_scale.emplace(effect_frame_owner(),owner,this,valid_frame_transfer,
+                               native_object_scalar_transfer::Unit::object_loop);
+            if(entry==0x18f9b0u && !native_tu15_sound_reference_active() && !native_tu15_sound_census_enabled() &&
+               native_tu15_sound_manager_mode()==NativeTu15SoundManagerMode::native) {
+                loop_sound.emplace(effect_frame_owner(),owner,*this,stack,fp);
+                try {
+                    completed_emitter=loop_sound->emitter(a);
+                } catch(const std::exception& e) {
+                    report_actual_root_failure(entry,a,e);
+                }
+            }
+            if(entry==0xbcb70u) {
+                emitter->answer=native_object_scalar_transfer::loop_scale<0xbcb70u>(bank,owner,a,o,emitter->input);
+                completed_scale=emitter->answer.admitted;
+            }
+        }
+        // The cache-frame and model roots bypass run_bound_entry. Acquisition
+        // supplies its observer directly, including the empty observer.
+        std::optional<native_frame_definition::Scope> definitions;
+        std::optional<native_frame_emitter_flags::Scope> emitter_flags;
+        std::optional<native_particle_curve::Scope> particle_curves;
+        std::optional<native_frame_marker::Batch> effect_markers;
+        if ((entry==0x1770c0u || entry==0x179df0u) && !o && unobserved_render_root(a) &&
+            WorldRequiredOwner::matches(services().required_owner,this)) {
+            definitions.emplace(effect_frame_owner(),services());
+            if (entry==0x179df0u) emitter_flags.emplace(effect_frame_owner(),services());
+            if (!observer_is_composed) {
+                effect_markers.emplace(effect_frame_owner(),services(),native_frame_marker::Caller::world_root);
+                if (entry==0x179df0u) particle_curves.emplace(effect_frame_owner(),services());
+            }
+        }
+        std::optional<native_frame_slots::Scope> active_slots;
+        if (!o && unobserved_render_root(a) && WorldRequiredOwner::matches(services().required_owner,this))
+            active_slots.emplace(effect_frame_owner(),services());
+#ifdef HALO2_NATIVE_FRAME_PLAYER_WALK
+        std::optional<native_frame_player_walk::Scope> player_walk;
+        if (active_slots && !observer_is_composed && !presented_journal &&
+            (entry==0x15eba0u || entry==0x15afb0u || entry==0x14fec0u))
+            player_walk.emplace(effect_frame_owner(),services(),this,valid_frame_transfer);
+#endif
+        std::optional<native_frame_marked_submission::Scope> marked_submission;
+        if (entry==0x179a40u && active_slots && !observer_is_composed && a.gp[4]==stack)
+            marked_submission.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,
+                                      stack,native_frame_marked_submission::submit);
+        std::optional<native_frame_effect_update::Scope> effect_update;
+        std::optional<native_frame_effect_transfer::EventScope> effect_event;
+        if (entry==0x179cd0u && !o && !observer_is_composed && !presented_journal &&
+            a.gp[4]==stack && unobserved_render_root(a) &&
+            WorldRequiredOwner::matches(services().required_owner,this)) {
+            effect_update.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,stack,
+                                  native_frame_effect_update::follow,native_frame_effect_update::activity,
+                                  native_frame_effect_update::advance,native_object_scalar_transfer::run_authored);
+            effect_event.emplace(effect_frame_owner(),services(),this,valid_frame_transfer,stack,
+                                 &fp,native_frame_effect_update::parts,source_run_death_cycle_runtime_tu15);
+        }
+        // The display effect driver and native object-light query can
+        // bypass run_bound_entry. The latter can also run below an active
+        // model build. Limit its argument packets to that child's stack.
+        std::optional<native_frame_collision_ray::Scope> display_rays;
+        std::optional<native_frame_mopp_ray::Scope> display_mopp;
+        std::optional<native_frame_surface_polygon::Grant> display_polygons;
+        if ((entry==0x179df0u || entry==0xd3d90u) && !o && !observer_is_composed &&
+            !presented_journal && a.fs_base==tls && a.floating_point && !a.x87_depth &&
+            !a.active_mmx && image==SourcePhysicsContactImage::TitleUpdate15 &&
+            !first_person_phase_active && !weapon_effect_phase_active && vehicle_input_resets.empty()) {
+            const bool nested_probe=entry==0xd3d90u && execution_depth==2 && nested_caller_frame &&
+                a.gp[4]==nested_caller_frame->first;
+            if (nested_probe || (a.gp[4]==stack && unobserved_render_context(1))) {
+                auto permit=effect_frame_owner();
+                permit.high=a.gp[4];
+                const auto &active=services();
+                if (valid_frame_transfer(this,permit,active)) {
+                    native_frame_collision_ray::ProbeRoute route{};
+                    if (entry==0xd3d90u && canonical_cache)
+                        route={&active,private_cpu_bitmap::BitmapInstructions::routes_probe};
+                    display_rays.emplace(permit,this,valid_frame_transfer,native_frame_collision_ray::enter_live,route);
+                    display_mopp.emplace(permit,this,valid_frame_transfer,mopp_shape_call,
+                        native_frame_mopp_ray::enter_collector,mopp_program_call());
+                    display_polygons.emplace(permit,this,valid_frame_transfer);
+                }
+            }
+        }
+        std::optional<native_frame_resource_query::Scope> resource_query;
+        std::optional<native_frame_geometry::Scope<Impl>> geometry_read;
+        std::optional<native_frame_resource_resident::Scope<Impl>> nested_resource_resident;
+        std::optional<native_frame_datum_visit::Scope<Impl>> nested_datum_visit;
+        if ((entry==0x130eb0u || entry==0x130890u || entry==0xd3d90u) && !o && unobserved_render_root(a)) {
+            resource_query.emplace(effect_frame_owner(),services(),this,valid_frame_transfer);
+            nested_resource_resident.emplace(effect_frame_owner(),services(),*this);
+            nested_datum_visit.emplace(effect_frame_owner(),services(),*this);
+            if (entry==0x130eb0u && !body_pose_publication_active)
+                geometry_read.emplace(*this,effect_frame_owner(),services());
+        }
+#endif
+        const bool direct=!o && !observer_is_composed &&
+            (completed_scale || completed_emitter ||
+             (presented_journal && entry==0xb95d0u && run_presented_placement(a,presented_journal)) ||
+             (shadow && run_shadow_root(entry,a)) || run_render_root(entry,a));
+        if(!direct)run_bound_entry(entry,a,o,observer_is_composed,collection,particle_ray,view_models);
+        if(timed) {
+            const auto elapsed=Clock::now()-start;
+            static thread_local DispatchTimings stats;
+            auto& row=stats.rows[entry];++row.calls;row.direct+=direct;
+            row.ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+        }
+    }
+    void run_bound_entry(std::uint32_t entry,SourcePhysicsWorldRuntimeAbi& a,
+                         const SourcePhysicsContactRecordObserver& o,bool observer_is_composed,
+                         [[maybe_unused]] const NativeTu15CollectionInputs *collection,
+                         [[maybe_unused]] const native_collision_ray_detail::Arguments *particle_ray,
+                         [[maybe_unused]] const native_frame_first_person_models::DisplayCall *view_models) {
         const bool map_structure=entry==0x11e8e0u && word(bank,a.gp[4])==0x191e24u;
         const bool bsp_object_state=entry==native_campaign_bsp_object_state_tu15::initialize ||
             entry==native_campaign_bsp_object_state_tu15::reset;
@@ -6451,7 +8397,7 @@ struct PhysicsLiveWorldTu15::Impl {
         NativeTu15ContactFeaturesHandoffBinding feature_handoff(bank,
             {0x60000000u,0x60100000u,velocity_observation_only,
                 &first_person_phase_active,&weapon_effect_phase_active,
-                [this](auto pc){last_instruction=pc;}},&native_contact_features_handoffs);
+                [this](auto pc){last_instruction=pc;},&last_instruction},&native_contact_features_handoffs);
         NativeTu15SimplexHelpersHandoffBinding simplex_handoff(bank,
             {0x60000000u,0x60100000u,velocity_observation_only,
                 &first_person_phase_active,&weapon_effect_phase_active,
@@ -6511,22 +8457,675 @@ struct PhysicsLiveWorldTu15::Impl {
                             receiver_camera?Root::Camera:Root::View);
                 }
             }
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_frame_effect_reset::Scope> effect_reset;
+            std::optional<native_frame_effect_transfer::IteratorScope> effect_locations;
+            std::optional<native_frame_trigger::Scope> trigger;
+            std::optional<native_frame_bitmap::Scope> bitmap;
+            std::optional<native_frame_search::Scope> record_search;
+            std::optional<native_frame_record_step::Scope<Impl>> record_step;
+            std::optional<native_frame_descriptor_nodes::Scope> descriptor_nodes;
+            std::optional<native_frame_iterator::Scope> iterator;
+            std::optional<native_frame_stores::Scope> field_groups;
+            std::optional<native_frame_collision_ray::Scope> frame_rays;
+            std::optional<native_frame_mopp_ray::Scope> frame_mopp;
+            std::optional<native_frame_bound_sweep::Scope> frame_sweep;
+            std::optional<native_frame_surface_polygon::Grant> frame_polygons;
+            std::optional<native_frame_facing_basis::Scope> facing_basis;
+            std::optional<native_frame_object_updates::Scope> object_updates;
+            std::optional<native_frame_inverse::Scope<Impl>> frame_inverses;
+            std::optional<native_frame_body_query::Scope<Impl>> frame_body_queries;
+            std::optional<native_frame_orientation::Scope<Impl>> frame_orientation;
+            std::optional<native_frame_kind_slot::Scope<Impl>> frame_kind_slot;
+            std::optional<native_frame_unit_override::Scope<Impl>> frame_unit_override;
+            std::optional<native_frame_slot_kinds::Scope<Impl>> frame_slot_kinds;
+            std::optional<native_frame_emitter_flags::Scope> frame_emitter_flags;
+            std::optional<native_frame_wake_chain::Scope<Impl>> frame_wake_chain;
+            std::optional<native_frame_item_notice::Scope<Impl>> frame_item_notice;
+            std::optional<native_frame_motion_kind::Scope<Impl>> frame_motion_kind;
+            std::optional<native_frame_resource_resident::Scope<Impl>> frame_resource_resident;
+            std::optional<native_frame_object_position::Scope<Impl>> frame_object_position;
+            std::optional<native_frame_root_point::Scope<Impl>> frame_root_point;
+            std::optional<native_frame_light_shape_source::Scope<Impl>> frame_light_shape_source;
+            std::optional<native_frame_hostility_relation::Scope<Impl>> frame_hostility_relation;
+            std::optional<native_frame_wake_tree::Scope<Impl>> frame_wake_tree;
+            std::optional<native_frame_seat_mode::Scope<Impl>> frame_seat_mode;
+            std::optional<native_frame_datum_visit::Scope<Impl>> frame_datum_visit;
+            std::optional<native_frame_vehicle_contact_active::Scope<Impl>> frame_vehicle_contact_active;
+            std::optional<native_frame_light_shape::Scope<Impl>> frame_light_shape;
+            std::optional<native_frame_component_velocities::Scope<Impl>> frame_component_velocities;
+            std::optional<native_frame_countdown_step::Scope<Impl>> frame_countdown_step;
+            std::optional<native_frame_root_flag::Scope<Impl>> frame_root_flag;
+            std::optional<native_frame_root_words::Scope<Impl>> frame_root_words;
+            std::optional<native_frame_object_velocity::Scope<Impl>> frame_object_velocity;
+            std::optional<native_frame_packed_color::Scope<Impl>> frame_packed_color;
+            std::optional<native_frame_vector3_normalize::Scope<Impl>> frame_vector3_normalize;
+            std::optional<native_frame_cluster_pairs::Scope<Impl>> frame_cluster_pairs;
+            std::optional<native_frame_perpendicular::Scope<Impl>> frame_perpendicular;
+            std::optional<native_frame_quaternion_matrix::Scope<Impl>> frame_quaternion_matrix;
+            std::optional<native_frame_session_variant::Scope<Impl>> frame_session_variant;
+            std::optional<native_frame_unit_direction_table::Scope<Impl>> frame_unit_direction_table;
+            std::optional<native_frame_transform_product::Scope<Impl>> frame_transform_product;
+            std::optional<native_frame_basis_matrix::Scope<Impl>> frame_basis_matrix;
+            std::optional<native_frame_rotation_quaternion::Scope<Impl>> frame_rotation_quaternion;
+            std::optional<native_frame_unit_chain::Scope<Impl>> frame_unit_chain;
+            std::optional<native_frame_charge_gate::Scope<Impl>> frame_charge_gate;
+            std::optional<native_frame_variant_option::Scope<Impl>> frame_variant_option;
+            std::optional<native_frame_object_body::Scope<Impl>> frame_object_body;
+            std::optional<native_frame_affine_inverse::Scope<Impl>> frame_affine_inverse;
+            std::optional<native_frame_child_unit::Scope<Impl>> frame_child_unit;
+            std::optional<native_frame_datum_try_get::Scope<Impl>> frame_datum_try_get;
+            std::optional<native_frame_compute_perpendicular::Scope<Impl>> frame_compute_perpendicular;
+            std::optional<native_frame_vector_normalize::Scope<Impl>> frame_vector_normalize;
+            std::optional<native_frame_object_root::Scope<Impl>> frame_object_root;
+            std::optional<native_frame_stack_probe::Scope<Impl>> frame_stack_probe;
+            std::optional<native_frame_body_island::Scope<Impl>> frame_body_island;
+            std::optional<native_frame_havok_transform_mul::Scope<Impl>> frame_havok_transform_mul;
+            std::optional<native_frame_seconds_to_ticks::Scope<Impl>> frame_seconds_to_ticks;
+            std::optional<native_frame_datum_delete::Scope<Impl>> frame_datum_delete;
+            std::optional<native_frame_normalize_vector3::Scope<Impl>> frame_normalize_vector3;
+            std::optional<native_frame_object_hierarchy_root::Scope<Impl>> frame_object_hierarchy_root;
+            std::optional<native_frame_object_root_flag::Scope<Impl>> frame_object_root_flag;
+            std::optional<native_frame_record_search::Scope<Impl>> frame_record_search;
+            std::optional<native_frame_damage_data_init::Scope<Impl>> frame_damage_data_init;
+            std::optional<native_frame_unit_falling_check::Scope<Impl>> frame_unit_falling_check;
+            std::optional<native_frame_datum_allocate::Scope<Impl>> frame_datum_allocate;
+            std::optional<native_frame_component_island::Scope<Impl>> frame_component_island;
+            std::optional<native_frame_safe_divide::Scope<Impl>> frame_safe_divide;
+            std::optional<native_frame_vehicle_max_speed::Scope<Impl>> frame_vehicle_max_speed;
+            std::optional<native_frame_cluster_recent::Scope<Impl>> frame_cluster_recent;
+            std::optional<native_frame_unit_seated_check::Scope<Impl>> frame_unit_seated_check;
+            std::optional<native_frame_unit_weapon_slot::Scope<Impl>> frame_unit_weapon_slot;
+            std::optional<native_frame_pack_unit_vector::Scope<Impl>> frame_pack_unit_vector;
+            std::optional<native_frame_object_garbage_state::Scope<Impl>> frame_object_garbage_state;
+            std::optional<native_frame_return_eight::Scope<Impl>> frame_return_eight;
+            std::optional<native_frame_noop_ret4::Scope<Impl>> frame_noop_ret4;
+            std::optional<native_frame_object_has_parent_node::Scope<Impl>> frame_object_has_parent_node;
+            std::optional<native_frame_object_attachment_root::Scope<Impl>> frame_object_attachment_root;
+            std::optional<native_frame_unit_flagged_weapon_slot::Scope<Impl>> frame_unit_flagged_weapon_slot;
+            std::optional<native_frame_indexed_datum_gate::Scope<Impl>> frame_indexed_datum_gate;
+            std::optional<native_frame_bsp_point_leaf::Scope<Impl>> frame_bsp_point_leaf;
+            std::optional<native_frame_point_location::Scope<Impl>> frame_point_location;
+            std::optional<native_frame_normalize_vector2::Scope<Impl>> frame_normalize_vector2;
+            std::optional<native_frame_noop_ret0::Scope<Impl>> frame_noop_ret0;
+            std::optional<native_frame_dirty_islands_fast::Scope<Impl>> frame_dirty_islands_fast;
+            std::optional<native_frame_memory_pressure_fast::Scope<Impl>> frame_memory_pressure_fast;
+            std::optional<native_frame_unit_weapon_ready::Scope<Impl>> frame_unit_weapon_ready;
+            std::optional<native_frame_player_is_active_alive::Scope<Impl>> frame_player_is_active_alive;
+            std::optional<native_frame_object_function_value::Scope<Impl>> frame_object_function_value;
+            std::optional<native_frame_camera_command_validate::Scope<Impl>> frame_camera_command_validate;
+            std::optional<native_frame_rotate_inverse_vector::Scope<Impl>> frame_rotate_inverse_vector;
+            std::optional<native_frame_return_twenty::Scope<Impl>> frame_return_twenty;
+            std::optional<native_frame_lens_resource::Scope<Impl>> frame_lens_resource;
+            std::optional<native_frame_page_stride::Scope<Impl>> frame_page_stride;
+            std::optional<native_frame_vector3_length::Scope<Impl>> frame_vector3_length;
+            std::optional<native_frame_relative_transform::Scope<Impl>> frame_relative_transform;
+            std::optional<native_frame_unit_action_bitmask_fast::Scope<Impl>> frame_unit_action_bitmask_fast;
+            std::optional<native_frame_unit_seat_aim_fast::Scope<Impl>> frame_unit_seat_aim_fast;
+            std::optional<native_frame_unit_action_timer_fast::Scope<Impl>> frame_unit_action_timer_fast;
+            std::optional<native_frame_ik_chain_fast::Scope<Impl>> frame_ik_chain_fast;
+            std::optional<native_frame_phantom_force_fast::Scope<Impl>> frame_phantom_force_fast;
+            std::optional<native_frame_contact_point_store::Scope<Impl>> frame_contact_point_store;
+            std::optional<native_frame_receiver_request::Scope<Impl>> frame_receiver_request;
+            std::optional<native_frame_unit_weapon_action_fast::Scope<Impl>> frame_unit_weapon_action_fast;
+            std::optional<native_frame_vehicle_ground_effect_fast::Scope<Impl>> frame_vehicle_ground_effect_fast;
+            std::optional<native_frame_phantom_overlap_fast::Scope<Impl>> frame_phantom_overlap_fast;
+            std::optional<native_frame_broadphase_update_fast::Scope<Impl>> frame_broadphase_update_fast;
+            std::optional<native_frame_simplex_face_refine::Scope<Impl>> frame_simplex_face_refine;
+            std::optional<native_frame_cache_bitmap_view::Scope<Impl>> frame_cache_bitmap_view;
+            std::optional<native_frame_model_light_cache_fast::Scope<Impl>> frame_model_light_cache_fast;
+            std::optional<native_frame_effect_color_blend::Scope<Impl>> frame_effect_color_blend;
+            std::optional<native_frame_effect_system_update_fast::Scope<Impl>> frame_effect_system_update_fast;
+            std::optional<native_frame_effect_event_parts_fast::Scope<Impl>> frame_effect_event_parts_fast;
+            std::optional<native_frame_mp_player_flags_fast::Scope<Impl>> frame_mp_player_flags_fast;
+            std::optional<native_frame_anim_channel_update_fast::Scope<Impl>> frame_anim_channel_update_fast;
+            std::optional<native_frame_mopp_aabb_traversal::Scope<Impl>> frame_mopp_aabb_traversal;
+            std::optional<native_frame_u16_ne_ret8::Scope<Impl>> frame_u16_ne_ret8;
+            std::optional<native_frame_box_support::Scope<Impl>> frame_box_support;
+            std::optional<native_frame_box_aabb::Scope<Impl>> frame_box_aabb;
+            std::optional<native_frame_collector_flush_fast::Scope<Impl>> frame_collector_flush_fast;
+            std::optional<native_frame_polygon_support::Scope<Impl>> frame_polygon_support;
+            std::optional<native_frame_simplex_initialize::Scope<Impl>> frame_simplex_initialize;
+            std::optional<native_frame_effect_event_timers::Scope<Impl>> frame_effect_event_timers;
+            std::optional<native_frame_effect_event_start_fast::Scope<Impl>> frame_effect_event_start_fast;
+            std::optional<native_frame_mp_gametype_slot::Scope<Impl>> frame_mp_gametype_slot;
+            std::optional<native_frame_weapon_firing_check::Scope<Impl>> frame_weapon_firing_check;
+            std::optional<native_frame_havok_collector_init::Scope<Impl>> frame_havok_collector_init;
+            std::optional<native_frame_inverse_transform_point::Scope<Impl>> frame_inverse_transform_point;
+            std::optional<native_frame_object_orientation_fast::Scope<Impl>> frame_object_orientation_fast;
+            std::optional<native_frame_mp_round_timer_fast::Scope<Impl>> frame_mp_round_timer_fast;
+            std::optional<native_frame_team_hostility_fast::Scope<Impl>> frame_team_hostility_fast;
+            std::optional<native_frame_anim_graph_search::Scope<Impl>> frame_anim_graph_search;
+            std::optional<native_frame_object_world_matrix::Scope<Impl>> frame_object_world_matrix;
+            std::optional<native_frame_object_activation_fast::Scope<Impl>> frame_object_activation_fast;
+            std::optional<native_frame_quaternion_transform::Scope<Impl>> frame_quaternion_transform;
+            std::optional<native_frame_anim_graph_lookup::Scope<Impl>> frame_anim_graph_lookup;
+            std::optional<native_frame_mp_team_enabled::Scope<Impl>> frame_mp_team_enabled;
+            std::optional<native_frame_datum_iterator_next::Scope<Impl>> frame_datum_iterator_next;
+            std::optional<native_frame_object_sync_flag::Scope<Impl>> frame_object_sync_flag;
+            std::optional<native_frame_anim_state_valid::Scope<Impl>> frame_anim_state_valid;
+            std::optional<native_frame_object_try_get_typed::Scope<Impl>> frame_object_try_get_typed;
+            std::optional<native_frame_weapon_damage_source::Scope<Impl>> frame_weapon_damage_source;
+            std::optional<native_frame_anim_channel_flags::Scope<Impl>> frame_anim_channel_flags;
+            std::optional<native_frame_object_phantom_tick_fast::Scope<Impl>> frame_object_phantom_tick_fast;
+            std::optional<native_frame_scratch_allocator_reset::Scope<Impl>> frame_scratch_allocator_reset;
+            std::optional<native_frame_convex_translate_support::Scope<Impl>> frame_convex_translate_support;
+            std::optional<native_frame_body_constraint_find_fast::Scope<Impl>> frame_body_constraint_find_fast;
+            std::optional<native_frame_havok_static_addr_check::Scope<Impl>> frame_havok_static_addr_check;
+            std::optional<native_frame_mp_variant_property::Scope<Impl>> frame_mp_variant_property;
+            std::optional<native_frame_wcsncmp_crt::Scope<Impl>> frame_wcsncmp_crt;
+            std::optional<native_frame_mp_engine_data::Scope<Impl>> frame_mp_engine_data;
+            std::optional<native_frame_mp_object_sync::Scope<Impl>> frame_mp_object_sync;
+            std::optional<native_frame_game_stat_add::Scope<Impl>> frame_game_stat_add;
+            std::optional<native_frame_tls_havok_slot::Scope<Impl>> frame_tls_havok_slot;
+            std::optional<native_frame_player_iterator_next::Scope<Impl>> frame_player_iterator_next;
+            std::optional<native_frame_lcg_random_unit::Scope<Impl>> frame_lcg_random_unit;
+            std::optional<native_frame_lcg_random_range::Scope<Impl>> frame_lcg_random_range;
+            std::optional<native_frame_unpack_rgb888::Scope<Impl>> frame_unpack_rgb888;
+            std::optional<native_frame_pack_rgb888::Scope<Impl>> frame_pack_rgb888;
+            std::optional<native_frame_object_scan_next::Scope<Impl>> frame_object_scan_next;
+            std::optional<native_frame_havok_body_wake_fast::Scope<Impl>> frame_havok_body_wake_fast;
+            std::optional<native_frame_network_event_fast::Scope<Impl>> frame_network_event_fast;
+            std::optional<native_frame_crc32_update_fast::Scope<Impl>> frame_crc32_update_fast;
+            std::optional<native_frame_game_stat_dual_add::Scope<Impl>> frame_game_stat_dual_add;
+            std::optional<native_frame_body_transform_copy_fast::Scope<Impl>> frame_body_transform_copy_fast;
+            std::optional<native_frame_wcsncpy_crt::Scope<Impl>> frame_wcsncpy_crt;
+            std::optional<native_frame_wcsncpy_terminate::Scope<Impl>> frame_wcsncpy_terminate;
+            std::optional<native_frame_matrix3x3_to_quaternion::Scope<Impl>> frame_matrix3x3_to_quaternion;
+            std::optional<native_frame_scenario_color_lookup::Scope<Impl>> frame_scenario_color_lookup;
+            std::optional<native_frame_bsp_cluster_portal_test::Scope<Impl>> frame_bsp_cluster_portal_test;
+            std::optional<native_frame_unit_seat_bytes_valid::Scope<Impl>> frame_unit_seat_bytes_valid;
+            std::optional<native_frame_game_globals_flag_byte::Scope<Impl>> frame_game_globals_flag_byte;
+            std::optional<native_frame_player_team_store::Scope<Impl>> frame_player_team_store;
+            std::optional<native_frame_unit_action_clear_fast::Scope<Impl>> frame_unit_action_clear_fast;
+            std::optional<native_frame_scenario_team_color_lookup::Scope<Impl>> frame_scenario_team_color_lookup;
+            std::optional<native_frame_game_mode_is_client::Scope<Impl>> frame_game_mode_is_client;
+            std::optional<native_frame_player_datum_lookup::Scope<Impl>> frame_player_datum_lookup;
+            std::optional<native_frame_anim_channel_init::Scope<Impl>> frame_anim_channel_init;
+            std::optional<native_frame_vector3_dominant_axis::Scope<Impl>> frame_vector3_dominant_axis;
+            std::optional<native_frame_sound_class_definition::Scope<Impl>> frame_sound_class_definition;
+            std::optional<native_frame_havok_body_property_pair::Scope<Impl>> frame_havok_body_property_pair;
+            std::optional<native_frame_game_stat_dual_set::Scope<Impl>> frame_game_stat_dual_set;
+            std::optional<native_frame_mp_team_index_by_flag::Scope<Impl>> frame_mp_team_index_by_flag;
+            std::optional<native_frame_camera_sample_push::Scope<Impl>> frame_camera_sample_push;
+            std::optional<native_frame_havok_inv_transform_vec::Scope<Impl>> frame_havok_inv_transform_vec;
+            std::optional<native_frame_wcslen_crt::Scope<Impl>> frame_wcslen_crt;
+            std::optional<native_frame_difficulty_parameter::Scope<Impl>> frame_difficulty_parameter;
+            std::optional<native_frame_current_difficulty_parameter::Scope<Impl>> frame_current_difficulty_parameter;
+            std::optional<native_frame_crt_clearfp::Scope<Impl>> frame_crt_clearfp;
+            std::optional<native_frame_crt_controlfp::Scope<Impl>> frame_crt_controlfp;
+            std::optional<native_frame_object_damage_owner_lookup::Scope<Impl>> frame_object_damage_owner_lookup;
+            std::optional<native_frame_unit_controlling_player_lookup::Scope<Impl>> frame_unit_controlling_player_lookup;
+            std::optional<native_frame_object_velocity_set::Scope<Impl>> frame_object_velocity_set;
+            std::optional<native_frame_vehicle_effect_ratio::Scope<Impl>> frame_vehicle_effect_ratio;
+            std::optional<native_frame_object_bounding_height_get::Scope<Impl>> frame_object_bounding_height_get;
+            std::optional<native_frame_damage_material_lookup::Scope<Impl>> frame_damage_material_lookup;
+            std::optional<native_frame_havok_flag_byte_set::Scope<Impl>> frame_havok_flag_byte_set;
+            std::optional<native_frame_sound_gain_to_db::Scope<Impl>> frame_sound_gain_to_db;
+            std::optional<native_frame_havok_transform_point::Scope<Impl>> frame_havok_transform_point;
+            std::optional<native_frame_havok_property_find_2001::Scope<Impl>> frame_havok_property_find_2001;
+            std::optional<native_frame_havok_world_island_iter_next::Scope<Impl>> frame_havok_world_island_iter_next;
+            std::optional<native_frame_havok_property_remove::Scope<Impl>> frame_havok_property_remove;
+            std::optional<native_frame_player_slot_mask_next::Scope<Impl>> frame_player_slot_mask_next;
+            std::optional<native_frame_session_peer_id_find::Scope<Impl>> frame_session_peer_id_find;
+            std::optional<native_frame_anim_state_reset::Scope<Impl>> frame_anim_state_reset;
+            std::optional<native_frame_bsp_render_entry_lookup::Scope<Impl>> frame_bsp_render_entry_lookup;
+            std::optional<native_frame_unit_seat_weapon_ready::Scope<Impl>> frame_unit_seat_weapon_ready;
+            std::optional<native_frame_crt_ftol2::Scope<Impl>> frame_crt_ftol2;
+            std::optional<native_frame_object_placement_data_init::Scope<Impl>> frame_object_placement_data_init;
+            std::optional<native_frame_object_sync_flag_by_handle::Scope<Impl>> frame_object_sync_flag_by_handle;
+            std::optional<native_frame_vector3_normalize_with_fallback::Scope<Impl>> frame_vector3_normalize_with_fallback;
+            std::optional<native_frame_body_linear_velocity_get::Scope<Impl>> frame_body_linear_velocity_get;
+            std::optional<native_frame_body_angular_velocity_get::Scope<Impl>> frame_body_angular_velocity_get;
+            std::optional<native_frame_unit_ai_active_flag_get::Scope<Impl>> frame_unit_ai_active_flag_get;
+            std::optional<native_frame_havok_property_find_2002::Scope<Impl>> frame_havok_property_find_2002;
+            std::optional<native_frame_strrchr_crt::Scope<Impl>> frame_strrchr_crt;
+            std::optional<native_frame_object_is_vehicle_tag::Scope<Impl>> frame_object_is_vehicle_tag;
+            std::optional<native_frame_tls_havok_slot_set::Scope<Impl>> frame_tls_havok_slot_set;
+            std::optional<native_frame_player_spawn_ready_check::Scope<Impl>> frame_player_spawn_ready_check;
+            std::optional<native_frame_anim_slot_triple_reset::Scope<Impl>> frame_anim_slot_triple_reset;
+            std::optional<native_frame_anim_channel_has_valid_state::Scope<Impl>> frame_anim_channel_has_valid_state;
+            std::optional<native_frame_curve_remainder::Scope<Impl>> curve_remainder;
+            std::optional<native_particle_curve::Scope> nested_curves;
+            std::optional<native_frame_marker::Batch> nested_markers;
+            std::optional<native_frame_lift::Scope> lift_state;
+            std::optional<native_frame_gather::Scope> transform_gather;
+            std::optional<native_frame_camera_inputs::Scope<Impl>> camera_inputs;
+            std::optional<native_frame_attachment_inputs::Scope<Impl>> attachment_inputs;
+            std::optional<native_frame_pair_cache::Scope> pair_cache;
+            std::optional<native_collection_exchange::Scope> vehicle_traversal;
+            std::optional<native_frame_simplex::Scope> simplex;
+            std::optional<native_frame_weapon::Scope> weapon_frame;
+            if (execution_depth==1 && !nested_caller_frame && image==SourcePhysicsContactImage::TitleUpdate15 &&
+                !actual_store_observer && !observer_is_composed && !physics_store_observer &&
+                !first_person_phase_active && !weapon_effect_phase_active &&
+                !instruction_census_path() && !nested_owner_census_target &&
+                !source_physics_entry_observers().contains(&bank)) {
+                const auto frame_owner=effect_frame_owner();
+                effect_reset.emplace(frame_owner,native_frame_interval::sample);
+                effect_locations.emplace(frame_owner,services(),this,valid_frame_transfer,
+                                         native_frame_effect_transfer::Iterator::run);
+                trigger.emplace(frame_owner);
+                bitmap.emplace(frame_owner);
+                record_search.emplace(frame_owner);
+                descriptor_nodes.emplace(frame_owner);
+                iterator.emplace(frame_owner,services());
+                field_groups.emplace(frame_owner);
+                frame_rays.emplace(frame_owner, this, valid_frame_transfer, native_frame_collision_ray::enter_live);
+                frame_mopp.emplace(frame_owner,this,valid_frame_transfer,mopp_shape_call,
+                    native_frame_mopp_ray::enter_collector,mopp_program_call());
+                frame_sweep.emplace(frame_owner,this,valid_frame_transfer,fp);
+                frame_polygons.emplace(frame_owner,this,valid_frame_transfer);
+                facing_basis.emplace(frame_owner, services(), this, valid_frame_transfer);
+                object_updates.emplace(frame_owner, services(), this, valid_frame_transfer);
+                frame_inverses.emplace(frame_owner, services(), *this);
+                frame_body_queries.emplace(frame_owner, services(), *this);
+                frame_orientation.emplace(frame_owner, services(), *this);
+                frame_kind_slot.emplace(frame_owner, services(), *this);
+                frame_unit_override.emplace(frame_owner, services(), *this);
+                frame_slot_kinds.emplace(frame_owner, services(), *this);
+                frame_emitter_flags.emplace(frame_owner, services());
+                frame_wake_chain.emplace(frame_owner, services(), *this);
+                frame_item_notice.emplace(frame_owner, services(), *this);
+                frame_motion_kind.emplace(frame_owner, services(), *this);
+                frame_resource_resident.emplace(frame_owner, services(), *this);
+                frame_object_position.emplace(frame_owner, services(), *this);
+                frame_root_point.emplace(frame_owner, services(), *this);
+                frame_light_shape_source.emplace(frame_owner, services(), *this);
+                frame_hostility_relation.emplace(frame_owner, services(), *this);
+                frame_wake_tree.emplace(frame_owner, services(), *this);
+                frame_seat_mode.emplace(frame_owner, services(), *this);
+                frame_datum_visit.emplace(frame_owner, services(), *this);
+                frame_vehicle_contact_active.emplace(frame_owner, services(), *this);
+                frame_light_shape.emplace(frame_owner, services(), *this);
+                frame_component_velocities.emplace(frame_owner, services(), *this);
+                frame_countdown_step.emplace(frame_owner, services(), *this);
+                frame_root_flag.emplace(frame_owner, services(), *this);
+                frame_root_words.emplace(frame_owner, services(), *this);
+                frame_object_velocity.emplace(frame_owner, services(), *this);
+                frame_packed_color.emplace(frame_owner, services(), *this);
+                frame_vector3_normalize.emplace(frame_owner, services(), *this);
+                frame_cluster_pairs.emplace(frame_owner, services(), *this);
+                frame_perpendicular.emplace(frame_owner, services(), *this);
+                frame_quaternion_matrix.emplace(frame_owner, services(), *this);
+                frame_session_variant.emplace(frame_owner, services(), *this);
+                frame_unit_direction_table.emplace(frame_owner, services(), *this);
+                frame_transform_product.emplace(frame_owner, services(), *this);
+                frame_basis_matrix.emplace(frame_owner, services(), *this);
+                frame_rotation_quaternion.emplace(frame_owner, services(), *this);
+                frame_unit_chain.emplace(frame_owner, services(), *this);
+                frame_charge_gate.emplace(frame_owner, services(), *this);
+                frame_variant_option.emplace(frame_owner, services(), *this);
+                frame_object_body.emplace(frame_owner, services(), *this);
+                frame_affine_inverse.emplace(frame_owner, services(), *this);
+                frame_child_unit.emplace(frame_owner, services(), *this);
+                frame_datum_try_get.emplace(frame_owner, services(), *this);
+                frame_compute_perpendicular.emplace(frame_owner, services(), *this);
+                frame_vector_normalize.emplace(frame_owner, services(), *this);
+                frame_object_root.emplace(frame_owner, services(), *this);
+                frame_stack_probe.emplace(frame_owner, services(), *this);
+                frame_body_island.emplace(frame_owner, services(), *this);
+                frame_havok_transform_mul.emplace(frame_owner, services(), *this);
+                frame_seconds_to_ticks.emplace(frame_owner, services(), *this);
+                frame_datum_delete.emplace(frame_owner, services(), *this);
+                if(!normalize_vector_diagnostics)frame_normalize_vector3.emplace(frame_owner, services(), *this);
+                frame_object_hierarchy_root.emplace(frame_owner, services(), *this);
+                frame_object_root_flag.emplace(frame_owner, services(), *this);
+                frame_record_search.emplace(frame_owner, services(), *this);
+                frame_damage_data_init.emplace(frame_owner, services(), *this);
+                frame_unit_falling_check.emplace(frame_owner, services(), *this);
+                frame_datum_allocate.emplace(frame_owner, services(), *this);
+                frame_component_island.emplace(frame_owner, services(), *this);
+                frame_safe_divide.emplace(frame_owner, services(), *this);
+                frame_vehicle_max_speed.emplace(frame_owner, services(), *this);
+                frame_cluster_recent.emplace(frame_owner, services(), *this);
+                frame_unit_seated_check.emplace(frame_owner, services(), *this);
+                frame_unit_weapon_slot.emplace(frame_owner, services(), *this);
+                frame_pack_unit_vector.emplace(frame_owner, services(), *this);
+                frame_object_garbage_state.emplace(frame_owner, services(), *this);
+                frame_return_eight.emplace(frame_owner, services(), *this);
+                frame_noop_ret4.emplace(frame_owner, services(), *this);
+                frame_object_has_parent_node.emplace(frame_owner, services(), *this);
+                frame_object_attachment_root.emplace(frame_owner, services(), *this);
+                frame_unit_flagged_weapon_slot.emplace(frame_owner, services(), *this);
+                frame_indexed_datum_gate.emplace(frame_owner, services(), *this);
+                frame_bsp_point_leaf.emplace(frame_owner, services(), *this);
+                frame_point_location.emplace(frame_owner, services(), *this);
+                frame_normalize_vector2.emplace(frame_owner, services(), *this);
+                frame_noop_ret0.emplace(frame_owner, services(), *this);
+                frame_dirty_islands_fast.emplace(frame_owner, services(), *this);
+                frame_memory_pressure_fast.emplace(frame_owner, services(), *this);
+                frame_unit_weapon_ready.emplace(frame_owner, services(), *this);
+                frame_player_is_active_alive.emplace(frame_owner, services(), *this);
+                frame_object_function_value.emplace(frame_owner, services(), *this);
+                frame_camera_command_validate.emplace(frame_owner, services(), *this);
+                frame_rotate_inverse_vector.emplace(frame_owner, services(), *this);
+                frame_return_twenty.emplace(frame_owner, services(), *this);
+                frame_lens_resource.emplace(frame_owner, services(), *this);
+                frame_page_stride.emplace(frame_owner, services(), *this);
+                frame_vector3_length.emplace(frame_owner, services(), *this);
+                frame_relative_transform.emplace(frame_owner, services(), *this);
+                frame_unit_action_bitmask_fast.emplace(frame_owner, services(), *this);
+                frame_unit_seat_aim_fast.emplace(frame_owner, services(), *this);
+                frame_unit_action_timer_fast.emplace(frame_owner, services(), *this);
+                frame_ik_chain_fast.emplace(frame_owner, services(), *this);
+                if(!phantom_phase_observer)frame_phantom_force_fast.emplace(frame_owner, services(), *this);
+                frame_contact_point_store.emplace(frame_owner, services(), *this);
+                frame_receiver_request.emplace(frame_owner, services(), *this);
+                frame_unit_weapon_action_fast.emplace(frame_owner, services(), *this);
+                frame_vehicle_ground_effect_fast.emplace(frame_owner, services(), *this);
+                frame_phantom_overlap_fast.emplace(frame_owner, services(), *this);
+                frame_broadphase_update_fast.emplace(frame_owner, services(), *this);
+                frame_simplex_face_refine.emplace(frame_owner, services(), *this);
+                frame_cache_bitmap_view.emplace(frame_owner, services(), *this);
+                frame_model_light_cache_fast.emplace(frame_owner, services(), *this);
+                frame_effect_color_blend.emplace(frame_owner, services(), *this);
+                frame_effect_system_update_fast.emplace(frame_owner, services(), *this);
+                frame_effect_event_parts_fast.emplace(frame_owner, services(), *this);
+                frame_mp_player_flags_fast.emplace(frame_owner, services(), *this);
+                frame_anim_channel_update_fast.emplace(frame_owner, services(), *this);
+                frame_mopp_aabb_traversal.emplace(frame_owner, services(), *this);
+                frame_u16_ne_ret8.emplace(frame_owner, services(), *this);
+                frame_box_support.emplace(frame_owner, services(), *this);
+                frame_box_aabb.emplace(frame_owner, services(), *this);
+                frame_collector_flush_fast.emplace(frame_owner, services(), *this);
+                frame_polygon_support.emplace(frame_owner, services(), *this);
+                frame_simplex_initialize.emplace(frame_owner, services(), *this);
+                frame_effect_event_timers.emplace(frame_owner, services(), *this);
+                frame_effect_event_start_fast.emplace(frame_owner, services(), *this);
+                frame_mp_gametype_slot.emplace(frame_owner, services(), *this);
+                frame_weapon_firing_check.emplace(frame_owner, services(), *this);
+                frame_havok_collector_init.emplace(frame_owner, services(), *this);
+                frame_inverse_transform_point.emplace(frame_owner, services(), *this);
+                frame_object_orientation_fast.emplace(frame_owner, services(), *this);
+                frame_mp_round_timer_fast.emplace(frame_owner, services(), *this);
+                frame_team_hostility_fast.emplace(frame_owner, services(), *this);
+                frame_anim_graph_search.emplace(frame_owner, services(), *this);
+                frame_object_world_matrix.emplace(frame_owner, services(), *this);
+                frame_object_activation_fast.emplace(frame_owner, services(), *this);
+                frame_quaternion_transform.emplace(frame_owner, services(), *this);
+                frame_anim_graph_lookup.emplace(frame_owner, services(), *this);
+                frame_mp_team_enabled.emplace(frame_owner, services(), *this);
+                frame_datum_iterator_next.emplace(frame_owner, services(), *this);
+                frame_object_sync_flag.emplace(frame_owner, services(), *this);
+                frame_anim_state_valid.emplace(frame_owner, services(), *this);
+                frame_object_try_get_typed.emplace(frame_owner, services(), *this);
+                frame_weapon_damage_source.emplace(frame_owner, services(), *this);
+                frame_anim_channel_flags.emplace(frame_owner, services(), *this);
+                frame_object_phantom_tick_fast.emplace(frame_owner, services(), *this);
+                frame_scratch_allocator_reset.emplace(frame_owner, services(), *this);
+                frame_convex_translate_support.emplace(frame_owner, services(), *this);
+                frame_body_constraint_find_fast.emplace(frame_owner, services(), *this);
+                frame_havok_static_addr_check.emplace(frame_owner, services(), *this);
+                frame_mp_variant_property.emplace(frame_owner, services(), *this);
+                frame_wcsncmp_crt.emplace(frame_owner, services(), *this);
+                frame_mp_engine_data.emplace(frame_owner, services(), *this);
+                frame_mp_object_sync.emplace(frame_owner, services(), *this);
+                frame_game_stat_add.emplace(frame_owner, services(), *this);
+                frame_tls_havok_slot.emplace(frame_owner, services(), *this);
+                frame_player_iterator_next.emplace(frame_owner, services(), *this);
+                frame_lcg_random_unit.emplace(frame_owner, services(), *this);
+                frame_lcg_random_range.emplace(frame_owner, services(), *this);
+                frame_unpack_rgb888.emplace(frame_owner, services(), *this);
+                frame_pack_rgb888.emplace(frame_owner, services(), *this);
+                frame_object_scan_next.emplace(frame_owner, services(), *this);
+                frame_havok_body_wake_fast.emplace(frame_owner, services(), *this);
+                frame_network_event_fast.emplace(frame_owner, services(), *this);
+                frame_crc32_update_fast.emplace(frame_owner, services(), *this);
+                frame_game_stat_dual_add.emplace(frame_owner, services(), *this);
+                frame_body_transform_copy_fast.emplace(frame_owner, services(), *this);
+                frame_wcsncpy_crt.emplace(frame_owner, services(), *this);
+                frame_wcsncpy_terminate.emplace(frame_owner, services(), *this);
+                frame_matrix3x3_to_quaternion.emplace(frame_owner, services(), *this);
+                frame_scenario_color_lookup.emplace(frame_owner, services(), *this);
+                frame_bsp_cluster_portal_test.emplace(frame_owner, services(), *this);
+                frame_unit_seat_bytes_valid.emplace(frame_owner, services(), *this);
+                frame_game_globals_flag_byte.emplace(frame_owner, services(), *this);
+                frame_player_team_store.emplace(frame_owner, services(), *this);
+                frame_unit_action_clear_fast.emplace(frame_owner, services(), *this);
+                frame_scenario_team_color_lookup.emplace(frame_owner, services(), *this);
+                frame_game_mode_is_client.emplace(frame_owner, services(), *this);
+                frame_player_datum_lookup.emplace(frame_owner, services(), *this);
+                frame_anim_channel_init.emplace(frame_owner, services(), *this);
+                frame_vector3_dominant_axis.emplace(frame_owner, services(), *this);
+                frame_sound_class_definition.emplace(frame_owner, services(), *this);
+                frame_havok_body_property_pair.emplace(frame_owner, services(), *this);
+                frame_game_stat_dual_set.emplace(frame_owner, services(), *this);
+                frame_mp_team_index_by_flag.emplace(frame_owner, services(), *this);
+                frame_camera_sample_push.emplace(frame_owner, services(), *this);
+                frame_havok_inv_transform_vec.emplace(frame_owner, services(), *this);
+                frame_wcslen_crt.emplace(frame_owner, services(), *this);
+                frame_difficulty_parameter.emplace(frame_owner, services(), *this);
+                frame_current_difficulty_parameter.emplace(frame_owner, services(), *this);
+                frame_crt_clearfp.emplace(frame_owner, services(), *this);
+                frame_crt_controlfp.emplace(frame_owner, services(), *this);
+                frame_object_damage_owner_lookup.emplace(frame_owner, services(), *this);
+                frame_unit_controlling_player_lookup.emplace(frame_owner, services(), *this);
+                frame_object_velocity_set.emplace(frame_owner, services(), *this);
+                frame_vehicle_effect_ratio.emplace(frame_owner, services(), *this);
+                frame_object_bounding_height_get.emplace(frame_owner, services(), *this);
+                frame_damage_material_lookup.emplace(frame_owner, services(), *this);
+                frame_havok_flag_byte_set.emplace(frame_owner, services(), *this);
+                frame_sound_gain_to_db.emplace(frame_owner, services(), *this);
+                frame_havok_transform_point.emplace(frame_owner, services(), *this);
+                frame_havok_property_find_2001.emplace(frame_owner, services(), *this);
+                frame_havok_world_island_iter_next.emplace(frame_owner, services(), *this);
+                frame_havok_property_remove.emplace(frame_owner, services(), *this);
+                frame_player_slot_mask_next.emplace(frame_owner, services(), *this);
+                frame_session_peer_id_find.emplace(frame_owner, services(), *this);
+                frame_anim_state_reset.emplace(frame_owner, services(), *this);
+                frame_bsp_render_entry_lookup.emplace(frame_owner, services(), *this);
+                frame_unit_seat_weapon_ready.emplace(frame_owner, services(), *this);
+                frame_crt_ftol2.emplace(frame_owner, services(), *this);
+                frame_object_placement_data_init.emplace(frame_owner, services(), *this);
+                frame_object_sync_flag_by_handle.emplace(frame_owner, services(), *this);
+                frame_vector3_normalize_with_fallback.emplace(frame_owner, services(), *this);
+                frame_body_linear_velocity_get.emplace(frame_owner, services(), *this);
+                frame_body_angular_velocity_get.emplace(frame_owner, services(), *this);
+                frame_unit_ai_active_flag_get.emplace(frame_owner, services(), *this);
+                frame_havok_property_find_2002.emplace(frame_owner, services(), *this);
+                frame_strrchr_crt.emplace(frame_owner, services(), *this);
+                frame_object_is_vehicle_tag.emplace(frame_owner, services(), *this);
+                frame_tls_havok_slot_set.emplace(frame_owner, services(), *this);
+                frame_player_spawn_ready_check.emplace(frame_owner, services(), *this);
+                frame_anim_slot_triple_reset.emplace(frame_owner, services(), *this);
+                frame_anim_channel_has_valid_state.emplace(frame_owner, services(), *this);
+                curve_remainder.emplace(frame_owner, services(), *this);
+                if (unobserved_render_root(a) && WorldRequiredOwner::matches(services().required_owner,this)) {
+                    if (!native_particle_curve::Provider::current)
+                        nested_curves.emplace(frame_owner,services());
+                    // The dedicated object passes bind their own marker
+                    // provider, including the separate vehicle remap.
+                    if (!native_frame_marker::Provider::current &&
+                        entry!=0xb8f40u && entry!=0xb9090u && entry!=0xb9180u)
+                        nested_markers.emplace(frame_owner,services(),native_frame_marker::Caller::world_root);
+                    weapon_frame.emplace(frame_owner,services());
+                }
+                if((entry==0x168dedu || entry==0x3d2b0u || entry==0x41970u ||
+                    entry==0xb8f40u || entry==0xb9090u || entry==0xb9180u ||
+                    entry==0x153ba0u || entry==0x15eba0u || entry==0xcb3d0u) &&
+                   !execution_inputs && !source_execution_inputs(bank) && !node_rebuild_bypass &&
+                   vehicle_input_resets.empty()) {
+                    const auto& owner=services();
+                    if(owner.immutable_instruction_cursor.identifies(owner) &&
+                       WorldRequiredOwner::matches(owner.required_owner,this)) {
+                        transform_gather.emplace(frame_owner,owner);
+                        if(entry==0x168dedu || entry==0x3d2b0u) {
+                            record_step.emplace(frame_owner,owner,*this,record_step_call());
+                            camera_inputs.emplace(frame_owner,owner,*this);
+                            attachment_inputs.emplace(frame_owner,owner,*this);
+                        }
+                        if(entry==0xb8f40u || entry==0xb9180u)
+                            lift_state.emplace(frame_owner,owner);
+                        if(entry==0xb8f40u || entry==0xb9180u) {
+                            native_frame_collection::Entry collection_call{};
+                            native_frame_simplex::PairOwner pair{};
+#if defined(HALO2_NATIVE_PAIR_SIMPLEX) && (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+                            pair={this,valid_frame_transfer,native_frame_simplex::continue_pair};
+                            collection_call=native_frame_collection::enter;
+#endif
+                            pair_cache.emplace(frame_owner,owner,this,valid_frame_transfer,collection_call,
+                                               native_frame_pair_cache::enter_agent);
+                            simplex.emplace(frame_owner,owner,feature_handoff,native_contact_features_handoffs,
+                                            native_frame_simplex::Caller::pair,pair);
+                        }
+                        if(entry==0xb8f40u && !native_collection_exchange::reference())
+                            vehicle_traversal.emplace(bank,mutations.serial,owner,main_receipts,
+                                native_collection_exchange::Scope::Access::traversal,
+                                native_collection_exchange::Scope::TraversalCalls::world);
+                    }
+                }
+            }
+            // A queue step can bind the command executor's clock samples
+            // for replay on the display executor. Neither cache kernel
+            // reads time or crosses a service. Both 33B595 calls stay at
+            // the original boundary, outside these bounded write windows.
+            std::optional<native_display_cache::Scope> display_cache;
+            if(entry==0x12f110u && image==SourcePhysicsContactImage::TitleUpdate15 &&
+               execution_depth==1 && !nested_caller_frame && a.gp[4]==stack &&
+               !actual_store_observer && !observer_is_composed && !physics_store_observer &&
+               !first_person_phase_active && !weapon_effect_phase_active &&
+               !nested_owner_census_target && !instruction_census_path() &&
+               !source_physics_entry_observers().contains(&bank)) {
+                display_cache.emplace(native_frame_tick::Owner{
+                    bank,mutations.serial,&main_receipts,last_instruction,stack-0x100u,stack,
+                    [](const void* authority,std::uint32_t at,std::size_t bytes) noexcept {
+                        return !static_cast<const detail::MainReceiptAuthority*>(authority)->anchors(at,bytes);
+                    }},&services());
+            }
+            // Bind after the live gameplay scopes. A type update can still
+            // call the same attachment, movement, timing and resource owners.
+            if((entry==0xb8f40u || entry==0xb9090u || entry==0xb9180u) &&
+               !actual_store_observer && !observer_is_composed && !physics_store_observer &&
+               image==SourcePhysicsContactImage::TitleUpdate15 && execution_depth==1 &&
+               !nested_caller_frame && !execution_inputs && !source_execution_inputs(bank) &&
+               !first_person_phase_active && !weapon_effect_phase_active &&
+               !nested_owner_census_target && !instruction_census_path() &&
+               !source_physics_entry_observers().contains(&bank) && a.gp[4]==stack) {
+                using enum native_frame_tick::Phase;
+                const auto phase=entry==0xb8f40u?update:entry==0xb9090u?move:late;
+                const auto &active=services();
+                auto frame_owner=effect_frame_owner();
+                frame_owner.high=stack+4u;
+                std::optional<native_light_reconnect_transfer::Scope> reconnect;
+                if(light_caller_mode()==LightCallerMode::native)
+                    reconnect.emplace(frame_owner,active,*this);
+                const native_frame_updates::Binding *updates=nullptr;
+#ifdef HALO2_NATIVE_FRAME_UPDATE_CALLS
+                const native_frame_updates::Binding bound{this,native_frame_updates::dispatch<Impl,fp>};
+                if((phase==update || phase==late) && !native_frame_updates::reference())updates=&bound;
+#endif
+                if(native_frame_tick::run(frame_owner,phase,a,fp,active,updates))return;
+            }
+#endif
+            std::optional<native_collection_exchange::Scope> collection_exchange;
+#ifdef HALO2_NATIVE_FRAME_TICK
+            std::optional<native_frame_weld::Scope> collection_predicate;
+#endif
+            if(entry==0x304350u && image==SourcePhysicsContactImage::TitleUpdate15 &&
+               !actual_store_observer && !physics_store_observer && !observer_is_composed &&
+               !execution_inputs && !source_execution_inputs(bank) &&
+               !first_person_phase_active && !weapon_effect_phase_active &&
+               !nested_owner_census_target && !instruction_census_path() &&
+               !source_physics_entry_observers().contains(&bank) && !native_collection_exchange::reference()) {
+                const auto &owner=services();
+                if(owner.immutable_instruction_cursor.identifies(owner)) {
+                    collection_exchange.emplace(bank,mutations.serial,owner,main_receipts,
+                        native_collection_exchange::Scope::Access::collection,
+                        native_collection_exchange::Scope::TraversalCalls::world);
+#ifdef HALO2_NATIVE_FRAME_TICK
+                    if(WorldRequiredOwner::matches(owner.required_owner,this)) {
+                        collection_predicate.emplace(effect_frame_owner(),this,valid_frame_transfer);
+                        if (!frame_polygons) frame_polygons.emplace(effect_frame_owner(),this,valid_frame_transfer);
+                        simplex.emplace(effect_frame_owner(),owner,feature_handoff,native_contact_features_handoffs,
+                                        native_frame_simplex::Caller::collection);
+                        // Only the two island callers supply a typed packet. Keep the
+                        // World bindings and the selected TU1.5 instruction mapping.
+                        if(collection && !node_rebuild_bypass && collection->stack==a.gp[4] &&
+                           collection->receiver==a.gp[1] && !native_collection_exchange::reference_inputs()) {
+                            const auto *route=live_entry(entry);
+                            if(route && route->module==physics_live_entries_tu15::Module::World &&
+                               route->actual==collection->entry && route->canonical==0x300870u) {
+                                collection_exchange->bind(*collection);
+                                std::optional<native_frame_contact_key::Scope<Impl>> collection_key;
+                                std::optional<native_frame_instance_query::Scope<Impl>> collection_instance;
+                                if(unobserved_render_root(a,2)) {
+                                    const auto frame=effect_frame_owner();
+                                    collection_key.emplace(frame,owner,*this,*collection,a);
+                                    collection_instance.emplace(frame,owner,*this,*collection,a);
+                                }
+                                source_run_physics_world_runtime_selected_observations(
+                                    bank,route->canonical,a,image,fp,owner,actual_store_observer);
+                                return;
+                            }
+                        }
+                    }
+#endif
+                }
+            }
+#ifdef HALO2_NATIVE_FRAME_TICK
+#ifdef HALO2_NATIVE_FIRST_PERSON_FRAME
+            // Install the same World scopes as the checked 168DED entry.
+            // The display producer owns this one packet until the first child.
+            if (view_models && entry==native_frame_first_person_models::display_entry &&
+                !actual_store_observer && !observer_is_composed && !body_pose_publication_active &&
+                unobserved_render_root(a) && a.fs_base==tls &&
+                native_frame_first_person_models::deliver_display(*this,effect_frame_owner(),services(),
+                    a,fp,*view_models,native_frame_first_person_models::enter)) return;
+#endif
+            // Only the standalone particle query supplies this input. Keep
+            // all of the World bindings, including collision and MOPP services.
+            if(particle_ray && entry==native_frame_particle_root::entry && frame_rays &&
+               a.gp[4]==stack && !actual_store_observer && !observer_is_composed &&
+               !body_pose_publication_active && unobserved_render_root(a)) {
+                const auto permit=effect_frame_owner();
+                const auto &active=services();
+                if(valid_frame_transfer(this,permit,active) &&
+                   native_frame_particle_root::enter(permit,active,a,fp,*particle_ray))return;
+            }
+#endif
+#if defined(HALO2_NATIVE_FRAME_TICK) && defined(HALO2_NATIVE_PAIR_SIMPLEX)
+            // The moving-shape entry uses one of two nested World stacks.
+            // Only its original A9520 child may return through the local slot.
+            std::optional<native_frame_moving_shape_types::Scope<Impl>> moving_shape_types;
+            if(entry==0x2e5320u && !actual_store_observer && !observer_is_composed &&
+               !body_pose_publication_active && unobserved_render_root(a,2) &&
+               (a.gp[4]==stack-0x1200u || a.gp[4]==stack-0x2200u)) {
+                const auto *type=live_entry(0xa9520u);
+                if(type && type->module==physics_live_entries_tu15::Module::World &&
+                   type->actual==0xa9520u && type->canonical==0xa0120u)
+                    moving_shape_types.emplace(effect_frame_owner(),services(),*this,fp,a.gp[4]);
+            }
+#endif
+#ifdef HALO2_NATIVE_FRAME_TICK
+            if (entry==0x130eb0u && observer_is_composed && !actual_store_observer &&
+                unobserved_render_root(a) && native_frame_geometry::Root<Impl>::enter(*this,a)) {
+                source_run_shadow_frame_tu15(bank,entry,a,fp,services(),actual_store_observer);
+                return;
+            }
+#endif
             required(bank,{entry,entry,false},a,actual_store_observer);
         }catch(const std::exception&e) {
-            std::ostringstream message;message<<"TU1.5 live actual root "<<std::hex<<entry
-                <<" at "<<last_instruction<<": "<<e.what();
-            message<<" [gp";
-            for(const auto value:a.gp)message<<' '<<value;
-            message<<']';
-            if(a.gp[4]>=0x60000000u && a.gp[4]<=0x600fffc0u) {
-                message<<" [stack";
-                for(unsigned i=0;i<8;++i)message<<' '<<word(bank,a.gp[4]+i*4u);
-                message<<']';
-            }
-            throw std::runtime_error(message.str());
+            report_actual_root_failure(entry,a,e);
         }
     }
+    [[noreturn]] void report_actual_root_failure(std::uint32_t entry,
+        const SourcePhysicsWorldRuntimeAbi& a,const std::exception& e) const {
+        std::ostringstream message;message<<"TU1.5 live actual root "<<std::hex<<entry
+            <<" at "<<last_instruction<<": "<<e.what();
+        message<<" [gp";
+        for(const auto value:a.gp)message<<' '<<value;
+        message<<']';
+        if(a.gp[4]>=0x60000000u && a.gp[4]<=0x600fffc0u) {
+            message<<" [stack";
+            for(unsigned i=0;i<8;++i)message<<' '<<word(bank,a.gp[4]+i*4u);
+            message<<']';
+        }
+        throw std::runtime_error(message.str());
+    }
     std::uint32_t record(std::uint32_t pool,std::uint32_t datum) const {
+        static const bool reference=std::getenv("HALO2_REFERENCE_WORLD_DATUM_LOOKUP")!=nullptr;
+        if(!reference)return detail::source_runtime_object_header(bank,pool,datum);
         SourceRawDatumPoolServices storage{.read=[this](auto p,auto n){return bank.view(p,n);}};
         return source_raw_datum_lookup(pool,datum,storage);
     }
@@ -7009,14 +9608,27 @@ struct PhysicsLiveWorldTu15::Impl {
         // This is caller scratch in the already-owned native ABI bank, not
         // a new persistent allocation or an independently constructed pose.
         constexpr std::uint32_t output=0x60050000u,capacity=4u,stride=0xd0cu;
-        auto a=frame(std::array{index,binding.unit,capacity,output});
+        using DisplayCall=native_frame_first_person_models::DisplayCall;
+        const DisplayCall *prepared=nullptr;
+        SourcePhysicsWorldRuntimeAbi a{};
+#if defined(HALO2_NATIVE_FRAME_TICK) && defined(HALO2_NATIVE_FIRST_PERSON_FRAME)
+        DisplayCall request{{index,binding.unit,capacity,output}};
+        if(!observer && !body_pose_publication_active && !native_frame_first_person_models::display_reference() &&
+           std::this_thread::get_id()==main_thread && unobserved_render_context(0)) {
+            require_executor();
+            a=caller_abi();
+            if(native_frame_first_person_models::prepare_display(effect_frame_owner(),request,a.gp[4]))
+                prepared=&request;
+        }
+#endif
+        if(!prepared)a=frame(std::array{index,binding.unit,capacity,output});
         if(observer) {
             first_person_phase_trace.clear();first_person_phase_cpu.clear();observer(true,a,bank,{},{});
             first_person_phase_active=true;
             try {run_actual(0x168dedu,a);}catch(...) {first_person_phase_active=false;throw;}
             first_person_phase_active=false;
             observer(false,a,bank,first_person_phase_trace,first_person_phase_cpu);
-        } else run_actual(0x168dedu,a);
+        } else run_actual(0x168dedu,a,{},false,nullptr,nullptr,nullptr,nullptr,prepared);
         if(a.gp[0]>capacity)throw FormatError("Original FP draw count escapes its caller capacity");
         std::vector<SourceFirstPersonModelTu15> models;
         static_assert(sizeof(Transform)==0x34);
@@ -7276,13 +9888,68 @@ struct PhysicsLiveWorldTu15::Impl {
         auto a=frame({});a.gp[0]=unit;a.gp[3]=output;run_actual(0x13dc44u,a);
         return word(bank,output+0x4cu);
     }
+    // 16C620 resolved the map, scenery and objects. Its cluster lists
+    // contain only map-authored instances. Add the installed collision-only
+    // instances using the same output layout as 16C234 and 16B9A5.
+    bool trace_forge(std::uint32_t start,std::uint32_t displacement,std::uint32_t result) {
+        const auto scalar=[&](std::uint32_t p){return std::bit_cast<float>(word(bank,p));};
+        const auto vector=[&](std::uint32_t p){return Vec3{scalar(p),scalar(p+4u),scalar(p+8u)};};
+        const auto origin=vector(start),delta=vector(displacement);
+        const auto distance=length(delta);
+        if(!std::isfinite(distance) || !(distance>1e-8f))return false;
+        const auto previous=scalar(result+4u);
+        const auto hit=forge_solids->raycast(origin,delta,distance*previous);
+        if(!hit)return false;
+        const auto fraction=hit->distance/distance;
+        if(!(fraction<previous))return false;
+        const auto surface=forge_surfaces.hit(hit->triangle);
+        const auto structure=word(bank,0x4ecc18u);
+        // The installed collision surfaces all use partition zero.
+        const auto material=word(bank,structure+12u)?word(bank,structure+16u)+8u:0x48a0b0u;
+        const auto store=[&](unsigned offset,float value){put(bank,result+offset,std::bit_cast<std::uint32_t>(value));};
+        put(bank,result,3u);
+        store(4,fraction);
+        store(8,hit->position.x);store(12,hit->position.y);store(16,hit->position.z);
+        // Keep the start location, recompute the end location in the map
+        // BSP so the game's impact effects belong to the correct cluster.
+        NativeTu15PhysicsFrameFp arithmetic;
+        native_tu15_constraint_effect_location(bank,result+8u,result+28u,arithmetic);
+        put(bank,result+36u,word(bank,material,2));
+        store(40,hit->normal.x);store(44,hit->normal.y);store(48,hit->normal.z);
+        store(52,dot(hit->normal,hit->position));
+        put(bank,result+56u,0xffffffffu);
+        put(bank,result+60u,surface.instance);
+        put(bank,result+64u,0xffffffffu); // Clear a farther object contact.
+        put(bank,result+76u,0xffffffffu); // No local BSP leaf.
+        put(bank,result+80u,surface.surface);
+        put(bank,result+84u,surface.plane|(hit->backface?0xffff8000u:0u));
+        put(bank,result+88u,0x0000ff00u); // Flags, breakable surface, material partition.
+        return true;
+    }
+    std::uint32_t particle_ray_query(std::uint32_t flags,std::uint32_t origin,
+                                     std::uint32_t displacement,std::uint32_t result) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+        require_executor();
+        if(!native_frame_particle_root::reference() && !body_pose_publication_active &&
+           unobserved_render_context(0)) {
+            auto abi=caller_abi();
+            const native_collision_ray_detail::Arguments packet{abi.gp[4],flags,origin,displacement,
+                                                                0xffffffffu,0xffffffffu,result};
+            if(native_frame_particle_root::prepare(effect_frame_owner(),packet)) {
+                run_actual(native_frame_particle_root::entry,abi,{},false,nullptr,nullptr,nullptr,&packet);
+                return abi.gp[0];
+            }
+        }
+#endif
+        return call_actual(0x16c620u,std::array{flags,origin,displacement,0xffffffffu,0xffffffffu,result});
+    }
     std::optional<ParticleCollisionHit> particle_collision(std::uint32_t flags,Vec3 origin,Vec3 delta) {
         constexpr std::uint32_t start_=0x60041400u,delta_=0x60041420u,result_=0x60041500u;
         for(const auto &[p,v]:std::array<std::pair<std::uint32_t,Vec3>,2>{{{start_,origin},{delta_,delta}}}) {
             put(bank,p,std::bit_cast<std::uint32_t>(v.x));put(bank,p+4u,std::bit_cast<std::uint32_t>(v.y));
             put(bank,p+8u,std::bit_cast<std::uint32_t>(v.z));
         }
-        const auto hit=call_actual(0x16c620u,std::array{flags,start_,delta_,0xffffffffu,0xffffffffu,result_});
+        const auto hit=particle_ray_query(flags,start_,delta_,result_);
         if(!(hit&255u))return {};
         const auto scalar=[&](unsigned at){return std::bit_cast<float>(word(bank,result_+at));};
         const auto vector=[&](unsigned at){return Vec3{scalar(at),scalar(at+4),scalar(at+8)};};
@@ -7468,7 +10135,9 @@ struct PhysicsLiveWorldTu15::Impl {
         // complete original cache lock/load/scale owner at this boundary;
         // its ten-request counter must not accumulate across all game ticks.
         // This is native scheduling, not the complete Xbox render scheduler.
-        call_actual(0x12f110u);
+        if(auto display=display_texture_schedule.lock())
+            display->capture(bank,[&]{call_actual(0x12f110u);});
+        else call_actual(0x12f110u);
         // Original13AAFF applies the complete player/input/action scheduler
         // before PVS and the object/world phases. Its1500C0..1501A8 path
         // produces the player clusters consumed by13B6F0 itself.
@@ -7488,6 +10157,14 @@ struct PhysicsLiveWorldTu15::Impl {
             // <hex entry>): the write set a native kernel must reproduce.
             const auto advance=[&] {
                 if(entry==0x1cc8d0u)step_native_physics_frame();
+                else if(forge_solids && entry!=0x13b6f0u) {
+                    // Projectile updates can resolve an earlier contact's
+                    // instance and plane again (FCF5F). Keep the collision
+                    // tables bound for the complete object phase, outside
+                    // PVS and first-person resource prediction.
+                    ForgePhysics::Binding placed_geometry(forge_surfaces,bank);
+                    call_actual(entry);
+                }
                 else call_actual(entry);
             };
             if(tick_owner_census_entry==entry)tick_owner_census(advance);
@@ -7826,7 +10503,7 @@ struct PhysicsLiveWorldTu15::Impl {
         return weapon;
     }
     void place_object_position(std::uint32_t object,const std::array<std::uint32_t,3> &position,
-                               NativeTu15PhysicsFrameFp *numerical=nullptr) {
+                               NativeTu15PhysicsFrameFp *numerical=nullptr,const void *presented_journal=nullptr) {
         constexpr std::uint32_t point=0x60060000u;
         for(unsigned n=0;n<position.size();++n)put(bank,point+n*4u,position[n]);
         const std::array args{object,0u,0u};auto a=frame(args);a.gp[0]=point;
@@ -7834,19 +10511,19 @@ struct PhysicsLiveWorldTu15::Impl {
             a.floating_point=SourcePhysicsFactoryFloatingPoint{numerical->control_word,numerical->mxcsr};
             a.x87_status=numerical->status;
         }
-        run_actual(0xb95d0u,a);
+        run_actual(0xb95d0u,a,{},false,presented_journal);
         if(numerical) {
             numerical->mxcsr=a.floating_point->mxcsr;
             numerical->status=a.x87_status;
         }
     }
-    void set_object_position(std::uint32_t object,Vec3 position) {
+    void set_object_position(std::uint32_t object,Vec3 position,const void *presented_journal=nullptr) {
         if(!session_configured || !word(bank,0x52be48u) ||
             !std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
             throw FormatError("Object position input requires a configured source world and finite point");
         object_body(object);
         place_object_position(object,{std::bit_cast<std::uint32_t>(position.x),
-            std::bit_cast<std::uint32_t>(position.y),std::bit_cast<std::uint32_t>(position.z)});
+            std::bit_cast<std::uint32_t>(position.y),std::bit_cast<std::uint32_t>(position.z)},nullptr,presented_journal);
     }
     std::uint32_t create_netgame_object(unsigned row) {
         const auto scenario=word(bank,0x4ecc20u),engine=word(bank,0x4f63b8u);
@@ -7977,7 +10654,7 @@ struct PhysicsLiveWorldTu15::Impl {
         // once before this frame's requests. Without130890 all earlier cuts'
         // blocks remain current and cannot be evicted under cache pressure.
         call_actual(0x130890u);
-        rendered_model_nodes.clear();
+        rendered_model_nodes.begin_frame();
         auto frame=word(bank,0x4c6854u),cursor=word(bank,0x494338u);
         source_render_frame_begin(frame,cursor);
         put(bank,0x4c6854u,frame);put(bank,0x494338u,cursor);
@@ -8034,6 +10711,14 @@ struct PhysicsLiveWorldTu15::Impl {
     // services are nested in the total. Keep secondary shadow calls separate.
     struct ModelBuildTimings {
         const bool enabled=std::getenv("HALO2_LIVE_PRT_STATS")!=nullptr;
+        const bool trace_nodes=[] {
+            const auto *value=std::getenv("HALO2_RENDER_NODE_INPUT_STATS");
+            return value && *value && *value!='0';
+        }();
+        std::uint64_t leased_banks{},leased_nodes{},copied_inputs{};
+        std::uint64_t slot_windows{},sort_resets{};
+        std::uint64_t bound{},reused{},isolated{};
+        model_writes::Counts node_writes,lighting_writes;
         struct Counter {std::uint64_t calls{},ns{};} model,prt,lighting;
         struct Measure {
             using Clock=std::chrono::steady_clock;
@@ -8049,12 +10734,50 @@ struct PhysicsLiveWorldTu15::Impl {
             }
         };
         ~ModelBuildTimings() {
+            if(trace_nodes && (leased_banks || copied_inputs))
+                std::cerr<<"Rendered WORLD outputs: leased_banks="<<leased_banks
+                    <<" leased_nodes="<<leased_nodes<<" copied_inputs="<<copied_inputs<<'\n';
+            if(enabled && (bound || isolated))std::cerr<<"Live model services bound="<<bound
+                <<" reused="<<reused<<" isolated="<<isolated<<'\n';
+            if(enabled && slot_windows)std::cerr<<"Live model slot_windows="<<slot_windows
+                <<" sort_resets="<<sort_resets<<'\n';
             if(model.calls)std::cerr<<"Live model timings models="<<model.calls<<" total_ns="<<model.ns
                 <<" prt="<<prt.calls<<" prt_ns="<<prt.ns<<" lighting="<<lighting.calls
                 <<" lighting_ns="<<lighting.ns<<'\n';
+            if(enabled && (node_writes.windows || lighting_writes.windows || node_writes.refusals || lighting_writes.refusals))
+                std::cerr<<"Live model stores node_windows="<<node_writes.windows<<" node_stores="<<node_writes.stores
+                    <<" node_refusals="<<node_writes.refusals<<" lighting_windows="<<lighting_writes.windows
+                    <<" lighting_stores="<<lighting_writes.stores<<" lighting_refusals="<<lighting_writes.refusals<<'\n';
         }
     } model_timings;
-    SourceModelBuildWorld model_build_world(unsigned view,unsigned players,bool modifier,bool light_view=false) {
+    model_writes::Service model_store_service(bool lighting) {
+        static const bool reference=[] {
+            const auto* p=std::getenv("HALO2_REFERENCE_MODEL_STORES");return p && *p && *p!='0';
+        }();
+        if(reference || image!=SourcePhysicsContactImage::TitleUpdate15 || execution_inputs ||
+           physics_store_observer || first_person_phase_active || weapon_effect_phase_active ||
+           instruction_census_path() || std::this_thread::get_id()!=main_thread)return {};
+        return {this,lighting?begin_model_stores<true>:begin_model_stores<false>};
+    }
+    template<bool Lighting>
+    static void begin_model_stores(void* owner,model_writes::Scope& scope,SourceRuntimeNativeWriteRange range,
+                                   model_writes::DeferredRows* rows) {
+        auto& live=*static_cast<Impl*>(owner);
+        auto& counts=Lighting?live.model_timings.lighting_writes:live.model_timings.node_writes;
+        if(live.main_receipts.anchors(range.address,range.bytes)){++counts.refusals;return;}
+        scope.borrow(live.bank,range,live.mutations.serial,&live.main_receipts,counts,rows);
+    }
+    // Main and secondary collectors use different node and lighting callbacks.
+    // Retain only service bindings to this Impl. Reacquire every bank address
+    // and scalar in the same order on each use, including after restoration.
+    // A nested build must never overwrite the caller's live inputs.
+    struct ModelServices {
+        std::optional<SourceModelBuildWorld> world;
+        bool active{};
+    };
+    std::array<ModelServices,2> model_services;
+    template<class Build> void with_model_build_world(unsigned view,unsigned players,bool modifier,
+        bool light_view,Build&& build) {
         if(!session_configured || view>=4)
             throw FormatError("TU1.5 model builder requires a current session and valid view");
         const auto policy=source_geometry_lod_policy(players);
@@ -8064,39 +10787,165 @@ struct PhysicsLiveWorldTu15::Impl {
             bank.mount(model_scratch,std::vector<std::byte>(0x4000),SourceRuntimeMemory::Access::ReadWrite,
                 "native TU1.5 model-builder caller scratch");model_scratch_mounted=true;
         }
+        static const bool reference_bindings=[] {
+            const auto* p=std::getenv("HALO2_REFERENCE_LIVE_MODEL_COLLECTION");return p && *p;
+        }();
+        static const bool fresh=std::getenv("HALO2_REFERENCE_MODEL_SERVICES")!=nullptr;
+        auto &slot=model_services[light_view];
+        const auto stores=model_store_service(false);
+        const auto invoke=[&](SourceModelBuildWorld& w) {
+            auto& m=w.admission.memory;
+            m.banks.tag_table=word(bank,0x4f0414u);
+            m.banks.bsp=word(bank,0x4ecc18u);
+            m.banks.lightmaps=word(bank,0x4ecc14u);
+            m.banks.objects=word(bank,0x4ecbd0u);
+            m.view=std::int32_t(view);m.render_frame=word(bank,0x4c6854u);m.render_cache_pool=word(bank,0x515f14u);
+            m.cache_acquired=model_cache::FrameCheck{bank,m.render_frame};
+            w.admission.first_person_owner=word(bank,0x4ce3f0u);
+            w.admission.first_person_models=std::bit_cast<std::int16_t>(Bytes(bank.view(0x4ce3f4u,2)).u16(0));
+            w.admission.ordinary_maximum=policy.ordinary_maximum;w.admission.view_modifier=modifier;
+            w.admission.rasterizer=word(bank,0x4922a0u);
+            w.nodes.resource_cache_present=word(bank,0x4f2d64u)!=0;
+            w.view_owner=word(bank,0x4c66f8u);w.view_players=word(bank,0x4f9b54u);
+            build(static_cast<const SourceModelBuildWorld&>(w));
+        };
+        if(reference_bindings || fresh || slot.active || !stores.begin) {
+            if(model_timings.enabled)++model_timings.isolated;
+            auto isolated=bind_model_services(light_view,!reference_bindings,stores);
+            invoke(isolated);
+            return;
+        }
+        struct Borrow {
+            bool& active;
+            explicit Borrow(bool& value):active(value){active=true;}
+            ~Borrow(){active=false;}
+        } borrow(slot.active);
+        if(!slot.world) {
+            slot.world.emplace(bind_model_services(light_view,true,stores));
+            model_page_reads::ScalarStores::bind(slot.world->admission.memory,bank);
+            if(model_timings.enabled)++model_timings.bound;
+        } else if(model_timings.enabled)++model_timings.reused;
+        model_page_reads::ScalarStores output(slot.world->admission.memory,bank,light_view);
+        invoke(*slot.world);
+    }
+    SourceModelBuildWorld bind_model_services(bool light_view,bool borrow,model_writes::Service stores) {
         SourceModelBuildWorld w;auto& m=w.admission.memory;
-        m.banks={word(bank,0x4f0414u),word(bank,0x4ecc18u),word(bank,0x4ecc14u),word(bank,0x4ecbd0u),
-            [this](auto p,auto n){return bank.view(p,n);},[this](auto flags,auto p){
-                return geometry_resource_request(flags,p);}};
+        if(model_page_reads::enabled())m.direct_memory=&bank;
+        w.borrow_bindings=borrow;
+        m.temporary_regions=model_scratch+0x3300u;
+        m.banks.read=[this](auto p,auto n){return bank.view(p,n);};
+        m.banks.request=[this](auto flags,auto p){return geometry_resource_request(flags,p);};
         m.write=[this](auto p,auto n){return bank.mutable_view(p,n);};
-        m.view=std::int32_t(view);m.render_frame=word(bank,0x4c6854u);m.render_cache_pool=word(bank,0x515f14u);
-        m.cache_acquired=[this,frame=m.render_frame](auto owner,auto){
-            source_validate_presented_model_frame_tu15(bank,owner,frame);};
         m.context_callback=0xc08e0u;
-        w.admission.first_person_owner=word(bank,0x4ce3f0u);
-        w.admission.first_person_models=std::bit_cast<std::int16_t>(Bytes(bank.view(0x4ce3f4u,2)).u16(0));
-        w.admission.ordinary_maximum=policy.ordinary_maximum;w.admission.view_modifier=modifier;
-        w.admission.rasterizer=word(bank,0x4922a0u);
         w.admission.scalar=[this](auto object,auto function){
             const auto output=model_scratch+0x3f00u;const std::array args{object,function,output};
             const auto result=call_actual(0xbcb70u,args);
             return std::pair{(result&255u)!=0,std::bit_cast<float>(word(bank,output))};};
-        w.nodes.resource_cache_present=word(bank,0x4f2d64u)!=0;
+        w.nodes.native_stores=stores;
+        if(w.nodes.native_stores.begin && w.borrow_bindings) {
+            w.readonly_cache_lookups=true;
+            w.admission.reset_sort_orders=[this](std::uint32_t at,std::span<const std::uint32_t> words) {
+                if(main_receipts.anchors(at,words.size_bytes()))return false;
+                const std::array<const void*,1> inert{&main_receipts};
+                if(!source_runtime_try_write_words(bank,at,words,mutations.serial,inert))return false;
+                ++model_timings.sort_resets;
+                return true;
+            };
+        }
         w.nodes.presented_world_nodes=[this](auto owner,auto model,auto nodes,unsigned count)->std::shared_ptr<void> {
             if(!source_has_presented_model_pose_tu15(bank))return {};
             auto use=std::make_shared<SourcePresentedModelNodeUseTu15>(bank);
             use->publish(owner,model,nodes,count);return use;
         };
+        static const bool reference_resource=[] {
+            const auto* p=std::getenv("HALO2_REFERENCE_GEOMETRY_RESOURCE");return p && *p;
+        }();
+        if(stores.begin && borrow && !reference_resource) {
+            m.with_resident_sections=[this](const SourcePhysicsContactMemory& source,
+                std::span<const SourceRuntimeNativeWriteRange> ranges,
+                std::span<const SourceModelResidentRequest> requests,std::uint32_t clock,
+                SourceModelResidentSelection& publish) {
+                if(&source!=&bank || !model_store_service(false).begin || ranges.size()!=3 ||
+                   ranges[0].bytes!=512u*24u)return false;
+                for(const auto& range:ranges)if(main_receipts.anchors(range.address,range.bytes))return false;
+                const std::array<const void*,1> inert{&main_receipts};
+                if(native_model_sections::Binding::store(bank,ranges,requests,clock,publish,
+                    mutations.serial,inert,geometry_request_stats.calls,last_instruction))return true;
+                for(const auto& request:requests) {
+                    const auto offset=request.age-ranges[0].address;
+                    if(offset>=ranges[0].bytes || offset%24u!=0x14u)return false;
+                }
+                const auto lease=SourceRuntimeNativeWriteLease::for_guarded_stores(bank,ranges,
+                    mutations.serial,inert);
+                if(!lease)return false;
+                // The complete linked 130980 branch is the 1309A8 age store.
+                // Even identical requests each advance the real write serial.
+                for(const auto& request:requests) {
+                    ++geometry_request_stats.calls;
+                    last_instruction=0x1309a8u;
+                    bank.write(request.age,std::as_bytes(std::span(&clock,1)));
+                }
+                publish();
+                return true;
+            };
+            w.nodes.render_world_nodes=[this,light_view](auto owner,auto model,unsigned count)->PresentedModelNodeRead {
+                static const bool reference=std::getenv("HALO2_REFERENCE_COLLECTOR_COPIES")!=nullptr;
+                if(!light_view && !reference)return source_acquire_presented_render_nodes_tu15(bank,owner,model,count);
+                return source_presented_render_nodes_tu15(bank,owner,model,count);
+            };
+            w.nodes.retained_render_extent=detail::SourceRenderNodeOwner{this,
+                [](const void* owner,const SourcePhysicsContactMemory& source,
+                   SourceRuntimeNativeWriteRange range,detail::SourceRenderNodeExtent* pending) {
+                    const auto& self=*static_cast<const Impl*>(owner);
+                    if(&source!=&self.bank || !self.arena || range.address<0x80000000u ||
+                       !range.bytes || range.bytes>UINT32_MAX)return false;
+                    if(pending) {
+                        *pending=detail::SourceRuntimeRenderFields::pending_node_extent(self.bank,range);
+                        return bool(*pending);
+                    }
+                    // A restored physical allocation can retain a staging
+                    // callback. Its real owner must still verify identity.
+                    try {
+                        const auto size=std::uint32_t(range.bytes);
+                        const auto retained=self.arena->retain_physical_range(range.address,size);
+                        return retained.matches(self.bank,range.address,size);
+                    } catch(const std::invalid_argument&) {return false;}
+                }};
+            w.nodes.with_render_nodes=[this](const SourcePhysicsContactMemory& source,
+                std::span<const SourceRuntimeNativeWriteRange> ranges,const std::function<void()>& build) {
+                if(&source!=&bank || !model_store_service(false).begin || ranges.empty())return false;
+                for(const auto& range:ranges)if(main_receipts.anchors(range.address,range.bytes))return false;
+                const std::array<const void*,1> inert{&main_receipts};
+                const auto lease=SourceRuntimeNativeWriteLease::for_guarded_stores(bank,ranges,
+                    mutations.serial,inert);
+                if(!lease)return false;
+                // Retain both logical mutations (including exception cleanup)
+                // without copying a render transform into simulation storage.
+                // All stores, including resident130980's age, are ordinary
+                // guarded writes under this same synchronous policy lease.
+                detail::SourceRuntimeRenderFields::with_node_input(bank,ranges.front(),lease,build);
+                return true;
+            };
+            if(!light_view)w.nodes.observed_render_nodes=[this](auto owner,const PresentedModelNodeRead& input) {
+                const bool borrowed=rendered_model_nodes.direct(owner,input);
+                if(model_timings.trace_nodes) {
+                    if(borrowed) {
+                        ++model_timings.leased_banks;
+                        model_timings.leased_nodes+=input.nodes().size();
+                    } else ++model_timings.copied_inputs;
+                }
+            };
+        }
         w.nodes.deferred_nodes=[this](auto object,auto selected,auto nodes){
             return deferred_node_matrices(object,selected,nodes,[&]{
                 const std::array args{object,selected,nodes};return call_actual(0xbf640u,args);});};
         if(!light_view)w.nodes.observed_world_nodes=[this](auto object,auto nodes,auto count){
             if(count<0 || count>256 || (!nodes && count))
                 throw FormatError("Completed TU1.5 render pose has an invalid node bank");
-            auto& retained=rendered_model_nodes[object];retained.resize(std::size_t(count));
-            if(count)std::memcpy(retained.data(),bank.view(nodes,std::size_t(count)*sizeof(Transform)).data(),
-                std::size_t(count)*sizeof(Transform));};
-        w.view_owner=word(bank,0x4c66f8u);w.view_players=word(bank,0x4f9b54u);
+            rendered_model_nodes.physical(object,std::size_t(count),[&] {
+                return bank.view(nodes,std::size_t(count)*sizeof(Transform));
+            });
+        };
         w.cached_models=0x4ce3f8u;w.arena_cursor=0x494338u;w.arena=0x49433cu;w.scratch=model_scratch;
         w.prt=[this,light_view](const std::array<std::uint32_t,7>& args){
             ModelBuildTimings::Measure timer(model_timings.enabled && !light_view,model_timings.prt);
@@ -8112,6 +10961,11 @@ struct PhysicsLiveWorldTu15::Impl {
                 Execution execution(*this);
                 SourcePhysicsEntryObservation diagnostic(bank,native_live_prt::entry,[&]{return abi;});
                 last_instruction=native_live_prt::entry;
+#ifdef HALO2_NATIVE_FRAME_TICK
+                std::optional<native_frame_geometry::Scope<Impl>> geometry;
+                if(!body_pose_publication_active && unobserved_render_root(abi))
+                    geometry.emplace(*this,effect_frame_owner(),services(),native_frame_geometry::Caller::prt);
+#endif
                 native_live_prt::build(bank,abi,fp,services(),mutations.serial,&main_receipts);
             } else run_actual(native_live_prt::entry,abi);
             return (abi.gp[0]&255u)!=0;
@@ -8149,6 +11003,7 @@ struct PhysicsLiveWorldTu15::Impl {
                     <<" frozen="<<s.frozen<<" due="<<s.due<<" near="<<s.near_skips<<" queries="<<s.queries<<" hits="<<s.query_hits
                     <<" interpolations="<<s.interpolations<<" rotations="<<s.rotations<<" snaps="<<s.snaps
                     <<" conversions="<<s.conversions<<" fallbacks="<<s.conversion_fallbacks<<" colors="<<s.color_publications
+                    <<" resident="<<s.resident<<" reused="<<s.reused
                     <<" function_refusals="<<s.function_refusals<<" service_ns="<<nanoseconds<<'\n';
                 if(oracle_calls)std::cerr<<"Lighting3DAF0 oracle: calls="<<oracle_calls<<" native_bytes="<<store.native_bytes
                     <<" original_bytes="<<store.original_bytes<<" mismatches="<<store.mismatches
@@ -8163,6 +11018,7 @@ struct PhysicsLiveWorldTu15::Impl {
             const std::array args{metric};auto a=frame(args);a.gp[0]=object;run_actual(0x3daf0u,a);return a.gp[0];
         };
         NativeTu15ObjectLightingServices native_services;
+        native_services.native_stores=model_store_service(true);
         native_services.query=[this](std::uint32_t queried,std::uint32_t first,std::uint32_t sample) {
             const std::array args{first,sample};auto a=frame(args);a.gp[7]=queried;run_actual(0xd3d90u,a);return (a.gp[0]&255u)!=0;
         };
@@ -8268,15 +11124,20 @@ struct PhysicsLiveWorldTu15::Impl {
         }
         // BF640 can request a cold animation through1112E0..126139. Reuse
         // that exact descriptor-validated synchronous native read. Its real
-        // completed job is temporary, just like the source cache/stack stores:
-        // restore the dense job namespace after byte rollback on both returns
-        // and exceptions. Other I/O, new backing and synchronization owners
-        // remain forbidden during this immutable publication.
+        // completed job belongs to this sample. Retire private fields before
+        // returning its temporary job IDs, including on exceptions. A trace,
+        // replay or differential must still see the original store sequence.
         TemporaryAnimationReads temporary_reads(*this);
         const auto* reference_journal=std::getenv("HALO2_REFERENCE_BODY_POSE_JOURNAL");
-        SourceRuntimeUndoJournal journal(bank,reference_journal && *reference_journal?
-            SourceRuntimeUndoJournal::Storage::store_vectors:SourceRuntimeUndoJournal::Storage::packed,
-            [](auto,auto){throw FormatError("Native body publication cannot change memory ownership");});
+        const bool isolated=image==SourcePhysicsContactImage::TitleUpdate15 &&
+            node_rebuild_mode(true)==NodeRebuildMode::native &&
+            !std::getenv("HALO2_REFERENCE_RENDER_FIELDS") && !execution_inputs &&
+            !physics_store_observer && !source_execution_inputs(bank) &&
+            !source_physics_entry_observers().contains(&bank) && !instruction_census_path() &&
+            !nested_owner_census_target;
+        detail::CompletedBodyPoseFields fields(bank,isolated,reference_journal && *reference_journal,
+            [](auto,auto){throw FormatError("Native body publication cannot change memory ownership");},
+            &main_receipts);
         constexpr auto selected_at=stack+0x100u;
         bank.write(selected_at,selected);
         const std::array args{object,selected_at,nodes};auto abi=frame(args);
@@ -8305,8 +11166,9 @@ struct PhysicsLiveWorldTu15::Impl {
         if(Bytes(collector.bytes).u32(0)!=request.owner)
             throw FormatError("TU1.5 model caller lost its full object owner");
         put(bank,collector.address,request.owner);
-        const auto world=model_build_world(view,players,modifier);
-        source_object_build_collector(collector,request,world);
+        with_model_build_world(view,players,modifier,false,[&](const auto& world) {
+            source_object_build_collector(collector,request,world);
+        });
     }
     SourceObjectDrawCollector build_world_model(std::uint32_t owner,unsigned view,
         unsigned players,bool modifier,float metric,float lighting_metric) {
@@ -9663,6 +12525,25 @@ void PhysicsLiveWorldTu15::write_source_call_input(std::uint32_t address,std::sp
     SourceExecutionCallScope journal(&impl_->bank,SourceExecutionCallKind::WriteSourceCallInput,[&]{return source_execution_arguments(address,bytes);});
     Impl::PublicCall active(*impl_);impl_->bank.write(address,bytes);
 }
+void PhysicsLiveWorldTu15::write_source_call_inputs(std::span<const CallInput> writes) {
+    if(writes.empty())return;
+    // No input tape can be recorded as a single compound store. Preserve
+    // even the argument sampling and per-call boundaries on that path.
+    if(!source_execution_inputs(impl_->bank)) {
+        Impl::PublicCall active(*impl_);
+        while(true) {
+            const auto& [address,bytes]=writes.front();
+            impl_->bank.write(address,bytes);
+            writes=writes.subspan(1);
+            if(writes.empty())return;
+            // A later guard can reject before writing. Completed inputs
+            // belong to their own calls for continuation-fault accounting.
+            active.writes=impl_->mutations.serial.load();
+            if(source_execution_inputs(impl_->bank))break;
+        }
+    }
+    for(const auto& [address,bytes]:writes)write_source_call_input(address,bytes);
+}
 void PhysicsLiveWorldTu15::write_script_sound_inputs(
     std::span<const std::pair<std::uint32_t,std::span<const std::byte>>> writes){
     // The closed sound adapter already needs a completed, unbound producer
@@ -9779,6 +12660,34 @@ void PhysicsLiveWorldTu15::run_actual(std::uint32_t p,SourcePhysicsWorldRuntimeA
     if(main && observer)publish_completed_main_camera_tu15();
 }
 
+bool PhysicsLiveWorldTu15::try_run_native_render_attachment_tu15(std::uint32_t mode,
+    std::uint32_t object,NativeTu15PhysicsFrameFp& fp) {
+#ifdef HALO2_NATIVE_FRAME_TICK
+    // Leave taped calls on the public PrepareSourceCall/RunActualSourceCall
+    // boundaries. The private pair has no intermediate user callback, span
+    // borrower or topology owner. It keeps the same two fault boundaries.
+    if(native_frame_attachment::reference() || source_execution_inputs(impl_->bank))return false;
+    Impl::PublicCall active(*impl_);
+    auto abi=impl_->caller_abi();
+    if(!impl_->unobserved_render_root(abi,0))return false;
+    abi.x87_status=fp.status;
+    abi.floating_point=SourcePhysicsFactoryFloatingPoint{fp.control_word,fp.mxcsr};
+    native_frame_attachment::Scope schedule(impl_->effect_frame_owner(),impl_->services(),
+        impl_.get(),Impl::valid_frame_transfer,native_frame_attachment::submit_lens,
+        native_frame_attachment::submit_marker);
+    if(Impl::light_caller_mode()==Impl::LightCallerMode::native)
+        schedule.bind_scale(impl_->light_caller_stats);
+    if(!schedule.prepare(abi,{mode,object}))return false;
+    active.writes=impl_->mutations.serial.load();
+    impl_->run_actual(0x41970u,abi);
+    fp={abi.floating_point->x87_control_word,abi.x87_status,abi.floating_point->mxcsr};
+    return true;
+#else
+    (void)mode;(void)object;(void)fp;
+    return false;
+#endif
+}
+
 NativeTu15PhysicsFrameFp PhysicsLiveWorldTu15::run_native_command_frame_tu15(std::uint32_t selector,
     bool share_secondary_stores) {
     Impl::PublicCall active(*impl_);
@@ -9805,7 +12714,11 @@ NativeTu15PhysicsFrameFp PhysicsLiveWorldTu15::run_native_command_frame_tu15(std
             if(const auto* p=std::getenv(key);p && *p)return true;
         return false;
     }();
-    const detail::EmptyRenderAttachments empty{impl_->bank,&impl_->main_receipts,stack,impl_->last_instruction};
+    // Only an unobserved stack may publish its serial at the pair boundary.
+    // An overlapping camera anchor keeps the per-store receipt callbacks.
+    using Pair=detail::EmptyRenderAttachments;
+    const Pair empty{impl_->bank,&impl_->main_receipts,stack,impl_->last_instruction,
+        impl_->main_receipts.anchors(stack-Pair::below_sp,Pair::stack_bytes)?nullptr:&impl_->mutations.serial};
     const bool allow_empty=store_memory && !reference_attachments &&
         !impl_->nested_caller_frame &&
         !impl_->physics_store_observer && !impl_->execution_inputs && !Impl::instruction_census_path() &&
@@ -9958,8 +12871,13 @@ void PhysicsLiveWorldTu15::begin_model_view(){
 }
 std::optional<std::vector<Transform>> PhysicsLiveWorldTu15::rendered_world_nodes(std::uint32_t object)const {
     Impl::PublicCall active(*impl_,false);
-    const auto found=impl_->rendered_model_nodes.find(object);
-    return found==impl_->rendered_model_nodes.end()?std::nullopt:std::optional(found->second);
+    const auto nodes=impl_->rendered_model_nodes.current(object);
+    if(!nodes)return std::nullopt;
+    return std::vector<Transform>(nodes->begin(),nodes->end());
+}
+bool PhysicsLiveWorldTu15::has_rendered_world_nodes(std::uint32_t object)const {
+    Impl::PublicCall active(*impl_,false);
+    return impl_->rendered_model_nodes.current(object).has_value();
 }
 std::vector<Transform> PhysicsLiveWorldTu15::completed_body_world_nodes(std::uint32_t object) {
     Impl::PublicCall active(*impl_,false);
@@ -10133,9 +13051,17 @@ SourceObjectAdmission PhysicsLiveWorldTu15::admit_render_objects(const SourcePor
     const SourceObjectAdmissionInput& input,std::span<const std::array<std::uint32_t,4>> prior)const {Impl::PublicCall active(*impl_,false);
     const auto& b=impl_->bank;
     if(!impl_->session_configured)throw FormatError("TU1.5 object admission requires the current session");
+    static const bool reference=[] {
+        const auto saved=errno;const auto *p=std::getenv("HALO2_REFERENCE_OBJECT_ADMISSION_COPY");
+        const bool enabled=p && *p;errno=saved;return enabled;
+    }();
+    // This reader only takes const bank views. No service, source mutation
+    // or topology change intervenes on the retained World executor.
+    const bool borrow=!reference && std::this_thread::get_id()==impl_->main_thread &&
+        !impl_->execution_depth && !impl_->nested_caller_frame;
     return source_object_admission_memory(visibility,{word(b,0x4ecbd0u),word(b,0x4eabb0u),
         word(b,0x4eabb4u),word(b,0x4eaba4u),word(b,0x4eaba8u),
-        [&](auto address,auto size){return b.view(address,size);}},input,prior);
+        [&](auto address,auto size){return b.view(address,size);},borrow},input,prior);
 }
 SourceObjectClusterMemberships PhysicsLiveWorldTu15::render_cluster_memberships()const {
     Impl::PublicCall active(*impl_,false);const auto& b=impl_->bank;
@@ -10459,6 +13385,9 @@ void PhysicsLiveWorldTu15::observe_sound_requests(SourceSoundRequestObserverTu15
 void PhysicsLiveWorldTu15::observe_sound_requests_with_context(SourceSoundRequestContextObserverTu15 observer) {
     Impl::PublicCall active(*impl_);impl_->sound_request_context_observer=std::move(observer);
 }
+void PhysicsLiveWorldTu15::bind_match_sound_journal(MatchSoundJournal journal) {
+    Impl::PublicCall active(*impl_);impl_->match_sound_journal=std::move(journal);
+}
 void PhysicsLiveWorldTu15::observe_multiplayer_sound_requests(SourceSoundRequestObserverTu15 observer) {
     Impl::PublicCall active(*impl_);impl_->multiplayer_sound_observer=std::move(observer);
 }
@@ -10506,17 +13435,17 @@ std::vector<SourceObjectLoopEmitterTu15> PhysicsLiveWorldTu15::object_loop_emitt
         if(!tag)throw FormatError("Native static-loop publication lost its authored lsnd definition");
         const auto root=impl_->runtime_tag_address(*tag);
         if(word(memory,root)&255u)continue;
-        auto abi=impl_->frame({});abi.gp[0]=object;impl_->run_actual(0xbbd50u,abi);
-        if(!(abi.gp[0]&255u))continue;
+        if(!impl_->static_loop_root(object,header,body))continue;
         // The native caller owns this zeroed output storage. Complete source
         // routines own every function, marker, velocity and location value.
         // These calls and their actual writes remain inside this journal.
-        abi=impl_->frame({});const auto output=abi.gp[4]+0x100u;
+        auto abi=impl_->frame({});const auto output=abi.gp[4]+0x100u;
         std::array<std::byte,68> initial{};memory.write(output,initial);
         put(memory,output+4u,word(memory,record+8u));
-        abi=impl_->frame(std::array{object,word(memory,record+0x14u),output+4u});
-        impl_->run_actual(0xbcb70u,abi);
-        const bool function_active=(abi.gp[0]&255u)!=0;
+        native_object_scalar_transfer::Emitter scale{{object,word(memory,record+0x14u),output+4u}};
+        abi=impl_->frame(std::array{scale.input.object,scale.input.name,scale.input.output});
+        impl_->run_actual(0xbcb70u,abi,{},false,nullptr,&scale);
+        const bool function_active=scale.answer.admitted?scale.answer.active:(abi.gp[0]&255u)!=0;
         abi=impl_->frame({});abi.gp[0]=loop;abi.gp[1]=output;
         impl_->run_actual(0x18f9b0u,abi);
         SourceObjectLoopEmitterTu15 emitter;
@@ -10565,8 +13494,20 @@ void PhysicsLiveWorldTu15::step_native_object_audio(const SourceObjectAudioViews
             [&](SourcePhysicsWorldRuntimeAbi &native_abi) {
                 native_tu15_object_audio_frame(impl_->bank,native_abi,fp,impl_->services(),&views);
             },"object audio frame 18ee50");
-    } else if(native)native_tu15_object_audio_frame(impl_->bank,abi,fp,impl_->services(),&views);
-    else source_run_object_loop_audio_tu15(impl_->bank,0x18ee50u,abi,fp,
+    } else if(native) {
+        const auto &services=impl_->services();
+#ifdef HALO2_NATIVE_FRAME_TICK
+        std::optional<native_object_sound_transfer::FrameScope<Impl>> request;
+        std::optional<native_frame_audio_root::Scope<Impl>> audio_root;
+        if(mode==NativeTu15SoundManagerMode::native && impl_->loop_sound_request_observer &&
+           !native_tu15_sound_reference_active() && !native_tu15_sound_census_enabled() &&
+           impl_->unobserved_render_root(abi,0) && Impl::WorldRequiredOwner::matches(services.required_owner,impl_.get())) {
+            request.emplace(impl_->effect_frame_owner(),services,*impl_,fp,abi.gp[4],native_object_scalar_transfer::run_audio_authored);
+            audio_root.emplace(impl_->effect_frame_owner(),services,*impl_,abi.gp[4]);
+        }
+#endif
+        native_tu15_object_audio_frame(impl_->bank,abi,fp,services,&views);
+    } else source_run_object_loop_audio_tu15(impl_->bank,0x18ee50u,abi,fp,
         impl_->services(),{},&views);
 }
 void PhysicsLiveWorldTu15::publish_native_weather(const SourceWeatherState& weather) {
@@ -10651,6 +13592,14 @@ void PhysicsLiveWorldTu15::deliver_unit_input(std::uint32_t unit,Vec3 throttle,V
     a=impl_->frame({});a.gp[0]=unit;a.gp[1]=packet;impl_->run_actual(0xc92c0u,a);
 }
 void PhysicsLiveWorldTu15::step_objects(SourceEngineFrameOwnerTu15 owner){Impl::PublicCall active(*impl_);impl_->step_objects(owner);}
+std::shared_ptr<SourceTextureScheduleTu15> PhysicsLiveWorldTu15::open_display_texture_schedule() {
+    Impl::PublicCall active(*impl_,false);
+    if(!impl_->display_texture_schedule.expired() || source_execution_inputs(impl_->bank))
+        throw FormatError("Display texture schedule requires an untaped local World");
+    auto result=std::make_shared<SourceTextureScheduleTu15>();
+    impl_->display_texture_schedule=result;
+    return result;
+}
 std::vector<SourceTeleporterActivationTu15> PhysicsLiveWorldTu15::step_teleporters(
     std::vector<SourceHudMessageEvent> *notices){
     Impl::PublicCall active(*impl_);
@@ -10671,6 +13620,12 @@ void PhysicsLiveWorldTu15::observe_multiplayer_teleporters(
 }
 void PhysicsLiveWorldTu15::reorient_player_look(std::uint32_t player,std::uint32_t unit){
     Impl::PublicCall active(*impl_);impl_->reorient_player_look(player,unit);
+}
+void PhysicsLiveWorldTu15::reorient_player_look(std::uint32_t player,std::uint32_t unit,float yaw){
+    Impl::PublicCall active(*impl_);
+    if(!std::isfinite(yaw))throw FormatError("Player facing must be finite");
+    const std::array<float,3> forward{std::cos(yaw),std::sin(yaw),0.f};
+    impl_->reorient_retained_input(player,unit,std::as_bytes(std::span(forward)),true);
 }
 std::array<float,2> PhysicsLiveWorldTu15::hud_message_timing()const {
     Impl::PublicCall active(*impl_);
@@ -10727,6 +13682,13 @@ void PhysicsLiveWorldTu15::set_hitscan_rewind_owner(SourceHitscanRewindOwnerTu15
     if(impl_->hitscan_projectile!=0xffffffffu)throw FormatError("TU1.5 hitscan owner changed inside an instantaneous projectile move");
     impl_->hitscan_owner=owner;
 }
+void PhysicsLiveWorldTu15::set_forge_collision(std::shared_ptr<const CollisionWorld> solids) {
+    Impl::PublicCall active(*impl_);
+    impl_->require_executor();
+    if(!solids)throw FormatError("Forge requires a collision world");
+    impl_->forge_surfaces.install(impl_->bank,*solids);
+    impl_->forge_solids=solids->size()?std::move(solids):nullptr;
+}
 void PhysicsLiveWorldTu15::observe_weapon_effects(std::function<void(const SourceWeaponEffectEventTu15 &)> observer) {Impl::PublicCall active(*impl_);
     impl_->weapon_effect_observer=std::move(observer);
 }
@@ -10755,7 +13717,23 @@ DeathCameraPacket PhysicsLiveWorldTu15::unit_camera_packet(std::uint32_t unit,fl
     return impl_->unit_camera_packet(unit,seconds,controller,observer,camera_mode);
 }
 std::uint32_t PhysicsLiveWorldTu15::source_object_body(std::uint32_t d)const{Impl::PublicCall active(*impl_,false);return impl_->object_body(d);}
-NativeRuntimeAddress PhysicsLiveWorldTu15::object_body(std::uint32_t d)const{Impl::PublicCall active(*impl_,false);return impl_->bank.native_address(source_object_body(d),4);}
+std::uint32_t PhysicsLiveWorldTu15::render_object_body(std::uint32_t d) const {
+    Impl::PublicCall active(*impl_,false);
+    const auto& bank=impl_->bank;
+    if(const auto body=detail::LiveObjectRowsTu15::body(bank,d))return body;
+    (void)bank.native_address(impl_->object_body(d),4);
+    const auto read=[&](std::uint32_t at){return Bytes(bank.view(at,4)).u32(0);};
+    return read(read(read(0x4ecbd0u)+0x44u)+(d&65535u)*12u+8u);
+}
+void PhysicsLiveWorldTu15::validate_render_objects(const SourceObjectAdmission& queue) const {
+    if(queue.objects.empty())return;
+    Impl::PublicCall active(*impl_,false);
+    const auto& bank=impl_->bank;
+    const auto checked=detail::LiveObjectRowsTu15::checked_prefix(bank,queue.objects);
+    for(auto i=checked;i<queue.objects.size();++i)
+        (void)bank.native_address(impl_->object_body(queue.objects[i].id),4);
+}
+NativeRuntimeAddress PhysicsLiveWorldTu15::object_body(std::uint32_t d)const{Impl::PublicCall active(*impl_,false);return impl_->bank.native_address(impl_->object_body(d),4);}
 std::uint32_t PhysicsLiveWorldTu15::create_biped(std::uint32_t d,const Vec3&p,const Vec3&f,std::uint32_t player){Impl::PublicCall active(*impl_);return impl_->create_biped(d,p,f,player);}
 std::uint32_t PhysicsLiveWorldTu15::equip_weapon(std::uint32_t u,std::uint32_t d){Impl::PublicCall active(*impl_);return impl_->equip_weapon(u,d);}
 SourcePlayerEquipmentTu15 PhysicsLiveWorldTu15::apply_equipment_profile(std::uint32_t unit,const SourceUnitEquipmentProfileInputTu15& input){Impl::PublicCall active(*impl_);return impl_->apply_equipment_profile(unit,input);}
@@ -10805,6 +13783,9 @@ bool PhysicsLiveWorldTu15::request_campaign_save(NativeCampaignSaveRequestTu15 r
     return native_campaign_save_request_tu15(impl_->bank,request,impl_->physics_store_observer);
 }
 void PhysicsLiveWorldTu15::set_object_position(std::uint32_t o,Vec3 p){Impl::PublicCall active(*impl_);impl_->set_object_position(o,p);}
+void PhysicsLiveWorldTu15::set_presented_object_position(std::uint32_t o,Vec3 p,const void *journal) {
+    Impl::PublicCall active(*impl_);impl_->set_object_position(o,p,journal);
+}
 void PhysicsLiveWorldTu15::set_kill_volume_enabled(std::int16_t t,bool e){Impl::PublicCall active(*impl_);impl_->set_kill_volume_enabled(t,e);}
 bool PhysicsLiveWorldTu15::object_in_kill_volume(std::uint32_t o){Impl::PublicCall active(*impl_);return impl_->object_in_kill_volume(o);}
 bool PhysicsLiveWorldTu15::trigger_contains(std::size_t t,Vec3 p){Impl::PublicCall active(*impl_);return impl_->trigger_contains(t,p);}

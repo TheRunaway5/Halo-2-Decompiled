@@ -50,7 +50,7 @@ void put(SourcePhysicsContactMemory &m,unsigned p,unsigned v,unsigned size=4) {
 bool within(unsigned p,std::size_t n,unsigned start,std::size_t size) {
     return p>=start && std::uint64_t(p)+n<=std::uint64_t(start)+size;
 }
-struct PassBoundary {std::array<unsigned,6> arguments;};
+
 }
 struct SourceLensDrawFrameTu15::Impl final:SourcePhysicsContactMemory {
     struct Resource {
@@ -71,7 +71,7 @@ struct SourceLensDrawFrameTu15::Impl final:SourcePhysicsContactMemory {
     const SourceRuntimeMemory *expected_source{};
     Renderer *renderer{};
     RendererDeviceLease lease;
-    const std::thread::id thread=std::this_thread::get_id();
+    std::thread::id thread=std::this_thread::get_id();
     const std::shared_ptr<const int> identity=std::make_shared<const int>(0);
     std::uint64_t revision{};
     std::array<std::byte,0x74> camera{};
@@ -201,8 +201,8 @@ struct SourceLensDrawFrameTu15::Impl final:SourcePhysicsContactMemory {
         if(std::this_thread::get_id()!=thread || !renderer || !lease.valid())
             throw FormatError("Original lens drawing lacks its actual renderer/thread lease");
     }
-    void execute(SourceLensFrameWorldTu15 world,unsigned entry,SourcePhysicsWorldRuntimeAbi &abi) {
-        if(auto pass=source_execute_lens_draw(world.memory(),entry,abi,planning,domains,*this))throw PassBoundary{*pass};
+    SourceLensWorldPass execute(SourceLensFrameWorldTu15 world,unsigned entry,SourcePhysicsWorldRuntimeAbi &abi) {
+        return source_execute_lens_draw(world.memory(),entry,abi,planning,domains,*this);
     }
     void run(SourceLensFrameWorldTu15 world,unsigned entry,std::span<const unsigned> args={}) {
         auto abi=world.prepare_source_call(args);execute(world,entry,abi);
@@ -386,6 +386,18 @@ bool SourceLensDrawFrameTu15::rebind_ready_held(const PreparedRebind &prepared,c
         s.source!=&memory&&s.expected_source!=&memory;
 }
 Renderer *SourceLensDrawFrameTu15::renderer_owner() const noexcept {return impl_->renderer;}
+RendererDeviceLease::Use SourceLensDrawFrameTu15::acquire_initial_display() const {
+    const auto &s=*impl_;
+    s.check();
+    if(s.identity.use_count()!=1 || s.revision || s.active || s.planning || s.initialized ||
+       s.source || s.expected_source || s.views || s.fence || !s.draws.empty() || !s.domains.empty())
+        throw FormatError("Initial lens draw executor selection requires an unused bound owner");
+    return s.lease.acquire();
+}
+void SourceLensDrawFrameTu15::publish_initial_display(std::thread::id recipient) noexcept {
+    impl_->thread=recipient;
+    ++impl_->revision;
+}
 bool SourceLensDrawFrameTu15::accepts_source(const SourceRuntimeMemory &memory)const noexcept {
     return impl_->source==&memory||impl_->expected_source==&memory;
 }
@@ -427,12 +439,14 @@ std::vector<SourceLensDraw> SourceLensDrawFrameTu15::view(SourceLensFrameWorldTu
     // Whole13660 reads the actual published view type/mode and BL copied by
     //132B0 from the view record. Stop at its actual world-pass call, with all
     // arguments retained; no original2BCB0 result is invented.
-    auto gate=world.prepare_source_call();gate.gp[3]=word(*s.source,0x491e27,1);s.planning=true;
-    bool enabled{};
-    try{s.execute(world,0x13660,gate);throw FormatError("Original lens parent did not reach its world-pass handoff");}
-    catch(const PassBoundary &pass){enabled=(pass.arguments[2]&255u)!=0;s.planning=false;}
-    catch(...){s.planning=false;throw;}
-    if(!enabled)return {};
+    auto gate=world.prepare_source_call();gate.gp[3]=word(*s.source,0x491e27,1);
+    {
+        struct Reset { bool &flag; ~Reset(){flag=false;} } reset{s.planning};
+        s.planning=true;
+        const auto pass=s.execute(world,0x13660,gate);
+        if(!pass)throw FormatError("Original lens parent did not reach its world-pass handoff");
+        if(!((*pass)[2]&255u))return {};
+    }
     for(unsigned stage=0;stage<4;++stage)put(s.graphics,0x52dfa8+stage*4,0);
     s.run(world,0x1cf30);put(s.graphics,driver,fifo);
     const auto counter=word(*s.source,0x4f2d58);

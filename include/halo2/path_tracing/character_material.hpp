@@ -53,4 +53,17 @@ inline CharacterFinish character_finish(std::string_view name) {
 inline bool arbiter_finish(CharacterFinish finish) {
     return finish==CharacterFinish::Plate || finish==CharacterFinish::Cloth || finish==CharacterFinish::Flesh;
 }
+inline bool cinematic_clamped_texture(std::string_view name) {
+    return arbiter_finish(character_finish(name)) ||
+        name=="objects\\characters\\prophet\\shaders\\metal" ||
+        name=="objects\\characters\\dervish\\shaders\\dervish_nude_body" ||
+        name=="objects\\characters\\dervish\\shaders\\dervish_nude_brand";
+}
+inline bool cinematic_cutout(std::string_view name) {
+    return (name=="objects\\characters\\dervish\\shaders\\dervish_teeth" && character_pbr_enabled()) ||
+        name=="objects\\characters\\prophet\\shaders\\head_tendrils_and_teeth" ||
+        name=="objects\\characters\\jackal\\shaders\\jackal_teethandspikes" ||
+        name=="objects\\cinematics\\human\\medals\\shaders\\colonial_cross" ||
+        name=="objects\\vehicles\\banshee\\shaders\\banshee_torn";
+}
 }

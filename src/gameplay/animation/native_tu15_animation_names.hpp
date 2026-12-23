@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_search.hpp"
 // Boundary adapter for the animation names, 1D45A0
 // (native_tu15_animation_names_systems.hpp). Its callers and 1E5810 keep the
 // original ABI, which the adapter owns: EAX, ECX and EDX the first three
@@ -61,6 +62,16 @@ template<class State,class Lookup> struct Adapter : Port<State> {
         static constexpr std::uint32_t at[3]{0x1d45a5u,0x1d45aau,0x1d4628u};
         static constexpr unsigned saved[3]{ebx,ebp,edi};
         put(at[n],gp[saved[n]]);
+    }
+    bool lookup_definition(std::uint32_t data,std::uint32_t third,std::uint32_t offset,
+                           Kept &kept,std::uint32_t &entry) {
+        if(!native_frame_search::lookup(*this,this->gp,{data,third,logic::lookup_kind,0x1d4644u,offset}))
+            return false;
+        refresh(kept);
+        entry=this->gp[eax];
+        this->test32(entry);
+        if(entry)this->reached(Branch::found);
+        return true;
     }
     void pushing(std::uint32_t third,std::uint32_t tag) {                                              // PUSH 8; AND EAX,FFFF; PUSH EDX; SHL EAX,4
         auto &gp=this->gp;auto &fl=this->flags;

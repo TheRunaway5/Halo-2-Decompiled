@@ -42,10 +42,14 @@ template<class State> struct Query : Port<State> {
         if(a==Access::game){gp[ecx]=v;set_low_byte(gp[eax],this->flags.logic(0u,1));this->test32(v);this->reached(v?Branch::game_read:Branch::no_game);}
         else set_low_byte(gp[eax],v);
     }
-    void run() {
+    std::uint32_t evaluate() {
         Memory<Query> memory{*this};
         (void)logic::game_hold::held(memory);
-        this->ret(0x13f62fu,0);this->publish(0x13f62fu);
+        return 0x13f62fu;
+    }
+    void run() {
+        const auto pc=evaluate();
+        this->ret(pc,0);this->publish(pc);
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
 };

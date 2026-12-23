@@ -1,6 +1,7 @@
 #pragma once
 #include "halo2/model.hpp"
 #include "halo2/model_scale_reset.hpp"
+#include <memory>
 #include <optional>
 #include <span>
 
@@ -27,7 +28,10 @@ private:
     void capture(std::uint64_t,std::span<const Transform>,std::optional<Transform>,bool render);
     std::uint64_t tick_{},previous_tick_{};
     bool initialized_{},paired_{};
-    std::vector<Transform> previous_,current_;
+    // Published samples can finish on another executor after the next
+    // capture or a same-tick replacement. Copies lease immutable banks.
+    using Bank=std::vector<Transform>;
+    std::shared_ptr<const Bank> previous_,current_;
     std::optional<Transform> previous_frame_,current_frame_;
 };
 // Recover parent-local transforms from completed WORLD outputs, interpolate

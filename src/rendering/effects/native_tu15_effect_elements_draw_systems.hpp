@@ -82,7 +82,7 @@ template<class Memory,class Frame> void draw(Memory &memory,Frame &frame,Kept ke
         if(considered && !frame.always(memory.load16(flags_load,at(definition_address,definition::flags)))) {
             const auto bit=frame.cluster_bit(cluster);
             const auto visible=memory.load32(visible_load,globals::visible_clusters+4u*frame.cluster_word(cluster));
-            if(!frame.visible(visible,bit))considered=frame.drawn_anyway(kept);
+            if(!frame.visible(visible,bit))considered=frame.drawn_anyway(kept,cluster);
         }
         if(considered)considered=frame.parent_compared(memory.load32(parent_load,at(kept.held,element::parent)),kept.owner);
         if(considered)considered=frame.location_compared(memory.load32(location_load,at(kept.held,element::location)),kept.owner);

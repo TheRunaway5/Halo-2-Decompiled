@@ -24,6 +24,7 @@ RESUME=0x136ce5
 INPUTS=(UNIT,'include/halo2/native_tu15_model_draw_submission_kernel.hpp','src/rendering/native_tu15_model_draw_submission.hpp','tests/native_tu15_model_draw_submission_tests.cpp','tests/native_tu15_model_draw_submission_guards.inc','tools/validate_native_model_draw_submission_tu15.py','tools/native_model_draw_submission_replacements.py',
  'src/physics/runtime/native_tu15_raw_x87_scope.hpp','src/physics/runtime/native_tu15_mopp_ray_caller_frame.hpp','src/physics/runtime/native_tu15_required_owner_policy.hpp','src/physics/runtime/native_tu15_census_admission.hpp','src/physics/runtime/physics_contact_runtime_internal.hpp','src/physics/runtime/physics_world_runtime_internal.hpp','src/physics/runtime/physics_step_internal.hpp',
  'tools/native_bsp_admission_original.py','tools/native_geometry_visibility_original.py','tools/validate_native_tu15_prt_helpers.py','tools/observe_native_campaign_ai_vector_math_tu15.cpp')
+INPUTS+=('src/rendering/native_tu15_model_unit_push.hpp','include/halo2/detail/native_tu15_model_unit_stats.hpp')
 def digest(value):return hashlib.sha256(value.encode()).hexdigest()
 def prepare(scratch,require_binding=False):
     from generated_routine_ownership import function_bodies

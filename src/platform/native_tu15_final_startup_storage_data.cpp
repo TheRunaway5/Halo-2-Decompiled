@@ -13,10 +13,19 @@ void cold(SourceRuntimeMemory& memory, std::uint32_t address, std::size_t bytes)
 template<std::size_t N> void literal(SourceRuntimeMemory& memory, std::uint32_t address,
     const std::array<std::uint8_t, N>& values) {
     const auto bytes = std::as_bytes(std::span(values));
+    // Most constructor literals occupy a new range. Prove the complete
+    // gap in one topology query instead of throwing for each missing byte.
+    // A reservation or even a single shared byte takes the checked path.
+    if (memory.find_unowned_range(address, std::uint64_t(address) + N, N, 1)) {
+        memory.mount(address, bytes, SourceRuntimeMemory::Access::ReadOnly,
+            "TU1.5 final startup immutable constructor metadata");
+        return;
+    }
     // Some immutable operands/vtables already belong to earlier startup
     // declarations. Check their exact bytes/access; mount only uncovered
     // portions, without replacing an existing region or joining its lifetime.
     auto accessible = [&](std::uint32_t at, std::size_t count) {
+        if (count == 1 && memory.find_unowned_range(at, std::uint64_t(at) + 1, 1, 1)) return false;
         try { (void)memory.view(at, count); return true; }
         catch (const std::exception&) { return false; }
     };

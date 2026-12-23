@@ -33,6 +33,8 @@ FRONTEND_SCHEMA = "H2_NATIVE_FRONTEND_TEST_V1"
 FRONTEND_CAPABILITY = "mcc-native-frontend"
 FRONTEND_SCOPE = "mcc-native-title-menu"
 FRONTEND_MAP = "halo2/h2_maps_win64_dx11/mainmenu.map"
+FRONTEND_BANKS = ("halo2/h2_maps_win64_dx11/sounds_neutral.dat",
+                  "halo2/h2_maps_win64_dx11/textures.dat")
 FRONTEND_LOADING_PROFILE = "mcc-logo-glow-mcc-track-oneshot-v1"
 FRONTEND_H2EK_LOADING_PROFILE = "h2ek-logo-sweep-four-voice-v2"
 FRONTEND_H2EK_LOADING_FILES = {
@@ -60,7 +62,8 @@ class NativeTestOwnerChanged(ValueError):
         self.after_path = after_path
 
 
-def _file_digest(path, *, embedded=None, exact=None, readonly_literal=False, windows_adjacent=False):
+def _file_digest(path, *, embedded=None, exact=None, readonly_literal=False, windows_adjacent=False,
+                 with_identity=False):
     if path.is_symlink() or not path.is_file():
         raise ValueError("Native-test file has no direct owner")
     with path.open("rb") as stream:
@@ -85,7 +88,7 @@ def _file_digest(path, *, embedded=None, exact=None, readonly_literal=False, win
         after_fd, after_path = descriptor_identity(stream.fileno()), path_identity(path)
         if before != after_fd or before != after_path:
             raise NativeTestOwnerChanged(path, before, after_fd, after_path)
-    return digest
+    return (before, digest) if with_identity else digest
 
 
 def eos_worker_descriptor(runtime):
@@ -201,29 +204,30 @@ def _runtime_owner(root, runtime, *, frontend=False):
                 not isinstance(declaration, dict) or set(declaration) != {'path', 'sha256'} or
                 declaration.get('path') != AOT_PACKAGE_NAME):
             raise ValueError('Native AOT shader capability lacks its exact package declaration')
-        files = validate_native_package(directory, expected_sha256=_digest(declaration['sha256']),
-                                        executable=payload)['files']
-        complete = True
-    elif profile is None:
-        files = shaders["files"]
-        complete = (isinstance(files, dict) and len(files) >= 97 and
-                    {"world.vert.spv", "world.frag.spv", "hud.frag.spv"} <= files.keys())
+        # The AOT validator already hashes every direct file, checks the full
+        # inventory and rechecks identities after auditing the instructions.
+        validate_native_package(directory, expected_sha256=_digest(declaration['sha256']),
+                                executable=payload)
     else:
         files = shaders["files"]
-        complete = (profile == PROFILE and isinstance(files, dict) and REQUIRED_FILES <= files.keys())
-    if not complete:
-        raise ValueError("Native test requires its complete declared shader family")
-    actual = {p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file() or p.is_symlink()}
-    if actual != set(files):
-        raise ValueError("Native-test shader inventory changed")
-    for name, expected in files.items():
-        relative = PurePosixPath(name)
-        if (relative.is_absolute() or any(p in ("", ".", "..") for p in relative.parts) or
-                "\\" in name or str(relative) != name):
-            raise ValueError("Invalid native-test shader path")
-        path = directory / relative
-        if not path.resolve(strict=True).is_relative_to(directory) or _file_digest(path) != _digest(expected):
-            raise ValueError("Native-test shader bytes changed")
+        if profile is None:
+            complete = (isinstance(files, dict) and len(files) >= 97 and
+                        {"world.vert.spv", "world.frag.spv", "hud.frag.spv"} <= files.keys())
+        else:
+            complete = (profile == PROFILE and isinstance(files, dict) and REQUIRED_FILES <= files.keys())
+        if not complete:
+            raise ValueError("Native test requires its complete declared shader family")
+        actual = {p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file() or p.is_symlink()}
+        if actual != set(files):
+            raise ValueError("Native-test shader inventory changed")
+        for name, expected in files.items():
+            relative = PurePosixPath(name)
+            if (relative.is_absolute() or any(p in ("", ".", "..") for p in relative.parts) or
+                    "\\" in name or str(relative) != name):
+                raise ValueError("Invalid native-test shader path")
+            path = directory / relative
+            if not path.resolve(strict=True).is_relative_to(directory) or _file_digest(path) != _digest(expected):
+                raise ValueError("Native-test shader bytes changed")
     # An exact executable hash carries the validation authority; this additional
     # path check prevents accidentally treating adjacent shaders as its actual
     # compiled default. No command-line override bypasses the runtime's guard.
@@ -275,7 +279,17 @@ def _frontend_contract(report):
                 allowed_presentation=allowed, owned_prompt_files=owned_prompts)
 
 
-def _check(root, runtime, cache, *, frontend=False, owner=None):
+def prefetch_frontend_banks(cache, pool):
+    """Hash only the two mandatory large banks while the launcher audits shaders."""
+    def read(path):
+        if not path.resolve(strict=True).is_relative_to(cache):
+            raise ValueError("Frontend resource escaped its MCC cache")
+        return _file_digest(path, with_identity=True)
+
+    return {cache / name: pool.submit(read, cache / name) for name in FRONTEND_BANKS}
+
+
+def _check(root, runtime, cache, *, frontend=False, owner=None, pending_banks=None):
     root, cache = Path(root).resolve(), Path(cache)
     if cache.is_symlink():
         raise ValueError("Native-test cache cannot be a symlink")
@@ -334,10 +348,8 @@ def _check(root, runtime, cache, *, frontend=False, owner=None):
         resources = report["resources"]
         loading_files = contract["loading_files"]
         allowed_presentation = contract["allowed_presentation"]
-        required = {"halo2/h2_maps_win64_dx11/shared.map",
-                    "halo2/h2_maps_win64_dx11/textures.dat",
-                    "halo2/h2_maps_win64_dx11/sounds_neutral.dat",
-                    "halo2/h2_fonts/font_table.txt"}
+        required = {"halo2/h2_maps_win64_dx11/shared.map", "halo2/h2_fonts/font_table.txt",
+                    *FRONTEND_BANKS}
         required.update(loading_files)
         required.update(contract['owned_prompt_files'])
         if (cache / 'frontend-map-bindings.json').exists() or (cache / 'frontend-map-bindings.json').is_symlink():
@@ -363,7 +375,17 @@ def _check(root, runtime, cache, *, frontend=False, owner=None):
                     any(part in (".", "..") for part in relative.parts)):
                 raise ValueError("Frontend resource escaped its MCC cache")
             path = cache / name
-            if not path.resolve(strict=True).is_relative_to(cache) or _file_digest(path) != _digest(expected):
+            if not path.resolve(strict=True).is_relative_to(cache):
+                raise ValueError("Frontend resource escaped its MCC cache")
+            if pending_banks and path in pending_banks:
+                # A finished read is usable only for this check and this same
+                # file. Recheck after waiting, including replacements by links.
+                identity, digest = pending_banks[path].result()
+                if path.is_symlink() or path_identity(path) != identity:
+                    raise ValueError("Frontend MCC resource changed during validation")
+            else:
+                digest = _file_digest(path)
+            if digest != _digest(expected):
                 raise ValueError("Frontend MCC resource changed")
         if ((cache_capability.exists() or cache_capability.is_symlink()) != (cache_capability_pin is not None) or
                 (cache_capability_pin is not None and _file_digest(cache_capability) != cache_capability_pin)):

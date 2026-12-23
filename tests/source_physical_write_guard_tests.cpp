@@ -1,4 +1,5 @@
 #include "halo2/source_runtime_host_physical_memory.hpp"
+#include "halo2/detail/source_runtime_physical_guard.hpp"
 #include "halo2/source_runtime_write_protection.hpp"
 #include <array>
 #include <chrono>
@@ -32,6 +33,10 @@ int main(int argc,char **)try {
     const std::array value{std::byte{0xa7}};
     std::size_t observed{};int owner;
     source_runtime_register_write_observer(memory,&owner,[&](auto,auto){++observed;});
+    // Claim the executor's registry slot before counting physical-policy
+    // mutexes. This validates the first span without writing or notifying.
+    memory.validate_mutable_view(0x1000u,value.size());
+    check(!observed,"Address validation notified the store observer");
     const auto begin=std::chrono::steady_clock::now();
     count_mutexes=true;
     constexpr unsigned stores=2000000;
@@ -55,8 +60,53 @@ int main(int argc,char **)try {
     check(memory.view(base+4096,1)[0]==value[0],"Writable physical page changed");
     physical.protect(base,4096,4);memory.write(base,value);
     source_runtime_unregister_write_observer(memory,&owner);
+    // Prime the ordinary dispatch and change the page mirror without
+    // replacing the guard. A cached success is never a future permission.
+    SourceRuntimeWriteSerial serial(memory);
+    for(unsigned n=0;n<24;++n) {
+        const auto address=base+(n%3u)*4096u;
+        const std::array input{std::byte(n+1),std::byte{0x27},std::byte{0xb3},std::byte{0xe0}};
+        const auto previous=serial.load();
+        if(!memory.try_callback_free_write(address,input))memory.write(address,input);
+        check(serial.load()==previous+1,"Physical store lost or doubled its write count");
+        physical.protect(address,4096,2);
+        check(!memory.try_callback_free_write(address,value),"Warm physical write missed a protected page");
+        rejected([&]{memory.write(address,value);});
+        if(address!=base) {
+            const auto prior=memory.view(address-1,1)[0];
+            rejected([&]{memory.write(address-1,crossing);});
+            check(memory.view(address-1,1)[0]==prior,"Cross-page rejection changed a writable prefix");
+        }
+        check(serial.load()==previous+1 && memory.view(address,1)[0]==input[0],
+            "Rejected physical store changed the serial or memory");
+        physical.protect(address,4096,4);
+    }
+    // Arbitrary guards, even with the same inert range as the real
+    // physical policy, always execute in their original dispatch order.
+    std::size_t guarded{};
+    source_runtime_register_write_guard(memory,&owner,[&](auto,auto){++guarded;},0x80000000ull);
+    for(unsigned i=0;i<4;++i) {
+        check(!memory.try_callback_free_write(base,value),"Physical dispatch ignored another guard");
+        memory.write(base,value);
+    }
+    source_runtime_unregister_write_guard(memory,&owner);
+    check(guarded==4,"Ordinary guard count changed on a physical store");
+    // Simulate the independent CPU bitmap owner sharing the upper half.
+    auto bitmap=std::make_shared<detail::PhysicalProtection>();
+    source_runtime_register_write_guard(memory,&owner,detail::PhysicalWriteGuard{bitmap,false},0x80000000ull);
+    memory.write(base,value);
+    bitmap->mark(base,true);
+    check(!memory.try_callback_free_write(base,value),"Second physical owner was skipped");
+    rejected([&]{memory.write(base,value);});
+    bitmap->mark(base,false);
+    physical.protect(base,4096,2);
+    rejected([&]{memory.write(base,value);});
+    physical.protect(base,4096,4);
+    memory.write(base,value);
+    source_runtime_unregister_write_guard(memory,&owner);
     std::cout<<"stores="<<stores<<" elapsed_ms="<<elapsed<<" ordinary_physical_mutex_locks="<<mutexes<<'\n';
-    check(!mutexes,"Ordinary translated writes still acquire the physical-page protection mutex");
+    if(argc>1)check(mutexes==stores,"All-ranges control did not observe one physical mutex per store");
+    else check(!mutexes,"Ordinary translated writes still acquire the physical-page protection mutex");
     std::cout<<"PASS physical guards, native aliases, boundary rejection, unchanged ordinary permissions and observers\n";
     return 0;
 }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}

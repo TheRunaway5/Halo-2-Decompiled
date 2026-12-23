@@ -1,6 +1,8 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "gameplay/weapons/native_tu15_weapon_reload.hpp"
+#include "physics/runtime/native_tu15_frame_wake_chain.hpp"
 
 namespace halo2::native_tu15_weapon_body_animation_channels {
 using native_tu15_weapon_reload::Frame;
@@ -41,9 +43,11 @@ void channel_transition_allowed(State& state, Descriptor&& descriptor) {
             frame.at(0x1cf5c8u); animation = flags.logic(animation & 0xffffu,4);
             frame.at(0x1cf5ceu); animation = flags.shift(animation,4,4);
             animation = frame.read(0x1cf5d1u,animation + result + row_body);
-            frame.push(0x1cf5d5u,argument);
-            frame.at(0x1cf5d6u); argument = animation;
-            frame.child(0x1cf5d8u,0x1cf5ddu,descriptor);
+            if (!native_frame_descriptor_nodes::invoke(state, frame.gp, flags, {animation, argument, 0x1cf5ddu})) {
+                frame.push(0x1cf5d5u,argument);
+                frame.at(0x1cf5d6u); argument = animation;
+                frame.child(0x1cf5d8u,0x1cf5ddu,descriptor);
+            }
             state.set(eax,frame.read(0x1cf5ddu,result + 0x18u,1),1);
             frame.at(0x1cf5e0u); state.set(eax,~result,1);
             frame.at(0x1cf5e2u); state.set(eax,flags.logic(result & 1u,1),1);
@@ -94,7 +98,8 @@ void apply_transition(State& state, Update&& update, Mark&& mark) {
             frame.push(0xbc3ebu,model);
             frame.child(0xbc3ecu,0xbc3f1u,update);
             frame.at(0xbc3f1u); value = object;
-            frame.child(0xbc3f3u,0xbc3f8u,mark);
+            if (!native_frame_wake_chain::transfer_live(state, 0xbc3f3u, 0xbc3f8u, value))
+                frame.child(0xbc3f3u,0xbc3f8u,mark);
         }
     }
     frame.finish(0xbc3f8u,4);

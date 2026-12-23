@@ -24,10 +24,10 @@ struct Fixture {
     std::map<std::uint32_t,Tag> names;std::map<std::uint32_t,unsigned> frames;
     std::map<std::uint32_t,std::string> strings;
     std::vector<std::pair<std::uint32_t,std::vector<std::byte>>> regions;
-    explicit Fixture(const Json& input):shader(tag(input.at("shader"))),source_stem(tag(input.at("source_mcc_stem"))),
+    Fixture(const Json& input,const Json& counts):shader(tag(input.at("shader"))),source_stem(tag(input.at("source_mcc_stem"))),
         native_stem(tag(input.at("native_stem"))),payload_name(input.at("native_payload_name")),payload(unhex(input.at("native_payload_hex"))) {
         for(const auto& value:input.at("namespace")){auto t=tag(value);names.emplace(t.datum,std::move(t));}
-        for(const auto& [id,count]:input.at("bitmap_frame_counts").items())frames.emplace(std::stoul(id),count.get<unsigned>());
+        for(const auto& [id,count]:counts.items())frames.emplace(std::stoul(id),count.get<unsigned>());
         for(const auto& [id,text]:input.at("string_ids").items())strings.emplace(std::stoul(id),text.get<std::string>());
         for(const auto& region:input.at("regions"))regions.emplace_back(region.at(0),unhex(region.at(1)));
     }
@@ -50,10 +50,12 @@ struct Fixture {
 }
 int main(int argc,char**argv)try {
     need(argc==2,"Expected literal shared character fixture");std::ifstream input(argv[1]);const auto fixture=Json::parse(input);
-    need(fixture.at("schema")=="H2_MCC_CHARACTER_SHARED_FIXTURE_V1"&&fixture.at("cases").size()==97,"Character fixture census changed");
+    need(fixture.at("schema")=="H2_MCC_CHARACTER_SHARED_FIXTURE_V2"&&fixture.at("cases").size()==101,"Character fixture census changed");
+    const auto& counts=fixture.at("bitmap_frame_counts");
+    need(counts.size()==788,"Character bitmap frame census changed");
     unsigned rejects=0,banks_checked=0,curves_checked=0,words_checked=0;unsigned null_roles=0,named_null_controls=0,range_controls=0,nonzero_ranges=0;
     for(const auto& row:fixture.at("cases")) {
-        Fixture value(row);const auto result=value.run();need(bool(result),"Actual shared character source was not admitted: "+value.shader.name);
+        Fixture value(row,counts);const auto result=value.run();need(bool(result),"Actual shared character source was not admitted: "+value.shader.name);
         const Bytes out(result->bytes);const auto pp=out.u32(36);std::set<unsigned> pointer_fields;
         for(const auto& [field,target]:result->pointers)need(pointer_fields.insert(field).second&&target<result->bytes.size()&&out.u32(field)==target,"Character pointer ownership changed");
         need(out.u32(32)==1,"Character native platform count changed");
@@ -127,7 +129,7 @@ int main(int argc,char**argv)try {
         {auto bad=value;bad.native_stem.size+=1;bad.names[bad.native_stem.datum]=bad.native_stem;fail(bad,"Wrong native allocation extent admitted");}
         {auto same=value;same.shader.name="unrelated-authored-instance-name";same.names[same.shader.datum]=same.shader;need(bool(same.run()),"Character setup was replaced by material-name aliasing");}
     }
-    need(null_roles==15&&named_null_controls>3,"Actual paired NULL semantic controls missing");
+    need(null_roles==16&&named_null_controls>3,"Actual paired NULL semantic controls missing");
     need(nonzero_ranges>=2&&range_controls>0,"Actual semantic range controls missing");
     const Json report={{"nonzero_ranges",nonzero_ranges},{"range_controls",range_controls},{"null_roles",null_roles},{"named_null_controls",named_null_controls},{"passed",true},{"profiles",fixture.at("cases").size()},{"complete_banks",banks_checked},{"authored_curves",curves_checked},{"exact_words",words_checked},{"strict_rejections",rejects}};
     std::cout<<report.dump()<<'\n';return 0;

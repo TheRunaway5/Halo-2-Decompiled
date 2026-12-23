@@ -64,19 +64,25 @@ int main() try {
             if (!std::cin) throw std::runtime_error("Truncated native PRT bank");
         }
         std::vector<SourcePhysicsContactRecordStore> stores;
-        SourcePhysicsContactRecordObserver observer = [&](const auto& event) { stores.push_back(event); };
+        std::uint32_t position{};
+        SourcePhysicsContactRecordObserver observer = [&](const auto& event) {
+            if(position!=event.instruction)throw std::runtime_error("Lighting cache published a stale store cursor");
+            stores.push_back(event);
+        };
         unsigned instructions{};
         SourcePhysicsWorldRuntimeServices services;
         services.instruction = [&](auto) { ++instructions; };
+        constexpr std::array service_sites{0x38846eu,0x21f590u,0x33b595u};
+        services.instruction_cursor={&position,nullptr,nullptr,service_sites,std::this_thread::get_id(),
+            &services.instruction.target_type(),true,true};
         unsigned residual_instructions{};
         unsigned slot_calls{},slot_instructions{},datum_calls{},datum_instructions{};
         services.required_owner=[&](auto& m,const auto& call,auto& child,const auto& observer) {
             SourcePhysicsWorldRuntimeServices owners;
-            std::uint32_t child_pc{};constexpr std::array service_sites{0x38846eu,0x21f590u,0x33b595u};
             owners.instruction=[&](auto){++residual_instructions;if(call.target==0x16ea60u)++slot_instructions;if(call.target==0x16e6a0u)++datum_instructions;};
             // This collector only appends completed stores. Reuse the exact
             // production cursor protocol; unknown observers stay literal.
-            owners.instruction_cursor={&child_pc,nullptr,nullptr,service_sites,std::this_thread::get_id(),
+            owners.instruction_cursor={&position,nullptr,nullptr,service_sites,std::this_thread::get_id(),
                 &owners.instruction.target_type(),true,true};
             if(call.target==0x16e6a0u) {
                 ++datum_calls;

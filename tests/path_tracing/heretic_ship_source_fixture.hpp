@@ -17,12 +17,17 @@ inline nlohmann::json heretic_ship_source_fixture(const halo2::Cache& cache) {
         auto neutral=material;
         neutral.source_surface_material=Finish::Unknown;
         const auto legacy=pt::material_response(neutral);
+        auto texture=legacy.texture;texture[3]|=pt::cinematic_pbr_flag;
+        if(const auto* pass=pt::reflection_pass(material);pass && pass->forward_vertex==6)
+            texture[3]|=pt::destination_alpha_flag;
+        const float polished=expected==Finish::Metal?.29f:expected==Finish::CoatedMetal?.235f:
+            expected==Finish::Lens?.105f:.76f;
         if(material.source_surface_material!=expected || response.response[0]!=profile.roughness ||
             response.detail[2]!=pt::pack_surface_material_response(profile,profile) ||
-            std::bit_cast<float>(response.detail[3])!=profile.roughness ||
-            !reflection_finish_matches(legacy,response,profile) ||
+            std::bit_cast<float>(response.detail[3])!=polished ||
+            !cinematic_reflection_matches(material,legacy,response,profile) ||
             response.base!=legacy.base || response.glancing_tint!=legacy.glancing_tint ||
-            response.emission!=legacy.emission || response.texture!=legacy.texture)
+            response.emission!=legacy.emission || response.texture!=texture)
             throw FormatError("The Heretic ship finish lost its response or changed authored appearance: "+material.name);
         return response;
     };

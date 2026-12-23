@@ -81,8 +81,8 @@ inline constexpr std::array<std::uint32_t,77> pervertex_detail_words{
     0x1011e800u,0x00000000u,0x0080a01bu,0x65fe1bfcu,
     0x3070e818u,0x00000000u,0x0081601bu,0xc5fe2868u,
     0x3070e801u};
-// Exact capital_ship_a/b dynamic-lighting body. Only oT0/oT1 are admitted
-// as unlit2D operands; the remaining outputs belong to native lighting.
+// The dynamic-detail body also carries the bump alpha cutout in oT2.
+// oT3 belongs to native lighting.
 inline constexpr std::array<std::uint32_t,105> dynamic_detail_words{
     0x001a2078u,0x00000000u,0x0060e01au,0x7c001468u,
     0x2e500000u,0x00000000u,0x00a3691au,0xbc349000u,
@@ -136,7 +136,7 @@ inline std::optional<UnlitUv> completed_unlit_uv(UnlitUvFamily family,
     const auto& c20=transforms[2];
     if(result.family==UnlitUvFamily::Texture) {
         result.stages[2]={c20[0],c20[1],0,0};result.stages[3]={c20[2],c20[3],0,0};
-    }else if(result.family==UnlitUvFamily::LightmapDetail) {
+    }else if(result.family==UnlitUvFamily::LightmapDetail || result.family==UnlitUvFamily::DynamicDetail) {
         result.stages[2]=c20;result.stages[3]={0,0,0,0};
     }else {
         result.stages[2]=result.stages[3]={0,0,0,0};

@@ -70,6 +70,19 @@ inline std::uint32_t pc(Phase phase) {
     }
     throw std::runtime_error("Unknown typed datum allocation phase");
 }
+// A virtual write may activate a previously empty observer. Its first
+// delivered store then has no "before" bytes, as in the ordinary path.
+inline void write_unobserved(SourcePhysicsContactMemory &memory,const SourcePhysicsContactRecordObserver &observe,
+    SourcePhysicsContactRecordStore &event,std::uint32_t site,std::uint32_t address,std::uint32_t value,unsigned bytes) {
+    std::array<std::byte,4> storage{};
+    for(unsigned n=0;n<bytes;++n)storage[n]=std::byte(value>>(n*8u));
+    memory.write(address,std::span(storage).first(bytes));
+    if(observe)event={site,address,{},std::vector<std::byte>(storage.begin(),storage.begin()+bytes)};
+}
+// Only a private packet, inaccessible to memory callbacks, can defer
+// register materialization. Keep each cursor step and publish on observed
+// writes, the first interrupted operation and completion.
+template<bool PrivatePacket = false>
 struct Access {
     SourcePhysicsContactMemory&memory;
     std::array<std::uint32_t,8>&gp;
@@ -134,16 +147,20 @@ struct Access {
         flags=(entry_flags&~0x8d5u)|arithmetic;
     }
     std::uint32_t read(Phase next,const Data&s,std::uint32_t address,unsigned bytes) {
-        at(next,s);publish();std::array<std::byte,4>storage{};memory.read(address,std::span(storage).first(bytes));std::uint32_t value{};
+        at(next,s);if(!PrivatePacket || observe)publish();
+        std::array<std::byte,4>storage{};memory.read(address,std::span(storage).first(bytes));std::uint32_t value{};
         for(unsigned n=0;n<bytes;++n)value|=std::to_integer<unsigned>(storage[n])<<(n*8u);return value;
     }
     void write(Phase next,const Data&s,std::uint32_t address,std::uint32_t value,unsigned bytes,std::uint32_t before,bool known) {
-        at(next,s);publish();event={pc(next),address,{},std::vector<std::byte>(bytes)};
+        at(next,s);if(!PrivatePacket || observe)publish();
+        if(!observe)return write_unobserved(memory,observe,event,pc(next),address,value,bytes);
+        event={pc(next),address,{},std::vector<std::byte>(bytes)};
         if(observe){event.before.resize(bytes);if(known)for(unsigned n=0;n<bytes;++n)event.before[n]=std::byte(before>>(n*8u));else memory.read(address,event.before);}
         for(unsigned n=0;n<bytes;++n)event.written[n]=std::byte(value>>(n*8u));memory.write(address,event.written);
     }
     void complete(Phase next,const Data&s){at(next,s,true);if(observe){publish();observe(event);}}
 };
+template<bool PrivatePacket = false>
 inline bool try_native(SourcePhysicsContactMemory&memory,std::array<std::uint32_t,8>&gp,
     std::uint32_t&flags,const SourcePhysicsWorldRuntimeServices&services,const SourcePhysicsContactRecordObserver&observe) {
 #if !(defined(__i386__) || defined(__x86_64__)) || defined(_MSC_VER)
@@ -153,7 +170,15 @@ inline bool try_native(SourcePhysicsContactMemory&memory,std::array<std::uint32_
     const auto entry=gp;const auto entry_flags=flags;std::uint32_t*position=services.instruction?services.instruction_cursor.position:nullptr;
     const auto at=[&](std::uint32_t value){if(position)*position=value;};
     const auto push=[&](std::uint32_t site,std::uint32_t value){
-        at(site);const auto target=gp[4]-4u;SourcePhysicsContactRecordStore event{site,target,{},std::vector<std::byte>(4)};
+        at(site);const auto target=gp[4]-4u;
+        if(!observe){
+            SourcePhysicsContactRecordStore event{};
+            write_unobserved(memory,observe,event,site,target,value,4u);
+            gp[4]=target;
+            if(observe)observe(event);
+            return;
+        }
+        SourcePhysicsContactRecordStore event{site,target,{},std::vector<std::byte>(4)};
         if(observe){event.before.resize(4);memory.read(target,event.before);}
         for(unsigned n=0;n<4;++n)event.written[n]=std::byte(value>>(n*8u));memory.write(target,event.written);gp[4]=target;if(observe)observe(event);
     };
@@ -162,7 +187,7 @@ inline bool try_native(SourcePhysicsContactMemory&memory,std::array<std::uint32_
     at(0x16e6a3u);gp[6]=native_effect_slot_scan_detail::word(memory,gp[2]+0x34u);push(0x16e6a6u,gp[7]);
     at(0x16e6a7u);gp[7]=native_effect_slot_scan_detail::word(memory,gp[2]+0x38u);
     Data data;data.pool=gp[2];data.cursor=gp[6];data.extent=gp[7];
-    Access access{memory,gp,flags,observe,entry,entry_flags,position};
+    Access<PrivatePacket> access{memory,gp,flags,observe,entry,entry_flags,position};
     try{native_tu15_allocate_datum(access,data,(flags&0x400u)!=0);access.at(Phase::finished,data);access.publish();}
     catch(...){access.publish();throw;}
     gp[7]=pop(0x16e75cu);gp[6]=pop(0x16e75du);gp[5]=pop(0x16e75eu);gp[3]=pop(0x16e75fu);pop(0x16e760u);return true;

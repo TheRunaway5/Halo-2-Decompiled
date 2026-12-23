@@ -84,6 +84,7 @@ public:
     std::optional<std::vector<Transform>> solved_nodes;
     std::optional<SourceModelRegionBank> source_model_regions;
     std::uint32_t attachment_parent=null_datum;
+    bool forge_copy{};
   };
   SceneObjects(const LevelContent &, std::size_t bsp,
                std::optional<SourceSceneGameContext> = {},
@@ -105,6 +106,10 @@ public:
   std::uint32_t adopt_source_placement(std::size_t placement,std::uint32_t handle,std::uint64_t tick=0) {
     if(handle==null_datum)throw FormatError("Netgame adoption requires an actual source generation");
     return place(placement,tick,SourceScenarioBirth::runtime,null_datum,handle);
+  }
+  std::uint32_t adopt_forge_placement(std::size_t placement, std::uint32_t handle,
+      std::uint64_t tick, std::uint32_t attachment_parent = null_datum) {
+    return place(placement, tick, SourceScenarioBirth::runtime, attachment_parent, handle, true);
   }
   void destroy(std::uint32_t handle);
   // Source deletion has already retired this full generation. Remove only
@@ -133,6 +138,9 @@ public:
   // or slot replacement policy advances these borrowed shader inputs.
   void publish_source_function_samples(const std::map<std::pair<std::uint32_t,std::uint32_t>,float> &);
   const std::vector<Object> &objects() const { return objects_; }
+  // Quiescent display replica. Retain solved nodes and full generation keys.
+  // No native object factory, trigger callback or lifetime pool is borrowed.
+  SceneObjects presentation_copy() const;
   const NativeObjectLifetimes &object_lifetimes() const;
   bool contains(const TriggerVolume &, Vec3 center) const;
   bool retains(int previous_bsp, int next_bsp, Vec3 center) const;
@@ -180,6 +188,8 @@ public:
 
 private:
   friend class Simulation;
+  struct DisplayCopy {};
+  SceneObjects(const SceneObjects&,DisplayCopy);
   struct AuthorityCalls {
     std::size_t depth{};
     std::uint64_t mutations{};
@@ -216,7 +226,7 @@ private:
   std::uint32_t place(std::size_t, std::uint64_t creation_tick = 0,
                       SourceScenarioBirth = SourceScenarioBirth::runtime,
                       std::uint32_t attachment_parent = null_datum,
-                      std::uint32_t existing = null_datum);
+                      std::uint32_t existing = null_datum, bool forge_copy = false);
 };
 class Presentation {
 public:

@@ -452,6 +452,9 @@ struct MultiplayerState {
 void observe_multiplayer_first_person(FirstPersonViewBinding &,
     const MultiplayerState::Player &,const FirstPersonBindingDefinition &);
 class MultiplayerMatch;
+struct ForgeVariant;
+struct ForgeObject;
+class ForgeWorld;
 class MultiplayerObjectRuntime;
 class SourceRuntimeResourcePreparation;
 class NativeLagCompensation;
@@ -635,6 +638,12 @@ public:
   // animation clock. Presentation can sample that interval after action selection.
   const FirstPersonViewBinding &first_person_clock_origin(unsigned view) const { return first_person_clock_origins_.at(view); }
   MultiplayerState state() const;
+  void apply_forge(const ForgeVariant &, bool respawn, std::optional<Spawn> test_start = {});
+  void forge_test_player(unsigned slot, std::optional<Spawn> start = {});
+  std::uint32_t forge_copy_handle(unsigned id) const;
+  std::span<const ForgeObject> forge_moving() const;
+  std::span<const unsigned> forge_broken() const;
+  void forge_move_replica(std::span<const ForgeObject>, std::span<const unsigned> broken = {});
   bool finished() const { return finished_; }
   const Simulation &simulation() const { return simulation_; }
   void run_script(const std::string &name) {
@@ -675,6 +684,12 @@ public:
     if(!source_replica_)throw FormatError("A local authority cannot export a display replica checkpoint");
     authority_calls_.capture();return simulation_.replica_checkpoint(origin);
   }
+  // Recorded snapshots use the same replica owners, but have no live
+  // connection receipt and can never satisfy online continuity proofs.
+  Simulation::ReplicaCheckpoint theater_replica_checkpoint(const MultiplayerState &state)const {
+    if(!source_replica_)throw FormatError("A local authority cannot export a Theater replica checkpoint");
+    authority_calls_.capture();return simulation_.capture_replica(state,nullptr);
+  }
   bool owns_replica_checkpoint(const Simulation::ReplicaCheckpoint &saved)const noexcept {
     return simulation_.owns_replica_checkpoint(saved);
   }
@@ -692,6 +707,8 @@ public:
 private:
   std::array<const std::uint64_t *,2> execution_call_counters()const;
   friend class SourceMatchAuthority;
+  std::shared_ptr<ForgeWorld> forge_;
+  void publish_forge_collision();
   mutable NativeAuthorityBoundary authority_calls_;
   AuthorityDigest authority_configuration()const;
   std::uint32_t authority_service_roles()const;
@@ -850,6 +867,10 @@ private:
   std::unique_ptr<NativeLagCompensation> make_lag_compensation(NetcodeMode,bool attach)const;
 };
 struct MultiplayerOptions {
+  // Local map variants are independent of the gametype. Never advertised to peers.
+  unsigned forge_slot{};
+  bool forge_edit{};
+  std::shared_ptr<const ForgeVariant> forge_variant;
   // A synchronous native session load can initialize this actual world once.
   // Runtime validates the request and reuses its Cache, Match and local roster.
   std::shared_ptr<class MultiplayerPreparedWorld> prepared_world;

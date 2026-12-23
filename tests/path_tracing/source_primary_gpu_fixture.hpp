@@ -1,5 +1,6 @@
 #pragma once
 #include "halo2/path_tracing/color_guide.hpp"
+#include "halo2/path_tracing/heretic_material.hpp"
 #include "halo2/path_tracing/material_alias.hpp"
 #include "halo2/path_tracing/source_ambient.hpp"
 
@@ -360,6 +361,75 @@ int source_primary_gpu(const std::filesystem::path& shaders) {
     require(std::abs(mean(tinted,0)-64.f*irradiance)<1.1f && std::abs(mean(tinted,1)-255.f*irradiance)<1.1f &&
         std::abs(mean(tinted,2)-(255.f+(128.f-255.f)*(128.f/255.f))*irradiance)<1.1f,
         "NPC surface resolve lost its per-channel paint mask or completed owner tint");
+    // The dynamic head shader can mute destination alpha (C24.a=0).
+    // The original face gloss must still change the skin lobe in both
+    // primary paths while preserving the combiner's final alpha.
+    auto head=painted;
+    head.name="objects\\characters\\lord_hood\\shaders\\head_lord_hood";
+    head.source_surface_material=SourceSurfaceMaterial::Skin;
+    head.specular_brightness=1.f;
+    head.passes[0].name="shaders\\shader_passes\\lightmap\\lightmap_tex_detail";
+    head.passes[0].implementation=2;head.passes[0].pixel_externs.clear();
+    head.forward_program.words=pt::surface_detail::dynamic_detail;
+    head.forward_program.words[24]=0;
+    head.bump=solid_texture({128,128,255,255});
+    head.detail=solid_texture({128,128,128,255});
+    WorldMaterialUniform faceUniform{};
+    faceUniform.forward_transforms=head.forward_transforms;
+    faceUniform.program=head.forward_program.words;
+    faceUniform=pt::source_ambient_uniform(faceUniform,faceUniform);
+    std::memcpy(gpu.uniform.mapped,&faceUniform,sizeof(faceUniform));
+    gpu.primary_color({.5f,.5f,.5f,1},1);
+    gpu.primary_color({.5f,.5f,1,1},2);
+    std::vector<Vertex> cheek;
+    quad(cheek,-1,-1,1,1,.5f,{0,0,-1},0);
+    for(auto& v:cheek){v.tangent={1,0,0};v.binormal={0,1,0};}
+    pt::Light key;key.direction=Vec3{0,0,-1};key.color={1,1,1};
+    auto faceScene=pt::build_scene(cheek,std::span(&head,1),std::span(&key,1));
+    require(faceScene.materials[0].glancing_tint[3]==float(pt::ModelFinish::HumanFace) &&
+            faceScene.uniform().transport[2]==1,"Face or single sun was not qualified");
+    for(bool filtered:{false,true}) {
+        gpu.primary_color({.04f,.04f,.04f,0});
+        const auto dry=gpu.draw(faceScene,cheek,{},Camera{},~0u,false,filtered,&black);
+        gpu.primary_color({.04f,.04f,.04f,1});
+        const auto wet=gpu.draw(faceScene,cheek,{},Camera{},~0u,false,filtered,&black);
+        require(mean(wet,0,30,34,30,34)>mean(dry,0,30,34,30,34)+6 &&
+                mean(wet,3)==0 && mean(dry,3)==0,"Head lost independent gloss or changed coverage");
+    }
+    // The same source bars at one and four pixels per texel. Only the
+    // magnified version should gain a small amount of local contrast.
+    std::vector<std::uint8_t> bars(width*height*4);
+    for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x) {
+        auto* texel=&bars[(y*width+x)*4];
+        texel[0]=texel[1]=texel[2]=x%2?80:112;
+    }
+    gpu.primary_texture(bars);
+    auto closeCheek=cheek;
+    for(auto& v:closeCheek){v.uv.x*=.25f;v.uv.y*=.25f;}
+    const auto nativeSize=gpu.draw(faceScene,cheek,{},Camera{},~0u,false,true,&black);
+    const auto enlarged=gpu.draw(faceScene,closeCheek,{},Camera{},~0u,false,true,&black);
+    const auto delta=(mean(enlarged,0,33,35)-mean(enlarged,0,37,39))-
+                     (mean(nativeSize,0,32,33)-mean(nativeSize,0,33,34));
+    require(delta>4 && delta<17,"Face contrast recovery was inactive or overshot its bounds");
+    // Alternating tangent-space normals on a surface smaller than the
+    // diffusion profile keep their full-resolution response to the sun.
+    std::vector<std::uint8_t> ridges(width*height*4);
+    for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x) {
+        auto* texel=&ridges[(y*width+x)*4];
+        texel[0]=128;texel[1]=x%2?89:166;texel[2]=249;texel[3]=255;
+    }
+    gpu.primary_color({.5f,.5f,.5f,0});gpu.primary_texture(ridges,2);
+    key.direction=Vec3{.8f,0,-.6f};
+    Camera nearFace;nearFace.matrix[0]=nearFace.matrix[5]=100;
+    for(auto& v:cheek){v.position.x*=.01f;v.position.y*=.01f;}
+    pt::update_geometry(faceScene,cheek,std::span(&key,1));
+    for(bool filtered:{false,true}) {
+        const auto relief=gpu.draw(faceScene,cheek,{},nearFace,~0u,false,filtered,&black);
+        require(mean(relief,0,30,31)>mean(relief,0,31,32)+22,"Skin diffusion erased facial relief");
+    }
+    const std::array twoSuns{key,key};
+    pt::update_geometry(faceScene,cheek,twoSuns);
+    require(faceScene.uniform().transport[2]==0,"Multiple sun directions shared face visibility");
     require(gpu.validation_errors.load()==0,"Primary source baseline fixture reported Vulkan errors");
     std::cout<<"Primary source baseline: maximum_byte_error="<<error<<'\n';return 0;
 }

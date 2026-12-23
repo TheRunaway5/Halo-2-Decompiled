@@ -495,10 +495,27 @@ void MccRuntimeCacheDelivery::require_complete() const {
         throw FormatError("Canonical MCC runtime delivery rejected: "+first.group.string()+" "+first.field+": "+first.reason);
     }
 }
+SourceRuntimeCacheTagView MccRuntimeCacheDelivery::tag_view() const & {
+    require_complete();
+    SourceRuntimeCacheTagView out;
+    out.regions[0]={index_.region.address,index_.region.bytes};
+    out.regions[1]={metadata_.address,metadata_.bytes};
+    out.index=index_.region.address;out.table=index_.table;out.count=index_.count;
+    out.scenario=index_.scenario;out.globals=index_.globals;out.reservation_bytes=reservation_bytes_;
+    return out;
+}
 SourceRuntimeCacheTagImage MccRuntimeCacheDelivery::tag_image() const {
-    require_complete();SourceRuntimeCacheTagImage out;
-    out.regions={index_.region,metadata_};out.index=index_.region.address;out.table=index_.table;
-    out.count=index_.count;out.scenario=index_.scenario;out.globals=index_.globals;out.reservation_bytes=reservation_bytes_;return out;
+    const auto view=tag_view();
+    SourceRuntimeCacheTagImage out;
+    out.regions.resize(view.regions.size());
+    for(std::size_t n=0;n<view.regions.size();++n) {
+        const auto& region=view.regions[n];
+        out.regions[n].address=region.address;
+        out.regions[n].bytes.assign(region.bytes.begin(),region.bytes.end());
+    }
+    out.index=view.index;out.table=view.table;out.count=view.count;
+    out.scenario=view.scenario;out.globals=view.globals;out.reservation_bytes=view.reservation_bytes;
+    return out;
 }
 SourceRuntimeCacheBspImage MccRuntimeCacheDelivery::bsp_image(std::size_t index) const {
     require_complete();if(index>=bsps_.size())throw FormatError("Canonical MCC BSP selection escapes delivery");return bsps_[index];

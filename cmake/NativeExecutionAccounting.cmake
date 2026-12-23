@@ -5,6 +5,14 @@ if(BUILD_TESTING)
     add_test(NAME native_execution_accounting
         COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_native_execution_accounting.py")
     set_tests_properties(native_execution_accounting PROPERTIES TIMEOUT 120)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        add_test(NAME native_frame_marker_reads
+            COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_native_frame_marker_reads.py")
+        set_tests_properties(native_frame_marker_reads PROPERTIES TIMEOUT 360)
+    endif()
+    add_test(NAME native_frame_measurement_controls
+        COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_measure_native_frame_tu15.py")
+    set_tests_properties(native_frame_measurement_controls PROPERTIES TIMEOUT 60)
 endif()
 
 if(HALO2_NATIVE_EXECUTION_ACCOUNTING)
@@ -20,6 +28,22 @@ if(HALO2_NATIVE_EXECUTION_ACCOUNTING)
         "${PROJECT_SOURCE_DIR}/src/runtime/native_execution_accounting.cpp")
     target_include_directories(halo2_native_execution_accounting PUBLIC "${PROJECT_SOURCE_DIR}/include")
     target_compile_features(halo2_native_execution_accounting PUBLIC cxx_std_20)
+    # The scalar reader is inline in both native and prepared units.
+    # All copies must agree, including callers outside counted functions.
+    add_compile_definitions($<$<COMPILE_LANGUAGE:CXX>:HALO2_ACCOUNT_NATIVE_SCALARS=1>)
+    # LocalPresentationExecutor is shared by the display and command
+    # translation units. Its diagnostic request type must match in both.
+    set_property(SOURCE
+        "${PROJECT_SOURCE_DIR}/src/runtime/native_parallel.cpp"
+        "${PROJECT_SOURCE_DIR}/src/gameplay/multiplayer/multiplayer_runtime.cpp"
+        "${PROJECT_SOURCE_DIR}/src/gameplay/multiplayer/local_presentation_world.cpp"
+        "${PROJECT_SOURCE_DIR}/tests/local_presentation_executor_tests.cpp"
+        "${PROJECT_SOURCE_DIR}/tests/local_presentation_world_tests.cpp"
+        "${PROJECT_SOURCE_DIR}/src/physics/native_tu15_frame_tick.cpp"
+        "${PROJECT_SOURCE_DIR}/src/rendering/shadows/source_presented_model_pose_tu15.cpp"
+        APPEND PROPERTY COMPILE_DEFINITIONS HALO2_ACCOUNT_NATIVE_FRAME=1)
+    set_property(SOURCE "${PROJECT_SOURCE_DIR}/src/runtime/source_runtime_memory.cpp"
+        APPEND PROPERTY COMPILE_DEFINITIONS HALO2_ACCOUNT_NATIVE_STACK=1)
 endif()
 
 # Call after complete-body binding/operand specialization, before partitioning.
@@ -71,6 +95,9 @@ function(halo2_native_accounting_source output source canonical)
         endif()
     endforeach()
     get_filename_component(original_directory "${original}" DIRECTORY)
+    if(relative STREQUAL "src/physics/physics_live_world_tu15.cpp")
+        set_property(SOURCE "${instrumented}" APPEND PROPERTY COMPILE_DEFINITIONS HALO2_ACCOUNT_REQUIRED_CALLS=1)
+    endif()
     set_property(SOURCE "${instrumented}" APPEND PROPERTY INCLUDE_DIRECTORIES "${original_directory}")
     set_property(GLOBAL APPEND PROPERTY HALO2_EXECUTION_ACCOUNTING_OUTPUTS "${instrumented}" "${receipt}")
     set(${output} "${instrumented}" PARENT_SCOPE)

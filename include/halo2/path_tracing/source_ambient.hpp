@@ -75,7 +75,8 @@ inline bool accumulated_family(SurfaceFamily family) {
 // current per-view/per-object ambient. Native descriptor copies stay intact.
 inline const Material* source_ambient_owner(const Material& material) {
     const auto source=qualified_surface(material);if(!source || source->default_object_ambient)return nullptr;
-    const bool detail=source->family==SurfaceFamily::DynamicDetail || source->family==SurfaceFamily::DynamicOneChangeColor;
+    const bool detail=source->family==SurfaceFamily::DynamicDetail || source->family==SurfaceFamily::DynamicOneChangeColor ||
+        source->family==SurfaceFamily::DynamicBumpCutout;
     if(!detail && !source_ambient_detail::accumulated_family(source->family))return nullptr;
     const auto* child=detail?&material:material.environment_pass.get();
     if(!child)return nullptr;

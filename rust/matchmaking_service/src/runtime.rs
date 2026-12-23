@@ -21,6 +21,8 @@ mod eos_binding;
 pub(crate) mod room_io;
 #[path = "rooms.rs"]
 mod rooms;
+#[path = "theater.rs"]
+mod theater;
 #[path = "social.rs"]
 mod social;
 #[path = "social_voice.rs"]
@@ -59,6 +61,7 @@ pub struct Runtime {
     friend_cloud_enabled: bool,
     friend_cloud_wake: std::sync::Arc<tokio::sync::Notify>,
     voices: social_voice::Voices,
+    next_theater_cleanup: Instant,
 }
 impl Runtime {
     pub fn open(path: &Path, steam_enabled: bool, catalog: Option<&[u8]>) -> Result<Self> {
@@ -104,6 +107,7 @@ impl Runtime {
             friend_cloud_enabled: false,
             friend_cloud_wake: std::sync::Arc::new(tokio::sync::Notify::new()),
             voices,
+            next_theater_cleanup: Instant::now(),
         };
         runtime.directory("identity", "schema", None, None, Value::Null, Value::Null)?;
         for mode in [
@@ -117,6 +121,7 @@ impl Runtime {
         for family in ["clan", "friends", "profile", "party", "voice"] {
             runtime.directory(family, "schema", None, None, Value::Null, Value::Null)?;
         }
+        theater::schema(&runtime.db)?;
         runtime.directory(
             "friends",
             "cloud_schema",

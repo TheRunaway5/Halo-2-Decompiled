@@ -21,6 +21,8 @@
 #include <thread>
 #if defined(__x86_64__) && !defined(_MSC_VER)
 #include "physics/runtime/native_tu15_mopp_ray_caller_frame.hpp"
+#include "rendering/native_tu15_model_unit_push.hpp"
+#include <cstdio>
 #endif
 
 namespace halo2::native_object_submit_detail {
@@ -60,6 +62,24 @@ inline constexpr std::uint32_t model_build_entry=0x4b5c0u;
 inline constexpr std::uint32_t model_hierarchy_entry=0x1365c0u;
 
 #if defined(__x86_64__) && !defined(_MSC_VER)
+inline bool reference_defaults() {
+    static const bool enabled=[] {
+        const auto* p=std::getenv("HALO2_REFERENCE_MODEL_SUBMISSION_DEFAULTS");return p && *p;
+    }();
+    return enabled;
+}
+inline void record_defaults(bool grouped) {
+    static const bool enabled=[] {
+        const auto* p=std::getenv("HALO2_RECEIVER_TRANSFER_STATS");return p && *p;
+    }();
+    if(!enabled)return;
+    struct Totals {
+        unsigned long long grouped{},scalar{};
+        ~Totals(){std::fprintf(stderr,"Model submission defaults: grouped=%llu scalar=%llu\n",grouped,scalar);}
+    };
+    thread_local Totals totals;
+    ++(grouped?totals.grouped:totals.scalar);
+}
 inline __m128 addss(__m128 a,__m128 b){asm volatile("addss %1,%0":"+x"(a):"x"(b):"memory");return a;}
 inline __m128 subss(__m128 a,__m128 b){asm volatile("subss %1,%0":"+x"(a):"x"(b):"memory");return a;}
 inline __m128 mulss(__m128 a,__m128 b){asm volatile("mulss %1,%0":"+x"(a):"x"(b):"memory");return a;}
@@ -288,6 +308,32 @@ public:
         const auto bits=std::bit_cast<std::uint32_t>(value);
         if(a==Access::store_proj_size)s_.xmm[1]=loaded_float(bits);
         write(pc,address,bits,4);
+    }
+
+    struct DefaultStores {
+        Adapter& adapter;
+        SourceRuntimeNativeWriteWindow& window;
+        template<class T>void put(Access a,std::uint32_t address,T value) noexcept {
+            adapter.at(adapter.before(a));
+            if(!window.store(address,std::as_bytes(std::span(&value,1))))std::terminate();
+        }
+        void store32(Access a,std::uint32_t address,std::uint32_t v){put(a,address,v);}
+        void store16(Access a,std::uint32_t address,std::uint16_t v){put(a,address,v);}
+        void store8(Access a,std::uint32_t address,std::uint8_t v){put(a,address,v);}
+        void store_float(Access a,std::uint32_t address,float v){put(a,address,v);}
+    };
+    bool try_defaults(std::uint32_t sub,std::uint32_t counter) {
+        if constexpr(!std::is_same_v<Before,Noop>)return false;
+        else {
+            const bool grouped=!reference_defaults() && !native_mopp_ray_caller_detail::reference_words() &&
+                !native_raw_x87_detail::scoped_access_reference() &&
+                native_model_unit_push::Scope::try_defaults(s_,sub,[&](auto& window) noexcept {
+                    DefaultStores fields{*this,window};
+                    logic::object_submit::defaults(fields,sub,counter);
+                });
+            record_defaults(grouped);
+            return grouped;
+        }
     }
 
     // ---- Scalar SSE arithmetic

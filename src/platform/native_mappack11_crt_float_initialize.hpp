@@ -25,9 +25,11 @@ struct ControlFrame : native_tu15_crt_float::FormatterCall<State> {
     }
 };
 
-template<class State>
+// The CRT bit conversions are shared with TU1.5 WORLD and vehicle math.
+// Each caller supplies its own PC mapping and stack commit convention.
+template<class State, class Frame = ControlFrame<State>>
 void decode_control_word(State& state) {
-    ControlFrame frame{state};
+    Frame frame{state};
     auto& flags = state.flags;
     auto& mode = frame.result;
     const auto raw = [&] { return frame.saved_decimal; };
@@ -132,9 +134,9 @@ void decode_control_word(State& state) {
     (void)frame.pop(0x32778du);
 }
 
-template<class State>
+template<class State, class Frame = ControlFrame<State>>
 void encode_control_word(State& state) {
-    ControlFrame frame{state};
+    Frame frame{state};
     auto& flags = state.flags;
     auto& word = frame.result;
     const auto packed = [&] { return frame.saved_decimal; };

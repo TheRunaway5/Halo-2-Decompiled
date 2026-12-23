@@ -7,7 +7,10 @@ namespace halo2::native_object_body_detail {
 struct HostIo{template<class Function>void operator()(Function&&function)const{
     native_host_fp_io_detail::preserve(std::forward<Function>(function));
 }};
-struct Noop{template<class State>void operator()(State&,std::uint32_t)const{}};
+struct Noop{
+    static constexpr bool silent_hook=true;
+    template<class State>void operator()(State&,std::uint32_t)const{}
+};
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 enum class Publication{architectural,source_provider};
 // Observe the physical integer instruction's unspecified arithmetic flags too.

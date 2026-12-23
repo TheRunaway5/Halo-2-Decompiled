@@ -1,5 +1,6 @@
 #include "halo2/source_object_admission_memory.hpp"
 #include "halo2/source_object_spatial_pool.hpp"
+#include "halo2/detail/render_visibility_stats.hpp"
 #include <bit>
 #include <cstring>
 
@@ -45,6 +46,15 @@ SourceObjectAdmission source_object_admission_memory(const SourcePortalVisibilit
     std::span<const std::array<std::uint32_t,4>> prior) {
     if(!memory.read || in.containing_fog.size()>512)
         throw FormatError("source object admission requires current memory and fog banks");
+    // Record both complete partitions once after presentation placement.
+    // The camera's visible list alone cannot distinguish a moving object
+    // from a moving camera. Use the body spans the normal reader validates.
+    auto* trace=detail::RenderVisibilityStats::Trace::current;
+    if(trace && (in.context_2a78 || !trace->begin_memberships()))trace=nullptr;
+    if(trace) {
+        for(const auto& [owner,clusters]:source_object_cluster_memberships(memory,in.containing_fog.size()))
+            for(auto cluster:clusters)trace->member(owner,cluster);
+    }
     const auto read=[&](std::uint32_t address,std::size_t size){return Bytes(memory.read(address,size));};
     const auto header=[&](std::uint32_t address,unsigned stride) {
         const auto h=read(address,76);
@@ -52,6 +62,55 @@ SourceObjectAdmission source_object_admission_memory(const SourcePortalVisibilit
             throw FormatError("source object admission data-array shape differs");
         return h;
     };
+    const auto load_objects=[&] {
+        const auto h=header(memory.objects,12),raw=read(h.u32(0x44),2048*12),occupied=read(h.u32(0x48),256);
+        std::vector<SourceObjectAdmissionObject> objects;
+        for(unsigned n=0;n<2048;++n)if(occupied.u32((n/32)*4)&(1u<<(n%32))) {
+            const auto address=raw.u32(n*12+8);
+            if(raw.u16(n*12+6)<0xacu || !address)
+                throw FormatError("source object admission has incomplete live object body");
+            const auto b=read(address,0xacu);
+            if(trace)trace->location((std::uint32_t(raw.u16(n*12))<<16)|n,b.u32(0x14u),b.u16(0x2cu),
+                                     {b.u32(0x64u),b.u32(0x68u),b.u32(0x6cu)});
+            const auto sphere=[&](unsigned p){return ObjectLightSpatialSphere{
+                {b.f32(p),b.f32(p+4),b.f32(p+8)},b.f32(p+12)};};
+            objects.push_back({(std::uint32_t(raw.u16(n*12))<<16)|n,b.u32(4),std::int8_t(std::to_integer<unsigned>(b.slice(0xaa,1)[0])),
+                sphere(0x30),sphere(0x50)});
+        }
+        return objects;
+    };
+    if(memory.retained_immutable_views) {
+        const auto borrow=[&](std::uint32_t heads,std::uint32_t entries) {
+            const auto h=header(entries,32);
+            const auto head_bytes=in.containing_fog.size()*4;
+            // Preserve the original read order and check both complete banks,
+            // including unvisited rows, before asking for the next owner.
+            const auto raw=read(h.u32(0x44),2048*32),links=read(heads,head_bytes);
+            return detail::RetainedObjectClusterLists{links.slice(0,head_bytes),raw.slice(0,2048*32)};
+        };
+        const auto collidable=borrow(memory.collidable_heads,memory.collidable_entries);
+        const auto noncollidable=borrow(memory.noncollidable_heads,memory.noncollidable_entries);
+        // Prove each occupied body in the same fault order as the copying
+        // route. Only cluster members will actually fetch sphere fields.
+        const auto h=header(memory.objects,12),raw=read(h.u32(0x44),2048*12),occupied=read(h.u32(0x48),256);
+        std::vector<detail::RetainedObjectBounds> objects;
+        objects.reserve(256);
+        for(unsigned i=0;i<64;++i) {
+            auto bits=occupied.u32(i*4);
+            while(bits) {
+                const auto slot=32u*i+std::countr_zero(bits);
+                const auto address=raw.u32(slot*12+8);
+                if(raw.u16(slot*12+6)<0xacu || !address)
+                    throw FormatError("source object admission has incomplete live object body");
+                const auto body=read(address,0xacu);
+                if(trace)trace->location((std::uint32_t(raw.u16(slot*12))<<16)|slot,body.u32(0x14u),body.u16(0x2cu),
+                                         {body.u32(0x64u),body.u32(0x68u),body.u32(0x6cu)});
+                objects.push_back({(std::uint32_t(raw.u16(slot*12))<<16)|slot,body.slice(0,0xabu).data()});
+                bits&=bits-1u;
+            }
+        }
+        return detail::admit_retained_object_lists(visibility,collidable,noncollidable,objects,in,prior);
+    }
     SourceObjectSpatialPool collidable(in.containing_fog.size()),noncollidable(in.containing_fog.size(),false);
     const auto load=[&](SourceObjectSpatialPool& out,std::uint32_t heads,std::uint32_t entries) {
         const auto h=header(entries,32);
@@ -71,18 +130,7 @@ SourceObjectAdmission source_object_admission_memory(const SourcePortalVisibilit
     };
     load(collidable,memory.collidable_heads,memory.collidable_entries);
     load(noncollidable,memory.noncollidable_heads,memory.noncollidable_entries);
-    const auto h=header(memory.objects,12),raw=read(h.u32(0x44),2048*12),occupied=read(h.u32(0x48),256);
-    std::vector<SourceObjectAdmissionObject> objects;
-    for(unsigned n=0;n<2048;++n)if(occupied.u32((n/32)*4)&(1u<<(n%32))) {
-        const auto address=raw.u32(n*12+8);
-        if(raw.u16(n*12+6)<0xacu || !address)
-            throw FormatError("source object admission has incomplete live object body");
-        const auto b=read(address,0xacu);
-        const auto sphere=[&](unsigned p){return ObjectLightSpatialSphere{
-            {b.f32(p),b.f32(p+4),b.f32(p+8)},b.f32(p+12)};};
-        objects.push_back({(std::uint32_t(raw.u16(n*12))<<16)|n,b.u32(4),std::int8_t(std::to_integer<unsigned>(b.slice(0xaa,1)[0])),
-            sphere(0x30),sphere(0x50)});
-    }
+    const auto objects=load_objects();
     return source_object_admission(visibility,collidable,noncollidable,objects,in,prior);
 }
 }

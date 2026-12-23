@@ -840,6 +840,19 @@ int main() {
             with self.assertRaisesRegex(ValueError,'page-retire body drift'):
                 self.module.specialize(source[:body.start()]+changed+source[body.end():])
 
+    def test_vehicle_rate_refusal_keeps_all_instruction_callbacks(self):
+        source = source_file(ROOT, 'physics/vehicles/physics_vehicle_runtime_generated.cpp').read_text()
+        original = [site for site in self.module.INSTRUCTION.findall(source)
+                    if 0x208d80 <= int(site[:-1], 16) < 0x208ed0]
+        self.assertEqual(len(original), 94)
+        for native in (False, True):
+            output, receipt = self.module.prepare_operands(source, install_native_owners=native)
+            self.assertEqual(self.module.INSTRUCTION.findall(output), original)
+            self.assertIn('s.instruction_literal(0xf1420u);', output)
+            self.assertGreater(receipt['instruction_cursor_calls'], 0)
+            if native:
+                self.assertIn('native_vehicle_controller::Frame<', output)
+
     def test_instruction_adapter_keeps_diagnostics_and_unadmitted_states(self):
         source = r'''#include "physics/runtime/physics_contact_runtime_internal.hpp"
 std::uint32_t selected(std::uint32_t p,SourcePhysicsContactImage image){if(image==SourcePhysicsContactImage::MapPack11)return p;switch(p){case 0x1u:return 0x1u;default:throw std::runtime_error("Unbound original contact executable address");}}

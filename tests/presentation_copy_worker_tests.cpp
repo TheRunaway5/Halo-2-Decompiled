@@ -39,6 +39,12 @@ struct Fp {
     void restore()const {std::fesetenv(&saved);errno=error;}
 };
 void retained_prefix_tests() {
+    PresentationCopyWorker::Changes overwritten;
+    overwritten.changed(63,2);
+    overwritten.changed(192,std::size_t(-1));
+    std::vector<std::pair<std::size_t,std::size_t>> ranges;
+    overwritten.ranges(193,200,[&](auto i,auto n){ranges.emplace_back(i,n);});
+    need(ranges==decltype(ranges){{0,128},{192,8}},"Old skin or editable tail missing from next transfer");
     PresentationCopyWorker worker;
     constexpr std::size_t count=193,limit=16u*1024u*1024u;
     std::vector<Vertex> source(count),out(count+1);
@@ -61,6 +67,16 @@ void retained_prefix_tests() {
         need(!std::memcmp(out.data(),source.data(),prefix*sizeof(Vertex)),"Retained prefix changed input bytes");
         need(!std::memcmp(out.data()+prefix,before.data()+prefix,(out.size()-prefix)*sizeof(Vertex)),
             "Retained prefix touched the editable tail or guard");
+        auto copy=before;
+        std::size_t replaced{},last{};
+        result.changes.ranges(prefix,count,[&](auto first,auto n) {
+            need(first>=last && n && first+n<=count,"Invalid transfer range");
+            std::memcpy(copy.data()+first,out.data()+first,n*sizeof(Vertex));
+            last=first+n;replaced+=n;
+        });
+        need(!std::memcmp(copy.data(),out.data(),count*sizeof(Vertex)),"Selective transfer lost a changed vertex");
+        need(replaced>=result.uploaded_vertices+count-prefix,"Selective transfer lost UI or prefix");
+        if(!result.uploaded_vertices)need(replaced==count-prefix,"Unmodified prefix was transferred");
         return result.uploaded_vertices;
     };
     need(!worker.retained_bytes(),"Unused worker allocated a vertex shadow");

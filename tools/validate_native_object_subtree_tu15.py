@@ -71,14 +71,16 @@ MUTANTS = [
     # BE610
     ('cluster-record', SYSTEMS, 'const auto offset=handle_index(reference)*std::uint32_t(sizeof(ClusterRecord));',
      'const auto offset=handle_index(reference)*0x90u;'),
-    ('cluster-index-mask', HEADER, 'this->push(0xbe653u,gp[ebp]);gp[eax]&=0xffffu;', 'this->push(0xbe653u,gp[ebp]);'),
+    ('cluster-index-mask', HEADER, 'gp[eax]&=0xffffu;gp[ebp]=this->flags.plus(c.record-gp[edx],gp[edx],4);',
+     'gp[ebp]=this->flags.plus(c.record-gp[edx],gp[edx],4);'),
     ('cluster-result-slot', HEADER, 'this->store(0xbe66bu,this->gp[esp]+0x13u,1,result);', 'this->store(0xbe66bu,this->gp[esp]+0x12u,1,result);'),
     ('cluster-clear-bit', SYSTEMS, 'inline constexpr std::uint32_t pending=0x00010000u;', 'inline constexpr std::uint32_t pending=0x00020000u;'),
     ('cluster-count-sign', SYSTEMS, 'offsetof(ClusterRecord,phantom_count))))>0)', 'offsetof(ClusterRecord,phantom_count))))>=0)'),
     ('cluster-static-bit', SYSTEMS, 'inline constexpr std::uint32_t fixed=0x00000100u;', 'inline constexpr std::uint32_t fixed=0x00000080u;'),
     ('cluster-flagged', HEADER, 'if(without_extent){gp[ebx]=0;gp[eax]=0;this->test32(0);}', 'if(without_extent){gp[ebx]=0;gp[eax]=0;}'),
     ('cluster-collide-arg', HEADER, 'gp[eax]=gp[esp]+0x78u;', 'gp[eax]=gp[esp]+0x74u;'),
-    ('cluster-skip-eax', HEADER, 'gp[eax]=c.handle;\n        this->push(0xbe74cu,0);', 'gp[eax]=gp[ebx];\n        this->push(0xbe74cu,0);'),
+    ('cluster-skip-eax', HEADER, 'else gp[ecx]=gp[edi]=fallback;\n        gp[eax]=c.handle;',
+     'else gp[ecx]=gp[edi]=fallback;\n        gp[eax]=gp[ebx];'),
     ('cluster-second-edi', HEADER, 'gp[edi]=gp[ecx];c.handle=gp[esi];c.record=gp[ebp];', 'gp[edi]=gp[eax];c.handle=gp[esi];c.record=gp[ebp];'),
     ('cluster-global', SYSTEMS, 'inline constexpr std::uint32_t phantom_default=0x474d04u;', 'inline constexpr std::uint32_t phantom_default=0x474d00u;'),
     ('cluster-mode', SYSTEMS, 'if(game_mode!=4u &&', 'if(game_mode!=5u &&'),
@@ -244,7 +246,8 @@ def main():
     if not os.environ.get('HALO2_TEST_SCRATCH'):
         parser.error('Run through tools/run_test.py')
     scratch = Path(os.environ['HALO2_TEST_SCRATCH'])
-    sources = [UNIT, HEADER, SYSTEMS, MACHINE, MACHINE_SYSTEMS, TEST, HELPER, Path(__file__).resolve()]
+    sources = [UNIT, HEADER, SYSTEMS, MACHINE, MACHINE_SYSTEMS, TEST, HELPER, Path(__file__).resolve(),
+               HEADER.parent / 'native_tu15_frame_object_updates.hpp', HEADER.parent / 'native_tu15_committed_store.hpp']
     before = {str(path.relative_to(ROOT)): digest(path) for path in sources}
     text = UNIT.read_text()
     module = helper()

@@ -1,10 +1,16 @@
 #include "halo2/renderer.hpp"
 #include "../src/rendering/renderer/host_buffer_memory.hpp"
+#include "../src/rendering/renderer/present_worker.hpp"
+#include <latch>
+#include <type_traits>
 #include "../src/rendering/renderer/frame_geometry_runs.hpp"
 #include "../src/rendering/renderer/frame_material_updates.hpp"
 #include "../src/rendering/renderer/resident_vertex_indices.hpp"
 #include <vulkan/vulkan.h>
 #include <bit>
+#include <cerrno>
+#include <cfenv>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -158,6 +164,23 @@ void native_material_bank_tests() {
     const auto& reset=bank.slot(0).complete(WorldMaterialUniform{},[](auto&){});
     const auto blank=native_material_gpu_uniform({});
     require(&reset==first && !std::memcmp(&blank,&reset,sizeof(blank)),"rebound slot retained the previous owner");
+
+    // A queued draw owns bytes, with no MaterialUniform alignment guarantee.
+    // The logical program is still needed by packet assembly after upload.
+    alignas(WorldMaterialUniform) std::array<std::byte,sizeof(value)+2> storage{};
+    const auto bytes=std::span(storage).subspan<1,sizeof(value)>();
+    for(unsigned n:{0u,19u,1u,0u}) {
+        value.program[10]=n;
+        value.flags[3]=3+n;
+        value.vertex_constants[0][1]=std::bit_cast<float>(0x7fc00000u+n);
+        value.source_camera_control[2]=45+n;
+        std::memcpy(bytes.data(),&value,sizeof(value));
+        const auto original=storage;
+        const auto gpu=native_material_gpu_uniform(value);
+        const auto& queued=bank.slot(0).complete_bytes(bytes,[](auto&){});
+        require(storage==original && &queued==first && !std::memcmp(&queued,&gpu,sizeof(gpu)),
+            "unaligned queued material changed its logical source or retained stale GPU bytes");
+    }
 }
 void owner_update_tests() {
     using Cache=halo2::detail::OwnerConstantUpdates;
@@ -192,6 +215,51 @@ void owner_update_tests() {
     cache.reset();cache.prepare(1);
     store(&bank,sizeof(bank)+sizeof(material));
 }
+std::size_t fog_write_size() {
+    using U=WorldMaterialUniform;
+    const auto* reference=std::getenv("HALO2_REFERENCE_MATERIAL_BANK_WRITES");
+    return reference && *reference ? offsetof(U,source_camera_world)-offsetof(U,vertex_constants)
+                                   : sizeof(U::fog_constants);
+}
+void material_constant_write_tests() {
+    using U=WorldMaterialUniform;
+    constexpr auto first=offsetof(U,vertex_constants),fog=offsetof(U,fog_constants);
+    constexpr auto bump=offsetof(U,bump_matrices),end=offsetof(U,source_camera_world);
+    detail::ViewMaterialUpdates view;
+    detail::OwnerConstantUpdates owner;
+    view.prepare(1);
+    owner.prepare(1);
+    auto value=native_material_gpu_uniform(U{});
+    std::array<std::byte,sizeof(U)> ordinary{},alias{};
+    const auto publish=[&](std::size_t expected) {
+        const auto input=std::as_bytes(std::span(&value,1));
+        require(view.upload(0,ordinary.data(),value)==expected,"ordinary constants wrote the wrong range");
+        require(owner.upload(0,alias.data(),input,sizeof(U),nullptr)==expected,"owner constants wrote the wrong range");
+        require(ordinary==alias && !std::memcmp(ordinary.data(),&value,sizeof(value)),
+            "changed material constants left stale bytes");
+    };
+    publish(sizeof(U));
+    // Exercise every neighbour, including the last byte before fog and the
+    // first bump byte. A simultaneous fog change cannot conceal another edit.
+    const auto data=std::as_writable_bytes(std::span(&value,1));
+    const auto narrow=fog_write_size();
+    for(auto n=first;n<end;++n) {
+        data[n]^=std::byte{1};
+        data[fog]^=std::byte{2};
+        publish(n>=fog && n<bump?narrow:end-first);
+        publish(0);
+    }
+    value.fog_constants[5][3]=std::bit_cast<float>(0x7f800001u);
+    value.source_camera_world[0][0]=-0.f;
+    publish(narrow+sizeof(U)-end);
+    value.fog_constants[5][3]=std::bit_cast<float>(0x7fc00001u);
+    value.program[13]^=1;
+    publish(narrow+offsetof(U,vertex_instructions));
+    view.clear();view.prepare(1);
+    owner.reset();owner.prepare(1);
+    ordinary.fill(std::byte{0xff});alias.fill(std::byte{0x55});
+    publish(sizeof(U));
+}
 void material_update_tests() {
     halo2::detail::MaterialFamilies families;
     families.reset(3,std::array{0u,1u,2u,2u,0u,1u,2u});
@@ -225,7 +293,7 @@ void material_update_tests() {
     value.source_camera_reflection[0][1]=-0.f;
     check(updates,0,page,sizeof(value)-camera);
     value.fog_constants[3][0]=std::bit_cast<float>(0x7fc00001u);
-    check(updates,0,page,constants);
+    check(updates,0,page,fog_write_size());
     check(updates,0,page,0);
     value.program[11]^=7;
     check(updates,0,page,prefix);
@@ -261,6 +329,276 @@ void material_update_tests() {
     updates.prepare(alias+1);
     check(updates,alias,collision,sizeof(value));
 }
+void plain_view_material_tests() {
+    using Updates=halo2::detail::ViewMaterialUpdates;
+    using Uniform=WorldMaterialUniform;
+    Updates updates,reference;
+    constexpr unsigned alias=Updates::capacity;
+    updates.invalidate(0); // A view can be inactive at the first material change.
+    updates.prepare(alias+1);
+    reference.prepare(1);
+    auto value=native_material_gpu_uniform(Uniform{});
+    value.program[11]=123;
+    value.vertex_constants[7][1]=12.f;
+    value.source_camera_control={1,1,31,9};
+    SourceViewShaderConstants source{};
+    std::array<std::byte,sizeof(Uniform)> page{},expected{},other{};
+    updates.upload(0,page.data(),value,11u);
+    reference.upload(0,expected.data(),value);
+    const auto check=[&](unsigned pipeline) {
+        value.source_camera_world=source.world;
+        value.source_camera_reflection=source.reflection;
+        value.source_camera_foreground=source.foreground;
+        const auto fresh=reference.upload(0,expected.data(),value);
+        std::size_t written=7;
+        const auto saved_errno=errno;
+        std::fenv_t saved{};
+        require(std::feholdexcept(&saved)==0,"could not isolate view test FP environment");
+        std::fesetround(FE_DOWNWARD);
+        std::feraiseexcept(FE_DIVBYZERO);
+        errno=EDOM;
+        const auto hit=updates.reuse(0,page.data(),source,value.source_camera_control[0],value.fog_constants,written);
+        const auto error=errno;
+        const auto flags=std::fetestexcept(FE_ALL_EXCEPT),rounding=std::fegetround();
+        std::fesetenv(&saved);errno=saved_errno;
+        require(error==EDOM && flags==FE_DIVBYZERO && rounding==FE_DOWNWARD,"plain view reuse changed FP state or errno");
+        require(hit==pipeline && written==7+fresh && page==expected,"plain view changed pipeline, upload size or bytes");
+    };
+    check(11);
+    source.world[0][1]=-0.f;
+    check(11);
+    value.fog_constants[3][2]=std::bit_cast<float>(0x7f800001u);
+    check(11);
+    source.foreground[3][3]=std::bit_cast<float>(0x7fc00003u);
+    source.reflection[5][1]=-0.f;
+    value.source_camera_control[0]=3;
+    value.fog_constants[3][2]=std::bit_cast<float>(0x7fc00001u);
+    check(11);
+    check(11);
+    const auto miss=[&] {
+        std::size_t written{};
+        require(!updates.reuse(0,page.data(),source,1,value.fog_constants,written) && !written && page==expected,
+            "stale plain view upload survived a change");
+    };
+    updates.invalidate(0);
+    miss();
+    value.program[11]^=1;
+    updates.upload(0,page.data(),value,~0u);
+    reference.upload(0,expected.data(),value);
+    check(~0u);
+    updates.upload(0,page.data(),value); // A depth or owner-dependent completion revokes reuse.
+    miss();
+    updates.upload(0,page.data(),value,5u);
+    for(unsigned i=1;i<=alias;++i)updates.upload(i,other.data(),value,12u);
+    miss();
+    updates.invalidate(0);
+    std::size_t written{};
+    require(updates.reuse(alias,other.data(),source,3,value.fog_constants,written)==12u && !written,
+        "invalidating an evicted material changed another slot");
+    updates.clear();
+    updates.prepare(alias+1);
+    require(!updates.reuse(alias,other.data(),source,3,value.fog_constants,written),"plain view survived mesh replacement");
+}
+void lit_view_material_tests() {
+    using U=WorldMaterialUniform;
+    using Cache=detail::ViewMaterialUpdates;
+    Cache updates,full;
+    updates.prepare(Cache::capacity+1);
+    full.prepare(1);
+    SourceViewShaderConstants camera{};
+    U logical{};
+    logical.program[7]=0x1234u;
+    logical.program[10]=0x03050102u;
+    logical.program[43]=0x05040102u;
+    logical.vertex_constants[7][1]=12.f;
+    logical.vertex_attributes[2][0]=1.f;
+    logical.source_camera_control={1,1,31,9};
+    std::array<std::byte,sizeof(U)> page{},expected{},other{};
+    decltype(PixelProgram::fragment_offsets) offsets{};
+    offsets[1]=7;
+    unsigned calls{},selections{},state{};
+    std::size_t written{};
+    const auto apply=[&](auto& p,auto& constants) {
+        require(p.words==logical.program && p.fragment_offsets==offsets &&
+            constants[0]==logical.vertex_attributes && constants[1]==logical.vertex_constants,
+            "lit view started with stale logical bytes");
+        ++calls;
+        p.words[10]^=state;
+        p.words[25]^=state<<2;
+        p.words[43]^=state<<3;
+        p.words[44]^=state<<5;
+        constants[0][3][2]=state&1?-0.f:0.f;
+        constants[1][7][1]=std::bit_cast<float>(0x7fc00000u+state);
+    };
+    const auto admit=[&](unsigned pipeline) {
+        require(pipeline==27 && calls==selections+1,"lit view changed pipeline order");
+        ++selections;
+    };
+    const auto run=[&]{
+        return updates.update_light(0,page.data(),written,logical,offsets,apply,admit);
+    };
+    const auto miss=[&] {
+        const auto before=page;
+        written=0;
+        const auto prior=calls;
+        require(!run() && !written && page==before && calls==prior,"rejected light produced output");
+    };
+    updates.begin_view(camera,1,logical.fog_constants);
+    miss();
+    auto initial=native_material_gpu_uniform(logical);
+    updates.upload(0,page.data(),initial,27,true);
+    full.upload(0,expected.data(),initial);
+    require(!updates.reuse_current(0,page.data(),written),"light incorrectly admitted as plain");
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    const auto* whole=std::getenv("HALO2_REFERENCE_MATERIAL_BANK_WRITES");
+    if(whole && *whole){miss();return;}
+    for(unsigned frame=0;frame<16;++frame){
+        state=frame/4;
+        camera.world[0][1]=frame%3?-0.f:0.f;
+        camera.foreground[2][1]=std::bit_cast<float>(0x7fc00000u+frame/7);
+        camera.reflection[5][1]=float(frame/6);
+        const auto mode=frame<8?1u:3u;
+        auto current=logical;
+        current.source_camera_world=camera.world;
+        current.source_camera_reflection=camera.reflection;
+        current.source_camera_foreground=camera.foreground;
+        current.source_camera_control[0]=mode;
+        current.fog_constants[5][0]=float(frame/2);
+        current.program[10]^=state;
+        current.program[25]^=state<<2;
+        current.program[43]^=state<<3;
+        current.program[44]^=state<<5;
+        current.vertex_attributes[3][2]=state&1?-0.f:0.f;
+        current.vertex_constants[7][1]=std::bit_cast<float>(0x7fc00000u+state);
+        current=native_material_gpu_uniform(current);
+        const auto fresh=full.upload(0,expected.data(),current);
+        updates.begin_view(camera,mode,current.fog_constants);
+        written=11;
+        require(run() && written==11+fresh && page==expected && updates.matches_current(0,current),
+            "lit material differs from full upload");
+        require(run() && written==11+fresh && calls==2*frame+2 && calls==selections,
+            "same light skipped evaluation or wrote duplicate bytes");
+    }
+    written=0;
+    try{
+        updates.update_light(0,page.data(),written,logical,offsets,
+            [](auto& p,auto&){p.words[12]^=9;},[](unsigned){throw std::bad_alloc();});
+        require(false,"lit view swallowed a failed pipeline selection");
+    }catch(const std::bad_alloc&){}
+    require(page==expected && !written && run() && !written,"failed selection changed lit view state");
+    updates.invalidate(0);miss();
+    updates.upload(0,page.data(),initial,27);miss();
+    updates.upload(0,page.data(),initial,27,true);
+    for(unsigned m=1;m<=Cache::capacity;++m)updates.upload(m,other.data(),initial,27,true);
+    miss();
+    updates.clear();
+    updates.prepare(1);
+    miss();
+#else
+    miss();
+#endif
+}
+void shared_view_material_tests() {
+    using Updates=halo2::detail::ViewMaterialUpdates;
+    using Uniform=WorldMaterialUniform;
+    using Page=std::array<std::byte,sizeof(Uniform)>;
+    constexpr unsigned players=2,slots=7;
+    std::array<Updates,players> retained,fresh;
+    std::array<std::array<Page,slots>,players> actual{},expected{};
+    for(unsigned player=0;player<players;++player) {
+        retained[player].prepare(slots);
+        fresh[player].prepare(slots);
+    }
+    for(unsigned frame=0;frame<64;++frame)for(unsigned player=0;player<players;++player) {
+        auto& updates=retained[player];
+        SourceViewShaderConstants camera{};
+        camera.world[0][1]=float(player);
+        camera.reflection[6][3]=float((frame/11)%2);
+        camera.foreground[3][2]=frame/5%2?-0.f:0.f;
+        const unsigned mode=frame/9%2?3u:1u;
+        decltype(Uniform::fog_constants) fog{};
+        fog[5][2]=std::bit_cast<float>(0x7fc00001u+frame/7);
+        updates.begin_view(camera,mode,fog);
+        for(unsigned slot=0;slot<slots;++slot) {
+            if(frame && frame%(slot+1))continue;
+            auto value=native_material_gpu_uniform(Uniform{});
+            value.program[7]=player*100+slot;
+            value.source_camera_control={mode,slot&1u,31,slot};
+            value.source_camera_world=camera.world;
+            value.source_camera_reflection=camera.reflection;
+            value.source_camera_foreground=camera.foreground;
+            value.fog_constants=fog;
+            const auto bytes=fresh[player].upload(slot,expected[player][slot].data(),value);
+            auto* destination=actual[player][slot].data();
+            std::size_t written{};
+            if(frame==0 || frame==21) {
+                if(frame==21)updates.invalidate(slot);
+                require(!updates.reuse_current(slot,destination,written),"revoked binding survived a shared view");
+                written=updates.upload(slot,destination,value,slot+1);
+            } else {
+                require(updates.reuse_current(slot,destination,written)==slot+1,"lost a shared view binding");
+            }
+            require(written==bytes && actual[player][slot]==expected[player][slot],
+                    "shared camera and fog changed a view uniform or write extent");
+            written=0;
+            require(updates.reuse_current(slot,destination,written)==slot+1 && !written,
+                    "repeated view admission re-uploaded an exact slot");
+        }
+    }
+}
+template<class Handle> Handle mock_handle(std::uintptr_t value) {
+    if constexpr(std::is_pointer_v<Handle>)return reinterpret_cast<Handle>(value);
+    else return static_cast<Handle>(value);
+}
+struct DisplayProbe {
+    std::latch entered{1},resume{1};
+    unsigned calls{};
+    bool valid=true;
+    VkResult status=VK_SUCCESS;
+    const std::thread::id caller=std::this_thread::get_id();
+    static VKAPI_ATTR VkResult VKAPI_CALL send(VkQueue queue,const VkPresentInfoKHR *info) {
+        auto &p=*reinterpret_cast<DisplayProbe*>(queue);
+        if(!p.calls++) {
+            p.entered.count_down();
+            p.resume.wait();
+        }
+        p.valid &= p.caller!=std::this_thread::get_id() && info && info->sType==VK_STRUCTURE_TYPE_PRESENT_INFO_KHR &&
+            info->swapchainCount==1 && info->waitSemaphoreCount==1 &&
+            info->pWaitSemaphores && *info->pWaitSemaphores==mock_handle<VkSemaphore>(34) &&
+            info->pSwapchains && *info->pSwapchains==mock_handle<VkSwapchainKHR>(45) &&
+            info->pImageIndices && *info->pImageIndices==2 && !info->pResults && !info->pNext;
+        return p.status;
+    }
+};
+void display_tests() {
+    DisplayProbe probe;
+    const detail::PresentImage image{reinterpret_cast<VkQueue>(&probe),mock_handle<VkSemaphore>(34),
+                                    mock_handle<VkSwapchainKHR>(45),2};
+    {
+        detail::PresentWorker worker(&DisplayProbe::send);
+        require(!worker.finish(),"idle display returned a receipt");
+        auto submitted=image;
+        worker.submit(submitted);
+        probe.entered.wait();
+        submitted={};
+        const bool early=worker.finish(false).has_value();
+        bool refused=false;
+        try {worker.submit({});} catch(const std::logic_error&) {refused=true;}
+        const auto release=detail::PresentWorker::Clock::now();
+        probe.resume.count_down();
+        const auto first=worker.finish();
+        require(!early && refused && first && first->result==VK_SUCCESS && first->completed>=release &&
+                probe.valid && probe.calls==1,"display handoff escaped its image or queue lifetime");
+        for(const auto status:{VK_SUBOPTIMAL_KHR,VK_ERROR_OUT_OF_DATE_KHR,VK_ERROR_DEVICE_LOST,VK_SUCCESS}) {
+            probe.status=status;
+            worker.submit(image);
+            const auto result=worker.finish();
+            require(result && result->result==status && !worker.finish(),"display lost or repeated a result");
+        }
+        worker.submit(image);
+    }
+    require(probe.calls==6 && probe.valid,"display shutdown abandoned a queued presentation");
+}
 void buffer_memory_tests() {
     constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     VkPhysicalDeviceMemoryProperties memory{};
@@ -273,18 +611,30 @@ void buffer_memory_tests() {
     const auto vertex=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     const auto dynamic=vertex|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     std::vector<unsigned> attempts;
-    const auto run=[&](VkBufferUsageFlags usage,unsigned bits=31,VkResult first=VK_SUCCESS) {
+    using Access=halo2::detail::HostBufferAccess;
+    const auto run=[&](VkBufferUsageFlags usage,unsigned bits=31,VkResult first=VK_SUCCESS,
+                       Access access=Access::automatic) {
         attempts.clear();
         return halo2::detail::allocate_host_buffer(memory,bits,usage,[&](unsigned type) {
             attempts.push_back(type);
             return attempts.size()==1?first:VK_SUCCESS;
-        });
+        },access);
     };
     require(run(vertex)==VK_SUCCESS && attempts==std::vector<unsigned>{4},"static vertices bypassed local memory");
     require(run(dynamic)==VK_SUCCESS && attempts==std::vector<unsigned>{4},"skinning buffer bypassed local memory");
     require(run(dynamic,15)==VK_SUCCESS && attempts==std::vector<unsigned>{1},"vertex buffer ignored compatible types");
     require(run(VK_BUFFER_USAGE_TRANSFER_DST_BIT)==VK_SUCCESS && attempts==std::vector<unsigned>{2},"readback lost caching");
     require(run(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)==VK_SUCCESS && attempts==std::vector<unsigned>{1},"uniform heap changed");
+    const auto storage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    require(run(storage)==VK_SUCCESS && attempts==std::vector<unsigned>{1},"streaming storage heap changed");
+    require(run(storage,31,VK_SUCCESS,Access::gpu_read_many)==VK_SUCCESS && attempts==std::vector<unsigned>{4},
+        "retained skin inputs bypassed device-local memory");
+    require(run(storage,15,VK_SUCCESS,Access::gpu_read_many)==VK_SUCCESS && attempts==std::vector<unsigned>{1},
+        "retained skin inputs admitted an invisible or noncoherent type");
+    require(run(storage,31,VK_ERROR_OUT_OF_DEVICE_MEMORY,Access::gpu_read_many)==VK_SUCCESS &&
+        attempts==std::vector<unsigned>{4,1},"retained skin inputs lost coherent fallback");
+    require(run(storage,31,VK_ERROR_DEVICE_LOST,Access::gpu_read_many)==VK_ERROR_DEVICE_LOST &&
+        attempts==std::vector<unsigned>{4},"retained skin inputs hid device loss");
     for(auto error:{VK_ERROR_OUT_OF_HOST_MEMORY,VK_ERROR_OUT_OF_DEVICE_MEMORY})
         require(run(dynamic,31,error)==VK_SUCCESS && attempts==std::vector<unsigned>{4,1},"full heap did not fall back");
     require(run(vertex,31,VK_ERROR_DEVICE_LOST)==VK_ERROR_DEVICE_LOST && attempts.size()==1,"unexpected error retried");
@@ -307,8 +657,13 @@ int main(int argc,char **argv) {
         resident_index_tests();
         native_material_bank_tests();
         owner_update_tests();
+        material_constant_write_tests();
         material_update_tests();
+        plain_view_material_tests();
+        lit_view_material_tests();
+        shared_view_material_tests();
         buffer_memory_tests();
+        display_tests();
         require(argc==2,"usage: renderer_device_tests output-directory");
         const auto output=std::filesystem::absolute(argv[1]);
         std::filesystem::create_directories(output);

@@ -1,5 +1,6 @@
 #include "halo2/tags/system.hpp"
 #include "halo2/cache.hpp"
+#include "../rendering/bitmap_cache_internal.hpp"
 #include <algorithm>
 #include <bit>
 #include <limits>
@@ -21,6 +22,13 @@ NativeTagAddress add(NativeTagAddress address,std::size_t offset) {
 // actual 64-bit addresses of immutable cache backing; no host pointer is
 // serialized or supplied to recovered Xbox code.
 struct TagMemory {
+    // Hand out only this published cache's weak index. Vista donors and
+    // import-time tag mutations retain the ordinary decoded-value path.
+    static ParticleMaterialOwners *particle_materials(const Cache& owner) noexcept {
+        auto& backing=*owner.bitmap_cache_;
+        return backing.published(owner.vista_,owner.mcc_) && !backing.particle_materials.reference
+            ? &backing.particle_materials : nullptr;
+    }
     explicit TagMemory(std::shared_ptr<const Cache> owner) : cache(std::move(owner)) {}
     std::shared_ptr<const Cache> cache;
     std::vector<std::byte> resource(std::uint32_t pointer, std::uint32_t size) const {
@@ -129,6 +137,10 @@ struct TagMemory {
         bsp_root = header.u32(4); lightmap_root = header.u32(8);
     }
 };
+
+ParticleMaterialOwners *published_particle_materials(const Cache& cache) noexcept {
+    return TagMemory::particle_materials(cache);
+}
 
 TagSystem::TagSystem(std::shared_ptr<const Cache> cache) {
     if (!cache) throw FormatError("Tag system requires an owned cache");

@@ -7,7 +7,12 @@
 #include <thread>
 
 namespace halo2::native_camera_instance_admission_detail {
-struct Noop {template<class State>void operator()(State&,std::uint32_t)const{}};
+// The production hook has no effects. Frame::at still publishes the
+// original PC, and provider calls keep their scoped FP protection.
+struct Noop final {
+    static constexpr bool silent_hook = true;
+    template<class State> void operator()(State &, std::uint32_t) const noexcept {}
+};
 inline bool reference(){static const bool enabled=[]{const auto*p=std::getenv("HALO2_REFERENCE_CAMERA_INSTANCE_ADMISSION");return p&&*p;}();return enabled;}
 template<class Scope>struct Io {Scope*scope;template<class Callback>void operator()(Callback&&callback){scope->io(std::forward<Callback>(callback));}};
 template<class State,class Before,class Scope>class Frame:public native_mopp_ray_caller_detail::Frame<State,Before,Io<Scope>> {

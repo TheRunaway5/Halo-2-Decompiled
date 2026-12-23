@@ -83,6 +83,22 @@ template<EntryOwner Owner> EntryContinuation count_entry_route(EntryContinuation
 
 template<EntryOwner Owner,class State> EntryContinuation entry_prefix(State &s) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    // Only DeathCycle's private live owner can supply a bound root.
+    // Consume it before a recursive traversal can use this register file.
+    if constexpr (Owner == EntryOwner::death && requires { s.ray_input; }) {
+        if (const auto *input = std::exchange(s.ray_input, nullptr)) {
+            auto &g = s.gp;
+            g[5] = g[4] - 4;
+            g[4] = s.flags.minus(s.flags.logic(g[5] & ~15u, 4), 0x194u, 4) - 12;
+            g[6] = input->address;
+            g[0] = input->opcode;
+            s.flags.minus(g[0], 0x6bu, 4);
+            g[7] = input->bounds;
+            g[3] = input->variables;
+            *s.instruction_cursor->position = 0x30aa9du;
+            return count_entry_route<Owner>(EntryContinuation::classify);
+        }
+    }
     if(!admitted(s))return count_entry_route<Owner>(EntryContinuation::retained);
     Noop hook;
     native_mopp_ray_caller_detail::HostedMemory before{hook};

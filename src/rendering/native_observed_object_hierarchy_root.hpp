@@ -78,13 +78,16 @@ public:
         flags.logic(value & (gp[eax] & 0xffu), 1u);
         return value;
     }
-    void finish(bool result) {
+    void restore(bool result) {
         if (!result) {
             at(0xbbd44u);
             state.set(eax, flags.logic(0u, 1u), 1u);
         }
         at(0xbbd46u);
         gp[esi] = state.pop();
+    }
+    void finish(bool result) {
+        restore(result);
         const auto target = read(0xbbd47u, gp[esp]);
         if (continuation && target != *continuation)
             throw std::runtime_error("Native hierarchy check has a different actual return word");

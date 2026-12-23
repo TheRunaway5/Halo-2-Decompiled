@@ -2,6 +2,7 @@
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
 #include "physics/vehicles/native_tu15_vehicle_wheel_stage.hpp"
+#include "physics/vehicles/native_tu15_frame_vehicle_contact.hpp"
 
 namespace halo2::native_vehicle_contact_force_20f631_detail {
 using namespace native_vehicle_wheel_stage_detail;
@@ -55,6 +56,8 @@ class ContactForce {
     std::uint32_t initial_force() {
         g[esi] = read(0x20ad31u, stack(0x30u));
         g[ebx] = read(0x20ad35u, stack(0x5a0u));
+        if (io.admitted() && native_frame_vehicle_contact::Motion::submit(state, first_query))
+            return second_sites[0];
         push(0x20ad3cu, g[eax]);
         push(0x20ad3du, g[esi]);
         at(0x20ad3eu);
@@ -90,6 +93,8 @@ class ContactForce {
             state.set(eax, flags.logic(0u, 1), 1);
             at(0x20ad6fu);
         }
+        if (io.admitted() && native_frame_vehicle_contact::Motion::submit(state, next_query))
+            return append_sites[0];
         push(0x20ad75u, g[eax]);
         push(0x20ad76u, g[esi]);
         at(0x20ad77u);

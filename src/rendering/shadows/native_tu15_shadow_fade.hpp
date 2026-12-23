@@ -24,6 +24,7 @@
 // HALO2_VERIFY_SHADOW_FADE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "rendering/shadows/native_tu15_shadow_fade_systems.hpp"
 #include <emmintrin.h>
 
@@ -75,7 +76,7 @@ inline constexpr Edge fade_edges[]{
     {0x3da3cu,0x3da6fu,no_parent},{0x3da3cu,0x3da42u,has_parent},
     {0x3da85u,0x3da8bu,unit},{0x3da85u,0x3dac5u,not_unit},
 };
-template<class State,class Position,class Level,class Parent,class Recurse> struct Fade : Port<State> {
+template<class State,class Position,class Level,class Parent,class Recurse> struct Fade : IndexedPort<State,fade_edges> {
     using Access=logic::shadow_fade::Access;
     using Local=logic::shadow_fade::Local;
     using Kept=logic::shadow_fade::Kept;
@@ -85,7 +86,7 @@ template<class State,class Position,class Level,class Parent,class Recurse> stru
     // walk's ESP is E-2C between the saves and the restores.
     std::uint32_t frame{};
     Fade(State &s,std::uint32_t *c,Trace<State> *t,Position &p,Level &l,Parent &a,Recurse &r)
-        :Port<State>(s,c,t,fade_edges),position_child(p),level_child(l),parent_child(a),recurse(r){}
+        :IndexedPort<State,fade_edges>(s,c,t,{}),position_child(p),level_child(l),parent_child(a),recurse(r){}
     std::uint32_t local(Local l)const {
         switch(l) {
         case Local::object:return frame+0x4u;

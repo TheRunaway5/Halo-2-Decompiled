@@ -7,6 +7,7 @@
 // HALO2_REFERENCE_UNIT_FALLING_DAMAGE_UPDATE=1 restores the translated body.
 // HALO2_VERIFY_UNIT_FALLING_DAMAGE_UPDATE=1 verifies native execution against it.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_object_velocity.hpp"
 #include "gameplay/units/native_tu15_unit_falling_damage_update_systems.hpp"
 #include <iterator>
 
@@ -266,7 +267,8 @@ struct Adapter : Port<State> {
         this->push(0xe5cd4u, 0u);
         gp[ecx] = gp[esp] + 0x18u;
         gp[eax] = gp[edi];
-        call_direct(0xe5cdcu, 0xe5ce1u, 0xbc200u);
+        if (!native_frame_object_velocity::transfer_port(*this, 0xe5cdcu, 0xe5ce1u))
+            call_direct(0xe5cdcu, 0xe5ce1u, 0xbc200u);
     }
 
     void load_vz(std::uint32_t bits) {
@@ -385,7 +387,8 @@ struct Adapter : Port<State> {
         this->push(0xe5d75u, 0u);
         gp[ecx] = gp[esp] + 0x18u;
         gp[eax] = gp[edi];
-        call_direct(0xe5d7du, 0xe5d82u, 0xbc200u);
+        if (!native_frame_object_velocity::transfer_port(*this, 0xe5d7du, 0xe5d82u))
+            call_direct(0xe5d7du, 0xe5d82u, 0xbc200u);
     }
 
     bool is_airborne(std::uint32_t airborne) {

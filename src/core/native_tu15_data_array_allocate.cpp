@@ -1,5 +1,6 @@
 #include "halo2/native_tu15_data_array_allocate.hpp"
 #include "halo2/native_tu15_datum_allocate_kernel.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include "halo2/physics_contact_runtime.hpp"
 #include <array>
 #include <bit>
@@ -20,8 +21,10 @@ std::int32_t signed32(std::uint32_t value){return std::bit_cast<std::int32_t>(va
 struct ScalarAllocationStorage {
     SourcePhysicsContactMemory&memory;
     std::uint32_t read(NativeTu15DatumAllocatePhase,const NativeTu15DatumAllocation&,std::uint32_t at,unsigned width) {
-        std::array<std::byte,4>bytes{};memory.read(at,std::span(bytes).first(width));std::uint32_t value{};
-        for(unsigned n=0;n<width;++n)value|=std::to_integer<unsigned>(bytes[n])<<(n*8u);return value;
+        // A write may change the pool, bitmap or backing itself. Reacquire
+        // each operand only at its original phase. All stores retain their
+        // own write callbacks, including partial record initialization.
+        return physics_step_detail::r(memory,at,width);
     }
     void write(NativeTu15DatumAllocatePhase,const NativeTu15DatumAllocation&,std::uint32_t at,
         std::uint32_t value,unsigned width,std::uint32_t,bool) {
@@ -32,7 +35,8 @@ struct ScalarAllocationStorage {
 }
 std::uint32_t native_tu15_data_array_allocate(SourcePhysicsContactMemory &memory,std::uint32_t pool) {
     NativeTu15DatumAllocation data;data.pool=pool;
-    data.cursor=read(memory,pool+0x34u);data.extent=read(memory,pool+0x38u);
+    data.cursor=physics_step_detail::r(memory,pool+0x34u);
+    data.extent=physics_step_detail::r(memory,pool+0x38u);
     ScalarAllocationStorage storage{memory};native_tu15_allocate_datum(storage,data);
     return data.success?data.handle:0xffffffffu;
 }

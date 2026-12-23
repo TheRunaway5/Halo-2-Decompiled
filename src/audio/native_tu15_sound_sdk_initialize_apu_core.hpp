@@ -88,7 +88,7 @@ struct Adapter : Port<State> {
         this->call_routed(route, 0x3893dbu, 0x3893ddu, fn);
     }
     void prepare_get_vector() {
-        this->gp[eax] = this->gp[esp] + 0x10u;
+        this->gp[eax] = this->gp[Register::esp] + 0x10u;
         this->push(0x3893e1u, this->gp[eax]);
         this->push(0x3893e2u, 5u);
     }

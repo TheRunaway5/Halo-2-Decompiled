@@ -16,6 +16,7 @@
 // HALO2_REFERENCE_PLAYER_MARKS=1 restores the translated body.
 // HALO2_VERIFY_PLAYER_MARKS=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_player_walk.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "gameplay/multiplayer/native_tu15_player_marks_systems.hpp"
 
@@ -190,7 +191,8 @@ template<class State,class Route,class Allowed> struct Marks : Port<State> {
         kept={this->gp[edi],this->gp[edi],this->gp[ebp],this->gp[ebx],this->gp[esi]};
     }
     std::uint32_t player(Kept &kept,std::uint32_t pc) {
-        this->call_routed(route,pc,pc+5u,0x1a8e50u);
+        if (!native_frame_player_walk::advance(*this, pc, 0x1a8e50u))
+            this->call_routed(route,pc,pc+5u,0x1a8e50u);
         returned(kept);this->test8(this->gp[eax]);
         return this->gp[eax];
     }

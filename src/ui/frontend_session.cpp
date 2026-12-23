@@ -171,6 +171,10 @@ MenuState &FrontendSession::enter(FrontendOptions::Entry entry,
     if (report) throw FormatError("Theater cannot consume a postgame report");
     state().ui_clock(ui_clock());
     state().return_to_theater();
+  } else if (entry == FrontendOptions::Entry::forge_return) {
+    if (report) throw FormatError("Forge cannot consume a postgame report");
+    state().ui_clock(ui_clock());
+    state().return_to_forge();
   } else throw FormatError("Unsupported retained frontend factory");
   return state();
 }
@@ -187,5 +191,7 @@ void MenuState::clear_runtime_adapters() noexcept {
   pc_video_query_ = nullptr;
   multiplayer_map_validator_ = nullptr;
   theater_scanner_ = nullptr;
+  theater_action_ = nullptr;
+  theater_social_ = nullptr;
 }
 } // namespace halo2

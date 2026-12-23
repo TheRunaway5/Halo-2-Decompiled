@@ -11,6 +11,7 @@
 #include <array>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -105,7 +106,7 @@ struct Frame {
           }
         }
   }
-  std::vector<ParticleDraw> advance(float seconds) {
+  void advance_source(float seconds, auto consume) {
     auto &native = *world.source_objects;
     native.render_model_view([&](auto &source) {
       graphics.publish_observer(source, 0, eye, forward, up, fov);
@@ -113,15 +114,29 @@ struct Frame {
     });
     native.prepare_first_person_models(0, eye, forward, up);
     native.advance_effect_frame(seconds);
-    std::vector<ParticleDraw> draws;
     native.render_model_view([&](auto &source) {
       graphics.preload_live_world(source.memory());
       graphics.prepare_storage(source);
       source.begin_model_frame();
+      consume(source);
+    });
+  }
+  std::vector<ParticleDraw> advance(float seconds,
+                                    std::span<const FirstPersonParticlePose> poses = {}) {
+    std::vector<ParticleDraw> draws;
+    advance_source(seconds, [&](auto &source) {
       draws = graphics.draw_first_person(source, visibility, view, 0, angles.projection_angle,
-                                         angles.lighting_distance_scale);
+                                         angles.lighting_distance_scale, poses);
     });
     return draws;
+  }
+  SourceWorldParticleDrawsTu15::FirstPersonInputs admit(float seconds) {
+    std::optional<SourceWorldParticleDrawsTu15::FirstPersonInputs> inputs;
+    advance_source(seconds, [&](auto &source) {
+      inputs.emplace(graphics.admit_first_person(source, visibility, view, 0, angles.projection_angle,
+                                                 angles.lighting_distance_scale));
+    });
+    return std::move(inputs.value());
   }
 };
 } // namespace
@@ -234,11 +249,27 @@ int main(int argc, char **argv) {
       return 0;
     }
     need(mismatch.empty(), "Native continuation import lost already advanced FX state");
-    Frame candidate(adopted);
+    std::optional<Frame> candidate(std::in_place, adopted);
+    struct Pending {
+      std::vector<ParticleDraw> reference;
+      SourceWorldParticleDrawsTu15::FirstPersonInputs inputs;
+      std::vector<FirstPersonParticlePose> poses;
+    };
+    std::vector<Pending> pending;
     unsigned compared{}, draws{};
     Json samples = Json::array();
     for (unsigned frame = 0; frame < 24; ++frame) {
-      const auto a = reference.advance(1.f / 60.f), b = candidate.advance(1.f / 60.f);
+      // Distinguish each sampled camera even when the native particle queue
+      // reuses a slot. Only the immediate reference gets hand poses now.
+      reference.view.fog[0][0] = candidate->view.fog[0][0] = float(frame + 1) / 64.f;
+      std::vector<FirstPersonParticlePose> poses;
+      for (const auto effect : normal_effects) {
+        Transform delta{};
+        delta.position.y = float(frame + 1) / 128.f;
+        poses.push_back({fired.players[slot].source_weapon, effect, delta});
+      }
+      pending.push_back({reference.advance(1.f / 60.f, poses), candidate->admit(1.f / 60.f),
+                         std::move(poses)});
       const auto a_state = native_state(uninterrupted.source_objects->memory()),
                  b_state = native_state(adopted.source_objects->memory());
       Json changed = Json::array();
@@ -246,25 +277,50 @@ int main(int argc, char **argv) {
         if (b_state.at(name) != bytes)
           changed.push_back(name);
       samples.push_back({{"frame", frame},
-                         {"reference_draws", a.size()},
-                         {"adopted_draws", b.size()},
+                         {"reference_draws", pending.back().reference.size()},
                          {"different_native_owners", changed}});
       report.data["frames"] = samples;
       need(changed.empty(), "Adopted native FX frame diverged from uninterrupted native execution");
+    }
+    // The producer, its resource catalog and its camera storage are gone.
+    // Finish in reverse order on a separate host thread after 24 native
+    // queue resets. No later native read can recover those old commands.
+    candidate.reset();
+    const auto before_finish = native_state(adopted.source_objects->memory());
+    auto completed = std::async(std::launch::async, [&pending] {
+      std::vector<std::vector<ParticleDraw>> results(pending.size());
+      for (std::size_t n = pending.size(); n-- > 0;)
+        results[n] = SourceWorldParticleDrawsTu15::finish_first_person(std::move(pending[n].inputs),
+                                                                       pending[n].poses);
+      return results;
+    }).get();
+    need(native_state(adopted.source_objects->memory()) == before_finish,
+         "Completing deferred FP geometry changed native particle state");
+    for (unsigned frame = 0; frame < pending.size(); ++frame) {
+      const auto &a = pending[frame].reference, &b = completed[frame];
+      report.data["frames"][frame]["adopted_draws"] = b.size();
       need(a.size() == b.size(), "Adopted native FP particle count diverged");
       for (unsigned i = 0; i < a.size(); ++i) {
         need(a[i].effect_owner == b[i].effect_owner &&
                  a[i].effect_definition == b[i].effect_definition,
              "Adopted native particle changed its real effect owner");
-        need(!std::memcmp(a[i].vertex.attributes.data(), b[i].vertex.attributes.data(),
-                          sizeof(a[i].vertex.attributes)) &&
-                 !std::memcmp(a[i].vertex.constants.data(), b[i].vertex.constants.data(),
-                              sizeof(a[i].vertex.constants)),
+        need(!std::memcmp(&a[i].vertex, &b[i].vertex, sizeof(a[i].vertex)) &&
+                 !std::memcmp(&a[i].depth, &b[i].depth, sizeof(a[i].depth)) &&
+                 bool(a[i].model) == bool(b[i].model) && a[i].model_first == b[i].model_first &&
+                 a[i].model_count == b[i].model_count && a[i].material && b[i].material,
              "Adopted native particle GPU inputs diverged");
+        const auto &left = a[i].scene_sort_owner, &right = b[i].scene_sort_owner;
+        need(a[i].scene_sort_depth && b[i].scene_sort_depth &&
+                 !std::memcmp(&*a[i].scene_sort_depth, &*b[i].scene_sort_depth, sizeof(float)) &&
+                 left && right && left->system == right->system && left->location == right->location &&
+                 !std::memcmp(&left->center, &right->center, sizeof(Vec3)),
+             "Deferred FP particle lost its native transparent sort key");
       }
       ++compared;
       draws += a.size();
     }
+    need(draws, "No live FP draws survived into the deferred comparison");
+    report.data["deferred_FP_frames"] = completed.size();
     {
       SourceRuntimeMemory invalid;
       invalid.restore(incoming.world.world.bank);

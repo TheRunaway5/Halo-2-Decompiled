@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/native_tu15_two_bone_solve.hpp"
+#include "physics/runtime/native_tu15_frame_curve_remainder.hpp"
 #include "physics/runtime/physics_world_runtime_internal.hpp"
 #include "rendering/effects/native_tu15_curve_table_sample_systems.hpp"
 #include <cstdlib>
@@ -125,7 +126,9 @@ class Sampler {
         recheck(0x17f8e9u);
         at(0x17f8e9u);
         native_two_bone_solve::push_word(state, 0x17f8e9u, 0x17f8eeu);
-        remainder(state);
+        using native_frame_curve_remainder::Sample;
+        if (!native_frame_curve_remainder::reduce(state, Sample::transition, cursor ? cursor->position : nullptr))
+            remainder(state);
         recheck(0x17f8eeu);
     }
 

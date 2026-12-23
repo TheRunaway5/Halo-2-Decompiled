@@ -2,6 +2,7 @@
 // stack words supply min/max. Its scratch PUSH is consumed as volatile ECX.
 // Read the arguments after the RNG store: legitimate operand aliases remain.
 void effect_random_range(Memory &m,Abi &a,const Observer &o,const Services &s) {
+    if(native_frame_effect_reset::Provider::run(native_frame_effect_reset::Entry::range,m,a,s,o))return;
     const auto instruction=[&](auto pc){if(s.instruction)s.instruction(pc);};
     IteratorRegisters r{a.gp,a.eflags};
     instruction(0x259b0);push(m,a,o,0x259b0,a.gp[1]);

@@ -7,6 +7,8 @@
 #include <functional>
 
 namespace halo2 {
+namespace detail { class LocalPresentationAdapters; }
+class SourceSceneVertexStream;
 class CollisionWorld;
 class SceneObjects;
 struct ObjectLightingBinding;
@@ -106,6 +108,9 @@ public:
     // may be checked before that commit, but scene publication cannot precede it.
     bool commit_restore(PreparedRestore &)noexcept;
     void synchronize(const SceneObjects &);
+    // Between presentations of one immutable scene, retain its lifetimes.
+    // The region reader still runs and interpolate() still samples live poses.
+    void refresh_regions();
     // Completed-frame world adoption: discard handle/pose/light/view history,
     // retaining the prepared geometry/material union. Re-synchronize and pose
     // from the actual imported world before drawing, even for identical IDs.
@@ -123,13 +128,14 @@ public:
                 float source_lighting_distance_scale,Mesh &);
     //Production pose/banks only; append_view evaluates the original cache
     //cadence for each admitted view. update retains diagnostic behavior.
-    void update_pose(std::int32_t render_frame,Mesh &);
+    void update_pose(std::int32_t render_frame,Mesh &,bool defer_unused_skins=false);
     std::vector<SourceSceneEffectOwner> effect_owners() const;
     void append(std::vector<Vertex> &,std::vector<ObjectLightingBinding> &) const;
     //Uses each source player's retained LOD byte and explicit camera/flag
     //inputs. Empty exact collectors emit no geometry or lighting bindings.
     void append_view(std::vector<Vertex> &,std::vector<ObjectLightingBinding> &,
-                     const SourceObjectViewLod &,std::vector<SourceObjectViewSelection> * = nullptr);
+                     const SourceObjectViewLod &,std::vector<SourceObjectViewSelection> * = nullptr,
+                     SourceSceneVertexStream * = nullptr);
     // Actual model roots prepared before renderer allocation. The native
     // source view must retain a complete eligible owner before light admission.
     void observe_source_draws(std::function<void(unsigned,std::uint32_t,std::uint32_t,
@@ -146,6 +152,8 @@ public:
     void append_source_models(std::vector<ModelObjectDraw>&,const SourceObjectViewLod&);
     const SourcePropSceneStats &stats() const;
 private:
+    friend class detail::LocalPresentationAdapters;
+    void attach_presentation(detail::LocalPresentationAdapters&);
     struct Impl;
     explicit SourcePropScene(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;

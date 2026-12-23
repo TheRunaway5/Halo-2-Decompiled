@@ -1,6 +1,7 @@
 #include "halo2/native_tu15_command_emit.hpp"
 #include "halo2/detail/physics_scalar_memory.hpp"
 #include "native_tu15_command_arithmetic.hpp"
+#include "native_tu15_command_publication.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -46,6 +47,50 @@ public:
         if(at>=highest_ || std::uint64_t(at)+width<=lowest_)return physics_step_detail::r(base_,at,width);
         return physics_step_detail::r(*this,at,width);
     }
+    // No preceding overlay. The image loader covers the bank headers with a
+    // full page. The native loader mounts only the three 24-byte headers.
+    // Require the whole native owner and keep page-crossing records scalar.
+    std::optional<std::uint32_t> first_record(std::uint32_t header,std::uint32_t count) const {
+        if(!staged_.rows().empty())return std::nullopt;
+        constexpr auto first=0x4ce268u;
+        std::uint32_t start;
+        if(base_.direct_page(header,24u))start=word(header+0x14u);
+        else {
+            const auto headers=base_.try_write_extent(first,3u*24u);
+            if(!headers || header<first || header-first>2u*24u)return std::nullopt;
+            std::memcpy(&start,headers->data()+(header-first)+0x14u,sizeof(start));
+        }
+        const auto record=start+24u*count;
+        // The last layer read must see every earlier store if it aliases.
+        if((record<header+12u && header+8u<std::uint64_t(record)+22u) ||
+           (!base_.direct_page(record,22u) && (!record || record>=0x80000000u ||
+            22u>4096u-(record&4095u) || !base_.try_write_extent(record,22u))))return std::nullopt;
+        return record;
+    }
+    template<bool direct>
+    void bank(std::uint32_t header,std::uint32_t count,std::uint32_t token,std::uint32_t shader,
+              std::uint32_t layers,std::uint8_t lod,std::uint32_t record=0) {
+        const auto store=[&](auto pc,auto at,auto value,unsigned width=4u) {
+            if constexpr(direct)staged_.append({pc,at,value,width});
+            else put(pc,at,value,width);
+        };
+        store(0x3ba38u,header+4u,count+1u);
+        if constexpr(!direct)record=word(header+0x14u)+24u*count;
+        store(0x3ba47u,record,0x4cbe0u);
+        store(0x3ba4du,record+4u,0x4d0a0u);
+        store(0x3ba54u,record+0xcu,token);
+        store(0x3ba5bu,record+8u,shader);
+        store(0x3ba62u,record+0x14u,0u,1);
+        store(0x3ba6bu,record+0x15u,lod,1);
+        store(0x3ba70u,record+0x10u,layers);
+        store(0x3ba73u,header+8u,word(header+8u)|layers);
+        if constexpr(direct) {
+            // Preserve the ordered overlay for any later bank or transparent queue.
+            lowest_=std::min(header+4u,record);
+            highest_=std::max<std::uint64_t>(header+12u,std::uint64_t(record)+22u);
+            if(auto* stats=detail::command_field_counts())++stats->banks;
+        }
+    }
     void put(std::uint32_t pc,std::uint32_t at,std::uint32_t value,unsigned width=4) {
         std::array<std::byte,4> raw{};
         if(std::uint64_t(at)+width>0x100000000ull)throw std::out_of_range("Native41030 store wraps address space");
@@ -68,11 +113,17 @@ std::uint32_t lod_block(const EmitMemory& m,std::uint32_t shader) {
     const auto definition=tag_definition(m,tags,shader);
     return m.word(tag_definition(m,tags,m.word(m.word(definition+0x24u)))+0x5cu);
 }
-std::uint32_t layer(const EmitMemory& m,std::uint32_t block,std::uint32_t index) {
+std::uint32_t layer(const EmitMemory& m,std::uint32_t block,std::uint32_t index,
+                    detail::ResolvedCommandLod* resolved=nullptr) {
     // The original can read array-8 with a zero count. Until the underflow
     // storage has a verified owner, leave it to the original service.
-    if(signed_word(m.word(block))<=0)throw std::invalid_argument("Native41030 shader has no admitted LOD rows");
-    return m.word(m.word(block+4u)+10u*index+2u);
+    if(signed_word(resolved?resolved->count:m.word(block))<=0)
+        throw std::invalid_argument("Native41030 shader has no admitted LOD rows");
+    // Bias five skips the threshold scan. Its first row lookup belongs
+    // here, after the nonempty check, and zero is a possible row address.
+    const auto rows=resolved && resolved->rows?*resolved->rows:m.word(block+4u);
+    if(resolved)resolved->rows=rows;
+    return m.word(rows+10u*index+2u);
 }
 std::uint32_t part_row(const EmitMemory& m,std::uint32_t unit,std::uint32_t part,std::uint32_t tags) {
     const auto model=m.word(unit+4u);const auto packed=m.word(unit+0xcu);std::uint32_t geometry;
@@ -115,16 +166,10 @@ void emit_bank(EmitMemory& m,int category,std::uint32_t shader,std::uint32_t def
     if(signed_word(count)>=signed_word(m.word(header)))return;
     if(!selected && policy==detail::CommandArithmeticPolicy::Full)block=lod_block(m,shader);
     const auto layers=((selected?selected_layers:layer(m,block,std::uint32_t(lod.index)))&a.mask)|a.add;
-    m.put(0x3ba38,header+4u,count+1u);
-    const auto record=m.word(header+0x14u)+24u*count;
-    m.put(0x3ba47,record,0x4cbe0u);
-    m.put(0x3ba4d,record+4u,0x4d0a0u);
-    m.put(0x3ba54,record+0xcu,token);
-    m.put(0x3ba5b,record+8u,shader);
-    m.put(0x3ba62,record+0x14u,0,1);
-    m.put(0x3ba6b,record+0x15u,std::uint8_t(lod.index),1);
-    m.put(0x3ba70,record+0x10u,layers);
-    m.put(0x3ba73,header+8u,m.word(header+8u)|layers);
+    if(selected && !detail::reference_command_fields())
+        if(const auto record=m.first_record(header,count))
+            return m.bank<true>(header,count,token,shader,layers,std::uint8_t(lod.index),*record);
+    m.bank<false>(header,count,token,shader,layers,std::uint8_t(lod.index));
 }
 
 void emit_transparent(EmitMemory& m,std::uint32_t shader,std::uint32_t definition,std::uint32_t token,
@@ -173,14 +218,16 @@ void emit_transparent(EmitMemory& m,std::uint32_t shader,std::uint32_t definitio
 #endif
 
 NativeTu15CommandEmitStores detail::command_emit(const SourcePhysicsContactMemory& memory,
-    const NativeTu15CommandEmitArgs& a,NativeTu15PhysicsFrameFp& fp,CommandArithmeticPolicy policy) {
+    const NativeTu15CommandEmitArgs& a,NativeTu15PhysicsFrameFp& fp,CommandArithmeticPolicy policy,
+    std::optional<std::uint32_t> prepared_parts) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
     NativeTu15CommandEmitStores staged;
     EmitMemory m(memory,staged);auto arithmetic=fp;
     const auto run=[&] {
         const auto tags=m.word(tags_address);
         const auto unit=0x4c6958u+32u*signed_half(a.unit);
-        const auto part=part_row(m,unit,a.part,tags);
+        const bool retained=policy==CommandArithmeticPolicy::RetainedSse;
+        const auto part=retained && prepared_parts?*prepared_parts+72u*a.part:part_row(m,unit,a.part,tags);
         const auto coverage=a.coverage&255u;
         const auto token=(((coverage<<16u)|a.unit)<<8u)|a.part;
         const auto type=m.word(part,2);
@@ -190,16 +237,18 @@ NativeTu15CommandEmitStores detail::command_emit(const SourcePhysicsContactMemor
         if(base==none)return;
         const auto shader=a.shader==none?base:a.shader;
         const auto definition=tag_definition(m,tags,shader);
-        // No store has been staged yet. Use the underlying bank for the
-        // shader lookup and retain its block only for callback-free inputs.
-        const bool retained=policy==CommandArithmeticPolicy::RetainedSse;
+        // The retained World cannot change between the reads above and this
+        // selection. Pass these values only to the initial shader scan and
+        // its own layer reads, before even an aliased bank can be staged.
+        ResolvedCommandLod lookup{tags,definition};
+        auto *resolved=retained && !reference_resolved_command_lod()?&lookup:nullptr;
         std::uint32_t block{};
-        const auto lod=command_shader_lod(memory,m.word(definition+0x3cu,2),shader,metric,arithmetic,policy,&block);
+        const auto lod=command_shader_lod(memory,m.word(definition+0x3cu,2),shader,metric,arithmetic,policy,&block,resolved);
         if(!retained)block=lod_block(m,shader);
-        const auto layers=layer(m,block,std::uint32_t(lod.index));
+        const auto layers=layer(m,block,std::uint32_t(lod.index),resolved);
         if(a.shader!=none) {
             const auto base_layers=retained && base==shader?layers:layer(m,lod_block(m,base),std::uint32_t(lod.index));
-            if((base_layers&0x8080u)&&!(base_layers&0xau)&&(layer(m,block,0)&0x200000u))return;
+            if((base_layers&0x8080u)&&!(base_layers&0xau)&&(layer(m,block,0,resolved)&0x200000u))return;
         }
         const bool grouped=(a.grouped&255u)!=0;
         if((layers&0xffff7fffu)||grouped) {
@@ -219,7 +268,7 @@ NativeTu15CommandEmitStores detail::command_emit(const SourcePhysicsContactMemor
     };
     run();arithmetic.control_word=fp.control_word;fp=arithmetic;return staged;
 #else
-    (void)memory;(void)a;(void)fp;(void)policy;
+    (void)memory;(void)a;(void)fp;(void)policy;(void)prepared_parts;
     throw std::invalid_argument("Exact native41030 arithmetic backend unavailable");
 #endif
 }

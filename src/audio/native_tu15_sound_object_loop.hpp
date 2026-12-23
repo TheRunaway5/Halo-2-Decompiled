@@ -27,9 +27,9 @@ std::span<const LoopRoutineEntry> object_loop_source_routines();
 
 // Runs the routine at an original address: a native group routine, else
 // (until the group is complete) its lifted original, else the live world.
-// Calls the original makes through the live world (the 220C60 loop-sound
-// calls from 18D7FA and 18D93B, whose request observer feeds the native
-// mixer) must use call_out() so the live world's hooks see them.
+// Both 220C60 requests pass through the live world's mixer hook. 18D7FA
+// can supply its typed arguments there directly. All other requests use
+// call_out() so the original observer policy stays intact.
 void object_loop_call(LoopContext &,Abi &,std::uint32_t address);
 // CALL from native code: pushes the stack arguments (last first) and the
 // original return address, runs the routine, then pops cdecl arguments.

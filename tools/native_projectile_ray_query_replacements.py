@@ -72,3 +72,53 @@ def install(canonical, prepared):
     if INCLUDE in prepared or prepared.count(owner) != 1:
         raise ValueError('Expected one projectile ray owner')
     return INCLUDE + prepared.replace(owner, result, 1), ['101030']
+
+
+# Bind *after* the observed contact owners have authenticated the complete
+# scalar body. Keep its original one-argument route for all other clients
+# and for the reference/verification reentry used by the collision bridge.
+PREPARED_CALL = (
+    f'    const auto primary_request = {DETAIL}::prepare(s);\n'
+    f'    {DETAIL}::invoke_prepared(s, primary_request, [](WorldState &live) {{ run_16c620(live); }});\n'
+)
+SCALAR_CALL = BOUND['101030'] + BOUND['1010ab']
+STATE = ('struct LiveState : physics_world_runtime_detail::WorldState {\n'
+         '    using physics_world_runtime_detail::WorldState::WorldState;\n')
+PREPARED_STATE = STATE + '    halo2::native_collision_ray_detail::PreparedArguments::Slot primary_ray;\n'
+
+
+def bind_prepared_primary(canonical, output):
+    import native_collision_ray_replacements as ray
+    if ray.route(canonical) != 'live support':
+        raise ValueError('Expected the TU1.5 LiveSupport collision ray')
+    start = 'static void run_16c620(WorldState &s) {'
+    original = start + ray.PREFIX
+    prepared = original.replace('run_16c620(v);}))', 'run_16c620(v);}, s.primary_ray.take()))')
+    if ', s.primary_ray.take()))' not in prepared:
+        raise ValueError('Changed TU1.5 collision bridge signature')
+    installed = PREPARED_STATE in output
+    edits = ((STATE, PREPARED_STATE), (original, prepared), (SCALAR_CALL, PREPARED_CALL))
+    if installed:
+        for old, new in edits:
+            if output.count(new) != 1:
+                raise ValueError('Incomplete typed primary call binding')
+            output = output.replace(new, old, 1)
+    if output.count(INCLUDE) != 1 or output.count(ray.INCLUDE) != 1:
+        raise ValueError('Expected the TU1.5 primary call and collision bridges')
+    owner = ray.body(output, '101030')
+    source = ray.body(canonical, '101030')
+    # The observed contact body contains a nested block ending at column 0.
+    child = function(output, 'run_16c620')
+    if digest(child) != '1d1885daf89eea3b10311262e3d5c8785e498bf394eae2810bf2987fce270d92':
+        raise ValueError('Changed TU1.5 primary contact continuations')
+    if not owner or not source or not owner[0].startswith('static void run_101030(WorldState &s) {\n' + SCALAR_CALL):
+        raise ValueError('Changed TU1.5 primary call placement')
+    for site in ('101030', '1010ab'):
+        raw = span(site).search(source[0])
+        if not raw or digest(raw[0]) != PHASES[site][1]:
+            raise ValueError('Changed TU1.5 primary call source ' + site)
+    for old, new in edits:
+        if output.count(old) != 1:
+            raise ValueError('Missing or ambiguous TU1.5 primary call route')
+        output = output.replace(old, new, 1)
+    return output

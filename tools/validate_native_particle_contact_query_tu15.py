@@ -14,6 +14,7 @@ import validate_native_particle_contact_walk_tu15 as walk
 
 ROOT = walk.ROOT
 HEADER = ROOT / 'src/rendering/effects/native_tu15_particle_contact_query.hpp'
+PORT = ROOT / 'src/physics/runtime/native_tu15_world_leaves.hpp'
 TEST = ROOT / 'tests/native_tu15_particle_contact_query_tests.cpp'
 MACHINE = (
     (0x2c2fd4, 0x2c30b8, '4653630c441c37ab9d0edf7bb11dcac35ee0f01148033e93e6d3fc8ff0b4e3d3'),
@@ -24,7 +25,7 @@ MUTANTS = (
     ('sweep_axis', 'x[0] = _mm_sub_ss(x[0], x[2]);', 'x[0] = _mm_sub_ss(x[0], x[1]);'),
     ('query_arguments', 'gp[edx] = gp[esp] + 0x30u;', 'gp[edx] = gp[esp] + 0x34u;'),
     ('query_rejection', 'flags.cf || flags.zf', 'flags.cf && flags.zf'),
-    ('query_fault_prefix', '            gp = port.s.gp;\n            flags = port.s.flags;\n', ''),
+    ('query_fault_prefix', 'catch(...) { gp=s.gp;flags=s.flags;throw; }', 'catch(...) { throw; }'),
 )
 
 
@@ -106,12 +107,14 @@ def main():
                 report['verified'] = int(hit[1])
 
     rejected = []
-    header = HEADER.read_text()
     for name, before, after in MUTANTS:
+        # The shared World port publishes the stopped child on both routes.
+        owner = PORT if name == 'query_fault_prefix' else HEADER
+        header = owner.read_text()
         if header.count(before) != 1:
             raise ValueError(f'Particle contact sweep mutant {name} needs one source anchor')
         directory = scratch / name
-        target = directory / HEADER.relative_to(ROOT / 'src')
+        target = directory / owner.relative_to(ROOT / 'src')
         target.parent.mkdir(parents=True)
         target.write_text(header.replace(before, after, 1))
         binary = directory / 'probe'
@@ -123,7 +126,7 @@ def main():
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(dict(passed=True, owned_scratch=str(scratch), retained_large_artifacts=[],
         source_hashes={str(path.relative_to(ROOT)): walk.sha(path.read_bytes()) for path in
-                       (walk.UNIT, HEADER, TEST, Path(binding.__file__), Path(__file__))},
+                       (walk.UNIT, HEADER, PORT, TEST, Path(binding.__file__), Path(__file__))},
         machine_pins=MACHINE, manifest=rows, instruction_sites={name: sorted(group) for name,group in sites.items()},
         production_syntax=dict(ordinary=walk.sha(ordinary), accounted=walk.sha(accounted)),
         query_fixture='Deterministic external child with six-argument stack and returned register checks.',

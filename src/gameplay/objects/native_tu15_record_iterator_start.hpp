@@ -10,6 +10,7 @@
 // HALO2_VERIFY_RECORD_ITERATOR_START=1 records the native run and replays
 // the unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_record_step.hpp"
 #include "gameplay/objects/native_tu15_record_iterator_start_systems.hpp"
 
 namespace halo2::native_record_iterator_start_detail {
@@ -66,7 +67,12 @@ template<class State,class Route> struct IteratorStart : Port<State> {
         }
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
-    void step(std::uint32_t){this->call_routed(route,0x1d3fb6u,0x1d3fbbu,0x1e5250u);}            // CALL 1E5250
+    void step(std::uint32_t) {
+        this->call(0x1d3fb6u,0x1d3fbbu,0x1e5250u,[&](State &v) {
+            if(!this->trace && native_frame_record_step::advance(v,this->cursor))return;
+            route(v,0x1e5250u,0x1d3fb6u);
+        });
+    }
     void run() {
         auto &gp=this->gp;
         Memory<IteratorStart> memory{*this};

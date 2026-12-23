@@ -2,7 +2,9 @@
 #include "halo2/source_lens_query_gpu.hpp"
 #include "halo2/source_view_projection.hpp"
 #include "halo2/source_lens_frame_world_tu15.hpp"
+#include "halo2/renderer_device_lease.hpp"
 #include <memory>
+#include <thread>
 
 namespace halo2 {
 class Renderer;
@@ -74,6 +76,8 @@ public:
 private:
     friend class SourceLensPresentationHandoffTu15;
     Renderer *renderer_owner() const noexcept;
+    RendererDeviceLease::Use acquire_initial_display() const;
+    void publish_initial_display(std::thread::id) noexcept;
     // Only the paired owner may use this after verifying a genuine retained
     // full native Boundary. This checks local/GPU owners and reads no ring.
     bool rebind_ready_held(const PreparedRebind &,const SourceRuntimeMemory &) const noexcept;

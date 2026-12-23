@@ -55,7 +55,7 @@ void convert(Memory &memory,Frame &frame,std::uint32_t output) {
                           positive_z_first,positive_z_second,positive_z_result);
         frame.pop();
         frame.multiply(memory.load32(positive_w_half,half));
-        memory.store32(positive_w,output+12u,frame.word());
+        memory.store32(positive_w,output+12u,frame.positive_word());
         frame.pop();
         frame.finish_positive();
         return;

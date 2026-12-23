@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/multiplayer/native_tu15_player_finished_1f0670.hpp"
+#include "physics/runtime/native_tu15_frame_integer_queries.hpp"
 
 namespace halo2::native_player_finished_weapon_detail {
 using namespace native_player_finished_detail;
@@ -56,7 +57,8 @@ class WeaponFrame {
     void invoke(Dispatch &dispatch, std::uint32_t pc, std::uint32_t target, std::uint32_t next) {
         at(pc);
         save_word(s, pc, next);
-        dispatch(s, target, pc, false);
+        if ((pc != 0x1f0ccfu && pc != 0x1f0cfcu) || !native_frame_integer_queries::complete(s, pc, target))
+            dispatch(s, target, pc, false);
         recheck(next);
     }
 

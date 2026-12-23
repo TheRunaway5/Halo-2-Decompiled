@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_effect_datum.hpp"
 #include "rendering/effects/native_tu15_particle_birth_observer.hpp"
 #include "physics/runtime/native_tu15_required_owner_policy.hpp"
 #include "physics/runtime/native_tu15_world_leaves.hpp"
@@ -92,12 +93,21 @@ struct Tail {
         gp[ecx] = flags.logic(gp[ecx] | gp[eax], 4);
     }
 
+    std::uint32_t allocate_handle() {
+        const native_frame_effect_datum::Request request{0x251e73u, gp[edx]};
+        std::uint32_t handle{};
+        auto allocator = [&](State &state) {
+            handle = native_frame_effect_datum::allocate(state, request, dispatch, port.trace != nullptr);
+        };
+        call(request.site, 0x251e78u, allocate_emitter, allocator);
+        return handle;
+    }
+
     bool append_emitter() {
         gp[edx] = gp[ebx];
-        auto allocator = [&](State &state) { dispatch(state, allocate_emitter, 0x251e73u); };
-        call(0x251e73u, 0x251e78u, allocate_emitter, allocator);
+        const auto handle = allocate_handle();
 
-        flags.minus(gp[eax], gp[edi], 4);
+        flags.minus(handle, gp[edi], 4);
         if (!flags.zf) {
             gp[edx] = port.read(0x251e7cu, gp[ebx] + 0x44u, 4);
             gp[ecx] = datum_offset(gp[eax]);

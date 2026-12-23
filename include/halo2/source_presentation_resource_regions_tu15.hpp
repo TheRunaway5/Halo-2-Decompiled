@@ -1,10 +1,12 @@
 #pragma once
 #include "halo2/cache.hpp"
 #include "halo2/source_runtime_memory.hpp"
+#include "halo2/detail/source_runtime_excluded_writes.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <vector>
 
 namespace halo2 {
@@ -12,10 +14,11 @@ namespace halo2 {
 // outlive that publication. Their pools, descriptors and payload form one
 // owner; restoring an older subset after later render admissions corrupts it.
 class SourcePresentationResourceRegionsTu15 final {
-    struct Range {std::uint32_t first;std::uint64_t end;};
+    using Range=detail::SourceRuntimeExcludedWrites::Range;
     std::vector<Range> ranges_;
 public:
-    explicit SourcePresentationResourceRegionsTu15(const SourceRuntimeMemory &memory) {
+    explicit SourcePresentationResourceRegionsTu15(const SourceRuntimeMemory &memory,
+            const std::function<void(std::uint32_t,std::size_t)>& binding={}) {
         const auto word=[&](std::uint32_t at,unsigned bytes=4) {
             const auto data=memory.view(at,bytes);std::uint32_t value{};
             for(unsigned n=0;n<bytes;++n)value|=std::to_integer<std::uint32_t>(data[n])<<(n*8u);
@@ -31,6 +34,7 @@ public:
             if(!at || word(at+0x20u)!=capacity || word(at+0x24u)!=stride ||
                word(at+0x38u)>capacity || word(at+0x3cu)>word(at+0x38u))
                 throw FormatError("Presented resource pool differs from its native constructor");
+            if(binding){binding(at+0x20u,8u);binding(at+0x44u,8u);}
             add(at,0x4cu);add(word(at+0x44u),std::uint64_t(capacity)*stride);
             add(word(at+0x48u),((capacity+31u)/32u)*4u);
         };
@@ -45,6 +49,10 @@ public:
            word(allocator+0x64u)!=allocator+0x70u || word(allocator+0x34u)!=11u ||
            (bytes!=0x300000u && bytes!=0x400000u) || word(0x4f042cu)!=(bytes>>11u))
             throw FormatError("Presented resource allocator differs from125C90/125D40");
+        if(binding) {
+            binding(0x51df20u,1u);binding(0x4f0418u,0x18u);
+            binding(allocator+0x20u,12u);binding(allocator+0x30u,8u);binding(allocator+0x64u,12u);
+        }
         add(allocator,0x30fcu);pool(allocator+0x70u,0x200u,0x18u);
         add(word(0x4f0420u),bytes);
         // The actual published native tag directory bounds every descriptor
@@ -60,6 +68,10 @@ public:
         // Read the current directory every adoption, without doing another
         // region lookup for each field of every non-animation tag.
         const auto directory=memory.view(table,std::size_t(count)*16u);
+        if(binding) {
+            binding(0x556d90u,4u);binding(0x4f0414u,4u);
+            binding(index+8u,4u);binding(index+24u,4u);binding(table,directory.size());
+        }
         const auto field=[](std::span<const std::byte> owner,std::size_t offset) {
             if constexpr(std::endian::native==std::endian::little) {
                 std::uint32_t value;
@@ -76,12 +88,15 @@ public:
                std::uint64_t(root)+size>0x100000000ull)
                 throw FormatError("Presented animation graph lost its full native tag owner");
             const auto graph=memory.view(root,size);
+            if(binding)binding(root+0xacu,8u);
             const auto resources=field(graph,0xacu),first=field(graph,0xb0u);
             if(!resources)continue;
             const auto extent=std::uint64_t(resources)*20u;
             if(resources>65536u || first<root || std::uint64_t(first)+extent>std::uint64_t(root)+size)
                 throw FormatError("Presented animation descriptors escape their native graph owner");
             add(first,extent);
+            // Only the final eight bytes belong to the residency state.
+            if(binding)for(std::uint32_t i=0;i<resources;++i)binding(first+20u*i,12u);
         }
         std::sort(ranges_.begin(),ranges_.end(),[](const auto &a,const auto &b){return a.first<b.first;});
         std::size_t used{};
@@ -92,6 +107,7 @@ public:
         }
         ranges_.resize(used);
     }
+    std::span<const Range> regions()const noexcept {return ranges_;}
     bool persistent(std::uint32_t at,std::size_t bytes)const {
         const auto end=std::uint64_t(at)+bytes;
         if(end>0x100000000ull)throw FormatError("Presented spatial write wraps its native owner");

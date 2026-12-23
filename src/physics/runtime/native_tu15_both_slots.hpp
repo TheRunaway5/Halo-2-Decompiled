@@ -66,11 +66,16 @@ template<class State> struct BothSlots : Port<State> {
         }
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
-    void run() {
+    std::uint32_t evaluate() {
         auto &gp=this->gp;
         Memory<BothSlots> memory{*this};
         if(logic::both_slots::set(memory,gp[eax]))set_low_byte(gp[eax],1u);                          // MOV AL,1
-        gp[ebx]=this->pop(0xcfb6fu);this->ret(0xcfb70u,0);this->publish(0xcfb70u);
+        gp[ebx]=this->pop(0xcfb6fu);
+        return 0xcfb70u;
+    }
+    void run() {
+        const auto exit=evaluate();
+        this->ret(exit,0);this->publish(exit);
     }
 };
 template<class State,class Reference> bool bridge(State &s,Reference reference) {

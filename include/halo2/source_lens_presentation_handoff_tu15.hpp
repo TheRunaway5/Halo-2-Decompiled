@@ -5,6 +5,7 @@
 #include "halo2/source_match_authority.hpp"
 #include "halo2/peer_authority_transfer.hpp"
 #include <optional>
+#include <thread>
 
 namespace halo2 {
 class MultiplayerPreparedWorld;
@@ -16,6 +17,12 @@ class SourcePeerHostTakeover;
 // exact incoming world until commit; the enclosing adopter validates its seal.
 class SourceLensPresentationHandoffTu15 {
 public:
+    // Choose the local display executor once, on the creating renderer
+    // thread, after resident upload and before either CPU owner sees a
+    // frame or world. The caller keeps renderer and recipient quiescent
+    // until both bindings have been committed.
+    static void bind_initial_display(SourceLensQueryFrameTu15 &,SourceLensDrawFrameTu15 &,
+        std::thread::id recipient);
     class Prepared {
     public:
         Prepared(Prepared &&) noexcept=default;

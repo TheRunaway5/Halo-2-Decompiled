@@ -28,11 +28,25 @@ bool reflection_finish_matches(const pt::GpuMaterial& source,const pt::GpuMateri
         std::abs(b[2]-std::min(a[2],finish.max_glancing))<tolerance;
     return within && balanced && preserved && a[3]==b[3];
 }
+bool cinematic_reflection_matches(const Material& material,const pt::GpuMaterial& source,
+                                  const pt::GpuMaterial& tuned,pt::SurfaceMaterialResponse profile) {
+    if(!(tuned.texture[3]&pt::cinematic_pbr_flag) || pt::reflection_pass(material))
+        return reflection_finish_matches(source,tuned,profile);
+    const float gain=std::clamp(material.specular_brightness,0.f,1.f);
+    using Class=SourceSurfaceMaterial;
+    switch(material.source_surface_material) {
+    case Class::Metal:return tuned.response[1]==.19f*gain && tuned.response[2]==.52f*gain;
+    case Class::CoatedMetal:return tuned.response[1]==.075f*gain && tuned.response[2]==.38f*gain;
+    case Class::Polished:return tuned.response[1]==.32f*gain && tuned.response[2]==.52f*gain;
+    default:return reflection_finish_matches(source,tuned,profile);
+    }
+}
 }
 #include "dynamic_npc_source_fixture.hpp"
 #include "character_source_fixture.hpp"
 #include "heretic_ship_source_fixture.hpp"
 #include "chamber_reflection_source_fixture.hpp"
+#include "opening_pbr_source_fixture.hpp"
 namespace {
 nlohmann::json check_carapace_reflections(const Cache& cache) {
     constexpr std::array names{
@@ -355,6 +369,7 @@ nlohmann::json check_weapon_reflections(const Cache& cache,std::mt19937& random)
 }
 int main(int argc,char** argv)try {
     const std::string_view fixture=argc==4?argv[3]:"";
+    if(fixture=="--opening-pbr")return opening_pbr_source_fixture(argv[1],argv[2]);
     const bool armory=fixture=="--armory",weapons=fixture=="--weapons",vehicles=fixture=="--vehicles";
     const bool npcs=fixture=="--npcs",characters=fixture=="--character-pbr" || fixture=="--character-pbr-off";
     if(argc!=3 && !armory && !weapons && !vehicles && !npcs && !characters)

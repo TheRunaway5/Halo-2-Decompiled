@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_search.hpp"
 // Thin ABI boundary for native TU1.5 animation mode & overlay resolver (1D46A0).
 // EAX = anim_manager, ECX = out_resolved_ids, EDX = in_desired_ids;
 // stack args [ESP+4..+24] = arg0, arg1, arg2, arg3, search_flags, out_anim_id (RET 24).
@@ -468,6 +469,14 @@ struct Adapter : Port<State> {
             const std::uint32_t c_val = this->read4(Access::p0_out_class, kept.out_ids);
             const std::uint32_t gdef = this->read4(Access::p0_graph_def, this->slot(0x14u));
             const std::uint32_t m_val = this->read4(Access::p0_out_mode, kept.out_mode);
+            auto entry = gp;
+            entry[ebx] = gdef + 0x34u;
+            // These three caller locals were saved after reserving 12 argument bytes.
+            if (native_frame_search::lookup(*this, entry, {entry[ebx], c_val, 20, ps.ret1},
+                    {this->slot(0x2cu), 3, {m_val, t_val, c_val}})) {
+                kept.modes = gp[ebx];
+                return gp[eax];
+            }
             this->push(ps.p1_sz, 0x14u);
             this->push(ps.p1_k, c_val);
             gp[ebx] = this->flags.plus(gdef, 0x34u, 4);
@@ -482,6 +491,12 @@ struct Adapter : Port<State> {
         const std::uint32_t k0 = (ps.k0_reg != 0xffu)
             ? this->read4(Access::pass_load_k0, this->slot(0x34u))
             : logic::wildcard_id;
+        auto entry = gp;
+        if (pass == 5u) entry[ebp] = modes_ptr = gp[ebx] + 0x34u;
+        if (native_frame_search::lookup(*this, entry, {modes_ptr, k0, 20, ps.ret1})) {
+            if (pass == 5u) kept.modes = modes_ptr;
+            return gp[eax];
+        }
         this->push(ps.p1_sz, 0x14u);
         this->push(ps.p1_k, k0);
         if (pass == 5u) {
@@ -500,11 +515,13 @@ struct Adapter : Port<State> {
         const std::uint32_t k1 = (ps.k1_reg != 0xffu)
             ? this->read4(Access::pass_load_k1, this->slot(0x30u))
             : logic::wildcard_id;
-        this->push(ps.p2_sz, 0x14u);
-        this->push(ps.p2_k, k1);
-        gp[eax] = this->flags.plus(lvl1, 4u, 4);
-        this->push(ps.p2_m, gp[eax]);
-        this->call(ps.call2, ps.ret2, 0x1e5810u, [&](State &v) { direct(v, 0x1e5810u); });
+        if (!native_frame_search::lookup(*this, gp, {lvl1 + 4u, k1, 20, ps.ret2})) {
+            this->push(ps.p2_sz, 0x14u);
+            this->push(ps.p2_k, k1);
+            gp[eax] = this->flags.plus(lvl1, 4u, 4);
+            this->push(ps.p2_m, gp[eax]);
+            this->call(ps.call2, ps.ret2, 0x1e5810u, [&](State &v) { direct(v, 0x1e5810u); });
+        }
         return gp[eax];
     }
 
@@ -514,11 +531,13 @@ struct Adapter : Port<State> {
         const std::uint32_t k2 = (ps.k2_reg != 0xffu)
             ? this->read4(Access::pass_load_k2, this->slot(0x2cu))
             : logic::wildcard_id;
-        this->push(ps.p3_sz, 0x34u);
-        this->push(ps.p3_k, k2);
-        gp[eax] = this->flags.plus(lvl2, 4u, 4);
-        this->push(ps.p3_m, gp[eax]);
-        this->call(ps.call3, ps.ret3, 0x1e5810u, [&](State &v) { direct(v, 0x1e5810u); });
+        if (!native_frame_search::lookup(*this, gp, {lvl2 + 4u, k2, 52, ps.ret3})) {
+            this->push(ps.p3_sz, 0x34u);
+            this->push(ps.p3_k, k2);
+            gp[eax] = this->flags.plus(lvl2, 4u, 4);
+            this->push(ps.p3_m, gp[eax]);
+            this->call(ps.call3, ps.ret3, 0x1e5810u, [&](State &v) { direct(v, 0x1e5810u); });
+        }
         gp[esi] = gp[eax];
         return gp[esi];
     }

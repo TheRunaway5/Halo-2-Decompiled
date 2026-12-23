@@ -2,6 +2,7 @@
 #include "halo2/native_tu15_bsp_object_association.hpp"
 #include "halo2/physics_contact_runtime.hpp"
 #include "physics/runtime/native_tu15_census_admission.hpp"
+#include "physics/runtime/native_tu15_frame_iterator.hpp"
 #include <cstdlib>
 
 namespace halo2::native_object_scan_detail {
@@ -23,17 +24,7 @@ template<class State>void run_source_abi(State&state) {
     const auto limit=word(state.memory,pool+0x38u);
     const auto result=native_tu15_scan_objects(state.memory,{scan,rows,cursor,limit},state.observe,
         NativeTu15ObjectScanStores::source_abi);
-    gp[0]=result.object;gp[1]=result.index;
-    std::uint32_t final_pc{};
-    switch(result.exit) {
-    case NativeTu15ObjectScanExit::initial_bound:
-        gp[2]=pool;state.flags.minus(result.index,limit,4);final_pc=0xbcf65u;break;
-    case NativeTu15ObjectScanExit::exhausted:
-        gp[2]=result.datum;state.flags.logic(0,4);final_pc=0xbcf47u;break;
-    case NativeTu15ObjectScanExit::matched:
-        gp[1]=(result.index&0xffffff00u)|result.kind;gp[2]=result.datum;
-        state.flags.logic(result.selected_bit,4);final_pc=0xbcf58u;break;
-    }
+    const auto final_pc=native_frame_iterator::finish(gp,state.flags,result,pool,limit);
     gp[7]=state.pop();gp[6]=state.pop();gp[5]=state.pop();gp[3]=state.pop();
     if(state.instruction_cursor&&state.instruction_cursor->position)*state.instruction_cursor->position=final_pc;
     state.pop();gp[4]+=4u;

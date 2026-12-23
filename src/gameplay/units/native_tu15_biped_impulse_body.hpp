@@ -5,6 +5,30 @@
 
 namespace halo2::native_tu15_biped_impulse_body {
 
+// Only these six motion slots have the immediate MOV/RET getter in
+// TU1.5. Other activation services still go through the live dispatch.
+inline std::optional<std::uint32_t> exact_motion_getter(std::uint32_t method) {
+    switch (method) {
+    case 0x31d520u: case 0x31e2f0u: case 0x2e8cf0u:
+    case 0x31dd70u: case 0x31edf0u: case 0x31ede0u:
+        return native_tu15_activation_type(method);
+    default:
+        return std::nullopt;
+    }
+}
+
+template<class State, class Dispatch>
+void motion_kind(State &state, std::uint32_t method, Dispatch &&dispatch) {
+    if (const auto kind = exact_motion_getter(method)) {
+        state.instruction_literal(method);
+        state.gp[0] = *kind;
+        state.instruction_literal(method + 5u);
+        state.pop();
+    } else {
+        dispatch(state, method, 0x1cd9e5u);
+    }
+}
+
 template<class State, class Dispatch>
 class BodyImpulse {
 public:
@@ -28,14 +52,7 @@ public:
         gp[ecx] = gp[eax];
         const auto method = read(0x1cd9e5u, gp[edx] + 0x18u);
         state_.push(0x1cd9e5u, 0x1cd9e8u);
-        if (const auto kind = exact_motion_getter(method)) {
-            at(method);
-            gp[eax] = *kind;
-            at(method + 5u);
-            state_.pop();
-        } else {
-            dispatch_(state_, method, 0x1cd9e5u);
-        }
+        motion_kind(state_, method, dispatch_);
         at(0x1cd9e8u);
         state_.flags.minus(gp[eax], 6u, 4);
         at(0x1cd9ebu);
@@ -65,16 +82,6 @@ private:
     enum Register { eax, ecx, edx, ebx, esp, ebp, esi, edi };
     State &state_;
     Dispatch dispatch_;
-
-    static std::optional<std::uint32_t> exact_motion_getter(std::uint32_t method) {
-        switch (method) {
-        case 0x31d520u: case 0x31e2f0u: case 0x2e8cf0u:
-        case 0x31dd70u: case 0x31edf0u: case 0x31ede0u:
-            return native_tu15_activation_type(method);
-        default:
-            return std::nullopt;
-        }
-    }
 
     void at(std::uint32_t site) { state_.instruction_literal(site); }
 

@@ -1,4 +1,5 @@
 #include "halo2/native_tu15_draw_units.hpp"
+#include "halo2/detail/native_tu15_model_unit_read.hpp"
 #include "halo2/native_tu15_sphere_rectangle.hpp"
 #include "halo2/native_tu15_light_parent_biped.hpp"
 #include "halo2/native_tu15_render_prepare.hpp"
@@ -6,6 +7,9 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <bit>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include <xmmintrin.h>
@@ -45,6 +49,254 @@ std::uint32_t get(const Memory& m,std::uint32_t at) {
 }
 void check(bool v,const char* s){if(!v)throw std::runtime_error(s);}
 struct Boundary {std::uint32_t entry;};
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+std::uint16_t control_word() {
+    std::uint16_t value;
+    asm volatile("fnstcw %0":"=m"(value));
+    return value;
+}
+struct PageMemory:Memory {
+    SourceDirectPageIndex index;
+    void publish(std::uint32_t page) {
+        auto& block=index.blocks[page>>22];
+        if(!block)block=std::make_unique<SourceDirectPageIndex::Block>();
+        (*block)[(page>>12)&1023u].bytes=view(page,4096).data();
+        direct_pages_=&index;
+    }
+};
+
+void draw_field_reads() {
+    const auto* reference=std::getenv("HALO2_REFERENCE_DRAW_FIELD_READS");
+    const bool direct=!(reference && *reference);
+    constexpr auto page=0x4cd000u,ordinal=0x4cd398u;
+    for(const bool publish:{false,true}) {
+        PageMemory m;
+        m.banks.push_back({page,std::vector<std::byte>(8192)});
+        if(publish){m.publish(page);m.publish(page+4096);}
+        for(const auto offset:{0x100u,0x101u,0xfffu}) {
+            const auto used=page+offset,context=used-0xa5cu;
+            m.put(used,0x0102,2);
+            m.reads.clear();
+            const auto mask=native_tu15_mask_arena_135dc0(m,33,context);
+            check(mask.words==2 && mask.address==context+0x25cu+4*0x102u &&
+                  m.view(used,2)[0]==std::byte{4} && m.view(used,2)[1]==std::byte{1},
+                  "135DC0 lost a mask counter byte");
+            const bool ordinary=direct && publish && offset!=0xfff;
+            check(ordinary?m.reads.empty():m.reads==J::array({J::array({used,2})}),
+                  "135DC0 split or ordinary field route differs");
+        }
+
+        // The observer can replace the page after the increment. The early
+        // refusal must decrement the new counter, preserving both preimages.
+        NativeTu15DrawUnitCall call;
+        call.geometry=0xffffffffu;
+        NativeTu15PhysicsFrameFp fp{0x027f,0,0x1f80};
+        std::vector<std::byte> old;
+        std::vector<SourcePhysicsContactRecordStore> events;
+        m.put(ordinal,7);
+        m.reads.clear();
+        const auto result=native_tu15_draw_unit_2cbd0(m,call,fp,{},[&](const auto& event) {
+            events.push_back(event);
+            if(event.instruction==0x2cbe7u) {
+                old.swap(m.banks.front().bytes);
+                m.banks.front().bytes=old;
+                m.put(ordinal,42);
+                if(publish){m.publish(page);m.publish(page+4096);}
+            }
+        });
+        const auto word=[](unsigned v){return std::vector<std::byte>{std::byte(v),{},{},{}};};
+        check(result==-1 && events==std::vector<SourcePhysicsContactRecordStore>{
+              {0x2cbe7u,ordinal,word(7),word(8)},{0x2cfc5u,ordinal,word(42),word(41)}},
+              "2CBD0 retained an ordinal or lost an observer preimage");
+        check(m.reads.size()==(direct && publish?2u:4u) && get(m,ordinal)==41,
+              "2CBD0 observer or field route differs");
+    }
+    PageMemory short_bank;
+    short_bank.banks.push_back({page,std::vector<std::byte>(4096)});
+    short_bank.publish(page);
+    bool refused{};
+    try {native_tu15_mask_arena_135dc0(short_bank,33,page+0xfffu-0xa5cu);}
+    catch(const std::runtime_error&) {refused=true;}
+    check(refused && short_bank.writes.empty(),"135DC0 accepted a partially mapped operand");
+}
+
+struct FloorMemory final:PageMemory {
+    static constexpr unsigned zero=0x46a0e8u;
+    enum Route { Provider,Partial,View,Page };
+    std::span<std::byte> bytes;
+    Route route;
+    mutable unsigned views{},provider_reads{},guest_mxcsr{},guest_control{};
+    bool fault{};
+    explicit FloorMemory(Route path):route(path) {
+        // Published pages and provider reads must expose the same bytes.
+        banks.push_back({zero&~4095u,std::vector<std::byte>(4096)});
+        bytes=banks.front().bytes;
+        if(path==Page)publish(zero&~4095u);
+    }
+    void operand(std::uint32_t value) {std::memcpy(bytes.data()+(zero&4095u),&value,4);}
+    std::optional<std::span<const std::byte>> try_read_view(
+        std::uint32_t at,std::size_t size)const noexcept override {
+        if(at!=zero || size!=4 || route==Provider)return std::nullopt;
+        ++views;
+        return std::span(bytes).subspan(zero&4095u,route==Partial?3u:4u);
+    }
+    void read(std::uint32_t at,std::span<std::byte> out)const override {
+        if(at!=zero)return Memory::read(at,out);
+        check(out.size()==4,"16AC0 read width differs");
+        ++provider_reads;guest_control=control_word();guest_mxcsr=_mm_getcsr();
+        if(fault)throw Boundary{zero};
+        std::memcpy(out.data(),bytes.data()+(zero&4095u),4);
+    }
+};
+
+void draw_arithmetic() {
+    const auto* reference=std::getenv("HALO2_REFERENCE_DRAW_UNIT_ARITHMETIC");
+    const bool optimized=!(reference && *reference);
+    const auto prior=_mm_getcsr();
+    const auto host_control=control_word();
+    _mm_setcsr(0x5f81);
+    const auto host=[&] {
+        check(_mm_getcsr()==0x5f81 && control_word()==host_control,"Draw arithmetic leaked guest FP");
+    };
+    // Exercise all MXCSR rounding modes, sticky exceptions, NaNs, negative
+    // fractions and subnormals against the ordered provider path.
+    constexpr unsigned values[]{0,0x80000000,1,0x80000001,0x40600000,0xbf400000,
+        0x437fc000,0x4f000000,0x7fc01234,0x7f800001,0x7f800000,0xff800000};
+    for(auto path:{FloorMemory::Page,FloorMemory::View,FloorMemory::Partial}) {
+        FloorMemory m(path),ordered(FloorMemory::Provider);
+        for(auto csr:{0x1f80u,0x3f82u,0x5f80u,0x7f80u,0x9fc0u})for(auto value:values) {
+            NativeTu15PhysicsFrameFp a{0x27f,0x4500,csr},b=a;
+            const auto actual=native_tu15_floor_16ac0(m,value,a);
+            host();
+            const auto expected=native_tu15_floor_16ac0(ordered,value,b);
+            host();
+            check(actual==expected && a.control_word==b.control_word && a.status==b.status &&
+                  a.mxcsr==b.mxcsr,"16AC0 result or FP state differs");
+        }
+        check(m.provider_reads==((optimized && path!=FloorMemory::Partial)?0u:60u) &&
+              m.views==((optimized && path!=FloorMemory::Page)?60u:0u),"16AC0 operand route differs");
+    }
+    FloorMemory device(FloorMemory::Provider);
+    device.fault=true;
+    NativeTu15PhysicsFrameFp interrupted{0x27f,0,0x3f80};
+    try {native_tu15_floor_16ac0(device,0x40600000,interrupted);check(false,"16AC0 missed a fault");}
+    catch(const Boundary& e) {
+        host();
+        check(e.entry==FloorMemory::zero && device.guest_control==0x27f &&
+              device.guest_mxcsr==0x3fa0 && interrupted.mxcsr==0x3fa0,"16AC0 provider FP prefix differs");
+    }
+    FloorMemory unusual(FloorMemory::View);
+    NativeTu15PhysicsFrameFp legacy{0x23f,0x800,0x1f80};
+    native_tu15_floor_16ac0(unusual,0,legacy);
+    check(!unusual.views && unusual.provider_reads==1 && legacy.control_word==0x27f &&
+          legacy.status==0x800,"16AC0 skipped original x87 normalization");
+    for(auto bad:{NativeTu15PhysicsFrameFp{0x27e,0,0x1f80},{0x27f,0x80,0x1f80},
+                  {0x27f,0,0x1f00},{0x27f,0,0x11f80}}) {
+        try {native_tu15_floor_16ac0(unusual,0,bad);check(false,"16AC0 accepted bad FP controls");}
+        catch(const std::invalid_argument&) {host();}
+    }
+    check(!unusual.views && unusual.provider_reads==1,"16AC0 touched memory before FP rejection");
+
+    // Stop after the actual coverage and fade stores, before geometry.
+    // A callback changes the comparison word between the lower and upper
+    // clamp tests. The accepted value is then 4 instead of 5.
+    for(auto path:{FloorMemory::Provider,FloorMemory::View,FloorMemory::Page}) {
+        FloorMemory m(path);
+        m.banks.push_back({0x4c6000,std::vector<std::byte>(0x9000)});
+        m.put(0x46a130,0x3e800000);m.put(0x46a26c,0x43800000);
+        NativeTu15DrawUnitCall input;
+        input.stack[4]=0x4c9000;input.stack[8]=1;input.stack[9]=0x41b80000;
+        input.stack[10]=31;input.stack[16]=0x3f000000;
+        NativeTu15DrawUnitServices services;
+        NativeTu15PhysicsFrameFp fp{0x27f,0x4500,0x1f80};
+        unsigned writes{};
+        services.argument_write=[&](auto pc,auto slot,auto value) {
+            host();
+            constexpr unsigned pcs[]{0x2cddb,0x2cde1,0x2ce13};
+            check(writes<3 && pc==pcs[writes] && slot==(writes?6u:12u) &&
+                  value==0x40b80000,"Coverage writeback differs");
+            if(++writes==3)m.operand(0x41000000);
+        };
+        try {
+            native_tu15_draw_unit_2cbd0(m,input,fp,services,[&](const auto& event) {
+                host();
+                if(event.instruction==0x2cec3)throw Boundary{event.address};
+            });
+            check(false,"Draw missed the fade observer");
+        } catch(const Boundary& e) {
+            host();
+            check(e.entry==0x4c9077 && writes==3 && (get(m,0x4cd3a4)&255u)==4 &&
+                  (get(m,e.entry)&255u)==128 && fp.status==0x4500 && fp.mxcsr==0x1fa0,
+                  "Draw arithmetic or aliased threshold differs");
+            check(m.provider_reads==((optimized && path!=FloorMemory::Provider)?0u:3u) &&
+                  m.views==((optimized && path==FloorMemory::View)?3u:0u),"Coverage retained an old operand");
+        }
+    }
+    _mm_setcsr(prior);
+}
+#endif
+void model_unit_arguments() {
+    struct Stack final:Memory {
+        std::uint32_t first=0x600effa1u;
+        std::span<const std::byte> source;
+        bool ordinary=true;
+        mutable unsigned views{},words{};
+        std::optional<std::span<const std::byte>> try_read_view(
+            std::uint32_t at,std::size_t size)const noexcept override {
+            ++views;
+            if(!ordinary || at!=first || size!=84u || source.size()<size)return std::nullopt;
+            return source.first(size);
+        }
+        void read(std::uint32_t at,std::span<std::byte> out)const override {
+            check(at==first+4u*words && out.size()==4u,"Model argument read order differs");
+            const auto offset=4u*words++;
+            if(offset+4u>source.size())throw Boundary{at};
+            std::memcpy(out.data(),source.data()+offset,4u);
+        }
+    } memory;
+    NativeTu15DrawUnitCall call{13u,14u,15u,{}};
+    std::array<std::byte,85> bytes{};
+    decltype(call.stack) expected{};
+    for(unsigned n=0;n<expected.size();++n) {
+        expected[n]=0x80000000u+0x05123456u*n;
+        for(unsigned i=0;i<4;++i)bytes[1+4*n+i]=std::byte(expected[n]>>(8*i));
+    }
+    memory.source=std::span(bytes).subspan(1);
+    const auto fetch=[&](bool ordered) {
+        memory.views=memory.words=0;
+        detail::read_model_unit_arguments_tu15(memory,memory.first-4u,call,ordered,
+            [&](std::uint32_t at){return get(memory,at);});
+    };
+    const auto* reference=std::getenv("HALO2_REFERENCE_MODEL_UNIT_READ");
+    const bool fast=std::endian::native==std::endian::little && !(reference && *reference);
+    fetch(false);
+    check(call.stack==expected && memory.views==unsigned(fast) && memory.words==(fast?0u:21u),
+          "Model argument snapshot did not use the expected read path");
+    bytes[1]^=std::byte{1};
+    check(call.stack==expected,"Model argument writeback changed the captured values");
+    bytes[1]^=std::byte{1};
+    call.stack.fill(0u);
+    fetch(true);
+    check(!memory.views && memory.words==21u && call.stack==expected,"Observed model arguments were grouped");
+    memory.ordinary=false;fetch(false);
+    check(memory.words==21u && call.stack==expected,"Device model arguments were grouped");
+    memory.ordinary=true;memory.first=0xffffffd0u;fetch(false);
+    check(!memory.views && memory.words==21u && call.stack==expected,"Model argument wrap differs");
+    memory.first=0x600effa1u;memory.source=memory.source.first(30);
+    call.stack.fill(0u);
+    try {fetch(false);check(false,"Partial model argument bank did not fault");}
+    catch(const Boundary& fault) {
+        check(fault.entry==memory.first+28u && memory.words==8u &&
+              std::equal(expected.begin(),expected.begin()+7,call.stack.begin()) && !call.stack[7],
+              "Model argument fault prefix differs");
+    }
+    // A store to stack[i] aliases the next source word, so ordered reads
+    // must propagate the initial value all the way through this frame.
+    memory.source=std::as_bytes(std::span(&call,1)).subspan(offsetof(NativeTu15DrawUnitCall,distance_byte),84u);
+    fetch(false);
+    check(memory.words==21u && std::all_of(call.stack.begin(),call.stack.end(),
+        [&](auto value){return value==call.distance_byte;}),"Aliased model arguments were snapshotted");
+}
 J run(const J& row) {
     Memory m;for(const auto& bank:row.at("banks")) {
         const auto h=bank.at("before").get<std::string>();std::vector<std::byte> bytes;
@@ -184,5 +436,10 @@ J run(const J& row) {
 }
 }
 int main()try {
+    model_unit_arguments();
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    draw_field_reads();
+    draw_arithmetic();
+#endif
     for(std::string line;std::getline(std::cin,line);)if(!line.empty())std::cout<<run(J::parse(line)).dump()<<'\n'<<std::flush;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

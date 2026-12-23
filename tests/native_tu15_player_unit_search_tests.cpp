@@ -103,7 +103,7 @@ int main(int argc,char **argv)try {
     Totals t;
     for(unsigned n=0;n<cases;++n) {
         const auto c=author(rng,n);
-        if(!compare(n,c,native,reference,t))return 1;
+        if(!compare(n,c,native,reference,t,false,{},true))return 1;
     }
     if(!census_mode)check_refusals(author(rng,1),native);
     report(cases,t,owner::coverage().load(),unsigned(owner::branch_count),mode);

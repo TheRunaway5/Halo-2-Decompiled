@@ -29,6 +29,7 @@ class CollisionWorld {
 public:
   struct Layers {
     std::span<const CollisionTriangle> scenery, devices, props;
+    std::span<const CollisionTriangle> forge{};
   };
   struct PreviousLayers {
     std::shared_ptr<const CollisionWorld> fixed, all;
@@ -43,6 +44,12 @@ public:
                              Layers, PreviousLayers);
   std::optional<RayHit> raycast(Vec3 origin, Vec3 direction,
                                 float distance) const;
+  // The editor picks its live pieces separately. A previous playtest's
+  // committed geometry must not hide a moved or deleted piece.
+  std::optional<RayHit> raycast_without_forge(Vec3 origin, Vec3 direction, float distance) const;
+  // Broad phase only. These are candidate indices into triangles(), including
+  // other faces in the same leaf. Callers perform their own narrow phase.
+  std::vector<std::size_t> query(Vec3 low, Vec3 high) const;
   void move(Body &, float dt) const;
   bool overlaps(Vec3 feet, float height, float radius) const;
   std::size_t size() const { return count_; }
@@ -88,7 +95,7 @@ private:
   static std::shared_ptr<const Acceleration> accelerate(std::span<const CollisionTriangle>);
   static int build(std::span<const CollisionTriangle>, Acceleration &,
                    std::size_t begin, std::size_t end);
-  std::vector<std::size_t> query(Vec3 low, Vec3 high) const;
+  std::optional<RayHit> raycast_impl(Vec3, Vec3, float, bool include_forge) const;
   bool resolve(Body &) const;
 };
 struct CollisionWorld::Composition {

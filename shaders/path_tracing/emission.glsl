@@ -66,12 +66,19 @@ vec3 traceAuthoredEmission(TraceMaterial material,vec2 uv,vec3 tint) {
             value=clamp(clamp(first*traceEmissionColor(tracePixels[record+4u]).rgb+
                 second*traceEmissionColor(tracePixels[record+5u]).rgb,0.0,1.0)+
                 clamp(firstSample.b,0.0,1.0)*(finalColor.rgb*finalColor.a),0.0,1.0);
-        } else if(family==3u) {
+        } else if(family==3u || family==4u) {
             vec4 secondSample=traceEmissionSample(record,1u,uv),detailSample=traceEmissionSample(record,2u,uv);
             if(((tracePixels[record+27u]&4u)!=0u && secondSample.a==0.0) ||
                ((tracePixels[record+37u]&4u)!=0u && detailSample.a==0.0))continue;
-            vec3 sum=clamp(max(firstSample.rgb,vec3(0))+max(secondSample.rgb,vec3(0)),0.0,1.0);
-            value=clamp(clamp(sum*max(detailSample.rgb,vec3(0)),0.0,1.0)*traceEmissionColor(tracePixels[record+7u]).rgb,0.0,1.0);
+            if(family==4u) {
+                vec3 lit=max(secondSample.rgb,vec3(0))*traceEmissionColor(tracePixels[record+2u]).rgb;
+                float weight=clamp(dot(lit,vec3(1)),0.0,1.0);
+                float strength=traceEmissionColor(tracePixels[record+4u]).a;
+                value=clamp(lit+weight*clamp(detailSample.rgb*strength,0.0,1.0),0.0,1.0);
+            } else {
+                vec3 sum=clamp(max(firstSample.rgb,vec3(0))+max(secondSample.rgb,vec3(0)),0.0,1.0);
+                value=clamp(clamp(sum*max(detailSample.rgb,vec3(0)),0.0,1.0)*traceEmissionColor(tracePixels[record+7u]).rgb,0.0,1.0);
+            }
         }
         result+=value;
     }

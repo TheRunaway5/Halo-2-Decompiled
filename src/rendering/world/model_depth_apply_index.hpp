@@ -14,6 +14,9 @@ class ModelDepthApplyIndex {
     const SourceShadowModelPart &authored(std::uint32_t model,unsigned section,unsigned part) const;
 public:
     explicit ModelDepthApplyIndex(const SourceShadowRawPlan &);
+    // A pose cache is keyed by the complete object handle. Keep all of
+    // that object's models on the CPU if any of them supplies Apply depth.
+    bool receives(std::uint32_t object) const;
     std::vector<SourceModelDepthSelection> select(std::span<const SourceModelDepthSelection>) const;
 };
 }

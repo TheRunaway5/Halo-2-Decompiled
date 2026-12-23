@@ -31,6 +31,7 @@ private:
 class SourceCharacterShaders : public SourceCharacterShaderInputs {
 public:
     SourceCharacterShaders(const Cache&,RenderModel&,std::uint32_t unit_definition);
+    const SourceDynamicModelShaders& programs()const {return *resident_;}
     void select(std::vector<Vertex>&,ShadowCasterSphere,const SourceModelShaderView&)const;
     void select(std::vector<Vertex>&,const SourceModelShaderCollector&,const SourceModelShaderView&)const;
     void select_indexed(std::vector<Vertex>&,std::vector<std::uint32_t>&,

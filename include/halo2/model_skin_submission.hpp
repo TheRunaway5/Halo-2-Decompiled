@@ -46,12 +46,16 @@ struct ModelSkinGeometry {
     // this exact palette; per-record admission then holds for every subset.
     bool arithmetic_admitted{};
 };
+class RetainedForegroundLayout;
 // First names the final local-space records in ModelView::vertices. The
 // renderer resolves every record through its actual ordered grouping runs;
 // immutable source ordinals are not inferred by matching float positions.
 struct ModelSkinSubmission {
     std::size_t first{};
     std::shared_ptr<const ModelSkinGeometry> geometry;
+    // Only the producer of an immutable joined foreground can supply its
+    // exact backing storage. Arbitrary copies still need full validation.
+    std::shared_ptr<const RetainedForegroundLayout> foreground_layout{};
 };
 // Passive identity/count evidence for records actually dispatched by the GPU.
 // verified_vertices counts only records whose completed bytes passed readback.

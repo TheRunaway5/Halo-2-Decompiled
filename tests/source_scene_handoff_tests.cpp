@@ -37,7 +37,7 @@ template<class T>void model(const T &a,const T &b){
         same(a.lighting.source_values(),b.lighting.source_values()),"Scene handoff retained future lighting or definition");
 }
 SourceObjectViewLod view(unsigned index){
-    SourceObjectViewLod v;v.view_index=index;v.local_players=4;
+    SourceObjectViewLod v;v.view_index=index;v.local_players=4;v.require_cpu_world_positions=true;
     v.input=[index](std::size_t,std::uint32_t,Vec3,float){return SourceObjectLodInput{float(index)*4.f,0,0};};
     v.shader=SourceModelShaderView{{{0,0,-1,1000},240},source_shader_lod_view(0,480,false,false),
         source_geometry_lod_policy(4).coverage_multiplier,source_shader_lod_player_multiplier(4),false};return v;
@@ -64,9 +64,23 @@ template<class Scene,class Mutate>void restore_guards(Scene &scene,Scene &foreig
     (void)scene.draw_view(990,guarded);check(called,"Scene callback guard control did not execute");
     check(!scene.restore_ready(ready),"Callback draw failed to invalidate preparation revision");
 }
-void dynamic_exact(const SourceDynamicObjectDraw &a,const SourceDynamicObjectDraw &b){
+void dynamic_values(const SourceDynamicObjectDraw &a,const SourceDynamicObjectDraw &b){
     model(a,b);check(a.object==b.object&&a.camouflage==b.camouflage&&same(a.colors,b.colors)&&a.prt.size()==b.prt.size(),"Dynamic exact checkpoint changed owner/colors/PRT/camouflage");
-    for(std::size_t n=0;n<a.prt.size();++n)check(a.prt[n].material==b.prt[n].material&&a.prt[n].section==b.prt[n].section&&a.prt[n].bank==b.prt[n].bank,"Dynamic exact checkpoint changed owning PRT draw links");
+    check(a.source_lod==b.source_lod && a.source_render_model==b.source_render_model &&
+        a.source_ordinals==b.source_ordinals && a.source_ordinals.size()==a.vertices.size(),
+        "Dynamic checkpoint changed the selected geometry or source ordinals");
+    for(std::size_t n=0;n<a.prt.size();++n){
+        const auto &x=a.prt[n],&y=b.prt[n];
+        check(x.material==y.material&&x.section==y.section&&x.bank&&y.bank&&
+            x.bank->first_constant==y.bank->first_constant&&x.bank->prt_inputs==y.bank->prt_inputs&&
+            x.bank->camera_inputs==y.bank->camera_inputs,"Dynamic draw changed its PRT inputs");
+        exact_vertices<ShaderVector>(x.bank->constants,y.bank->constants);
+    }
+}
+void dynamic_exact(const SourceDynamicObjectDraw &a,const SourceDynamicObjectDraw &b){
+    dynamic_values(a,b);
+    for(std::size_t n=0;n<a.prt.size();++n)
+        check(a.prt[n].bank==b.prt[n].bank,"Dynamic exact checkpoint changed owning PRT draw links");
 }
 void glow_exact(const SourceLightVolumeDraw &a,const SourceLightVolumeDraw &b){
     check(a.object==b.object&&a.definition==b.definition&&a.material==b.material&&a.volume==b.volume&&a.tables==b.tables&&
@@ -127,6 +141,120 @@ int main(int argc,char **argv)try {
     auto future=dynamic;auto future_pose=pose;
     for(auto &node:future_pose.nodes)node.position.x+=10;
     future.sphere.center.x+=10;future_pose.sphere=future.sphere;future.transform.position.x+=10;
+    {
+        // Two owners use the very same definition scratch. Completing the
+        // second owner or a different view must leave the first draw intact.
+        auto second=future;auto second_pose=future_pose;
+        second.object=second_pose.object=0x12340012;
+        const std::array objects{dynamic,second};const std::array poses{pose,second_pose};
+        used.synchronize(objects,poses);
+        const auto &first=used.draw_view(0,view(0));
+        check(first.size()==2 && first[0].source_model==first[1].source_model &&
+            first[0].object==dynamic.object && first[1].object==second.object &&
+            first[0].source_ordinals==first[1].source_ordinals && !first[0].vertices.empty() &&
+            first[0].vertices.size()==first[1].vertices.size() &&
+            first[0].vertices.data()!=first[1].vertices.data() &&
+            std::memcmp(first[0].vertices.data(),first[1].vertices.data(),first[0].vertices.size()*sizeof(Vertex)),
+            "Two dynamic owners did not retain independent WORLD banks");
+        const auto saved=first;
+        (void)used.draw_view(0,view(1));
+        for(unsigned n=0;n<2;++n)dynamic_exact(first[n],saved[n]);
+        used.reset_lifetimes();
+        // A solo view still samples each owner when geometry is unchanged.
+        // Sharing a definition must not share the owners' posed outputs.
+        auto solo=view(0);solo.local_players=1;
+        solo.shader=SourceModelShaderView{{{0,0,-1,1000},240},source_shader_lod_view(0,480,false,false),
+            source_geometry_lod_policy(1).coverage_multiplier,source_shader_lod_player_multiplier(1),false};
+        unsigned samples=0;
+        bool swap_nodes=false;
+        const auto sample=[&](std::uint32_t id) {
+            ++samples;
+            return ((id==dynamic.object)!=swap_nodes)?pose.nodes:second_pose.nodes;
+        };
+        used.synchronize(objects,poses);
+        const auto initial=used.draw_view(0,solo,sample);
+        check(initial.size()==2 && !initial[0].vertices.empty() &&
+            initial[0].skins.empty() && initial[1].skins.empty() &&
+            initial[0].vertices.size()==initial[1].vertices.size() &&
+            !same(initial[0].vertices[0].position,initial[1].vertices[0].position),
+            "Single-view pose owners lost their own WORLD nodes");
+        used.synchronize(objects,poses);
+        const auto &repeated=used.draw_view(0,solo,sample);
+        for(unsigned n=0;n<2;++n)dynamic_values(initial[n],repeated.at(n));
+        const auto saved_repeated=repeated;
+        const auto snapshot=used.checkpoint();
+        swap_nodes=true;
+        const auto &changed=used.draw_view(0,solo,sample);
+        for(unsigned n=0;n<2;++n)vertices(changed.at(n).vertices,initial[1-n].vertices);
+        auto restore=used.prepare_restore(snapshot);
+        check(used.commit_restore(restore),"Single-view pose checkpoint failed to restore");
+        swap_nodes=false;
+        for(unsigned n=0;n<2;++n)dynamic_exact(saved_repeated[n],repeated.at(n));
+        const auto &resumed=used.draw_view(0,solo,sample);
+        for(unsigned n=0;n<2;++n)dynamic_values(initial[n],resumed.at(n));
+        check(samples==8,"Retained single-view skin skipped a live WORLD sample");
+        // Keep the same posed records while reversing the owner order and
+        // changing only draw constants. Each LOD producer must still run.
+        auto reordered=std::array{second,dynamic};
+        reordered[0].camouflage=.5f;
+        reordered[0].colors.push_back({.25f,.5f,.75f});
+        used.synchronize(reordered,poses);
+        auto counted=solo;
+        unsigned calls{};
+        counted.input=[&](auto index,auto handle,auto center,auto radius) {
+            ++calls;
+            return solo.input(index,handle,center,radius);
+        };
+        const auto &reversed=used.draw_view(0,counted,sample);
+        const auto *all_lods=std::getenv("HALO2_REFERENCE_OBJECT_LOD_SKINS");
+        check(samples==10 && calls==(all_lods && *all_lods?2u:4u) && &reversed==&resumed &&
+            reversed.size()==2 && reversed[0].object==second.object && reversed[1].object==dynamic.object &&
+            reversed[0].camouflage==.5f && same(reversed[0].colors[0],reordered[0].colors[0]),
+            "Retained draw lost the active owner order, callbacks or constants");
+        for(unsigned n=0;n<2;++n) {
+            vertices(reversed[n].vertices,initial[1-n].vertices);
+            check(reversed[n].source_ordinals==initial[1-n].source_ordinals,
+                "Reordered dynamic owners changed their selected source ordinals");
+        }
+        // The same model, pose and part choices can admit no sections.
+        auto absent=objects;
+        auto &permutations=absent[0].regions.selection.permutations;
+        std::fill(permutations.begin(),permutations.end(),std::uint8_t{255});
+        used.synchronize(absent,poses);
+        const auto &partial=used.draw_view(0,solo,sample);
+        check(partial.size()==2 && partial[0].vertices.empty() && partial[0].source_ordinals.empty(),
+            "Absent dynamic sections retained a previous draw");
+        vertices(partial[1].vertices,initial[1].vertices);
+        used.synchronize(objects,poses);
+        rejects([&]{(void)used.draw_view(0,solo,[&](std::uint32_t id) {
+            if(id==second.object)throw FormatError("Interrupted dynamic sample");
+            return pose.nodes;
+        });},"Failed dynamic owner unexpectedly completed");
+        check(resumed.size()==1 && resumed[0].object==dynamic.object && used.checkpoint().valid(),
+            "Interrupted dynamic draw lost its completed prefix");
+        const auto &recovered=used.draw_view(0,solo,sample);
+        for(unsigned n=0;n<2;++n)dynamic_values(initial[n],recovered.at(n));
+        // Retire both owners before a new generation occupies the same slot.
+        used.synchronize({},{});
+        check(used.checkpoint().valid(),"Retired CPU publications could not be materialized");
+        auto replacement=second;auto replacement_pose=second_pose;
+        replacement.object=replacement_pose.object=dynamic.object+0x10000u;
+        for(auto &node:replacement_pose.nodes)node.position.y+=7;
+        replacement.transform.position.y+=7;
+        replacement.sphere.center.y+=7;replacement_pose.sphere=replacement.sphere;
+        used.synchronize(std::span{&replacement,1},std::span{&replacement_pose,1});
+        const auto &current=used.draw_view(0,solo);
+        check(current.size()==1 && current[0].object==replacement.object,"Dynamic replacement lost its generation");
+        Mesh replacement_mesh;
+        SourceDynamicObjectScene independent(cache,0,replacement_mesh,collision);
+        independent.synchronize(std::span{&replacement,1},std::span{&replacement_pose,1});
+        dynamic_values(current[0],independent.draw_view(0,solo).at(0));
+        check(!same(current[0].vertices[0].position,initial[0].vertices[0].position) &&
+              !same(current[0].vertices[0].position,initial[1].vertices[0].position),
+              "Dynamic replacement reused a retired generation's vertex data");
+        used.reset_lifetimes();
+        check(used.checkpoint().valid(),"Reset left an invalid pending CPU publication");
+    }
     used.synchronize(std::span{&future,1},std::span{&future_pose,1});
     std::array<const std::vector<SourceDynamicObjectDraw> *,4> dynamic_views;
     for(unsigned v=0;v<4;++v){dynamic_views[v]=&used.draw_view(300,view(v));check(dynamic_views[v]->size()==1,"Warm dynamic owner is missing");}

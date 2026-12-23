@@ -1,8 +1,11 @@
 #include "halo2/sky.hpp"
+#include "rendering/models/model_placement.hpp"
+#include "rendering/world/retained_sky_pose.hpp"
 #include "halo2/math.hpp"
 #include "halo2/bsp_atmosphere.hpp"
 #include "halo2/appearance.hpp"
 #include <iterator>
+#include <cstring>
 #include <set>
 namespace halo2 {
 std::optional<SkyDefinition> Cache::load_visible_sky(std::size_t index) const {
@@ -88,21 +91,54 @@ std::optional<SkyDefinition> Cache::load_sky(std::size_t selected) const {
   }
   return result;
 }
-std::vector<Vertex> pose_sky(const RenderModel &model, const SkyDefinition &sky,
-                             Vec3 eye) {
+namespace {
+std::vector<Vertex> sky_vertices(const RenderModel &model,const SkyDefinition &sky,
+                                 Vec3 eye,std::vector<Vec3> *scaled) {
   auto vertices = pose_model(model);
+  if(scaled)scaled->reserve(vertices.size());
   const auto forward = direction(sky.yaw),
              left = Vec3{-std::sin(sky.yaw), std::cos(sky.yaw), 0};
   const auto rotate = [&](Vec3 v) {
     return forward * v.x + left * v.y + Vec3{0, 0, v.z};
   };
   for (auto &v : vertices) {
-    v.position = rotate(v.position) * sky.scale + eye * sky.movement;
+    const auto position=rotate(v.position)*sky.scale;
+    if(scaled)scaled->push_back(position);
+    v.position=position+eye*sky.movement;
     v.normal = rotate(v.normal);
     v.tangent = rotate(v.tangent);
     v.binormal = rotate(v.binormal);
   }
   return vertices;
+}
+}
+std::vector<Vertex> pose_sky(const RenderModel &model,const SkyDefinition &sky,Vec3 eye) {
+  return sky_vertices(model,sky,eye,nullptr);
+}
+std::span<const Vertex> RetainedSkyPose::update(const RenderModel &model,const SkyDefinition &sky,
+                                               Vec3 eye,unsigned material,Stats *stats) {
+  const auto before=ModelPoseEffects::capture();
+  if(model_!=&model || sky_!=&sky || material_!=material || !effects_.covered_by(before)) {
+    // Publish both banks only after the full pose and placement have succeeded.
+    std::vector<Vec3> scaled;
+    auto vertices=sky_vertices(model,sky,eye,&scaled);
+    place_vertices(vertices,material,{});
+    scaled_=std::move(scaled);vertices_=std::move(vertices);
+    model_=&model;sky_=&sky;material_=material;
+    if(stats)++stats->builds;
+  } else if(std::memcmp(&eye,&eye_,sizeof(eye))) {
+    // Always start from the pre-parallax positions. Accumulating camera
+    // deltas would introduce drift and lose the original operation order.
+    for(std::size_t i=0;i<vertices_.size();++i)
+      vertices_[i].position=place_model_position(scaled_[i]+eye*sky.movement,{});
+    if(stats)++stats->translations;
+  } else {
+    if(stats)++stats->hits;
+    return vertices_;
+  }
+  eye_=eye;
+  effects_.record(before);
+  return vertices_;
 }
 BspSkyModels::BspSkyModels(const Cache &cache,const BspAtmosphere &atmosphere,
                            Mesh &destination)

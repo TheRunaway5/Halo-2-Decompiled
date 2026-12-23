@@ -28,6 +28,11 @@ def exports(canonical):
         stage = (binding.stage_hook(canonical,index) if selected else
                  binding.atomic_fallback(binding.prepared_reference(canonical,index),index))
         suffix = ''.join(f'{binding.exit_label(pc)}: return 0x{pc}u;\n' for pc in exits)
+        if selected and index in (0, 1):
+            # A direct wheel handoff rejoins after the callee. This isolated
+            # fixture has no live controller and must still stop at the CALL.
+            resume = binding.CALLS[index][2]
+            suffix += f'L_contact_force_join_{resume}: return 0x{resume}u;\n'
         name = 'selected' if selected else 'retained'
         return (f'static std::uint32_t {name}_{index}(MotionState &s) {{\n{stage}'
                 f'    return 0x{exits[0]}u;\n{suffix}}}\n')
@@ -50,6 +55,18 @@ def hardware_compare(binary, count, sites, scratch):
         result['xmm'] = [''.join(f'{word:08x}' for word in reversed(lane)) for lane in result.pop('xmm_words')]
         return result
 
+    def banks(pages):
+        # The physical harness validates each access against one supplied
+        # range. Give it contiguous ranges so PUSH at 62000FFE can cross
+        # a page boundary. Keep the exact bytes and every gap.
+        ranges = []
+        for page in sorted(pages, key=lambda item: item['address']):
+            if ranges and ranges[-1]['address'] + len(ranges[-1]['hex']) // 2 == page['address']:
+                ranges[-1]['hex'] += page['hex']
+            else:
+                ranges.append(dict(page))
+        return ranges
+
     def expected_end(case):
         return (0x20f64c,0x20f685,0x20f6cf,0x20f6ca,0x20f6e0)[case // 8 % 5]
 
@@ -59,7 +76,7 @@ def hardware_compare(binary, count, sites, scratch):
         if row['exit_entry'] != finish:
             raise ValueError(f'Unexpected native contact force continuation in case {row["id"]}')
         cases.append(dict(id=row['id'], entry=row['entry'], exit_entry=finish, return_address=row['return_address'],
-                          entry_abi=abi(row['entry_abi']), initial_banks=row['initial_banks'], exit={}))
+                          entry_abi=abi(row['entry_abi']), initial_banks=banks(row['initial_banks']), exit={}))
     paired = dict(address_map={}, entries={f'{port(pc):x}':port(pc) for pc in (span[0] for span in binding.SPANS)},
                   instruction_map={f'{port(pc):x}':port(pc) for pc in sites})
     with (scratch/'original-i386.log').open('w+') as log:
@@ -86,7 +103,7 @@ def hardware_compare(binary, count, sites, scratch):
         difference = {key:(actual[key],value) for key,value in expected.items() if actual[key]!=value}
         if difference:
             raise ValueError(f'TU1.5 case {original["id"]} ABI differs: {difference}')
-        if original['writes'] != native['native_writes'] or original['final_banks'] != native['final_banks']:
+        if original['writes'] != native['native_writes'] or original['final_banks'] != banks(native['final_banks']):
             raise ValueError(f'TU1.5 case {original["id"]} changed ordered stores or memory banks')
         coverage.update(original['instructions'])
         routes[f'{original["entry"]:x}->{original["exit_entry"]:x}'] += 1

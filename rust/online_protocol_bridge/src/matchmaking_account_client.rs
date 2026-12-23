@@ -209,6 +209,11 @@ fn link(value: Option<core::Link>) -> ffi::AccountClientLink {
         expires_ns: v.expires,
     }
 }
+pub fn account_client_theater_grant(
+    c: &AccountClient, v: &ffi::NativeAccountClientIo,
+) -> Result<String, String> {
+    protect(|| c.0.theater_grant(&Io(v)))
+}
 pub fn account_client_voice(
     c: &AccountClient,
     party: bool,

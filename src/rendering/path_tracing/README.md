@@ -48,15 +48,56 @@ Per view and camera phase (world, then first-person foreground):
    map relative to its mean, bump-mapped sun normal, baked-direction indirect relief),
    then `albedo * (baseline + ki*grid*relief + ks*sun) + specular`.
 
-Lighting sources: traced sun (per pixel), traced sky (diffuse rays read a blurred mip
-of the sky cube), local and emissive lights, and the baked lightmap as the energy of
-bounce light at secondary hits (any lightmap or static-radiance guide counts; with a
-static/dynamic split, sun light that a dynamic object blocks at the hit is removed).
+Lighting comes from the traced sun, sky, local lights and emissive surfaces.
+Most scenes use a blurred sky cube for diffuse misses and the baked lightmap
+for secondary diffuse energy. With a static/dynamic split, sunlight that a
+dynamic object blocks at that hit is removed. Windowed scenes with an
+authored sun use live diffuse paths as described below.
 Maps without a distant light use the baked field as the primary diffuse baseline.
 In campaign, the camera's BSP cluster selects the directional lighting sky.
 The visible sky can supply the backdrop and environment colors independently.
 For example, the Council Chamber sees High Charity through portals and keeps
 its baked diffuse lighting because that sky is marked as backdrop only there.
+
+### Window lighting
+
+Cairo's transparent `glass_basic`, `glass_basic_bridge` and `glass_interior`
+passes draw their original reflections in raster. Their clear panes transmit
+straight through in the ray scene. A ray crossing a window must still
+clear the metal frame, the outer hull and any moving objects. This models
+clear glazing with unit transmission and omits absorption and refraction.
+The powered holoscreen remains an emitter.
+
+When the resident BSP contains exterior glazing and the light bank has a
+positive distant light, `TraceScene.transport.w` enables live window lighting.
+The sky's outdoor ambient RGB supplies the diffuse environment on escape.
+If that color is absent the renderer samples the blurred sky cube. The
+background and glossy rays keep the captured sky. Sky visibility follows
+the current ray geometry, including offscreen surfaces.
+
+In this mode the path tracer skips the model ambient, scripted actor-only
+key and fill, and cached diffuse field. At each secondary surface it samples
+direct lighting with current visibility and continues diffuse or glossy
+transport up to the selected bounce limit. Diffuse rays pass through
+light-only cards. The light sampler handles their emission along with other
+mesh emitters, including at the primary vertex. This keeps a display in front
+of the windows from swallowing the diffuse sky or contributing twice.
+Lightmaps still supply calibration targets. The actual incident direction,
+surface albedo and source color determine the bounced light. Sharp mirror
+accents use shadow-tested direct sun and emission at the hit.
+The resolve applies the sRGB transfer curve to the combined live diffuse
+irradiance before multiplying by the original UNORM texture. Sampling,
+accumulation and denoising work on the linear irradiance. The visible sky,
+texture colors and independent reflection layers keep their original encoding.
+
+The opening-material fixture checks the bridge's seven exterior glass slots
+and 816 pane triangles. Three rays distinguish open sky, a mullion and
+metal behind a pane. The source-indirect GPU fixture varies window coverage,
+wall reflectance, sun power and bounce count with the camera facing away
+from the sun. It also checks the clear path behind a light-only card.
+
+### Authored emitters
+
 Light sources are derived from the map's own data; none are placed by hand:
 
 - **Glow layers.** Additive and premultiplied self-illuminated transparents
@@ -98,7 +139,9 @@ Surface relief at the resolve (`source_detail.glsl`):
   c18/c20 UV transforms. The same pixel drives both the traced relief and the
   live object's signed-Z ambient term. Fixed default lighting uses the same
   bump coordinates for relief and keeps its own ambient RGB. This applies to
-  both world models and first-person weapon draws. Other model draws can use
+  both world models and first-person weapon draws. Full-surface views skip
+  duplicate normal-map mip chains for those draws, keeping the ray copy
+  for ambient and coverage in the bounded atlas. Other model draws can use
   `find_normal_maps`'s same-shader atlas fallback. Its mip chain has a maximum
   side of 256 texels and uses the base UV and pixel footprint.
 - **Light direction.** Lightmapped world geometry shades its bump against the bake's
@@ -390,9 +433,9 @@ one sample location per 2x2 pixels. A 5x5 spatial filter rejects incompatible
 materials, normals, surface positions and roughness before applying the
 full-resolution authored albedo and primary emission. The display clamp runs
 after filtering. Thin surfaces without a compatible grid sample retain their
-own bounded trace. World and foreground retain separate histories; the sample
-counts for indirect diffuse/reflection and direct diffuse/specular each cap at
-16, with a 1/16 update weight thereafter. The 22-word history keeps all four
+own bounded trace. World and foreground retain separate histories. Diffuse
+sample counts cap at 31, while specular counts cap at 12 for both direct
+and indirect light. The 24-word history keeps all four
 linear HDR channels separately. Current records and
 histories are written through storage binding6. Before those camera phases
 overwrite history, a GPU copy snapshots the previous world/foreground records
@@ -465,7 +508,14 @@ and is absent from the retained dynamic light pool. When there is no authored
 distant light, an authenticated primary diffuse field contributes its exact
 `2 * lightmap RGB` baseline at full resolution, outside lighting history and
 the traced reflection energy split. Its static diffuse continuation stops to
-avoid adding the cached field again. Current local-light diffuse visibility,
+avoid adding the cached field again. During scripted lighting, a lightmapped
+receiver can use its first diffuse segment for the part missing from that
+field. A cosine-weighted ray gathers the nearest model's scripted key and
+fill through its albedo and specular response. A miss or a closer surface
+without those lights returns zero. The segment ends there even at two
+bounces, excluding the static sky, emitters and native ambient already
+accounted for. This uses the existing ray budget and indirect denoiser.
+Current local-light diffuse visibility,
 highlights and GGX reflections remain traced. This deliberately preserves the
 source interior bake; it does not claim fully dynamic reconstruction of baked
 interior shadows. Unqualified or missing fields keep the traced route.
@@ -534,11 +584,11 @@ strengths and both reflection tints remain separate. Path Tracing does not use
 pStencil's May2003 material-reference overrides. Qualified combined visor
 programs retain their packed current reflection constants. Point and directional
 lights use the GGX angular response with the selected light's shared shadow
-query. This direct-only adapter caps lobe gain at one before applying authored
-reflection strength/tint, source light color, incidence and destination-alpha
-mask. Native light colors are artistic inputs, not calibrated delta-emitter
-radiance; an area-normalized sharp highlight otherwise blows the opening ship's
-hull white. This is a conservative legacy art policy, not a retail GGX formula.
+query. The direct adapter caps generic lobe gain at one and uses a soft
+rolloff for selected finishes. It then applies authored reflection strength
+and tint, source light color, incidence and the destination-alpha mask.
+This keeps sharp reflections of artistic light intensities from turning
+the opening ship's hull white.
 For banks of at most64 lights, the receiver chooses a source using its unoccluded
 power, influence/frustum, falloff and diffuse/GGX response. The inverse selection
 probability preserves energy, and only the chosen source issues a shadow ray.
@@ -562,22 +612,91 @@ reflection strengths supply the inputs to the finish profiles. When a classified
 surface has an authored environment cube with a coarser mip, its roughness
 blends between the two resident mips.
 
-The Heretic uses separate finishes for Prophet skin, robes, eyes and regalia,
-Honor Guard and Arbiter armor, the Chief's visor, throne panels, ship hulls,
-and Cairo Station's painted panels, exposed metal and rubber flooring. The
+The Heretic, Armory and Cairo Station openings use separate finishes for
+Prophet skin, robes, eyes and regalia, Honor Guard and Arbiter armor, the
+Chief's visor, Tartarus's fur and metal, dress uniforms, medals, throne
+panels, ship hulls, painted panels, exposed metal and rubber flooring. These
+profiles follow the shader when reused elsewhere in Path Tracing. Opaque
+surfaces can use the original gloss mask to vary roughness at each texel.
+Most cutouts keep their alpha for coverage and use a fixed finish. Transparent
+eye overlays retain the original optics pass without lighting the room. The
 Elite head shader binds the same carapace environment cube as the armor. The
 skin finish gives it a broad dielectric highlight while preserving the original
 color, bump and reflection mask. The finish applies to live owner aliases as
-well as the shared material. Lenses and polished regalia keep their authored
-strength, and water uses its dedicated reflection pass.
-The Honor Guard and pike texture pass retains its four-stage detail and alpha
-expression. The Council Chamber's qualified static and per-vertex lightmap
+well as the shared material. The Elite's two change-color regions share a
+polished coat and shallow texture relief. The uncolored part of that mask
+gets a rougher, less reflective flexible suit. The Honor Guard and pike glow
+passes use their own stencil vertex program's UVs. The fine detail repeats
+independently of the illumination mask.
+
+Human faces and hands use normalized RGB diffuse wrap for the cinematic
+key, fill, local lights and sun. Hands retain softened bump normals.
+The opaque dynamic-detail head shaders on Hood, Miranda and the Marines
+use the full authored normal. Their original T0 alpha grades roughness
+on both camera and secondary hits, even when C24.a zeroes the native
+output alpha. Coverage still follows the original combiner. A bounded
+luminance adjustment on magnified base texels preserves the separate
+tiled detail texture and fades out at one texel per pixel.
+
+Direct light shares one Fresnel budget between broad and narrow GGX lobes.
+Indirect reflections use the broader roughness. Both respect zero source
+gain. Skin shadow rays start along the light direction to avoid cutting
+off the smooth lighting on grazing triangles.
+
+Dress uniform shadow rays start two ray epsilons along the shading
+normal. On the Cairo jacket a ray can cross the outward side of a
+neighboring panel despite facing the sun. Both traversal paths continue
+past a hit only if it shares the receiver's material alias and its
+interpolated normal faces the sun and lies in the receiver's hemisphere.
+Opposing folds, other actors and window frames still cast shadows.
+Hardware queries inspect opaque candidates for these rays only.
+
+Filtered uniforms reuse words 18 and 19 for current shadowed sunlight.
+The cloth filter uses the same spatial width for all three channels.
+With one sun the resolve applies the diffuse cosine at full resolution.
+The fabric texture, seams and specular response stay outside that filter.
+
+For filtered skin, the grid traces current sunlight once per cell and
+stores shadowed RGB irradiance in words 18 and 19. The resolve approximates
+shallow subsurface scattering with a short, world-space diffusion profile.
+It only gathers nearby cells with the same material alias and compatible
+normals. Red spreads farther than blue. The specular response, face texture
+and other materials stay outside that filter. Isolated pixels use the
+ordinary direct trace. When the scene has one distant light, the face
+shader applies its diffuse cosine after diffusion at full pixel resolution.
+This softens the shadow edge while keeping the normal map's fine relief.
+With multiple distant lights each direction keeps its own cosine on the grid.
+
+The diffuse denoiser treats a patch of missed window samples on moving
+skin as uncertain. It uses the same material alias, plane and normal to
+gather nearby irradiance, gradually restoring luminance edge rejection
+as history builds. The low five bits of record word 13 hold confidence.
+For skin the remaining bits hold the material index plus one. When sampling
+area lights, confidence also accounts for direct shadow history. Changes
+in face gloss still reject reflected history independently. The moving
+face fixture checks the light received through a narrow opening, counts
+dark patches and verifies single-pixel texture contrast.
+
+Eye surfaces keep the iris texture visible under a low facing reflectance
+with a sharper corneal highlight.
+Skin and white dress fabric have separate highlight rolloffs. The medals
+and pins on Hood, Miranda and the Marines use the original bump alpha
+to select holes in both the depth pass and the ray atlas. Only surviving
+texels use the combiner's gloss output to grade ribbon and polished metal.
+The separate service ribbons stay opaque.
+
+The Council Chamber's qualified static and per-vertex lightmap
 programs retain their reflection cube, different facing and grazing strengths,
 and the texture-pass alpha mask. The resolve weights the reflection with the
 baked RGB guide as an approximation of the original light-angle attenuation.
-The authored Council beam volumes draw through their original additive pass.
-The physical lighting bank excludes those volumes because they depict light
-scattering through the room.
+The Council beam volumes draw through their original additive pass.
+Where a white ceiling strip caps a contiguous vertical shaft, the path
+tracer adds a shadowed downlight at the strip's center. The strip texture
+supplies its color. With no baked emissive power, the lighting profile
+uses a smooth cone and sets half the range to the shaft's visible length.
+The beam cards themselves emit no light. Within that footprint, the
+upward cinematic key fades to a fill. The world lights and scripted
+lighting elsewhere retain their original directions.
 
 Selected armor, regalia, throne and visor surfaces can reflect nearby scene
 geometry when their authored environment pass qualifies. The filtered resolve
@@ -653,6 +772,16 @@ descriptor copies carry each completed object's/view's ambient and bump
 binding; native sky, environment, child and other pass descriptors are unchanged.
 This baseline is evaluated at full resolution outside temporal history.
 Native directional/specular terms are not added through this conduit.
+Separately, `object_uses_cinematic_lighting` marks the exact model owner
+whose dynamic lighting pass receives the script's key and fill. Its material
+alias holds the two source RGB values and directions toward the lights.
+Primary shading evaluates them once at full resolution. Secondary hits use
+the hit owner's values, including for reflections and indirect diffuse light.
+These directions have no authored position or radius and stay out of the
+world light list. A change in the lighting bank updates the alias history.
+The final display write rolls off scripted highlights above 0.8, keeping
+channel ratios intact on bright uniforms. Traced radiance, reflections,
+bloom inputs from separate effect passes and other owners keep their values.
 The qualified default object-lighting pass has its own fixed ambient term.
 It multiplies the same authored albedo by twice the pass's packed word14 RGB,
 without the live pass's bump-Z factor. This transfer applies to both primary

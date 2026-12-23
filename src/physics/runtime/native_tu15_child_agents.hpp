@@ -18,6 +18,8 @@
 // HALO2_VERIFY_CHILD_AGENTS=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_pair_cache.hpp"
+#include "physics/runtime/native_tu15_object_collision_pairs.hpp"
 #include "physics/runtime/native_tu15_child_agents_systems.hpp"
 
 namespace halo2::native_child_agents_detail {
@@ -44,7 +46,7 @@ static_assert(sizeof(sites)/sizeof(sites[0])==unsigned(Access::link_restore)+1u)
 inline constexpr std::uint32_t row_loads[]{0x2f2119u,0x2f2121u,0x2f212au,0x2f2133u,0x2f213cu,0x2f214bu};
 inline constexpr std::uint32_t row_stores[]{0x2f211cu,0x2f2125u,0x2f212eu,0x2f2137u,0x2f2143u,0x2f2159u};
 inline constexpr std::uint32_t rotation_loads[]{0x2f21a3u,0x2f21abu,0x2f21c7u};
-template<class State,class Dispatch> struct Adapter : Port<State> {
+template<class State,class Dispatch,bool LiveSupport=false> struct Adapter : Port<State> {
     Dispatch &dispatch;
     std::uint32_t depth{};      // bytes pushed below the saved registers (negative before EDI)
     unsigned rows_loaded{},rows_stored{},rotations{};
@@ -108,7 +110,8 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     std::uint32_t motion_address(){return this->gp[eax]=local(logic::local::motion);}                  // LEA EAX,[ESP+40]
     std::uint32_t typed(std::uint32_t target,Kept &kept) {                                              // CALL [EDX+14]
         auto child=[&](State &v){dispatch(v,target,0x2f2184u);};
-        this->call(0x2f2184u,0x2f2187u,target,child);
+        if (!native_frame_pair_cache::shape_type<0x2f2184u>(*this, target))
+            this->call(0x2f2184u,0x2f2187u,target,child);
         refresh(kept);
         return this->gp[eax];
     }
@@ -131,7 +134,8 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     }
     std::uint32_t wrapper_type(Kept &kept) {                                                             // CALL 2E8CF0
         auto child=[&](State &v){dispatch(v,0x2e8cf0u,0x2f2205u);};
-        this->call(0x2f2205u,0x2f220au,0x2e8cf0u,child);
+        if (!native_frame_pair_cache::shape_type<0x2f2205u>(*this, 0x2e8cf0u))
+            this->call(0x2f2205u,0x2f220au,0x2e8cf0u,child);
         refresh(kept);
         return this->gp[eax];
     }
@@ -139,8 +143,44 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         auto &fl=this->flags;
         return this->gp[eax]=fl.plus(fl.shift(type,logic::dispatcher::type_bits,4),other_type,4);
     }
+    // Only LiveSupport owns 304C50 and its direct 2F4990 child. All of
+    // 2F4990's later calls use this unit's dynamic dispatch. A callback may
+    // replace either saved return word, the argument slots, or the FS link.
+    bool record_view(std::uint32_t target,const native_frame_pair_cache::Agent &args) {
+        if constexpr (LiveSupport && std::is_convertible_v<State *,native_frame_pair_cache::State *>) {
+            const auto *p=native_frame_pair_cache::Provider::current;
+            if(target!=0x304c50u || !p || !p->record || this->trace)return false;
+            native_frame_pair_cache::Record record{};
+            if(!p->record(p->context,this->s,this->cursor,this->gp,args,record))return false;
+            namespace pairs=native_object_motion_tail::pairs;
+            pairs::CollisionPairs<State,Dispatch &> child{this->s,this->cursor,nullptr,dispatch};
+            child.gp=this->gp;child.flags=this->flags;
+            child.gp[esp]=record.stack;child.gp[ebp]=record.frame;child.gp[edx]=args.dispatcher;
+            child.flags.logic(0u,1); // 2F49C2 TEST AL,AL, clock buffer full
+            child.reached(pairs::full);
+            try {
+                child.after_open(&record);
+                this->load();
+                this->gp[esp]=this->flags.plus(this->gp[esp],0x20u,4);
+                this->ret(0x304c8du,0u);
+                this->publish(0x304c8du);
+            } catch (...) {
+                if(record.counts)++record.counts->faults;
+                throw;
+            }
+            if(record.counts)++record.counts->calls;
+            return true;
+        }
+        return false;
+    }
     void agent(std::uint32_t target,std::uint32_t fourth,std::uint32_t other,Kept &kept) {             // PUSH EDX, EBX, ECX; LEA EDX,[ESP+3C]; PUSH EDX; CALL EAX
         auto &gp=this->gp;
+        const native_frame_pair_cache::Agent args{gp[esp],local(logic::local::body),other,kept.dispatcher,fourth};
+        if (native_frame_pair_cache::agent_call(*this,target,args) || record_view(target,args)) {
+            depth+=16u;
+            refresh(kept);
+            return;
+        }
         put(0x2f2222u,fourth);put(0x2f2223u,kept.dispatcher);put(0x2f2224u,other);
         gp[edx]=local(logic::local::body);put(0x2f2229u,gp[edx]);
         auto child=[&](State &v){dispatch(v,target,0x2f222au);};

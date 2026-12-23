@@ -1,6 +1,7 @@
 #include "halo2/game_pause_menu.hpp"
 #include "halo2/desktop_session.hpp"
 #include "halo2/renderer.hpp"
+#include "halo2/native_parallel.hpp"
 #include "halo2/audio.hpp"
 #include "halo2/frontend_ui_assets.hpp"
 #include "halo2/gameplay_font_source.hpp"
@@ -147,6 +148,9 @@ void GamePauseMenu::bind(SDL_Window *window,DesktopSession &desktop,Renderer &re
   state_->adopt_pc_settings(desktop.keyboard_settings,initial_display,
       {unsigned(w),unsigned(h),unsigned(desktop_->fullscreen_mode())});
   state_->set_pc_display_adapter([this](const DisplaySettings &settings) {
+    // The pending draw may still be reading the desktop's shared settings.
+    // Ordinary input events need no renderer barrier.
+    native_overlap_join();
     const auto error=renderer_->validate_display_settings(settings);
     if(error.empty()) {
       if(audio_layout_)if(auto failure=audio_layout_(settings.speakers);!failure.empty())return failure;
@@ -155,6 +159,7 @@ void GamePauseMenu::bind(SDL_Window *window,DesktopSession &desktop,Renderer &re
     return error;
   });
   state_->set_pc_video_adapter([this](unsigned w,unsigned h,FullscreenMode fullscreen) {
+    native_overlap_join();
     auto candidate=desktop_->display_settings;
     if(!candidate.internal_width){candidate.internal_width=w;candidate.internal_height=h;}
     if(const auto error=renderer_->validate_display_settings(candidate);!error.empty())return error;

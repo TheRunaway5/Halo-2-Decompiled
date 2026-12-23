@@ -68,7 +68,7 @@ struct Kept {
 };
 
 template<class Memory, class Frame>
-void update_contact_effect(Memory &memory, Frame &frame) {
+Kept resolve_contact(Memory &memory, Frame &frame) {
     using enum Access;
     const auto obj_ptr_arg = memory.load32(arg_object_ptr, frame.slot(0x04u));
     const auto obj_handle = memory.load32(object_handle, obj_ptr_arg);
@@ -86,7 +86,22 @@ void update_contact_effect(Memory &memory, Frame &frame) {
     const auto phys_data = memory.load32(physics_states_data, phys_table + datum_array::data);
     frame.save_edi();
     kept.physics_state = frame.physics_state_address(phys_handle, phys_data);
+    return kept;
+}
 
+template<class Memory, class Frame>
+void visit_contacts(Memory &memory, Frame &frame, Kept &kept, std::uint32_t kind, std::uint32_t flag) {
+    if constexpr (requires { frame.try_visit(kind,flag,kept); }) {
+        if (frame.try_visit(kind,flag,kept)) return;
+    }
+    frame.push_alloc_flag(flag);
+    (void)memory.load32(Access::reload_arg_object_ptr, frame.slot(0x18u));
+    frame.configure_effect(kind, kept);
+}
+
+template<class Memory, class Frame>
+void update_resolved(Memory &memory, Frame &frame, Kept kept) {
+    using enum Access;
     kept.effect_handle = frame.find_existing(kept);
     if (frame.is_missing_effect(kept.effect_handle)) {
         const auto energy = frame.evaluate_energy(kept);
@@ -94,9 +109,7 @@ void update_contact_effect(Memory &memory, Frame &frame) {
         frame.clear_eax();
         const auto flag = memory.load8(alloc_skip_flag, kept.descriptor + desc_field::skip_update);
         memory.store32(spill_energy, frame.slot(0x18u), energy);
-        frame.push_alloc_flag(flag);
-        (void)memory.load32(reload_arg_object_ptr, frame.slot(0x18u));
-        frame.configure_effect(kind, kept);
+        visit_contacts(memory,frame,kept,kind,flag);
         frame.reload_energy_xmm0(memory.load32(reload_energy, frame.slot(0x18u)));
 
         if (!frame.admit_budget(kept)) {
@@ -131,6 +144,11 @@ void update_contact_effect(Memory &memory, Frame &frame) {
         frame.run_update(kept);
     }
     frame.finish(kept.effect_handle);
+}
+
+template<class Memory, class Frame>
+void update_contact_effect(Memory &memory, Frame &frame) {
+    update_resolved(memory, frame, resolve_contact(memory, frame));
 }
 
 } // namespace halo2::native_havok_contact_effect

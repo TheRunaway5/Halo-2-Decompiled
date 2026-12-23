@@ -11,6 +11,9 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/animation/native_tu15_first_person_unit_systems.hpp"
+#include "gameplay/objects/native_tu15_frame_first_person_models.hpp"
+#include "physics/runtime/native_tu15_frame_object_body.hpp"
+#include <type_traits>
 
 namespace halo2::native_first_person_unit_detail {
 using native_object_tick_detail::Trace;
@@ -88,7 +91,8 @@ template<class State,class Route> struct Adapter : Port<State> {
     bool find(std::uint32_t,std::uint32_t kind,Kept &kept) {
         auto &gp=this->gp;
         this->push(0x3d2deu,kind);gp[eax]=gp[edi];
-        this->call_routed(route,0x3d2e2u,0x3d2e7u,0xbcdf0u);
+        if(!native_frame_object_body::transfer_port(*this,0x3d2e2u,0x3d2e7u))
+            this->call_routed(route,0x3d2e2u,0x3d2e7u,0xbcdf0u);
         this->test32(gp[eax]);
         kept.unit=gp[esi];kept.candidate=gp[edi];
         const bool found=gp[eax]!=0u;
@@ -104,6 +108,23 @@ template<class State,class Route> struct Adapter : Port<State> {
         kept.view=gp[esi];
         return gp[eax]!=0u;
     }
+    bool collect_models(std::uint32_t view, std::uint32_t unit) {
+        using namespace native_frame_first_person_models;
+        if constexpr (std::is_convertible_v<State *, native_frame_first_person_models::State *>) {
+            const auto *provider = Provider::current;
+            if (!provider || this->trace || !this->cursor) return false;
+            auto gp = this->gp;
+            auto flags = this->flags;
+            if (!player_found) gp[eax] = flags.logic(logic::none, 4);
+            const Input a{view, unit, logic::model_capacity, logic::globals::models};
+            if (!provider->collect(provider->context, this->s, this->cursor, gp, flags, a)) return false;
+            this->gp = this->s.gp;
+            this->flags = this->s.flags;
+            return true;
+        }
+        return false;
+    }
+    std::uint32_t model_count() const { return this->gp[eax]; }
     // OR EAX,-1 without a player; PUSH 4CE3F8; PUSH 4; PUSH EAX; PUSH ESI.
     void arguments(std::uint32_t,std::uint32_t,std::uint32_t capacity,std::uint32_t models) {
         auto &gp=this->gp;

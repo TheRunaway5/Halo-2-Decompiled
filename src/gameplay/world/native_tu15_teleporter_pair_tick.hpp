@@ -5,6 +5,8 @@
 // HALO2_REFERENCE_TELEPORTER_PAIR_TICK=1 restores the translated body.
 // HALO2_VERIFY_TELEPORTER_PAIR_TICK=1 records the native run and replays
 // the unmodified translated body against it.
+#include "physics/runtime/native_tu15_frame_object_position.hpp"
+#include "physics/runtime/native_tu15_frame_player_walk.hpp"
 #include "gameplay/world/native_tu15_teleporter_pair_tick_systems.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/native_tu15_x87_helpers.hpp"
@@ -128,7 +130,8 @@ struct Adapter : Port<State> {
         this->gp[esi] = this->gp[esp] + 0x20u;
     }
     bool call_iter_first(std::uint32_t target) {
-        this->call_routed(route, 0x1a6ab1u, 0x1a6ab6u, target);
+        if (!native_frame_player_walk::advance(*this, 0x1a6ab1u, target))
+            this->call_routed(route, 0x1a6ab1u, 0x1a6ab6u, target);
         const std::uint8_t al = std::uint8_t(this->gp[eax] & 0xffu);
         this->flags.logic(al & al, 1);
         return !this->flags.zf;
@@ -141,7 +144,9 @@ struct Adapter : Port<State> {
     void call_object_center(std::uint32_t uh, std::uint32_t target) {
         this->gp[esi] = this->gp[esp] + 0x14u;
         this->gp[eax] = uh;
-        this->call_routed(route, 0x1a6addu, 0x1a6ae2u, target);
+        if (target != 0xbbe00u ||
+            !native_frame_object_position::transfer_port(*this, 0x1a6addu, 0x1a6ae2u, this->gp[eax], this->gp[esi]))
+            this->call_routed(route, 0x1a6addu, 0x1a6ae2u, target);
     }
     std::uint32_t compute_center_y_and_obj_off(std::uint32_t cy, std::uint32_t cx, std::uint32_t cz, std::uint32_t uh, std::uint32_t mask) {
         this->s.xmm[2] = scalar(cy);
@@ -172,7 +177,8 @@ struct Adapter : Port<State> {
     }
     bool call_iter_next(std::uint32_t target) {
         this->gp[esi] = this->gp[esp] + 0x20u;
-        this->call_routed(route, 0x1a6b4eu, 0x1a6b53u, target);
+        if (!native_frame_player_walk::advance(*this, 0x1a6b4eu, target))
+            this->call_routed(route, 0x1a6b4eu, 0x1a6b53u, target);
         const std::uint8_t al = std::uint8_t(this->gp[eax] & 0xffu);
         this->flags.logic(al & al, 1);
         return !this->flags.zf;

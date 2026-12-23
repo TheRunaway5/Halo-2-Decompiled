@@ -44,6 +44,7 @@
 //     the stage outcomes reported through the Frame).
 #include "physics/runtime/native_tu15_aim_clusters_systems.hpp"
 #include "physics/runtime/native_tu15_object_tick_systems.hpp"
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -55,6 +56,25 @@ namespace sse=native_aim_clusters::sse;
 
 // ------------------------------------------------------------- arithmetic
 namespace scalar {
+// A retained 3D867 FSUB or 3D8AB FMUL consumes an m32 operand directly.
+// Extending the operand first would quiet a signaling NaN before the
+// arithmetic instruction selects the result payload. Both fade paths
+// use these two operations in the translated reference and fallback.
+template<bool Multiply>
+inline long double memory_operand(long double lhs,std::uint32_t rhs) {
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+    long double value;
+    if constexpr(Multiply)
+        asm volatile("fldt %1\n\tfmuls %2\n\tfstpt %0":"=m"(value):"m"(lhs),"m"(rhs):"st");
+    else
+        asm volatile("fldt %1\n\tfsubs %2\n\tfstpt %0":"=m"(value):"m"(lhs),"m"(rhs):"st");
+    return value;
+#else
+    const auto operand=static_cast<long double>(std::bit_cast<float>(rhs));
+    volatile long double result=Multiply?lhs*operand:lhs-operand;
+    return result;
+#endif
+}
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 inline constexpr bool available=true;
 // CVTSI2SS of a 32-bit integer.
@@ -69,21 +89,19 @@ inline bool ordered_equal(std::uint32_t a,std::uint32_t b) {
 }
 // The x87 distance: FLD/FSUB m32 for x, y and z; FLD ST0; FMUL ST1; FLD
 // ST2; FMUL ST3; FADDP; FLD ST3; FMUL ST4; FADDP; FSQRT; FSTP ST3; FSTP
-// ST0 twice; FMUL m32; FSTP m32, with the status after the store. As in the
-// retained route, each m32 operand is loaded (FLD m32, which quiets a
-// signalling NaN) before it is used, so two NaNs combine by significand.
+// ST0 twice; FMUL m32; FSTP m32, with the status after the store.
 struct Rounded {std::uint32_t value;std::uint16_t store_status;};
 inline Rounded scaled_distance(const std::uint32_t (&position)[3],const std::uint32_t (&camera)[3],std::uint32_t scale) {
     Rounded r{};
     asm volatile(
-        "flds %5\n\tflds %2\n\tfsub %%st(1),%%st\n\tfstp %%st(1)\n\t"
-        "flds %6\n\tflds %3\n\tfsub %%st(1),%%st\n\tfstp %%st(1)\n\t"
-        "flds %7\n\tflds %4\n\tfsub %%st(1),%%st\n\tfstp %%st(1)\n\t"
+        "flds %2\n\tfsubs %5\n\t"
+        "flds %3\n\tfsubs %6\n\t"
+        "flds %4\n\tfsubs %7\n\t"
         "fld %%st(0)\n\tfmul %%st(1),%%st\n\t"
         "fld %%st(2)\n\tfmul %%st(3),%%st\n\tfaddp %%st,%%st(1)\n\t"
         "fld %%st(3)\n\tfmul %%st(4),%%st\n\tfaddp %%st,%%st(1)\n\t"
         "fsqrt\n\tfstp %%st(3)\n\tfstp %%st(0)\n\tfstp %%st(0)\n\t"
-        "flds %8\n\tfmul %%st(1),%%st\n\tfstp %%st(1)\n\tfstps %0\n\tfnstsw %1"
+        "fmuls %8\n\tfstps %0\n\tfnstsw %1"
         :"=m"(r.value),"=m"(r.store_status)
         :"m"(position[0]),"m"(position[1]),"m"(position[2]),"m"(camera[0]),"m"(camera[1]),"m"(camera[2]),"m"(scale)
         :"st","st(1)","st(2)","st(3)","st(4)","st(5)");

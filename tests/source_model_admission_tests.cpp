@@ -1,12 +1,59 @@
 #include "halo2/source_model_admission.hpp"
+#include "halo2/physics_contact_record.hpp"
 #include <bit>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <string_view>
 using namespace halo2;
 namespace {
 void require(bool value,const char* why){if(!value)throw FormatError(why);}
+void owner_reads() {
+    struct Pages final:SourcePhysicsContactMemory {
+        SourceDirectPageIndex index;
+        Pages() {
+            direct_pages_=&index;
+            index.blocks[0]=std::make_unique<SourceDirectPageIndex::Block>();
+        }
+        void read(std::uint32_t,std::span<std::byte>)const override {throw FormatError("model bypassed view reader");}
+        void write(std::uint32_t,std::span<const std::byte>)override {throw FormatError("model owner check wrote to memory");}
+    } pages;
+    std::array<std::byte,8192> bytes{};
+    const auto put=[&](unsigned at,std::uint32_t value){std::memcpy(bytes.data()+at,&value,4);};
+    constexpr std::uint32_t first=0xb4560000u,second=0xb4560001u;
+    // The table pointer straddles two complete pages. Headers and bodies
+    // live entirely in the second one.
+    put(4094,4200);put(4208,4400);put(4220,4500);
+    put(4400+0x14,0xffffffffu);put(4500+0x14,0xffffffffu);
+    auto& block=*pages.index.blocks[0];
+    block[0]={bytes.data(),false};block[1]={bytes.data()+4096,false};
+    SourceModelResourceWorld w;
+    w.banks.objects=4094-0x44;
+    unsigned calls=0;
+    w.banks.read=[&](std::uint32_t at,std::size_t n)->std::span<const std::byte>{
+        require(at<=bytes.size() && n<=bytes.size()-at,"model owner read outside bank");
+        if(w.direct_memory && block[1].bytes)
+            require(at==4094 && n==4,"unexpected fallback for a complete page");
+        ++calls;return std::span(bytes).subspan(at,n);
+    };
+    require(!source_model_owner_hidden(first,w) && calls==5,"model owner scalar reads differ");
+    w.direct_memory=&pages;calls=0;
+    require(!source_model_owner_hidden(first,w) && calls==1,"model owner page crossing lost its view fallback");
+    put(4400+0x14,second);bytes[4504]=std::byte{1};calls=0;
+    require(source_model_owner_hidden(first,w) && calls==1,"model owner missed live parent edit");
+    block[1]={};calls=0;
+    require(source_model_owner_hidden(first,w) && calls==8,"model owner retained withdrawn page");
+    bytes[4504]=std::byte{};
+    for(auto parent:{first,second}) {
+        put(4500+0x14,parent);
+        bool cycle=false;
+        try{(void)source_model_owner_hidden(first,w);}
+        catch(const FormatError& error){cycle=std::string_view(error.what())=="source model admission parent cycle";}
+        require(cycle,"model parent cycle was missed");
+    }
+}
 struct Reader {
     std::span<const std::uint32_t> words;unsigned cursor{};
     std::uint32_t word(){require(cursor<words.size(),"model admission fixture truncated");return words[cursor++];}
@@ -49,6 +96,7 @@ std::vector<std::uint32_t> solve(std::span<const std::uint32_t> input,unsigned& 
 }
 }
 int main(int argc,char** argv)try {
+    owner_reads();
     const char* path=argc>1?argv[1]:HALO2_SOURCE_DIR "/tests/fixtures/source_model_admission.original.bin";
     std::ifstream f(path,std::ios::binary|std::ios::ate);require(bool(f),"model admission original fixture missing");const auto size=f.tellg();require(size>=12 && size%4==0,"model admission fixture size");
     std::vector<std::uint32_t> data(std::size_t(size)/4);f.seekg(0);require(bool(f.read(reinterpret_cast<char*>(data.data()),size)),"model admission fixture read");

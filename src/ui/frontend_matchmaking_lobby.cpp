@@ -11,7 +11,7 @@ bridge::FrontendLobbyFacts MenuState::online_lobby_facts() const {
   f.busy=account_.busy;f.party_message_present=!account_.party_message.empty();
   f.queue_client=bool(online_matchmaking_);f.selected_playlist=matchmaking_search_.selected();
   for(const auto &p:matchmaking_.playlists)
-    f.playlists.push_back({p.id,p.revision,p.eligible});
+    f.playlists.push_back({p.id,p.revision,playlist_selectable(p)});
   f.party_present=account_.party.has_value();
   if(account_.party) {
     const auto &p=*account_.party;f.leader=p.leader;f.countdown_supported=p.countdown_supported;
@@ -75,7 +75,7 @@ void MenuState::update_online_lobby_leave() {
   if(!online_lobby_.observe_leave(online_lobby_facts()))return;
   if(online_matchmaking_)online_matchmaking_->sign_out();
   online_lobby_.left();
-  matchmaking_search_.stop();matchmaking_={};
+  matchmaking_search_.stop();matchmaking_={};online_forge_.reset();
   matchmaking_search_.left();
   reset_online_matchmaking_progress();launch.reset();
   while(stack_.size()>1 && frame().screen!=6 && !frame().multiplayer_options())stack_.pop_back();

@@ -58,6 +58,7 @@ class Spec:
     max_rounds:int=64
     free_x87_topology:bool=False
     undefined_flag_scope:tuple=()
+    runtime_sources:tuple=()    # compiled support for the owner's actual memory adapters
 
 def digest(value):return hashlib.sha256(value.encode()).hexdigest()
 def entry_name(entry):return format(entry,'x')
@@ -129,7 +130,28 @@ def stub(spec,case,observed,row,call):
     return dict(case,entry=site+5,gp=gp,eflags=eflags,xmm=xmm,before_fp=fp,live_x87=list(live),banks=banks,return_pc=ctx.get(esp),matrix=ctx.get(esp+4),source=ctx.get(esp+8)),effect
 def entry_packet(observed):
     return dict(entry=observed['stopped_at'],gp=observed['boundary_gp'],eflags=observed['boundary_eflags'],xmm=observed['boundary_xmm'],fp=observed['after_fp'],live_x87=observed['boundary_live_x87'])
-TOPOLOGY='if(finished){check(fp.cwd==entry_fp.cwd&&((fp.swd^entry_fp.swd)&0x3800u)==0&&fp.ftw==entry_fp.ftw,"Original path start changed live x87 topology");'
+LIVE_X87_CHECK=('for(unsigned n=0;n<depth;++n)check(!std::memcmp(reinterpret_cast<const std::byte*>(fp.st_space)+n*16,'
+                'reinterpret_cast<const std::byte*>(entry_fp.st_space)+n*16,10),"Original path start changed a live x87 input");')
+TOPOLOGY=('if(finished){check(fp.cwd==entry_fp.cwd&&((fp.swd^entry_fp.swd)&0x3800u)==0&&fp.ftw==entry_fp.ftw,'
+          '"Original path start changed live x87 topology");'+LIVE_X87_CHECK+'}')
+STATIC_POSE_TOPOLOGY=(
+    'const bool sampled_pose=c.value("observe_static_pose_top_reset",false);\n'
+    '  if(finished) {\n'
+    '   if(sampled_pose)check(depth==0 && executed.contains(0x1e5c06u),"Original static-pose return did not execute EMMS with empty x87 inputs");\n'
+    '   const auto top=sampled_pose?0u:(entry_fp.swd&0x3800u);\n'
+    '   check(fp.cwd==entry_fp.cwd&&(fp.swd&0x3800u)==top&&fp.ftw==entry_fp.ftw,"Original path start changed live x87 topology");\n'
+    '   '+LIVE_X87_CHECK+'\n  }')
+
+def segment_topology(text):
+    # Pin the complete check, including preservation of the live inputs.
+    # The newer static-pose EMMS contract remains active even at a stop.
+    if text.count(TOPOLOGY)+text.count(STATIC_POSE_TOPOLOGY)!=1 or text.count(LIVE_X87_CHECK)!=1:
+        raise ValueError('Observer x87 topology boundary changed')
+    if STATIC_POSE_TOPOLOGY in text:
+        revised=STATIC_POSE_TOPOLOGY.replace('if(finished) {','if(finished && (sampled_pose || !c.value("free_x87_topology",false))) {',1)
+        return text.replace(STATIC_POSE_TOPOLOGY,revised,1)
+    return text.replace(TOPOLOGY,TOPOLOGY.replace('if(finished){','if(finished&&!c.value("free_x87_topology",false)){',1),1)
+
 def observer_with_free_topology(observe):
     """The pinned observer requires every completed segment to end with the
     x87 topology it started with. A segment that stops before a callee
@@ -145,8 +167,7 @@ def observer_with_free_topology(observe):
         def read(path,*args,**kwargs):
             text=current(path,*args,**kwargs)
             if path.name=='observe_native_campaign_ai_vector_math_tu15.cpp':
-                if text.count(TOPOLOGY)!=1:raise ValueError('Observer x87 topology boundary changed')
-                text=text.replace(TOPOLOGY,TOPOLOGY.replace('if(finished){','if(finished&&!c.value("free_x87_topology",false)){',1),1)
+                text=segment_topology(text)
             return text
         Path.read_text=read
         try:return inner(image,rows,scratch,**options)
@@ -224,10 +245,12 @@ def main(spec,corpus,argv=None):
 def run(spec,corpus,args):
     from validate_native_tu15_prt_helpers import PIN
     if sys.platform!='linux'or platform.machine().lower()not in('x86_64','amd64','i386','i686')or not args.xbe.is_file():return 77
-    scratch=Path(os.environ['HALO2_TEST_SCRATCH']);inputs=tuple(dict.fromkeys(COMMON_INPUTS+spec.inputs))
+    scratch=Path(os.environ['HALO2_TEST_SCRATCH']);inputs=tuple(dict.fromkeys(COMMON_INPUTS+spec.inputs+spec.runtime_sources))
     pins={name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()for name in inputs};source=prepare(spec,scratch,args.require_binding)
     sys.path.insert(0,str(ROOT/'tools/reference/halo2-decompiled/tools'));from xbe import Xbe
-    image=Xbe(args.xbe);assert hashlib.sha256(image.data).hexdigest()==PIN
+    image=Xbe(args.xbe)
+    if hashlib.sha256(image.data).hexdigest()!=PIN:raise ValueError('Unexpected TU1.5 image')
+    source['original_xbe_sha256']=PIN
     import oracle_native_campaign_screen_lifecycle_tu15 as common
     original_metadata=common.metadata
     def metadata(image):
@@ -314,6 +337,9 @@ def run(spec,corpus,args):
     unexecuted=sorted(owned_sites-executed-set(spec.unreachable))
     test=ROOT/'tests'/f'native_tu15_{spec.name}_tests.cpp'
     binary=scratch/(spec.name+'-tests');command=[args.compiler,'-std=c++20','-O2','-Wno-ignored-attributes','-fno-fast-math','-ffp-contract=off','-frounding-math','-I'+str(scratch),'-I'+str(ROOT/'include'),'-I'+str(ROOT/'src'),'-I'+str(ROOT/'tests'),str(test),'-o',str(binary)]
+    if spec.runtime_sources:
+        command+=['-pthread','-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
+                  *(str(ROOT/name)for name in spec.runtime_sources)]
     if args.sanitizers:command+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
     compiled=subprocess.run(command,capture_output=True,text=True)
     if compiled.returncode:raise ValueError(spec.label+' compile failed: '+compiled.stderr[-6000:])

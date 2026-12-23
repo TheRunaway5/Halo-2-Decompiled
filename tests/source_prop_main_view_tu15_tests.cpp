@@ -159,6 +159,37 @@ int main(int argc,char**argv)try {
   check(std::none_of(legacy_owners.begin(),legacy_owners.end(),[&](const auto& selected){return selected.source_object==chosen->placement;}),"Source owner was also submitted by legacy geometry");
   rendered.clear();scene.begin_source_frame();legacy.clear();bindings.clear();scene.append_view(legacy,bindings,view);
   check(equal(before,legacy),"Source WORLD section selection mutated the legacy pose cache");
+  // A solved body may change independently of the root. Compare a selected
+  // view and the all-material export with a fresh six-LOD reference.
+  auto solved=objects;
+  auto pose=[&](const auto& bank,bool defer) {
+    solved.get(object).solved_nodes=std::vector<Transform>(bank.begin(),bank.end());
+    scene.synchronize(solved);
+    scene.update_pose(2,mesh,defer);
+  };
+  auto read=[&](bool export_all) {
+    std::vector<Vertex> result;std::vector<ObjectLightingBinding> lights;
+    if(export_all)scene.append(result,lights);
+    else scene.append_view(result,lights,view);
+    return result;
+  };
+  pose(shifted,false);
+  const auto expected_view=read(false),expected_export=read(true);
+  pose(nodes,true);
+  const auto ordinary=read(true);
+  check(!equal(ordinary,expected_export),"Solved prop control did not move");
+  pose(shifted,true);
+  check(equal(read(false),expected_view),"Delayed prop view changed the selected solved LOD");
+  const auto waiting=scene.checkpoint();
+  pose(nodes,true);
+  auto fork=scene.fork();
+  pose(shifted,true);
+  std::vector<Vertex> copied;bindings.clear();fork->append(copied,bindings);
+  check(equal(copied,ordinary),"Prop fork kept references to a later pose");
+  auto pending_restore=scene.prepare_restore(waiting);
+  check(scene.commit_restore(pending_restore),"Prop checkpoint with delayed LODs failed");
+  check(equal(read(true),expected_export) && equal(read(false),expected_view),
+        "Prop restore changed solved vertices or the view selection");
   std::cout<<"PASS actual BLOC main selection, full identities, atomic rejection, owned lifetime, exactly-once submission and immutable legacy pose\n";
   std::cout<<"PASS exact native prop retained-view checkpoint: original sections/submitted flags, cancellation and token-retained external spans\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

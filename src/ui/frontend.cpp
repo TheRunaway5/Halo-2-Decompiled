@@ -1,4 +1,6 @@
 #include "halo2/frontend.hpp"
+#include "halo2/theater_film.hpp"
+#include "halo2/theater_diagnostics.hpp"
 #include "ui/frontend_multiplayer_rules.hpp"
 #include "halo2/frontend_custom_maps.hpp"
 #include "halo2/gameplay_font_source.hpp"
@@ -46,6 +48,7 @@
 #include <chrono>
 #include <charconv>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <fstream>
@@ -626,6 +629,10 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
       {"bink/frame",
        Texture{640, 480, 11, std::vector<std::byte>(640u * 480u * 4u), {}}});
   mesh.materials.back().ui_full_surface = true;
+  const auto photo_material = unsigned(mesh.materials.size());
+  mesh.materials.push_back({"theater/screenshot", Texture{1, 1, 11, std::vector<std::byte>(4), {}}});
+  std::filesystem::path photo_path;
+  std::string photo_error;
   const auto movie_matte = unsigned(mesh.materials.size());
   mesh.materials.push_back({"movie/matte", Texture{1, 1, 11,
       {std::byte{0}, std::byte{0}, std::byte{0}, std::byte{255}}, {}}});
@@ -672,11 +679,14 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
   state.ui_clock(session->ui_clock());
   state.set_workshop_scanner(options.workshop_scan);
   state.set_theater_scanner(options.theater_scan);
+  state.set_theater_services(options.theater_action, options.theater_social);
   state.initialize_mainmenu_map();
   if(!initial_entry && options.entry!=FrontendOptions::Entry::session_return)
     session->enter(options.entry,options.postgame_report);
   if (options.entry == FrontendOptions::Entry::theater_return && !options.theater_error.empty())
     state.theater_playback_error(options.theater_error);
+  if (options.entry == FrontendOptions::Entry::forge_return && !options.forge_error.empty())
+    state.forge_launch_error(options.forge_error);
   if(options.entry==FrontendOptions::Entry::session_return) {
     if(!options.session_mainmenu_ready)
       throw FormatError("Native mainmenu return requires the real session factory owner");
@@ -1156,6 +1166,7 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
   // changes. The ordinary update below decides from the actual current menu;
   // entering a renderer is not a request to restart title music.
   unsigned screen = state.frame().screen, frames = 0;
+  std::string previous_theater_menu;
   std::optional<FrontendIntroCapture> intro_capture;
   if(options.wait_intro_clear)intro_capture.emplace(options.frames);
   const auto capture_frame_index=[&] {
@@ -1260,7 +1271,8 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
     }
     capture_pointer_events.clear();
     SDL_Event event;
-    while ((!state.launch || state.launch->theater_film.empty()) && SDL_PollEvent(&event)) {
+    while ((!state.launch || (state.launch->theater_film.empty() && !state.launch->forge_slot)) &&
+           SDL_PollEvent(&event)) {
       if(native_action_prompt_keyboard_activity(event,SDL_GetWindowID(window)))menu_prompt_devices[0]=PromptDevice::KeyboardMouse;
       if(event.type==SDL_CONTROLLERDEVICEREMOVED) {
         if(const auto slot=state.controller_slot(event.cdevice.which,false))menu_prompt_devices[*slot]=PromptDevice::KeyboardMouse;
@@ -1541,7 +1553,8 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
           accept();
       }
     }
-    if (state.launch && !state.launch->theater_film.empty()) break;
+    state.update_theater();
+    if (state.launch && (!state.launch->theater_film.empty() || state.launch->forge_slot)) break;
     if (state.launch && state.launch->workshop) {
       if (!options.workshop_prepare) {
         state.launch.reset();
@@ -1611,6 +1624,16 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
       idle.screen(timing_screen(), now);
       std::cout << "Menu screen " << screen << '\n';
     }
+    if (theater_diagnostics()) {
+      const auto &page=state.frame();
+      const auto row=page.selected;
+      auto line="Theater menu screen="+std::to_string(page.screen)+" selected="+std::to_string(row)+" label=";
+      if(row<page.entries.size() && page.screen!=167)line+=page.entries[row].label;
+      if(line!=previous_theater_menu) {
+        std::cout<<line<<std::endl;
+        previous_theater_menu=std::move(line);
+      }
+    }
     const bool menu_text_input = screen == 167;
     if (menu_text_input != text_input) {
       text_input = menu_text_input;
@@ -1656,6 +1679,32 @@ std::optional<FrontendLaunch> run_frontend(const FrontendOptions &options) {
       resize_applied = true;
       SDL_SetWindowSize(window, 1000, 600);
       renderer.resized();
+    }
+    // Keep only the selected screenshot resident. The list preview and
+    // full-screen viewer use the same RGBA texture, including legacy PPMs.
+    const auto *focused = state.focused_film(state.frame());
+    if (focused && focused->screenshot && !focused->shared) {
+      if (focused->path != photo_path) {
+        photo_path = focused->path;
+        photo_error.clear();
+        painter.theater_preview(0, 0, 0);
+        try {
+          const auto image = load_theater_image(photo_path);
+          Texture photo{image.width, image.height, 11, std::vector<std::byte>(image.rgba.size()), {}};
+          std::memcpy(photo.pixels.data(), image.rgba.data(), image.rgba.size());
+          renderer.update_image(photo_material, photo);
+          painter.theater_preview(photo_material, image.width, image.height);
+        } catch (const std::exception &error) {
+          photo_error = error.what();
+        }
+      }
+      if (state.frame().theater(TheaterPage::viewer) && !photo_error.empty()) {
+        state.back();
+        state.theater_playback_error(photo_error);
+      }
+    } else if (!photo_path.empty()) {
+      photo_path.clear();
+      painter.theater_preview(0, 0, 0);
     }
     UiDraw ui;
     if (movie) {

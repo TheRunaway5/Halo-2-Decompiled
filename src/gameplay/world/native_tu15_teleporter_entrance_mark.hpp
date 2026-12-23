@@ -5,6 +5,8 @@
 // HALO2_REFERENCE_TELEPORTER_ENTRANCE_MARK=1 restores the translated body.
 // HALO2_VERIFY_TELEPORTER_ENTRANCE_MARK=1 records the native run and replays
 // the unmodified translated body against it.
+#include "physics/runtime/native_tu15_frame_object_position.hpp"
+#include "physics/runtime/native_tu15_frame_player_walk.hpp"
 #include "gameplay/world/native_tu15_teleporter_entrance_mark_systems.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include <bit>
@@ -95,7 +97,8 @@ template<class State, class Route> struct Adapter : Port<State> {
         this->gp[esi] = this->gp[esp] + 0x10u;
     }
     bool call_iter_first(std::uint32_t target) {
-        this->call_routed(route, 0x1a697eu, 0x1a6983u, target);
+        if (!native_frame_player_walk::advance(*this, 0x1a697eu, target))
+            this->call_routed(route, 0x1a697eu, 0x1a6983u, target);
         const std::uint8_t al = std::uint8_t(this->gp[eax] & 0xffu);
         this->flags.logic(al & al, 1);
         return !this->flags.zf;
@@ -113,7 +116,9 @@ template<class State, class Route> struct Adapter : Port<State> {
     void call_object_center(std::uint32_t unit_h, std::uint32_t target) {
         this->gp[esi] = this->gp[esp] + 0x10u;
         this->gp[eax] = unit_h;
-        this->call_routed(route, 0x1a69bdu, 0x1a69c2u, target);
+        if (target != 0xbbe00u ||
+            !native_frame_object_position::transfer_port(*this, 0x1a69bdu, 0x1a69c2u, this->gp[eax], this->gp[esi]))
+            this->call_routed(route, 0x1a69bdu, 0x1a69c2u, target);
     }
     std::uint32_t load_center_and_obj_offset(std::uint32_t cx, std::uint32_t cy, std::uint32_t cz, std::uint32_t unit_h, std::uint32_t mask) {
         this->s.xmm[0] = scalar(cx);
@@ -147,7 +152,8 @@ template<class State, class Route> struct Adapter : Port<State> {
     }
     bool call_iter_next(std::uint32_t target) {
         this->gp[esi] = this->gp[esp] + 0x1cu;
-        this->call_routed(route, 0x1a6a28u, 0x1a6a2du, target);
+        if (!native_frame_player_walk::advance(*this, 0x1a6a28u, target))
+            this->call_routed(route, 0x1a6a28u, 0x1a6a2du, target);
         const std::uint8_t al = std::uint8_t(this->gp[eax] & 0xffu);
         this->flags.logic(al & al, 1);
         return !this->flags.zf;

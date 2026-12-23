@@ -1,5 +1,6 @@
 #include "halo2/native_tu15_frustum_draw_cull.hpp"
 #include "halo2/source_bsp_ranges.hpp"
+#include "world/native_tu15_main_cull_work.hpp"
 #include <bit>
 
 namespace halo2 {
@@ -14,9 +15,11 @@ std::span<std::uint32_t> mask_for(SourceBspRangeArena& arena,std::uint32_t base,
         throw FormatError("Source frustum cull mask escapes its shared arena");
     return std::span(arena.words).subspan(offset,count);
 }
+template<class Compose>
 void linear_entry(SourceCullDrawUnit& unit,SourceCullLinearGeometry& geometry,
     SourceBspRangeArena& arena,std::uint32_t mask_base,
-    const SourcePortalVisibilitySet& visibility,unsigned entry,const NativeTu15FrustumBoundObserver& observe) {
+    const SourcePortalVisibilitySet& visibility,unsigned entry,const NativeTu15FrustumBoundObserver& observe,
+    Compose&& compose) {
     //45372 composes the complete current WORLD/inverse-bind bank before
     // testing the signed subpart count or inspecting any existing mask bit.
     // Unlike45560, this branch has no NONE-owner or FFFF-bound shortcut.
@@ -26,14 +29,12 @@ void linear_entry(SourceCullDrawUnit& unit,SourceCullLinearGeometry& geometry,
         geometry.owner_pose=geometry.resolve_owner_pose();
     if(!geometry.owner_pose||geometry.owner_pose->owner==0xffffffffu)
         throw FormatError("Source linear frustum cull lost its current owner node bank");
-    const auto& pose=*geometry.owner_pose;
+    auto& pose=*geometry.owner_pose;
     if(pose.nodes.size()>255u)
         throw FormatError("Source linear frustum node count exceeds its matrix bank");
     if(pose.inverse_bind.size()<pose.nodes.size())
         throw FormatError("Source linear frustum cull inverse-bind prefix is incomplete");
-    std::vector<Transform> nodes;nodes.reserve(pose.nodes.size());
-    for(unsigned i=0;i<pose.nodes.size();++i)
-        nodes.push_back(compose_transform(pose.nodes[i],pose.inverse_bind[i]));
+    const auto nodes=compose(pose);
     if(geometry.subpart_count<=0)return;
     const auto count=std::size_t(geometry.subpart_count);
     if(count>geometry.subpart_bounds.size())
@@ -62,15 +63,29 @@ void linear_entry(SourceCullDrawUnit& unit,SourceCullLinearGeometry& geometry,
         unit.words[0]|=1u;word|=bit;
     }
 }
-}
-void native_tu15_frustum_draw_cull_entry_44e80(SourceCullDrawUnit& unit,SourceCullDrawBanks& bank,
-    SourceBspRangeArena& arena,std::uint32_t mask_base,std::uint32_t pass_mode,
-    const SourcePortalVisibilitySet& visibility,unsigned entry,const NativeTu15FrustumBoundObserver& observe) {
+SourceCullLinearGeometry& checked_geometry(SourceCullDrawBanks& bank,
+    const SourcePortalVisibilitySet& visibility,unsigned entry) {
     if(entry>=visibility.clusters.size())
         throw FormatError("Source frustum cull constructed cluster entry is unavailable");
     if(!bank.geometry_resolved||!bank.geometry)
         throw FormatError("Source frustum cull resident geometry is unavailable");
-    auto& geometry=*bank.geometry;
+    return *bank.geometry;
+}
+}
+void detail::main_linear_cull_entry(SourceCullDrawUnit& unit,SourceCullDrawBanks& bank,
+    SourceBspRangeArena& arena,std::uint32_t mask_base,const SourcePortalVisibilitySet& visibility,unsigned entry,
+    ConsecutiveCullMatrices& matrices,const NativeTu15PhysicsFrameFp& fp) {
+    auto& geometry=checked_geometry(bank,visibility,entry);
+    if(geometry.accelerator_count>0)
+        throw FormatError("Source linear frustum cull received an accelerated model");
+    linear_entry(unit,geometry,arena,mask_base,visibility,entry,{},[&](SourceCullOwnerPose& pose) {
+        return matrices.compose(unit.words[1],pose,fp);
+    });
+}
+void native_tu15_frustum_draw_cull_entry_44e80(SourceCullDrawUnit& unit,SourceCullDrawBanks& bank,
+    SourceBspRangeArena& arena,std::uint32_t mask_base,std::uint32_t pass_mode,
+    const SourcePortalVisibilitySet& visibility,unsigned entry,const NativeTu15FrustumBoundObserver& observe) {
+    auto& geometry=checked_geometry(bank,visibility,entry);
     if(geometry.accelerator_count>0) {
         if(!geometry.accelerator||geometry.accelerator->accelerator_count!=geometry.accelerator_count||
             geometry.accelerator->subpart_count!=geometry.subpart_count)
@@ -79,7 +94,12 @@ void native_tu15_frustum_draw_cull_entry_44e80(SourceCullDrawUnit& unit,SourceCu
             {0,0,pass_mode,0,mask_base},visibility,entry);
     }else {
         auto next_unit=unit;auto next_arena=arena;
-        linear_entry(next_unit,geometry,next_arena,mask_base,visibility,entry,observe);
+        linear_entry(next_unit,geometry,next_arena,mask_base,visibility,entry,observe,[](const auto& pose) {
+            std::vector<Transform> nodes;nodes.reserve(pose.nodes.size());
+            for(unsigned i=0;i<pose.nodes.size();++i)
+                nodes.push_back(compose_transform(pose.nodes[i],pose.inverse_bind[i]));
+            return nodes;
+        });
         unit=next_unit;arena=next_arena;
     }
 }

@@ -1,4 +1,5 @@
 #include "halo2/collision.hpp"
+#include "capsule_distance.hpp"
 #include <mutex>
 #include "halo2/math.hpp"
 #include "halo2/native_parallel.hpp"
@@ -80,6 +81,7 @@ std::pair<Vec3, Vec3> segments(Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
   }
   return {a + u * s, c + v * t};
 }
+} // namespace
 std::pair<Vec3, Vec3> capsule_distance(Vec3 a, Vec3 b,
                                        const CollisionTriangle &t) {
   if (auto hit = intersection(a, b - a, t, 1)) {
@@ -102,7 +104,6 @@ std::pair<Vec3, Vec3> capsule_distance(Vec3 a, Vec3 b,
   consider(segments(a, b, t.c, t.a));
   return best;
 }
-} // namespace
 struct CollisionWorld::LazyAcceleration {
   std::once_flag once;
   std::shared_ptr<const Acceleration> value;
@@ -192,7 +193,7 @@ CollisionWorld::Composition CollisionWorld::compose(
   if (!bsp) throw FormatError("Collision composition requires its BSP owner");
   const auto base_count = bsp->size();
   auto fixed_count = base_count;
-  for (const auto layer : {layers.scenery, layers.devices}) {
+  for (const auto layer : {layers.scenery, layers.devices, layers.forge}) {
     if (layer.size() > bsp->geometry_->max_size() - fixed_count)
       throw FormatError("Collision layer bank exceeds its capacity");
     fixed_count += layer.size();
@@ -224,7 +225,7 @@ CollisionWorld::Composition CollisionWorld::compose(
   }
   geometry->reserve(all_count);
   geometry->resize(base_count);
-  for (const auto layer : {layers.scenery, layers.devices, layers.props})
+  for (const auto layer : {layers.scenery, layers.devices, layers.forge, layers.props})
     geometry->insert(geometry->end(), layer.begin(), layer.end());
   const auto view = [&](std::size_t count, std::shared_ptr<LazyAcceleration> acceleration = {}) {
     if (!acceleration) acceleration = std::make_shared<LazyAcceleration>();
@@ -306,6 +307,13 @@ std::vector<std::size_t> CollisionWorld::query(Vec3 low, Vec3 high) const {
 }
 std::optional<RayHit> CollisionWorld::raycast(Vec3 origin, Vec3 dir,
                                               float distance) const {
+  return raycast_impl(origin, dir, distance, true);
+}
+std::optional<RayHit> CollisionWorld::raycast_without_forge(Vec3 origin, Vec3 dir, float distance) const {
+  return raycast_impl(origin, dir, distance, false);
+}
+std::optional<RayHit> CollisionWorld::raycast_impl(Vec3 origin, Vec3 dir,
+                                                   float distance, bool include_forge) const {
   if (!std::isfinite(distance) || distance < 0 || length(dir) < 1e-8f)
     return {};
   dir = normalized(dir);
@@ -313,7 +321,14 @@ std::optional<RayHit> CollisionWorld::raycast(Vec3 origin, Vec3 dir,
   std::optional<RayHit> best;
   for (const auto i : query(minimum(origin, end), maximum(origin, end))) {
     const auto &t = (*geometry_)[i];
+    if (!include_forge && t.source.record == CollisionSurfaceIdentity::forge_record)
+      continue;
     if (auto hit = intersection(origin, dir, t, distance)) {
+      // Leaving a placed surface at the start of a segment must not
+      // immediately bounce off it or hide a farther obstruction.
+      if (t.source.record == CollisionSurfaceIdentity::forge_record && *hit <= 1e-5f &&
+          dot(t.source_normal, dir) > 0)
+        continue;
       auto n = normalized(cross(t.b - t.a, t.c - t.a));
       if (dot(n, dir) > 0)
         n = n * -1;

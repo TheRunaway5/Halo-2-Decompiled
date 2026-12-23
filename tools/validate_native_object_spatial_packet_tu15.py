@@ -62,8 +62,8 @@ def main():
  try:
   assert sha(NEW_DEFAULT)==NEW_PIN;image=Xbe(NEW_DEFAULT);base.OWNERS=(0x16e290,0xba910,0x1d30a0,0x29fff0)
   banks={0x4ecbd0:struct.pack('<I',MANAGER)};metadata=base.metadata
-  def correct_metadata(image,banks):
-   m,proof=metadata(image,banks);code=_Code(image,'.text')
+  def correct_metadata(image,banks,implicit_stack=False):
+   m,proof=metadata(image,banks,implicit_stack);code=_Code(image,'.text')
    for site in m['sites']:
     i=code.at(site['instruction'])
     if i.mnemonic=='test':

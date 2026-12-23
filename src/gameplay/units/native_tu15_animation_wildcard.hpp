@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_search.hpp"
 // Boundary adapter for the animation wildcard search, entered at 2A0100
 // (native_tu15_animation_wildcard_systems.hpp). Its callers and the child
 // keep the original ABI, which the adapter owns: ESI the search, EBX the
@@ -135,9 +136,12 @@ template<class State,class Lookup,class Symbol> struct AnimationWildcard : Port<
         auto &gp=this->gp;
         level=which;
         const auto &site=lookup_sites();
-        this->push(site.stride,stride);this->push(site.key_push,key_value);
-        gp[edx]=this->flags.plus(gp[edx],table-gp[edx],4);this->push(site.table_push,gp[edx]);
-        this->call(site.call,site.call+5u,0x1e5810u,lookup_child);
+        auto entry=gp;entry[edx]=table;
+        if(!native_frame_search::lookup(*this,entry,{table,key_value,stride,site.call+5u})) {
+            this->push(site.stride,stride);this->push(site.key_push,key_value);
+            gp[edx]=this->flags.plus(gp[edx],table-gp[edx],4);this->push(site.table_push,gp[edx]);
+            this->call(site.call,site.call+5u,0x1e5810u,lookup_child);
+        }
         if(which==Level::third) {
             if(gp[eax]==gp[edi])this->reached(Branch::third_missing);
             gp[ebp]=gp[eax];

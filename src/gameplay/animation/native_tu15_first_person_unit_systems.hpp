@@ -53,6 +53,26 @@ struct Kept {std::uint32_t unit,candidate,view;};
 //   claims(view, kept) -> claimed      158290(EAX the view), refreshes kept.view
 //   arguments(view, unit, capacity, models)   168DED's arguments pushed
 //   gather() -> count                  168DED
+template<class Memory,class Frame> Outcome gather_for_view(Memory &memory,Frame &frame,const Kept &kept) {
+    using enum Access;
+    const auto player_handle=memory.load32(player,memory.load32(players,globals::players)+4u*kept.view+local_players);
+    auto unit_handle=none;
+    if(player_handle!=none) {
+        const auto data=memory.load32(player_data,at(memory.load32(player_array,globals::player_array),datum_data));
+        unit_handle=memory.load32(player_unit,data+player_record::size*(player_handle&0xffffu)+player_record::unit);
+    }
+    if constexpr (requires { frame.collect_models(kept.view, unit_handle); }) {
+        if (frame.collect_models(kept.view, unit_handle)) {
+            memory.store32(count_store, globals::count, frame.model_count());
+            return Outcome::gathered;
+        }
+    }
+    frame.arguments(kept.view,unit_handle,model_capacity,globals::models);
+    memory.store32(gathered_store,globals::unit,unit_handle);
+    memory.store32(count_store,globals::count,frame.gather());
+    return Outcome::gathered;
+}
+
 template<class Memory,class Frame> Outcome choose(Memory &memory,Frame &frame) {
     using enum Access;
     const auto override_address=memory.load32(record,globals::override_record);
@@ -72,16 +92,7 @@ template<class Memory,class Frame> Outcome choose(Memory &memory,Frame &frame) {
     kept.view=memory.load32(view,globals::view);
     if(kept.view==none)return Outcome::no_view;
     if(frame.claims(kept.view,kept))return Outcome::claimed;
-    const auto player_handle=memory.load32(player,memory.load32(players,globals::players)+4u*kept.view+local_players);
-    auto unit_handle=none;
-    if(player_handle!=none) {
-        const auto data=memory.load32(player_data,at(memory.load32(player_array,globals::player_array),datum_data));
-        unit_handle=memory.load32(player_unit,data+player_record::size*(player_handle&0xffffu)+player_record::unit);
-    }
-    frame.arguments(kept.view,unit_handle,model_capacity,globals::models);
-    memory.store32(gathered_store,globals::unit,unit_handle);
-    memory.store32(count_store,globals::count,frame.gather());
-    return Outcome::gathered;
+    return gather_for_view(memory, frame, kept);
 }
 } // namespace first_person_unit
 } // namespace halo2::native_first_person_unit

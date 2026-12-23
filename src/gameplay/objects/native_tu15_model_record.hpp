@@ -13,6 +13,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/objects/native_tu15_model_record_systems.hpp"
+#include "physics/runtime/native_tu15_frame_transform_product.hpp"
 
 namespace halo2::native_model_record_detail {
 using native_object_tick_detail::Trace;
@@ -91,7 +92,8 @@ template<class State,class Gather,class Route> struct Adapter : Port<State> {
         auto &gp=this->gp;
         gp[esi]=kept.destination;gp[edx]=kept.source;
         this->push(0x168dc0u,gp[esi]);
-        this->call_routed(route,0x168dc1u,0x168dc6u,0x145560u);
+        if(!native_frame_transform_product::transfer_port(*this,0x168dc1u,0x168dc6u))
+            this->call_routed(route,0x168dc1u,0x168dc6u,0x145560u);
         kept={gp[esi],gp[edx],gp[edi]};
     }
     // ADD ESI,34; ADD EDX,34; DEC EDI.

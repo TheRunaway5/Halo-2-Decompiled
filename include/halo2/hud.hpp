@@ -10,6 +10,7 @@
 #include "halo2/full_scoreboard_paint_constants.hpp"
 #include <memory>
 namespace halo2 {
+namespace detail { class LocalPresentationAdapters; }
 struct HudEffect {
   unsigned flags{};
   std::array<ShaderOverlay, 5> functions;
@@ -186,6 +187,8 @@ public:
                int score_limit, unsigned time_ticks, double seconds);
 
 private:
+    friend class detail::LocalPresentationAdapters;
+    void attach_presentation(detail::LocalPresentationAdapters&);
   struct Continuity;struct Values;class Call;
   std::string action_text_impl(const MultiplayerState &,unsigned,unsigned)const;
   HudContent content_;

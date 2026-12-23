@@ -20,7 +20,6 @@ std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
     const auto word=[&](std::uint32_t p){return Bytes(memory.view(p,4)).u32(0);};
     const auto real=[&](std::uint32_t p){return std::bit_cast<float>(word(p));};
     const auto put=[&](std::uint32_t p,const auto& v){world.write_source_call_input(p,std::as_bytes(std::span(&v,1)));};
-    const auto body=[&](std::uint32_t id){(void)world.object_body(id);return word(word(word(0x4ecbd0u)+0x44u)+(id&65535u)*12u+8u);};
     const auto vector=[&](std::uint32_t p){Vec3 v;std::memcpy(&v,memory.view(p,sizeof(v)).data(),sizeof(v));return v;};
     const auto raw_vector=[&](std::uint32_t p){return std::array{word(p),word(p+4),word(p+8)};};
     const auto value_vector=[](const std::array<std::uint32_t,3>& v){return Vec3{std::bit_cast<float>(v[0]),std::bit_cast<float>(v[1]),std::bit_cast<float>(v[2])};};
@@ -38,7 +37,7 @@ std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
         // its callback returns. Reconstruct a fresh root in the same storage.
         if(!retain)result.clear();
         auto& root=result.emplace_back();root.owner=std::uint32_t(candidate.owner);root.history_fade=candidate.requested_fade;
-        const auto object=body(root.owner);
+        const auto object=world.render_object_body(root.owner);
         auto a=world.prepare_source_call();const auto return_address=word(a.gp[4]);
         const auto scratch=a.gp[4]-0x100u;
         put(scratch,0.f);put(scratch+4u,std::uint8_t(0));
@@ -188,9 +187,17 @@ std::vector<SourceLiveShadowRootTu15> source_live_shadow_root_frames_tu15(
             const auto copy=[&](std::uint32_t address,auto& output,std::size_t count) {
                 if(count)std::memcpy(output.data(),memory.view(address,count*sizeof(output[0])).data(),count*sizeof(output[0]));
             };
-            copy(0x4c6958u,state.units,state.draw_count);copy(0x4cd3a4u,state.coverage,state.draw_count);
-            copy(0x4cd6f6u,state.override_slots,state.draw_count);copy(0x4cda48u,state.overrides,state.override_count);
-            copy(0x4cdd4cu,state.sections,state.sections.size());
+            // The live 40E80 still consumes the complete original banks.
+            // SourceShadowScene reads units, their override slots and the
+            // two range arenas from the synchronous snapshot. Only a full
+            // root observer needs the other collector columns copied out.
+            copy(0x4c6958u,state.units,state.draw_count);
+            if(retain)copy(0x4cd3a4u,state.coverage,state.draw_count);
+            copy(0x4cd6f6u,state.override_slots,state.draw_count);
+            if(retain) {
+                copy(0x4cda48u,state.overrides,state.override_count);
+                copy(0x4cdd4cu,state.sections,state.sections.size());
+            }
             copy(collected.main_arena_address,collected.main_arena.words,512);
             copy(collected.secondary_arena_address,state.arena.words,512);
             collected.main_arena.used=Bytes(memory.view(0x556e18u+0xa5cu,2)).u16(0);

@@ -1,4 +1,5 @@
 #include "halo2/cache.hpp"
+#include "bitmap_cache_internal.hpp"
 #include "halo2/appearance.hpp"
 #include "halo2/path_tracing/surface_material.hpp"
 #include "halo2/texture.hpp"
@@ -34,25 +35,17 @@ std::pair<std::size_t, std::size_t> checked_range(const Bytes &data,
   return {r.first(), r.count()};
 }
 } // namespace
-struct Cache::BitmapCache {
-  using Key=std::tuple<std::uint32_t,std::uint32_t,std::vector<std::byte>>;
-  std::mutex mutex;
-  std::map<Key,Texture> entries;
-  std::map<std::uint32_t,std::shared_ptr<const Material>> material_metadata;
-  std::size_t bytes{};
-  bool mcc_published=false;
-};
 std::shared_ptr<Cache::BitmapCache> Cache::make_bitmap_cache(){return std::make_shared<BitmapCache>();}
 void Cache::invalidate_bitmap_cache(){
   std::lock_guard lock(bitmap_cache_->mutex);bitmap_cache_->entries.clear();bitmap_cache_->bytes=0;
-  bitmap_cache_->material_metadata.clear();
+  bitmap_cache_->invalidate_metadata();
 }
 void Cache::publish_mcc_bitmap_cache(){
   std::lock_guard lock(bitmap_cache_->mutex);
   // Native-library import itself reads a detail bitmap while its tag owners
   // are still being published. Memoize only after all MCC postprocessing.
   bitmap_cache_->entries.clear();bitmap_cache_->bytes=0;bitmap_cache_->mcc_published=true;
-  bitmap_cache_->material_metadata.clear();
+  bitmap_cache_->invalidate_metadata();
   // Tag-owner indices use this control block as their publication token.
   // Late bitmap/HUD owners must not inherit an index built during import.
   // Preserve every authenticated LUT byte while retiring that earlier token.

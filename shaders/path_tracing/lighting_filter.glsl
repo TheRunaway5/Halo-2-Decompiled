@@ -1,7 +1,7 @@
 #ifndef H2_PATH_TRACING_LIGHTING_FILTER_GLSL
 #define H2_PATH_TRACING_LIGHTING_FILTER_GLSL
 // Binding6 contains the full-resolution source-W depth prefix followed by
-// sixteen-word HDR lighting records on a bounded grid, two twenty-two-word
+// twenty-word HDR lighting records on a bounded grid, two twenty-four-word
 // persistent histories (world/foreground) and the spatial denoiser's two
 // four-word ping-pong buffers. Its32-byte header contains extent
 // {fullWidth,fullHeight,depthWordCount,lightingScale} and temporal{frameSerial}.
@@ -171,9 +171,11 @@ uint traceHistoryRecord(uvec2 cell) {
         (cell.y*grid.x+cell.x)*traceHistoryWords;
 }
 // Record lanes 12-13 carry the denoiser's guides: pixel footprint in WORLD
-// units and the accumulated diffuse sample count. Lanes 16-17 (history
+// units and the diffuse sample count (low five bits), with the skin
+// material index plus one in the remaining bits. Lanes 16-17 (history
 // 22-23) hold the accumulated luminance-weighted light direction (half3);
-// 18-19 pad the record to whole 16-byte lanes.
+// 18-19 hold current shadowed sunlight on skin and dress fabric (half3).
+const uint traceRecordSurfaceSun=18u;
 const uint traceRecordFootprint=12u,traceRecordCount=13u,traceRecordIncident=16u,traceHistoryIncident=22u;
 vec3 traceLoadIncident(uint first,bool previous) {
     uint xy=previous?tracePrevious.words[first]:traceVisibility.words[first];
@@ -265,8 +267,11 @@ bool tracePreviousHistory(vec3 worldPosition,vec3 position,vec3 normal,vec3 geom
         uint candidate=(role*grid.x*grid.y+uint(cell.y)*grid.x+uint(cell.x))*traceHistoryWords;
         uint previousCount=tracePrevious.words[candidate+12u]&31u;
         if(tracePrevious.words[candidate+7u]!=material || previousCount==0u ||
-           previousCount>traceHistoryLimit || tracePrevious.words[candidate+13u]+1u!=traceVisibility.temporal.x ||
-           abs(uintBitsToFloat(tracePrevious.words[candidate+11u])-roughness)>=.01)continue;
+           previousCount>traceHistoryLimit || tracePrevious.words[candidate+13u]+1u!=traceVisibility.temporal.x)continue;
+        // Gloss varies across a face. The demodulated irradiance can
+        // survive a texel change even when the reflection must be retraced.
+        bool sameGloss=abs(uintBitsToFloat(tracePrevious.words[candidate+11u])-roughness)<.01;
+        if(!sameGloss && !traceFace(traceMaterials[material]))continue;
         vec3 previousNormal=traceNormalize(unpackSnorm4x8(tracePrevious.words[candidate+3u]).xyz,normal);
         vec3 previousGeometric=traceNormalize(unpackSnorm4x8(tracePrevious.words[candidate+15u]).xyz,geometric);
         if(dot(previousNormal,normal)<=.99 || dot(previousGeometric,geometric)<=.95)continue;
@@ -287,7 +292,7 @@ bool tracePreviousHistory(vec3 worldPosition,vec3 position,vec3 normal,vec3 geom
             result.directWeight+=weight;
         }
         vec3 previousReflected=traceNormalize(unpackSnorm4x8(tracePrevious.words[candidate+14u]).xyz,reflected);
-        bool specularCompatible=(!viewDependent || traceReflectionCompatible(previousReflected,reflected,roughness)) &&
+        bool specularCompatible=sameGloss && (!viewDependent || traceReflectionCompatible(previousReflected,reflected,roughness)) &&
             (tracePrevious.words[candidate+12u]>>5u)==fingerprint;
         if(specularCompatible) {
             result.specularWeight+=weight;
@@ -417,7 +422,12 @@ void traceLightingStore(uvec2 cell,uint record,vec3 diffuseLight,vec3 specularLi
     traceVisibility.words[history+15u]=(packSnorm4x8(vec4(historyGeometric,0))&0x00ffffffu)|(directCount<<24u)|
         (areaDirect?traceDirectAreaBit:0u);
     traceVisibility.words[record+traceRecordFootprint]=floatBitsToUint(pixelFootprint);
-    traceVisibility.words[record+traceRecordCount]=count;
+    // This lane stays immutable across all denoiser passes, unlike the
+    // specular output lane containing record+7. The material buffer is
+    // bounded to 2^25 entries. Keep the history itself unpacked.
+    bool skin=traceModelFinish(traceMaterials[material])==traceHumanSkin;
+    uint confidence=skin && areaDirect?min(count,directCount):count;
+    traceVisibility.words[record+traceRecordCount]=confidence|(skin?(material+1u)<<5u:0u);
     // The history keeps the luminance-weighted sum; the record (what the
     // resolve reads) holds it over this cell's own diffuse luminance: a
     // direction whose length is how directional the light is. A young
@@ -464,6 +474,37 @@ vec3 traceFilteredIncident(uvec2 pixel,vec3 position,vec3 normal,float pixelFoot
         sum+=traceLoadIncident(record+traceRecordIncident,false)*w;weight+=w;
     }
     return weight>0.0?sum/weight:vec3(0);
+}
+// Reconstruct only incident sunlight. Alias, position and normal tests
+// keep the result on this actor and off opposing surfaces.
+bool traceSurfaceSun(uvec2 pixel,vec3 position,vec3 normal,uint material,float pixelFootprint,bool dress,out vec3 sunlight) {
+    sunlight=vec3(0);
+    if(traceScene.counts.z==0u)return true;
+    uint scale=max(traceVisibility.extent.w,1u);
+    ivec2 grid=ivec2(traceLightingGrid()),center=ivec2(pixel/scale);
+    // Skin scatters red farther than blue. Cloth uses a neutral footprint
+    // for visibility, leaving the fabric texture and normal at full resolution.
+    float spacing=max(pixelFootprint*float(scale),1.e-6);
+    vec3 profile=dress?vec3(.002):vec3(.0017,.0012,.0009);
+    vec3 sigma=max(profile,vec3(.5*spacing));
+    int radius=int(clamp(ceil(3.0*profile.r/spacing),1.0,4.0));
+    vec3 sum=vec3(0),weights=vec3(0);
+    [[dont_unroll]] for(int y=-radius;y<=radius;++y) [[dont_unroll]] for(int x=-radius;x<=radius;++x) {
+        ivec2 cell=center+ivec2(x,y);
+        if(any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,grid)))continue;
+        uint record=traceLightingRecord(uvec2(cell));
+        if(traceVisibility.words[record+7u]!=material)continue;
+        vec3 delta=traceLightingLoad3(record+8u)-position;
+        float distance2=dot(delta,delta);
+        if(distance2>9.0*sigma.r*sigma.r)continue;
+        vec3 other=unpackSnorm4x8(traceVisibility.words[record+3u]).xyz;
+        float facing=smoothstep(.65,.98,dot(normal,other));
+        vec3 weight=facing*exp(-.5*distance2/(sigma*sigma));
+        sum+=traceLoadIncident(record+traceRecordSurfaceSun,false)*weight;
+        weights+=weight;
+    }
+    sunlight=sum/max(weights,vec3(1.e-12));
+    return weights.b>1.e-12;
 }
 bool traceLightingFilter(uvec2 pixel,vec3 position,vec3 normal,uint material,float roughness,
                          float pixelFootprint,out vec3 diffuseLight,out vec3 specularLight,out vec3 incident) {

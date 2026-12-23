@@ -7,6 +7,7 @@
 #include <memory>
 
 namespace halo2 {
+namespace detail { class LocalPresentationAdapters; }
 class CollisionWorld;
 // Completed first WORLD node of an attached source projectile. Its parent
 // transform and animation have already been evaluated by the source owner.
@@ -79,6 +80,8 @@ public:
     // attachment branch. Attached objects retain their parent/marker owner.
     std::vector<SourceFreeProjectileLens> free_lens_view()const;
 private:
+    friend class detail::LocalPresentationAdapters;
+    void attach_presentation(detail::LocalPresentationAdapters&);
     struct Impl;std::unique_ptr<Impl> impl_;
 };
 }

@@ -531,9 +531,12 @@ void damage_scale(State& state, Difficulty&& difficulty) {
     difficulty(state);
 }
 
-template<class State, class Sine, class Cosine>
-void angular_motion(State& state, Sine&& sine, Cosine&& cosine) {
-    Frame frame{state};
+// Binds the same TU1.5 body in both callers. Each caller supplies its
+// observation policy and the exact x87 status update on a single spill.
+template<class State, class Access, class Sine, class Cosine, class Store>
+void angular_motion_body(State& state, Access& frame, Sine&& sine, Cosine&& cosine,
+                         Store store_single) {
+    using native_tu15_leaves::ordered_mul_ss;
     auto& [body, axis, bits, scratch, stack, base, unused, end] = frame.gp;
     auto& flags = frame.flags;
     auto& fp = state.fp;
@@ -562,7 +565,7 @@ void angular_motion(State& state, Sine&& sine, Cosine&& cosine) {
     fp.st(0) = mul(fp.st(0),ext(f(frame.read(0x100d90u,stack + 4u))));
     frame.at(0x100d94u); fp.st(1) = add(fp.st(1),fp.st(0)); fp.pop();
     frame.at(0x100d96u); fp.st(0) = physics_solver_detail::root(fp.st(0));
-    frame.at(0x100d98u); w(state.memory,state.observe,0x100d98u,stack,4,u(spill(fp.st(0))));
+    store_single(0x100d98u,stack);
     frame.at(0x100d9bu); fp.st(0) = std::fabs(fp.st(0));
     fp.push(ext(f(frame.read(0x100d9du,spin_epsilon))));
     frame.at(0x100da3u); state.compare_and_pop(fp.st(1));
@@ -575,13 +578,14 @@ void angular_motion(State& state, Sine&& sine, Cosine&& cosine) {
         frame.at(0x100db9u); xmm[0] = xmm[2];
         frame.at(0x100dbcu); xmm[0] = _mm_div_ss(xmm[0],xmm[1]);
         frame.at(0x100dc0u); xmm[3] = xmm[0];
-        xmm[3] = _mm_mul_ss(xmm[3],_mm_set_ss(f(frame.read(0x100dc3u,stack + 4u))));
+        // When both operands are NaNs the Xbox keeps the destination payload.
+        xmm[3] = ordered_mul_ss(xmm[3],_mm_set_ss(f(frame.read(0x100dc3u,stack + 4u))));
         frame.store(0x100dc9u,stack + 4u,4,u(_mm_cvtss_f32(xmm[3])));
         xmm[3] = _mm_set_ss(f(frame.read(0x100dcfu,stack + 8u)));
-        frame.at(0x100dd5u); xmm[3] = _mm_mul_ss(xmm[3],xmm[0]);
+        frame.at(0x100dd5u); xmm[3] = ordered_mul_ss(xmm[3],xmm[0]);
         frame.store(0x100dd9u,stack + 8u,4,u(_mm_cvtss_f32(xmm[3])));
         xmm[3] = _mm_set_ss(f(frame.read(0x100ddfu,stack + 12u)));
-        frame.at(0x100de5u); xmm[3] = _mm_mul_ss(xmm[3],xmm[0]);
+        frame.at(0x100de5u); xmm[3] = ordered_mul_ss(xmm[3],xmm[0]);
         frame.store(0x100de9u,stack + 12u,4,u(_mm_cvtss_f32(xmm[3])));
         frame.at(0x100defu);
         spinning = !flags.cf && !flags.zf;
@@ -605,12 +609,12 @@ void angular_motion(State& state, Sine&& sine, Cosine&& cosine) {
         frame.store(0x100e20u,axis + 4u,4,bits);
         bits = frame.read(0x100e23u,stack + 12u);
         frame.store(0x100e27u,axis + 8u,4,bits);
-        frame.at(0x100e2au); w(state.memory,state.observe,0x100e2au,body + 0x180u,4,u(spill(fp.st(0))));
+        store_single(0x100e2au,body + 0x180u);
         fp.pop();
         frame.at(0x100e30u);
         fp.st(0) = cosine(fp.st(0),status);
         fp.status = (fp.status & ~0x600u) | (status & 0x600u);
-        frame.at(0x100e32u); w(state.memory,state.observe,0x100e32u,body + 0x184u,4,u(spill(fp.st(0))));
+        store_single(0x100e32u,body + 0x184u);
         fp.pop();
         frame.at(0x100e38u); stack = flags.plus(stack,local_bytes,4);
         frame.finish(0x100e3bu,0);
@@ -624,5 +628,14 @@ void angular_motion(State& state, Sine&& sine, Cosine&& cosine) {
     frame.store(0x100e56u,body + 0x184u,4,u(_mm_cvtss_f32(xmm[2])));
     frame.at(0x100e5eu); stack = flags.plus(stack,local_bytes,4);
     frame.finish(0x100e61u,0);
+}
+
+template<class State, class Sine, class Cosine>
+void angular_motion(State& state, Sine&& sine, Cosine&& cosine) {
+    Frame frame{state};
+    angular_motion_body(state,frame,sine,cosine,[&](auto pc, auto address) {
+        frame.at(pc);
+        w(state.memory,state.observe,pc,address,4,u(spill(state.fp.st(0))));
+    });
 }
 }

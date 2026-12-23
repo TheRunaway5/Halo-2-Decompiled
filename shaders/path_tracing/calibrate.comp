@@ -54,7 +54,7 @@ void main() {
                               uintBitsToFloat(traceVisibility.words[record+2u]));
             float indirect=dot(diffuse,vec3(.2126,.7152,.0722))-uintBitsToFloat(calibration.control.y)*emitters;
             // Needs a published surface with a settled history and finite terms.
-            if(traceVisibility.words[record+7u]<0x80000000u && traceVisibility.words[record+13u]>=8u &&
+            if(traceVisibility.words[record+7u]<0x80000000u && (traceVisibility.words[record+13u]&31u)>=8u &&
                sun>=0.0 && sun<1.e4 && baked>=0.0 && baked<1.e4 && abs(indirect)<1.e4 && emitters>=0.0 && emitters<1.e4) {
                 values[0]=sun*sun;values[1]=sun*indirect;values[2]=indirect*indirect;
                 values[3]=sun*baked;values[4]=indirect*baked;values[5]=1.0;values[6]=baked*baked;

@@ -1,5 +1,5 @@
 #pragma once
-#include "halo2/cache.hpp"
+#include "halo2/path_tracing/scene.hpp"
 #include <cstdint>
 #include <unordered_map>
 
@@ -27,4 +27,7 @@ inline constexpr float lightmap_power_radiance=3.f;
 Vec3 lightmap_radiance(const LightmapEmission&);
 // Every shader in the cache with a positive emissive power, by shader datum.
 std::unordered_map<std::uint32_t,LightmapEmission> load_lightmap_emissions(const Cache&);
+// Reconstruct a finite downlight only where a visible ceiling strip and
+// the top of an authored beam coincide. The cards themselves stay raster.
+std::vector<Light> bsp_downlights(const Mesh&);
 }

@@ -193,8 +193,17 @@ Simulation::PreparedAuthority Simulation::prepare_authority(const Saved &saved,A
     else {if(!bsp_loader_)throw FormatError("Simulation continuation has no local BSP loader");local=bsp_loader_(saved.bsp);}
     if(saved.bsp_binding!=world_continuation::bsp_geometry(saved.bsp_geometry)||saved.bsp_binding!=world_continuation::bsp_geometry(local))
         throw FormatError("Simulation continuation BSP/navigation differs from local admitted geometry");
+    const auto fixed = saved.fixed_collision ? std::span<const CollisionTriangle>(saved.fixed_collision->triangles)
+                                            : std::span<const CollisionTriangle>{};
+    const auto first_placed = std::ranges::find_if(fixed, [](const CollisionTriangle &t) {
+        return t.source.record == CollisionSurfaceIdentity::forge_record;
+    });
+    const auto placed = world_->forge ? world_->forge->triangles() : std::span<const CollisionTriangle>{};
+    if (std::size_t(fixed.end() - first_placed) != placed.size() ||
+        (!placed.empty() && triangles(placed) != triangles(fixed.last(placed.size()))))
+        throw FormatError("Simulation continuation changed the committed Forge geometry");
     n.world=std::make_shared<BspWorld>(std::make_shared<const std::vector<NavigationSector>>(std::move(local.navigation)),
-        CollisionWorld::restore_authority(saved.bsp_collision));
+        CollisionWorld::restore_authority(saved.bsp_collision), world_->forge);
     if(saved.fixed_collision)n.fixed=CollisionWorld::restore_authority(*saved.fixed_collision);
     if(saved.all_collision)n.all=CollisionWorld::restore_authority(*saved.all_collision);
     n.values=saved;n.player=load_unit(saved.player);for(const auto &u:saved.actors)n.actors.push_back(load_unit(u));

@@ -211,9 +211,13 @@ template<class Memory,class Frame> void carry(Memory &memory,Frame &frame,Kept k
     bool carried=false;
     if(!found) {
         memory.load32(transform_ground,frame.local(local::ground));
-        frame.transform_arguments();
-        memory.load32(transform_character,frame.local(local::character));
-        carried=frame.carried(kept);
+        bool selected=false;
+        if constexpr(requires{frame.try_carried(kept,carried);})selected=frame.try_carried(kept,carried);
+        if(!selected) {
+            frame.transform_arguments();
+            memory.load32(transform_character,frame.local(local::character));
+            carried=frame.carried(kept);
+        }
         attached_now=memory.load8(found_reload,frame.local(local::found));
         if(carried)memory.store8(carried_set,frame.local(local::carried),1u);
     }

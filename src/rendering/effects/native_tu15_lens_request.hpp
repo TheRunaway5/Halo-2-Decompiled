@@ -14,6 +14,7 @@
 // HALO2_VERIFY_LENS_REQUEST=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_frame_attachment_lens.hpp"
 #include "rendering/effects/native_tu15_lens_request_systems.hpp"
 
 namespace halo2::native_lens_request_detail {
@@ -48,10 +49,37 @@ template<class State,class Project,class Queue,class Link> struct LensRequest : 
     Project &project_child;
     Queue &queue_child;
     Link &link_child;
+    const native_frame_attachment::LensInputs *input;
     std::uint32_t depth{},clears{};   // the bytes below the entry the adapter has pushed
     bool saved{};
-    LensRequest(State &s,std::uint32_t *c,Trace<State> *t,Project &p,Queue &q,Link &l)
-        :Port<State>(s,c,t,{}),project_child(p),queue_child(q),link_child(l){}
+    LensRequest(State &s,std::uint32_t *c,Trace<State> *t,Project &p,Queue &q,Link &l,
+                const native_frame_attachment::LensInputs *arguments=nullptr)
+        :Port<State>(s,c,t,{}),project_child(p),queue_child(q),link_child(l),input(arguments){}
+    // Only the named argument reads can borrow 41970's values. A camera,
+    // definition, or marker may itself alias the live stack. In particular
+    // 2DB91 overwrites the low byte of the position word and 2DD03 reads
+    // that byte back after the children have had a chance to change it.
+    std::uint32_t read(std::uint32_t pc,std::uint32_t address,unsigned width) {
+        if(input) {
+            std::uint32_t value;
+            switch(pc) {
+            case 0x2db8du:value=input->position;break;
+            case 0x2dba5u:case 0x2dca0u:value=input->brightness;break;
+            case 0x2dbb7u:case 0x2dca8u:value=input->opacity;break;
+            case 0x2dbe2u:case 0x2dc7bu:value=input->priority&255u;break;
+            case 0x2dc83u:value=input->category;break;
+            case 0x2dc8bu:value=input->owner;break;
+            case 0x2dc93u:value=input->ordinal;break;
+            case 0x2dc9bu:value=input->scale;break;
+            case 0x2dcadu:value=input->color;break;
+            default:return Port<State>::read(pc,address,width);
+            }
+            this->at(pc);
+            if(auto *count=input->window.reads)++*count;
+            return value;
+        }
+        return Port<State>::read(pc,address,width);
+    }
     void put(std::uint32_t pc,std::uint32_t value){this->push(pc,value);depth+=4u;}
     std::uint32_t argument(std::uint32_t k)const{return this->gp[esp]+depth+4u*k;}
     // The request lies 0xC above the frame's saves.
@@ -151,6 +179,7 @@ template<class State,class Project,class Queue,class Link> struct LensRequest : 
     }
     // PUSH EAX (brightness); PUSH EDX (color); LEA ESI,[ESP+30]; MOV EAX,EBP; CALL 2E210.
     void project(Kept &kept,std::uint32_t position,std::uint32_t color,std::uint32_t brightness,std::uint32_t,std::uint32_t) {
+        if(input){input->window.finish();input=nullptr;}
         auto &gp=this->gp;
         put(0x2dcb1u,brightness);put(0x2dcb2u,color);
         gp[esi]=gp[esp]+0x30u;gp[eax]=position;
@@ -191,12 +220,13 @@ template<class State,class Project,class Queue,class Link> struct LensRequest : 
     }
 };
 template<class State,class Reference,class Project,class Queue,class Link>
-bool bridge(State &s,Reference reference,Project project,Queue queue,Link link) {
+bool bridge(State &s,Reference reference,Project project,Queue queue,Link link,
+            const native_frame_attachment::LensInputs *input=nullptr) {
     if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
     std::uint32_t *cursor;
     if(!native_object_tick_detail::admitted(s,0x2db80u,0x2dd0bu,cursor,reference_mode()))return false;
     native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
-        [&](State &v,std::uint32_t *c,Trace<State> *t){return LensRequest<State,Project,Queue,Link>(v,c,t,project,queue,link);});
+        [&](State &v,std::uint32_t *c,Trace<State> *t){return LensRequest<State,Project,Queue,Link>(v,c,t,project,queue,link,input);});
     return true;
 }
 } // namespace halo2::native_lens_request_detail

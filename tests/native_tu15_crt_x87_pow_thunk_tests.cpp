@@ -35,6 +35,7 @@ namespace original {
 using namespace halo2::physics_world_runtime_detail;
 static std::uint32_t selected(std::uint32_t p, SourcePhysicsContactImage) { return p; }
 static void dispatch(WorldState &s, std::uint32_t t, std::uint32_t p, bool tail) { dispatch_stub(s, t, p, tail); }
+[[maybe_unused]] static void run_37ce0c(WorldState &s) { dispatch_stub(s, 0x37ce0cu, 0x37cdfau, false); }
 #include "body.inc"
 #include "reference.inc"
 } // namespace original

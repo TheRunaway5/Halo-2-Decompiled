@@ -1,4 +1,5 @@
 #pragma once
+#include "halo2/detail/source_model_writes.hpp"
 #include "halo2/native_tu15_physics_frame.hpp"
 #include <cstdint>
 #include <functional>
@@ -20,12 +21,14 @@ struct NativeTu15ObjectLightingServices {
     std::function<bool(std::uint32_t object,std::uint32_t first,std::uint32_t sample)> query;
     // 13DE70(EDI=reference, parameter, second): XMM0 bits.
     std::function<std::uint32_t(std::uint32_t reference,std::uint32_t parameter,std::uint32_t second)> function;
+    model_writes::Service native_stores{};
 };
 struct NativeTu15ObjectLightingStats {
     std::uint64_t calls{},default_banks{},probe_banks{},roots{},children{},uncached_children{},
         acquisitions{},allocations{},evictions{},updates{},unchanged{},frozen{},due{},near_skips{},
         queries{},query_hits{},interpolations{},rotations{},snaps{},conversions{},
-        conversion_fallbacks{},color_publications{},function_refusals{};
+        conversion_fallbacks{},color_publications{},function_refusals{},
+        resident{},reused{}; // validated render-cache acquisitions and exact 13DE70 hits
 };
 // Thrown before any store when the root has no cache record (the 3DC10
 // static-bank path, whose sample is an uninitialized original stack local).

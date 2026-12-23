@@ -13,6 +13,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "physics/runtime/native_tu15_state_dispatch_systems.hpp"
+#include "physics/runtime/native_tu15_motion_basis.hpp"
 #include <stdexcept>
 
 namespace halo2::native_state_dispatch_detail {
@@ -54,6 +55,7 @@ template<class State,class Branches,class Steps> struct Adapter : Port<State> {
     // PUSH ECX; ADD EDX,10; CALL 1F9720.
     void first(std::uint32_t,std::uint32_t body) {
         auto &gp=this->gp;
+        if(native_motion_basis::Provider<State>::try_prepare(*this,body))return;
         this->push(0x1eddb1u,gp[ecx]);gp[edx]=this->flags.plus(body-logic::state_body,logic::state_body,4);
         step(0x1eddb5u,0x1f9720u);
     }

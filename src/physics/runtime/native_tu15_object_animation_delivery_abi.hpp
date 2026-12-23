@@ -1,4 +1,5 @@
 #pragma once
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
 #include "halo2/native_tu15_object_animation_delivery_kernel.hpp"
 #include "physics/runtime/native_tu15_matrix_leaves.hpp"
 #include "physics/runtime/native_tu15_object_node_admission.hpp"
@@ -83,7 +84,8 @@ template<class State,class Before=Noop>struct Access {
         case P::scan_result:
             s.flags.logic(g[0],4);if(std::bit_cast<std::int32_t>(g[0])>=0){g[0]=s.flags.increment(g[0],4,false);s.flags.minus(g[0],g[6],4);if(s.flags.sf!=s.flags.of)g[6]=g[0];}break;
         case P::count_test:s.flags.logic(g[6],4);break;
-        case P::resolve_call:push(mode==Mode::delivery?0xbfbe6u:0xb87a0u,g[mode==Mode::delivery?1:0]);break;
+        // Services::resolve owns the descriptor argument and its return address.
+        case P::resolve_call:break;
         case P::sample_call:
             push(0xbfbf4u,g[3]);push(0xbfbf5u,0u);push(0xbfbf7u,g[0]);push(0xbfbf8u,g[7]);
             push(0xbfbf9u,0x3f800000u);push(0xbfbfeu,g[1]);push(0xbfbffu,g[5]);break;
@@ -103,7 +105,19 @@ template<class State,class Call,class Before=Noop>struct Services {
     void adopt(Data&d){d.manager=s.gp[5];d.count=s.gp[6];d.mask=s.gp[7];d.object=s.gp[3];}
     void invoke(Data&d,std::uint32_t owner,std::uint32_t pc,std::uint32_t next){memory.push(pc,next);call(s,owner,pc);adopt(d);}
     std::uint32_t scan(Data&d){invoke(d,0x141010u,0xbfba2u,0xbfba7u);return s.gp[0];}
-    void resolve(Data&d){const bool delivery=memory.mode==Mode::delivery;invoke(d,0x1e3150u,delivery?0xbfbe7u:0xb87a1u,delivery?0xbfbecu:0xb87a6u);}
+    void resolve(Data &d) {
+        const bool delivery = memory.mode == Mode::delivery;
+        const auto call_pc = delivery ? 0xbfbe7u : 0xb87a1u;
+        const auto animation = s.gp[delivery ? 1 : 0];
+        if constexpr (std::is_same_v<Before, Noop>) {
+            if (native_frame_descriptor_nodes::invoke(s, s.gp, s.flags, {s.gp[2], animation, call_pc + 5})) {
+                adopt(d);
+                return;
+            }
+        }
+        memory.push(call_pc - 1, animation);
+        invoke(d, 0x1e3150u, call_pc, call_pc + 5);
+    }
     void sample(Data&d){invoke(d,0x1d5840u,0xbfc00u,0xbfc05u);}
     void poses(Data&d){invoke(d,0xbf9a0u,0xbfc13u,0xbfc18u);}
     void notify(Data&d){invoke(d,0x10e100u,0xbfc1fu,0xbfc24u);}

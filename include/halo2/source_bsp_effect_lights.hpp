@@ -13,6 +13,7 @@ namespace pstencil {class SharedLightMaterials;}
 struct SourcePortalVisibilitySet;
 struct SourceEffectLightGeometryFrameContext;
 struct SourceCampaignViewFrameTu15;
+class SourceModelLightBatch;
 enum class SourceEffectLightCommandPhaseTu15 {before_seed,before_collection,collected,culled};
 struct SourceEffectLightCommandObservationTu15 {
     SourceEffectLightCommandPhaseTu15 phase;
@@ -81,6 +82,7 @@ struct SourceEffectLightModelViewTu15 {
     // native views configure NONE;3D2B0 retains its director/unit decisions.
     std::uint32_t first_person_object_override=0xffffffffu;
     pstencil::PresentedModelPalette presented_palette;
+    SourceModelLightBatch* deferred_lights{};
 };
 // Shared BSP/model part of31C80. Immutable cache resources are loaded before
 // renderer creation; tick state, selection and receiver queries come from the

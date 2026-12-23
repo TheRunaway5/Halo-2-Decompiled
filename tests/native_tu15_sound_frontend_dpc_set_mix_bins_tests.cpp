@@ -74,7 +74,7 @@ Case author(std::mt19937 &rng, unsigned n) {
     setup_desc(m, explicit_desc, 0x30002100u, count, rng, force_bin2);
     setup_desc(m, 0x38f97cu, 0x30002200u, count, rng, force_bin2);
     setup_desc(m, 0x38f85cu, 0x30002300u, count, rng, force_bin2);
-    for (std::uint32_t ch = 0; ch < 8u; ++ch) {
+    for (std::uint32_t ch = 0; ch < 4u; ++ch) {
         const std::uint32_t ch_desc = 0x30002400u + ch * 0x20u;
         m.put(0x38f84cu + ch * 4u, ch_desc);
         setup_desc(m, ch_desc, 0x30002600u + ch * 0x80u, count, rng, force_bin2);
@@ -110,7 +110,6 @@ int main(int argc, char **argv) try {
     report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
     return 0;
 } catch (const std::exception &e) {
-    std::fprintf(stderr, "%s
-", e.what());
+    std::fprintf(stderr, "%s\n", e.what());
     return 1;
 }

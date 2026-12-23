@@ -45,7 +45,8 @@ template<class State, class Route> class NotificationFrame {
     void notify_contact() {
         at(0xe4d9eu);
         g[eax] = g[esi];
-        call(0xe4da0u, 0xe4da5u, 0xe3310u);
+        if (!native_frame_unit_override::transfer_live(s, 0xe4da0u, 0xe4da5u, g[eax]))
+            call(0xe4da0u, 0xe4da5u, 0xe3310u);
         at(0xe4da5u);
         flags.logic(s.reg(eax, 1, 0), 1);
         if (zero(0xe4da7u)) return;

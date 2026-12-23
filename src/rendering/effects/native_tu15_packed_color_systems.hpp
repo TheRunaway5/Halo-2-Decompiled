@@ -50,9 +50,9 @@ template<class Memory,class Frame> std::uint32_t pack(Memory &memory,Frame &fram
         frame.channel(c);
         const auto address=at(colour,channel_offset(c));
         auto &value=clamped[unsigned(c)];
-        if(!sse::not_above(low_value,memory.load32(first,address))){value=low_value;frame.clamped(c,value,Clamp::to_low);continue;}
+        if(!frame.not_above(low_value,memory.load32(first,address))){value=low_value;frame.clamped(c,value,Clamp::to_low);continue;}
         const auto again=memory.load32(second,address);
-        if(!sse::not_above(again,high_value)){value=high_value;frame.clamped(c,value,Clamp::to_high);continue;}
+        if(!frame.not_above(again,high_value)){value=high_value;frame.clamped(c,value,Clamp::to_high);continue;}
         value=c==Channel::red?again:memory.load32(third,address);
         frame.clamped(c,value,Clamp::kept);
     }
@@ -63,6 +63,7 @@ template<class Memory,class Frame> std::uint32_t pack(Memory &memory,Frame &fram
         (void)c;
     };
     const auto blue_offset=sse::subtract(clamped[0],low_value);
+    frame.blue_offset(blue_offset);
     const auto blue=sse::multiply(blue_offset,memory.load32(blue_scale,globals::blue_scale));
     frame.scaled(Channel::blue,blue,0u);
     round(Channel::blue,blue,Local::blue);

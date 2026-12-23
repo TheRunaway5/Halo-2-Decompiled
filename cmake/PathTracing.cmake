@@ -24,7 +24,7 @@ foreach(stage IN ITEMS vert frag)
             shaders/path_tracing/lighting_filter.glsl shaders/path_tracing/surface.glsl
             shaders/path_tracing/color_guide.glsl shaders/path_tracing/surface_ray.glsl shaders/path_tracing/emitter_sampling.glsl
             shaders/path_tracing/source_indirect.glsl shaders/path_tracing/source_ambient.glsl
-            shaders/path_tracing/source_detail.glsl shaders/combiner.glsl
+            shaders/path_tracing/source_detail.glsl shaders/path_tracing/source_cinematic.glsl shaders/combiner.glsl
             shaders/source_alpha_test.glsl shaders/source_stipple.glsl shaders/world_depth_fragment.glsl VERBATIM)
 endforeach()
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/path_tracing/lighting.frag.spv
@@ -36,7 +36,8 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/path_tracing/light
         shaders/path_tracing/lighting_filter.glsl shaders/path_tracing/surface.glsl shaders/source_alpha_test.glsl
         shaders/path_tracing/color_guide.glsl shaders/path_tracing/surface_ray.glsl shaders/path_tracing/emitter_sampling.glsl
         shaders/path_tracing/source_indirect.glsl shaders/path_tracing/source_ambient.glsl
-        shaders/path_tracing/source_detail.glsl shaders/source_stipple.glsl shaders/world_depth_fragment.glsl VERBATIM)
+        shaders/path_tracing/source_detail.glsl shaders/path_tracing/source_cinematic.glsl
+        shaders/source_stipple.glsl shaders/world_depth_fragment.glsl VERBATIM)
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/path_tracing/glow_layer.frag.spv
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders/path_tracing
     COMMAND ${GLSLANG_VALIDATOR} -V -I${PROJECT_SOURCE_DIR}/shaders
@@ -56,7 +57,7 @@ set(path_tracing_transport_sources shaders/path_tracing/scene.glsl shaders/path_
     shaders/path_tracing/lighting_filter.glsl shaders/path_tracing/surface.glsl
     shaders/path_tracing/color_guide.glsl shaders/path_tracing/surface_ray.glsl shaders/path_tracing/emitter_sampling.glsl
     shaders/path_tracing/source_indirect.glsl shaders/path_tracing/source_ambient.glsl
-    shaders/path_tracing/source_detail.glsl shaders/combiner.glsl
+    shaders/path_tracing/source_detail.glsl shaders/path_tracing/source_cinematic.glsl shaders/combiner.glsl
     shaders/source_alpha_test.glsl shaders/source_stipple.glsl shaders/world_depth_fragment.glsl)
 # Hardware-ray variants (GL_EXT_ray_query, SPIR-V 1.4) are selected at run
 # time when the device enables acceleration structures and ray queries.
@@ -144,7 +145,7 @@ if(BUILD_TESTING)
     add_executable(path_tracing_vanilla_material_source_tests tests/path_tracing/vanilla_material_source_tests.cpp)
     target_link_libraries(path_tracing_vanilla_material_source_tests PRIVATE halo2_path_tracing nlohmann_json::nlohmann_json)
     add_test(NAME path_tracing_vanilla_opening_materials COMMAND path_tracing_vanilla_material_source_tests
-        "${HALO2_TEST_ASSET_SOURCE_ROOT}/assets/imported/mcc-82114d7d2e034d48ba762109935f9ca3/halo2/h2_maps_win64_dx11/00a_introduction.map"
+        "${path_tracing_dynamic_detail_intro}"
         "${CMAKE_CURRENT_BINARY_DIR}/path-tracing-vanilla-opening-materials.json")
     set_tests_properties(path_tracing_vanilla_opening_materials PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_executable(path_tracing_dynamic_detail_source_tests tests/path_tracing/dynamic_detail_source_tests.cpp)
@@ -153,6 +154,10 @@ if(BUILD_TESTING)
     target_compile_options(path_tracing_dynamic_detail_source_tests PRIVATE
         $<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off>)
     get_filename_component(path_tracing_dynamic_detail_maps "${path_tracing_dynamic_detail_intro}" DIRECTORY)
+    add_test(NAME path_tracing_opening_pbr COMMAND path_tracing_dynamic_detail_source_tests
+        "${path_tracing_dynamic_detail_intro}"
+        "${CMAKE_CURRENT_BINARY_DIR}/path-tracing-opening-pbr.json" --opening-pbr)
+    set_tests_properties(path_tracing_opening_pbr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_test(NAME path_tracing_source_dynamic_detail COMMAND path_tracing_dynamic_detail_source_tests
         "${path_tracing_dynamic_detail_intro}"
         "${CMAKE_CURRENT_BINARY_DIR}/path-tracing-source-dynamic-detail.json")

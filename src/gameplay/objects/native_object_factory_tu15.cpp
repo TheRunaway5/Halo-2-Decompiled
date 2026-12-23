@@ -5,7 +5,7 @@
 #include "halo2/native_campaign_script_builtins_tu15.hpp"
 #include "halo2/native_tu15_data_array_allocate.hpp"
 #include "halo2/native_tu15_data_array_delete.hpp"
-#include "halo2/native_tu15_lens_query_slots.hpp"
+#include "halo2/source_lens_retirement_tu15.hpp"
 #include "native_object_factory_tu15_internal.hpp"
 #include "native_tu15_havok_record_reset.hpp"
 #include <array>
@@ -328,11 +328,6 @@ std::uint32_t object_node_matrices(const M& m,std::uint32_t object,std::uint32_t
 }
 
 void object_retire_lens_queries(M& m,std::uint32_t object) {
-  if(object==none)return;
-  const auto owner=object&0xffffu;
-  for(std::uint32_t slot=0;s32(slot)<s32(r32(m,0x531fbcu));++slot) {
-    const auto flags=r32(m,0x52dfdcu+slot*0x20u);
-    if((flags&0x10u) && ((flags>>6)&0xfffu)==owner)native_tu15_retire_lens_query_slot(m,slot);
-  }
+  halo2::detail::retire_object_lens_queries_tu15(m,object,m);
 }
 }

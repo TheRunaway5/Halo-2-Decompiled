@@ -2,6 +2,7 @@
 #include "halo2/frontend.hpp"
 #include "halo2/simulation.hpp"
 #include <filesystem>
+#include <functional>
 #include <span>
 
 namespace halo2 {
@@ -21,8 +22,10 @@ struct TheaterTeamChange {
   bool operator==(const TheaterTeamChange &) const = default;
 };
 
-// One 30 Hz command for each local player in slot order, starting at map load.
-// The film owns no renderer, network connection, absolute path or savegame.
+struct TheaterSnapshot { unsigned tick{}; std::vector<std::byte> body; };
+struct TheaterCameraCycle { unsigned tick{}, player{}; };
+
+// Local films store commands. Network films store the authoritative timeline.
 struct TheaterFilm {
   std::string map;
   unsigned bsp{}, players{1}, difficulty{1};
@@ -42,10 +45,14 @@ struct TheaterFilm {
   std::vector<Controls> inputs;
   std::vector<TheaterCameraKey> cameras;
   std::vector<TheaterTeamChange> team_changes;
+  std::vector<TheaterSnapshot> snapshots;
+  unsigned initial_subject{};
+  std::vector<TheaterCameraCycle> camera_cycles;
+  std::vector<std::byte> starting_state;
 
   static constexpr unsigned max_ticks = 2 * 60 * 60 * 30;
   static constexpr unsigned max_team_changes = 65535;
-  unsigned ticks() const { return players ? unsigned(inputs.size() / players) : 0; }
+  unsigned ticks() const { return snapshots.empty() ? (players ? unsigned(inputs.size() / players) : 0) : snapshots.back().tick+1; }
   // A rejected tick never changes the playable prefix.
   bool append(std::span<const Controls> tick);
 };
@@ -56,4 +63,13 @@ std::filesystem::path save_theater_film(const std::filesystem::path &directory,
                                        const TheaterFilm &, bool automatic = true);
 TheaterFilm load_theater_film(const std::filesystem::path &path);
 std::vector<TheaterEntry> scan_theater_films(const std::filesystem::path &directory);
+using TheaterTrim = std::function<void(TheaterFilm &, unsigned, unsigned)>;
+TheaterFilm theater_clip(const TheaterFilm &,unsigned begin,unsigned end,
+                         std::vector<TheaterCameraKey>,const TheaterTrim &trim={});
+struct TheaterImage { unsigned width{},height{}; std::vector<std::uint8_t> rgba; };
+TheaterImage load_theater_image(const std::filesystem::path &);
+std::filesystem::path save_theater_screenshot(const std::filesystem::path &directory,
+                                              const std::filesystem::path &ppm);
+void edit_theater_metadata(const std::filesystem::path &,const std::string &name,const std::string &description);
+std::vector<TheaterEntry> scan_theater_library(const std::filesystem::path &directory);
 } // namespace halo2

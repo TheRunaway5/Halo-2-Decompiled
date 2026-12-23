@@ -6,14 +6,13 @@
 // HALO2_VERIFY_SOUND_CLASS_LOOKUP=1 records the native run and replays the
 // unmodified translated body against it.
 #include "audio/native_tu15_sound_class_lookup_systems.hpp"
-#include "gameplay/native_tu15_small_queries_common.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
 
 namespace halo2::native_sound_class_lookup_detail {
 using native_object_tick_detail::Trace;
 using namespace native_object_tick_detail::boundary;
 using native_small_queries_detail::flag;
 using native_small_queries_detail::VerifySummary;
-using native_small_queries_detail::run_owner;
 namespace logic = halo2::native_sound_class_lookup;
 using Access = logic::sound_class_lookup::Access;
 using Outcome = logic::sound_class_lookup::Outcome;
@@ -95,7 +94,8 @@ template<class State> struct Adapter : Port<State> {
 };
 
 template<class State, class Reference> bool bridge(State &s, Reference reference) {
-    return run_owner(s, 0x228220u, 0x22825bu, reference_mode(), verify_mode(), coverage(), summary(), reference,
+    return native_observed_effect::run(s, true, 0x228220u, 0x22825bu, reference_mode(), verify_mode(),
+        coverage(), summary(), reference,
         [&](State &v, std::uint32_t *c, Trace<State> *t) { return Adapter<State>(v, c, t); });
 }
 } // namespace halo2::native_sound_class_lookup_detail

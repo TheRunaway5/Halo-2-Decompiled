@@ -66,7 +66,7 @@ def log_tail(path):
 def capture(runtime, name, players, tick, first, last, role_env=None, *, scratch,
             map_name='coagulation', maps=MAPS, size=SIZE, timeout_seconds=600,
             extra_arguments=(), script_text=None, display=None, auxiliary_seed=1,
-            keep_lines=None, lines_path=None, render_fraction='0', motion=False):
+            keep_lines=None, lines_path=None, render_fraction='0', motion=False, mute=True):
     runtime = Path(runtime).resolve()
     scratch = Path(scratch).resolve()
     maps = Path(maps).resolve()
@@ -91,7 +91,9 @@ def capture(runtime, name, players, tick, first, last, role_env=None, *, scratch
                '--local-players', str(players), '--viewport', *map(str, size), '--render-size', *map(str, size),
                '--mp-input-script', str(script), '--mp-capture-tick', str(tick),
                '--mp-reference-tick-cadence', '--mp-reference-render-fraction', str(render_fraction),
-               '--mp-reference-auxiliary-seed', str(auxiliary_seed), '--screenshot', str(image), '--mute']
+               '--mp-reference-auxiliary-seed', str(auxiliary_seed), '--screenshot', str(image)]
+    if mute:
+        command.append('--mute')
     command.extend(extra_arguments)
     log = scratch / f'{name}.log'
     timeout_status = scratch / f'{name}.timeout'

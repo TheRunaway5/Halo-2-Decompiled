@@ -1,0 +1,70 @@
+// Validate native TU1.5 effect particle frame spawn_particle_impact_effect (2502B0).
+#include "native_tu15_frame_misc_harness.hpp"
+#include "rendering/effects/native_tu15_effect_particle_frame_spawn_particle_impact_effect.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+
+using namespace frame_misc_harness;
+namespace owner = halo2::native_effect_particle_frame_spawn_particle_impact_effect_detail;
+
+namespace {
+void stub_child(WorldState &s, std::uint32_t target, std::uint32_t) {
+    const auto h = entry_hash(s, target);
+    log_call(h);
+    if (policy == 3u && target == 0x1798e0u) throw std::runtime_error("child fault");
+    std::mt19937_64 r(h);
+    s.gp[0] = std::uint32_t(r());
+    s.gp[1] = std::uint32_t(r());
+    s.flags.load(std::uint32_t(r()) & 0x8d5u);
+    if (target == 0x250220u) { s.pop(); return; }
+    if (target == 0x2501c0u) { s.pop(); s.xmm[0] = _mm_set_ss(0.75f); return; }
+    if (target == 0x1798e0u) { s.pop(); s.gp[4] += 16u; return; }
+    if (target == 0x178e30u) { s.pop(); s.gp[4] += 4u; return; }
+    throw std::runtime_error("unexpected child target");
+}
+} // namespace
+
+namespace original {
+using namespace halo2::physics_world_runtime_detail;
+static constexpr std::uint32_t selected(std::uint32_t v, halo2::SourcePhysicsContactImage) { return v; }
+static void run_250220(WorldState &s) { stub_child(s, 0x250220u, 0x2502bdu); }
+static void run_2501c0(WorldState &s) { stub_child(s, 0x2501c0u, 0x2502c4u); }
+static void run_1798e0(WorldState &s) { stub_child(s, 0x1798e0u, 0x2502e7u); }
+static void run_178e30(WorldState &s) { stub_child(s, 0x178e30u, 0x2502f9u); }
+static void dispatch(WorldState &s, std::uint32_t t, std::uint32_t pc, bool) { stub_child(s, t, pc); }
+#include "body.inc"
+#include "reference.inc"
+} // namespace original
+
+namespace {
+Case author(std::mt19937 &rng, unsigned n) {
+    Case c;
+    auto &m = c.memory;
+    const std::uint32_t stack = 0x20010800u + (std::uint32_t(rng() % 16u) * 4u);
+    for (std::uint32_t off = 0u; off < 0x180u; off += 4u) m.put(stack - 0x160u + off, std::uint32_t(rng()));
+    m.put(stack, 0x00123456u);
+    m.put(stack + 4u, std::uint32_t(rng()));
+    random_abi(rng, c, stack);
+    if (n % 41u == 40u) c.policy = 3u;
+    return c;
+}
+bool native(WorldState &s) {
+    return owner::bridge(s, [](auto &v) { original::native_frame_misc_reference_2502b0(v); },
+        [](auto &v, std::uint32_t target, std::uint32_t pc) { stub_child(v, target, pc); });
+}
+void reference(WorldState &s) { original::run_2502b0(s); }
+} // namespace
+
+int main(int argc, char **argv) try {
+    const unsigned cases = argc > 1 ? unsigned(std::stoul(argv[1])) : 4000;
+    const std::string mode = argc > 2 ? argv[2] : "";
+    set_mode(mode, "HALO2_VERIFY_EFFECT_PARTICLE_FRAME_SPAWN_PARTICLE_IMPACT_EFFECT");
+    std::mt19937 rng(0x2502b0u + (census_mode ? 1u : 0u) + (mode == "verify" ? 2u : 0u));
+    Totals t;
+    for (unsigned n = 0; n < cases; ++n) if (!compare(n, author(rng, n), native, reference, t)) return 1;
+    if (!census_mode) check_refusals(author(rng, 0u), native);
+    report(cases, t, owner::coverage().load(), unsigned(owner::branch_count), mode);
+    return 0;
+} catch (const std::exception &e) { std::fprintf(stderr, "%s\n", e.what()); return 1; }

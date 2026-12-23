@@ -1,4 +1,5 @@
 #include "halo2/native_tu15_model_view_slots.hpp"
+#include "native_tu15_model_slot_writes.hpp"
 #include <array>
 
 namespace halo2 {
@@ -20,16 +21,9 @@ void store(SourcePhysicsContactMemory& memory, std::uint32_t address,
 }
 void native_tu15_reset_model_view_slots(SourcePhysicsContactMemory& memory,
     const SourcePhysicsContactRecordObserver& observe) {
-    for (unsigned slot = 0; slot < 24; ++slot) {
-        const auto row = 0x4c51d0u + slot * 0x68u;
-        store(memory, row + 8, 0xffffffffu, 4, 0x22840u, observe);
-        store(memory, row + 4, 0xffffu, 2, 0x22843u, observe);
-        store(memory, row, 0xffffffffu, 4, 0x22846u, observe);
-        for (unsigned i = 0; i < 16; ++i)
-            store(memory, row + 12 + i * 4, 0, 4, 0x22853u, observe);
-        constexpr std::array sites{0x22858u, 0x2285au, 0x22866u, 0x22869u};
-        for (unsigned i = 0; i < sites.size(); ++i)
-            store(memory, row + 76 + i * 4, 0, 4, sites[i], observe);
-    }
+    if(!observe && model_slot_writes::Scope::try_reset(memory))return;
+    model_slot_writes::reset([&](auto at,auto value,auto width,auto site) {
+        store(memory,at,value,width,site,observe);
+    });
 }
 }

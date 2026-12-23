@@ -60,14 +60,18 @@ void main() {
     // world.frag's depth, expression for expression.
     gl_FragDepth=titleDepth.y!=0.0?worldD24Depth(clamp(sourceDepthRaw!=0u?
         titleDepth.x:titleDepth.x*16777215.0,0.0,16777215.0)):gl_FragCoord.z;
-    // stencil_emissive texture coordinates: c18 transforms the base UV once,
-    // then c19..c22 scale and offset it for each stage (emission_uv).
+    // Both vertex programs apply c18 first. The guard's stencil_texture
+    // uses c19 for its mask and c20.xy for fine detail. Using c20 for the
+    // mask repeats the entire glow atlas across each plate.
     vec2 base=traceTexcoord*layer.forwardTransforms[0].xy+layer.forwardTransforms[0].zw;
+    bool textureDetail=layerWord(60u)==4u;
+    vec2 stage1=base*layer.forwardTransforms[1].xy+layer.forwardTransforms[1].zw;
     vec4 samples[4];
-    samples[0]=texture(layerTexture0,base*layer.forwardTransforms[1].xy+layer.forwardTransforms[1].zw);
-    samples[1]=texture(layerTexture1,base*layer.forwardTransforms[2].xy+layer.forwardTransforms[2].zw);
-    samples[2]=texture(layerTexture2,base*layer.forwardTransforms[3].xy+layer.forwardTransforms[3].zw);
-    samples[3]=texture(layerTexture3,base*layer.forwardTransforms[4].xy+layer.forwardTransforms[4].zw);
+    samples[0]=texture(layerTexture0,textureDetail?base:stage1);
+    samples[1]=texture(layerTexture1,textureDetail?stage1:base*layer.forwardTransforms[2].xy+layer.forwardTransforms[2].zw);
+    samples[2]=texture(layerTexture2,textureDetail?base*layer.forwardTransforms[2].xy:
+        base*layer.forwardTransforms[3].xy+layer.forwardTransforms[3].zw);
+    samples[3]=textureDetail?vec4(0):texture(layerTexture3,base*layer.forwardTransforms[4].xy+layer.forwardTransforms[4].zw);
     // Only plain 2D stages are fetched; others read zero, as on NV2A.
     for(uint i=0u;i<4u;++i)if(((word(54u)>>(5u*i))&31u)!=1u)samples[i]=vec4(0);
     pixel=vec4(runCombiners(samples,layer.diffuseColor,vec4(0,0,0,1)).rgb,0.0);

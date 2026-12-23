@@ -29,7 +29,7 @@ if(BUILD_TESTING AND NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^([xX]86_64|[a
         src/rendering/models/model_pose.cpp
         src/rendering/models/source_model_palette.cpp src/core/transform.cpp)
     target_include_directories(model_skin_admission_cache_tests PRIVATE include src)
-    target_link_libraries(model_skin_admission_cache_tests PRIVATE halo2_glm Threads::Threads)
+    target_link_libraries(model_skin_admission_cache_tests PRIVATE halo2_glm Threads::Threads OpenSSL::Crypto)
     target_compile_features(model_skin_admission_cache_tests PRIVATE cxx_std_20)
     target_compile_options(model_skin_admission_cache_tests PRIVATE
         -fno-fast-math -ffp-contract=off -frounding-math -ffunction-sections -fdata-sections)

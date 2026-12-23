@@ -1,12 +1,15 @@
 #include "halo2/native_vista_announcer.hpp"
 #include "halo2/cache.hpp"
+#include "halo2/source_announcer_events_tu15.hpp"
 #include <algorithm>
+#include <chrono>
 #include <nlohmann/json.hpp>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <new>
+#include <set>
 #include <thread>
 #include <tuple>
 #ifdef _MSC_VER
@@ -127,6 +130,152 @@ Trace finish(Announcer& owner){
 void equal(const Trace& a,const Trace& b){
   need(a.pcm==b.pcm && a.states.size()==b.states.size(),"Restored MCC announcer PCM suffix or native-tick timing differs");
   for(std::size_t i=0;i<a.states.size();++i)equal(a.states[i],b.states[i]);
+}
+void source_responses(NativeVistaAnnouncerConfiguration config,const std::shared_ptr<const Cache>& cache){
+  // Gameplay already has an open mixer when the source announcer opens.
+  // Keep both SDL devices alive and service the announcer as the runtime does.
+  MultiplayerAudio world(cache,config.native_secondary_seed,config.platform);
+  std::vector<MultiplayerAudioSubmission> submissions;
+  config.source_tu15=true;
+  config.selected_cache_path=cache->path();
+  config.audio_observer=[&](const auto& entry){submissions.push_back(entry);};
+  auto owner=Announcer::open(config);
+  owner->audio_update(1,gains);
+  constexpr unsigned slot=3;
+  const std::array<unsigned,1> views{slot};
+  const auto event=[](unsigned type,unsigned subtype,std::uint32_t tick){
+    const auto raw=vista_announcer_event_construct(type,subtype);
+    SourceMultiplayerEventTu15 input;
+    input.words=raw.words;input.data=raw.data;input.tick=tick;input.mode=1;
+    input.players[slot]={0x12340000u|slot,1,0};
+    return input;
+  };
+  std::set<std::uint32_t> heard;
+  unsigned spoken{},effects{},silent{};
+  const auto verify=[&](std::uint32_t sound,bool queued){
+    const auto* tag=cache->find_tag(TagHandle{sound},TagGroup{"snd!"});
+    need(tag && plays_in_classic_audio(*cache,sound),"Response did not resolve to a Classic sound");
+    const auto trace=finish(*owner);
+    const auto state=owner->snapshot();
+    need(submissions.size()==1 && submissions.front().sound==sound && submissions.front().frames &&
+         !submissions.front().position && state.completions.size()==heard.size()+1 &&
+         state.completions.back().packet.voice==submissions.front().voice &&
+         state.completions.back().packet.status==SdlSoundCompletionStatus::Success &&
+         state.completions.back().packet.pcm_frames && peak(trace.pcm)>0,
+         "Source announcement did not play and retire exactly once");
+    need(heard.insert(sound).second,"Repeated source announcement in sound inventory");
+    if(queued)++spoken;else ++effects;
+    submissions.clear();
+  };
+  auto start=event(2,0,0);
+  start.words[2]=start.players[slot].datum;
+  need(owner->publish_source_event(start,std::array<unsigned,1>{0}).empty(),
+       "Another player's targeted start was audible");
+  const auto selected=owner->publish_source_event(start,views);
+  need(selected.size()==1 && selected.front().announcer && selected.front().requested &&
+       !selected.front().delay_ticks && owner->snapshot().source.queue.count==2,
+       "Source activation did not queue behind the initial delay");
+  const auto slayer=selected.front().sound;
+  const auto* tag=cache->find_tag(TagHandle{slayer},TagGroup{"snd!"});
+  need(tag && tag->name==R"(sound\dialog\multiplayer\games\names\slayer)","Incorrect Slayer activation line");
+  start.players[0]={0x45670000u,1,1};
+  start.words[2]=start.players[0].datum;
+  const auto split=owner->publish_source_event(start,std::array<unsigned,2>{slot,0});
+  need(split.size()==1 && split.front().sound==slayer && !split.front().requested &&
+       owner->snapshot().source.queue.count==2,"Second split-screen activation duplicated the mode line");
+  // TU1.5 248390 starts with a 60-tick empty slot. 2482F0 decrements
+  // through -1, shifts on tick 62 and submits the first line on tick 63.
+  for(unsigned i=0;i<62;++i)owner->pre_world_tick();
+  need(submissions.empty() && owner->snapshot().source.queue.count==1,"Start line played too early");
+  owner->pre_world_tick();
+  need(submissions.size()==1,"Start line missed the first eligible tick");
+  verify(slayer,true);
+
+  // Drive a matching local recipient through each distinct authored English
+  // cue, covering the other mode names, medals, leads, notices and beeps.
+  const auto responses=load_source_announcer_responses_tu15(*cache);
+  std::uint32_t tick=300;
+  for(unsigned type=0;type<responses.banks.size();++type){
+    for(const auto& definition:responses.banks[type].definitions){
+      const Bytes row(definition);
+      const auto sound=row.u32(0x48);
+      if(sound==vista_announcer_none || heard.contains(sound))continue;
+      // Use the actual terminal event for game_over instead of its two aliases.
+      if(type==0 && (row.u16(4)==3 || row.u16(4)==4))continue;
+      auto input=event(type,row.u16(4),tick);tick+=300;
+      input.game_over=type==0 && input.words[1]==19;
+      const auto audience=row.u16(6);
+      if(audience<4)input.words[3+audience]=audience%2?0:input.players[slot].datum;
+      const auto choice=owner->publish_source_event(input,views);
+      const bool queued=row.u16(0x40)&1u;
+      if(type==0 && (input.words[1]==12 || input.words[1]==24)){
+        // The secondary message has -64 dB gain with zero variance on
+        // Xbox and MCC. It must stay quiet even when its tag resolves.
+        const auto* notice=cache->find_tag(TagHandle{sound},TagGroup{"snd!"});
+        need(notice && notice->name==R"(sound\game_sfx\multiplayer\secondary_message)" &&
+             choice.size()==1 && choice.front().sound==sound && !choice.front().requested &&
+             submissions.empty() && owner->snapshot().voices.empty() && !owner->snapshot().source.queue.count,
+             "Silent secondary message unexpectedly played");
+        ++silent;continue;
+      }
+      if(choice.size()!=1 || choice.front().sound!=sound || !choice.front().requested ||
+         choice.front().announcer!=queued){
+        std::cerr<<"Source event "<<type<<"/"<<input.words[1]<<" audience "<<audience
+                 <<" expected "<<std::hex<<sound<<std::dec<<" queued "<<queued<<" choices "<<choice.size();
+        for(const auto& item:choice)std::cerr<<" sound "<<std::hex<<item.sound<<std::dec
+          <<" queued "<<item.announcer<<" requested "<<item.requested;
+        std::cerr<<'\n';
+        throw FormatError("Source response failed to select its authored cue");
+      }
+      if(queued){
+        const unsigned delay=type==10 && input.words[1]==6 ? 90 : 0;
+        need(choice.front().delay_ticks==int(delay),"Source response delay differs");
+        for(unsigned i=0;i<delay;++i)owner->pre_world_tick();
+        need(submissions.empty(),"Delayed source response played too early");
+        owner->pre_world_tick();
+      }
+      need(submissions.size()==1,"Sound did not play at its source deadline");
+      verify(sound,queued);
+    }
+  }
+  need(spoken==60 && effects==7 && silent==2,"Lockout English source audio inventory changed");
+  std::cout<<"PASS source events played 60 English lines and 7 distinct immediate sounds with 2 silent notices\n";
+}
+void source_callbacks(NativeVistaAnnouncerConfiguration config,const std::shared_ptr<const Cache>& cache){
+  // Exercise the live SDL callback path while a separate world mixer is
+  // playing. Stop observing at the dummy endpoint, before physical output.
+  config.platform.delivery=SdlSoundPlatformConfiguration::Delivery::DeviceCallback;
+  config.source_tu15=true;
+  config.selected_cache_path=cache->path();
+  MultiplayerAudio world(cache,config.native_secondary_seed,config.platform);
+  auto owner=Announcer::open(config);
+  SourceMultiplayerEventTu15 input;
+  const auto start=vista_announcer_event_construct(2,0);
+  input.words=start.words;input.data=start.data;input.mode=1;
+  input.words[2]=local.datum;input.players[0]={local.datum,1,0};
+  const std::array<unsigned,1> views{0};
+  const auto queued=owner->publish_source_event(input,views);
+  need(queued.size()==1 && queued.front().requested && queued.front().announcer,
+       "SDL callback test lost its Slayer line");
+  for(unsigned n=0;n<63;++n)owner->pre_world_tick();
+  input.tick=63;input.words[0]=0;input.words[1]=20;input.words[3]=local.datum;
+  const auto beep=owner->publish_source_event(input,views);
+  need(beep.size()==1 && beep.front().requested && !beep.front().announcer &&
+       owner->snapshot().voices.size()==2,"Respawn beep did not play alongside the announcer");
+  const auto voice=world.play_impulse(beep.front().sound,1,MultiplayerAudioKind::Impulse);
+  need(bool(voice),"Concurrent world mixer could not start a sound");
+  const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+  do {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    world.update();owner->audio_update(1,gains);
+    if(!world.voices() && owner->snapshot().voices.empty())break;
+  }while(std::chrono::steady_clock::now()<deadline);
+  owner->pre_world_tick();
+  const auto done=owner->snapshot();
+  need(!world.voices() && done.voices.empty() && !done.source.queue.count &&
+       done.completions.size()==2 && std::ranges::all_of(done.completions,[](const auto& item){
+         return item.packet.status==SdlSoundCompletionStatus::Success && item.packet.pcm_frames;
+       }),"Native SDL callbacks did not retire concurrent world, announcer and beep playback");
 }
 void publish(Announcer& owner,Announcer::PreparedReplacement& prepared){
   bool ready=false,committed=false;std::size_t allocated=0,released=0;
@@ -290,6 +439,8 @@ int main(int argc,char** argv){try{
     need(owner->assets().cache->is_mcc() && &owner->audio_cache()==owner->assets().cache.get() &&
         owner->audio_cache().scenario()==cache->scenario(),"MCC announcer changed its actual scenario sound namespace");
   }
+  source_responses(config,cache);
+  source_callbacks(config,cache);
   active_restore(config);refusal_and_legacy(config);muted(config);orphan(config);
   std::cout<<"PASS actual MCC announcer continuation: active and queued source cues, exact PCM suffix, full source/maps/cursor/flags/reports, fresh completion branches, exact-once retirement, no-allocation publication, cancellation/sibling/foreign/legacy/mute/lifetime controls\n";
   return 0;

@@ -280,6 +280,12 @@ if(BUILD_TESTING AND HALO2_MCC_ONLINE_PRESENTATION_MAP)
                 "HALO2_TEST_FIRING_PRESENTATION=1" "HALO2_TEST_SHARED_EFFECT_CATCHUP=1")
         endif()
     endforeach()
+    if(HALO2_MCC_TELEPORTER_MAP)
+        halo2_online_presentation_test(native_mcc_teleporter_session_audio teleporter_runtime_tu15_tests
+            "${HALO2_MCC_TELEPORTER_MAP}" "${CMAKE_CURRENT_BINARY_DIR}/teleporter-session-audio.json")
+        set_property(TEST native_mcc_teleporter_session_audio APPEND PROPERTY ENVIRONMENT
+            "HALO2_TELEPORTER_SESSION_AUDIO=1")
+    endif()
     foreach(route local joined)
         set(arguments --weapons --announcer)
         if(route STREQUAL joined)

@@ -11,6 +11,7 @@
 // HALO2_VERIFY_PLAYER_UNIT_SEARCH=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "gameplay/multiplayer/native_tu15_frame_player_sphere.hpp"
 #include "gameplay/multiplayer/native_tu15_player_unit_search_systems.hpp"
 
 namespace halo2::native_player_unit_search_detail {
@@ -46,6 +47,12 @@ template<class State,class Offer,class Route> struct Adapter : Port<State> {
     std::uint32_t radius_slot()const{return this->gp[esp];}
     void put(std::uint32_t pc,std::uint32_t v){this->push(pc,v);depth+=4u;}
     std::uint32_t take(std::uint32_t pc){depth-=4u;return this->pop(pc);}
+    // Port::enter refreshes the adapter on return. Also import a throwing
+    // child's interrupted state before run() publishes the local registers.
+    template<class Child> void enter_child(std::uint32_t target,Child &&child) {
+        try {this->enter(target,child);}
+        catch(...) {this->load();throw;}
+    }
     std::uint32_t instruction(Access a,std::uint32_t) {
         auto &gp=this->gp;auto &fl=this->flags;
         using enum Access;
@@ -83,6 +90,29 @@ template<class State,class Offer,class Route> struct Adapter : Port<State> {
     }
     void stored(Access,std::uint32_t,std::uint32_t){}
     void framed(){auto &gp=this->gp;gp[esp]=this->flags.minus(gp[esp],0x40u,4);depth=0x40u;this->flags.minus(gp[eax],logic::none,4);}   // SUB ESP,40; CMP EAX,-1
+    // 15082A's live player search can retain the seven values through
+    // Combat. Both routes publish the original eleven stores and use the
+    // identical post-CALL registers, including AX and the two saved words.
+    bool transfer(std::uint32_t unit,std::uint32_t radius,Kept &kept) {
+        if constexpr(std::is_convertible_v<State *,native_frame_player_sphere::State *>) {
+            const auto *p=native_frame_player_sphere::Provider::current;
+            if(!p || this->trace || !this->cursor || depth!=0x44u || verify_mode())return false;
+            auto &gp=this->gp;
+            const auto entry=gp[esp]-40u;
+            const native_frame_player_sphere::Inputs words{0,logic::search_types,unit+logic::object::origin,
+                unit+logic::object::center,radius,found(0),logic::capacity};
+            if(unit!=gp[eax] || !p->stage(p->context,this->s,this->cursor,entry,words,gp[ebp],gp[esi]))return false;
+            this->s.xmm[0]=_mm_move_ss(this->s.xmm[0],lane0_only(radius));
+            gp[ecx]=words.output;gp[edx]=words.center;
+            gp[eax]=this->flags.plus(gp[eax],logic::object::origin,4);
+            gp[esp]=entry;
+            enter_child(0xbd080u,[&](State &s){p->enter(p->context,s,entry,words);});
+            depth+=8u;
+            kept.count=logic::widen16(received(kept));
+            return true;
+        }
+        return false;
+    }
     // ADDSS (the radius in XMM0); PUSH EBP; PUSH ESI; PUSH 10; LEA ECX,[ESP+10]; PUSH ECX; PUSH ECX.
     void querying(std::uint32_t radius) {
         auto &gp=this->gp;
@@ -95,7 +125,12 @@ template<class State,class Offer,class Route> struct Adapter : Port<State> {
         auto &gp=this->gp;auto &fl=this->flags;
         gp[edx]=gp[eax]+logic::object::center;put(0x1533c8u,gp[edx]);gp[eax]=fl.plus(gp[eax],logic::object::origin,4);put(0x1533ccu,gp[eax]);
         put(0x1533cdu,logic::search_types);put(0x1533d2u,0u);
-        this->call_routed(route,0x1533d4u,0x1533d9u,0xbd080u);depth-=28u;
+        this->push(0x1533d4u,0x1533d9u);
+        enter_child(0xbd080u,[&](State &s){route(s,0xbd080u,0x1533d4u);});depth-=28u;
+        return received(kept);
+    }
+    std::uint32_t received(Kept &kept) {
+        auto &gp=this->gp;auto &fl=this->flags;
         kept.headers=gp[ebx];
         gp[esi]=logic::widen16(gp[eax]&0xffffu);gp[ebp]=fl.logic(0u,4);this->test32(gp[esi]);
         return gp[eax]&0xffffu;
@@ -105,12 +140,13 @@ template<class State,class Offer,class Route> struct Adapter : Port<State> {
     void offer(std::uint32_t,std::uint32_t,Kept &kept) {
         auto &gp=this->gp;
         put(0x15340du,gp[ecx]);put(0x15340eu,gp[eax]);
-        this->call(0x15340fu,0x153414u,0x1538b0u,offer_child);depth-=8u;this->reached(Branch::offered);
+        this->push(0x15340fu,0x153414u);
+        enter_child(0x1538b0u,offer_child);depth-=8u;this->reached(Branch::offered);
         kept={gp[ebx],gp[ebp],gp[esi],gp[edi]};
     }
     // INC EBP; CMP EBP,ESI.
     void next(const Kept &){auto &gp=this->gp;gp[ebp]=this->flags.increment(gp[ebp],4,false);this->flags.minus(gp[ebp],gp[esi],4);}
-    void run() {
+    void run() try {
         auto &gp=this->gp;
         Memory<Adapter> memory{*this};
         const auto outcome=logic::player_unit_search::run(memory,*this);
@@ -124,6 +160,12 @@ template<class State,class Offer,class Route> struct Adapter : Port<State> {
         }
         gp[esp]=this->flags.plus(gp[esp],0x40u,4);                                                     // ADD ESP,40
         this->ret(0x15345du,4u);this->publish(0x15345du);
+    } catch(...) {
+        // Preserve the last completed changes and the faulting access's PC.
+        // XMM and x87 already live on the shared state.
+        this->s.gp=this->gp;
+        this->s.flags=this->flags;
+        throw;
     }
 };
 template<class State,class Reference,class Offer,class Route> bool bridge(State &s,Reference reference,Offer offer,Route route) {

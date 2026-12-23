@@ -97,6 +97,7 @@ Memory padded(const Memory &input,const halo2::SourcePhysicsContactRuntimeAbi &s
 // a guest register file, stack, address dispatcher, or instruction callback.
 struct NativeRateValues:halo2::native_vehicle_rate_math_tu15::RateEvaluationObserver {
     using Rate=halo2::native_vehicle_rate_math_tu15::ScalarRate;
+    using Delta=halo2::native_vehicle_rate_math_tu15::RateDelta;
     float &value;
     const std::array<float,4> &rates;
     float direction_value,seconds_value,target_value,unit_value;
@@ -116,8 +117,8 @@ struct NativeRateValues:halo2::native_vehicle_rate_math_tu15::RateEvaluationObse
     Rate negative_limit()const {return {rates[1]};}
     Rate unit()const {return {unit_value};}
     Rate target()const {return {target_value};}
-    void publish_acceleration(Rate next) {direction_value=next.value;}
-    void publish_deceleration(Rate next) {seconds_value=next.value;}
+    void publish_acceleration(const Delta& next) {direction_value=next.published();}
+    void publish_deceleration(const Delta& next) {seconds_value=next.published();}
     void publish(Rate next) {value=next.value;publications.push_back(std::bit_cast<std::uint32_t>(value));}
     void publish_increased(Rate next) {publish(next);}
     void publish_positive_limit(Rate next) {publish(next);}

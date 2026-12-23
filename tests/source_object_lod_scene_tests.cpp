@@ -11,6 +11,8 @@
 #include <iostream>
 #include <fstream>
 #include <bit>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 using namespace halo2;
@@ -123,10 +125,11 @@ void prt_section_binding(){
     geometry.pose_world([&](const RenderModel&m){return pose_model_world(m,object);});Mesh mesh;
     geometry.prepare(cache,cache.load_object_colors(source->definition,source->variant),world_nodes,cache.load_source_prt_lighting(),mesh);
     const auto sh=cache.load_source_prt_lighting();
-    unsigned banks=0,components=0;
+    unsigned banks=0,components=0,bindings=0;
     for(unsigned lod=0;lod<6;++lod){const auto&g=geometry.at(lod);
         require(g.sections==std::vector<unsigned>({0,1,2}),"lower source crane collector differs from retained palette order");
         const auto owner=geometry.owner_banks(cache,world_nodes,sh,lod);
+        bindings+=unsigned(owner.size());
         auto moved=world_nodes;for(auto &node:moved)node.position.x+=10.f;
         const auto another=geometry.owner_banks(cache,moved,sh,lod);
         require(owner.size()==another.size() && !owner.empty(),"independent PRT owner lost selected section banks");
@@ -146,6 +149,59 @@ void prt_section_binding(){
             ++banks;
         }
     }
+    // A restored slot still needs to be rebound even when every input
+    // for the six detail levels is identical.
+    const auto light=std::make_shared<const SourcePrtLighting>(sh);
+    const auto slot=std::find_if(mesh.materials.begin(),mesh.materials.end(),[](const auto& m){
+        return m.environment_pass && m.environment_pass->forward_vertex==9 && m.environment_pass->vertex_bank;
+    });
+    require(slot!=mesh.materials.end(),"missing resident PRT slot");
+    auto& bound=slot->environment_pass->vertex_bank;
+    const auto initial_bank=bound;
+    const auto matches=[&]{
+        return bound && bound->first_constant==initial_bank->first_constant &&
+            bound->constants.size()==initial_bank->constants.size() &&
+            !std::memcmp(bound->constants.data(),initial_bank->constants.data(),
+                bound->constants.size()*sizeof(bound->constants.front()));
+    };
+    geometry.update_banks(cache,world_nodes,light,mesh);
+    const auto published=bound;
+    bound.reset();
+    [[maybe_unused]] const bool reused=geometry.update_banks(cache,world_nodes,light,mesh);
+    require(matches() && bound!=published,"rebound PRT slot changed words or aliased a prior checkpoint");
+#if defined(__x86_64__) && !defined(_MSC_VER)
+    if(!std::getenv("HALO2_REFERENCE_OBJECT_PRT_BANKS") && !std::getenv("HALO2_REFERENCE_SCALAR_SKINNING") &&
+        !std::getenv("HALO2_VERIFY_SIMD_SKINNING"))
+        require(reused,"identical PRT inputs rebuilt the coefficient bank");
+#endif
+    // Move only the last sampled node. The earlier sections may retain
+    // their own rotated coefficients, but must all take the new final
+    // incident. Compare every bank against the independent per-LOD owner.
+    const auto last=cache.source_prt_section_nodes(prt.render_model,2);
+    require(!last.empty(),"source crane final incident has no nodes");
+    auto partial=world_nodes;
+    partial.at(last[std::min<std::size_t>(last.size(),2)-1]).position.x+=10.f;
+    require(!geometry.update_banks(cache,partial,light,mesh),"partial WORLD change skipped the section owner");
+    unsigned checked=0;
+    for(unsigned lod=0;lod<6;++lod)for(const auto& binding:geometry.owner_banks(cache,partial,sh,lod)) {
+        const auto& actual=mesh.materials.at(binding.material).environment_pass->vertex_bank;
+        const auto& expected_bank=*binding.bank;
+        require(actual && actual!=binding.bank && actual->first_constant==expected_bank.first_constant &&
+            actual->constants.size()==expected_bank.constants.size() &&
+            !std::memcmp(actual->constants.data(),expected_bank.constants.data(),
+                expected_bank.constants.size()*sizeof(ShaderVector)),"partial WORLD change altered a source PRT bank");
+        ++checked;
+    }
+    require(checked==bindings,"partial PRT verification lost a section or shader LOD");
+    auto moved=world_nodes;
+    for(auto& node:moved)node.position.x+=10.f;
+    require(!geometry.update_banks(cache,moved,light,mesh) && bound && bound!=published,
+        "a changed WORLD bank retained a prior PRT publication");
+    geometry.update_banks(cache,world_nodes,light,mesh);
+    require(matches(),"restored PRT pose lost original coefficients");
+    const auto restored=bound;
+    require(!geometry.update_banks(cache,world_nodes,std::make_shared<const SourcePrtLighting>(sh),mesh) &&
+        matches() && bound!=restored,"a replacement lighting owner retained the old PRT publication");
     std::cout<<"Crane resident bank routing: "<<banks<<" section/material/LOD bindings / "<<components
         <<" original retained words; one sourceLODInfo and fixed source section/palette order\n";
 }

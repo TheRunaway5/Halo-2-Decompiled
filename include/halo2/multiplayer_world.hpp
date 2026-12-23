@@ -38,6 +38,7 @@ private:
   SourceGameVariant variant_;
   std::uint64_t custom_fingerprint_{};
   std::optional<std::int16_t> campaign_difficulty_;
+  bool forge_templates_{};
 };
 // One application-owned worker and at most one queued request. Abandoning a
 // countdown future never joins on the UI thread; application teardown joins
@@ -88,6 +89,12 @@ public:
   void bind_source_local_views(std::span<const unsigned>);
 
   bool matches(const MultiplayerOptions&) const;
+  // The menu supplies its older start/end queue only for legacy Slayer
+  // and King matches. Native MCC worlds use the engine event journal.
+  bool uses_legacy_session_announcer() const {
+    return (match.source_engine()==2 || match.source_engine()==4) &&
+        !(cache->is_mcc() && match.source_engine_owned());
+  }
   // MCC native equipment is selected by the source engine at player birth.
   // Loading identity uses the validated selector, independent of whether a
   // local unit exists yet. Legacy caches retain their definition identity.
@@ -140,6 +147,7 @@ private:
   std::optional<std::int16_t> campaign_difficulty_;
   std::filesystem::path source_object_savegame_directory_;
   std::vector<Spawn> native_spawn_inputs_;
+  std::shared_ptr<const ForgeVariant> forge_variant_;
   bool shadow_{};
 };
 } // namespace halo2

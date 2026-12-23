@@ -23,7 +23,12 @@ MODES = ('', 'census', 'verify')
 MUTANTS = (
     ('angular-threshold', 'return !flags.cf && !flags.zf;', 'return !flags.cf;'),
     ('x87-result-pop', 'state.fp.pop();', '/* leave the angle in ST(0) */'),
-    ('child-fault-state', 'gp = port.s.gp;', '(void)gp;'),
+    # Port::call_child already copies back the stopped registers. Restore
+    # the stale caller here so the fixture must detect that specific loss.
+    ('child-fault-state',
+     'try {\n            port.call_child(target, child);\n        } catch (...) {\n            gp = port.s.gp;',
+     'const auto stale = gp;\n        try {\n            port.call_child(target, child);\n'
+     '        } catch (...) {\n            gp = stale;'),
     ('dispatch-site', 'call<0x1458a0u>(0x250923u,', 'call<0x1458a0u>(0x250924u,'),
     ('position-offset', 'offset_slot + lane));', 'offset_slot));'),
     ('placement-nan-payload', 'ordered_add_ss(x, scalar(sites[2], gp[ebp] + offset_slot + lane))',
@@ -108,7 +113,9 @@ def main():
     if not os.environ.get('HALO2_TEST_SCRATCH'):
         parser.error('Run through tools/run_test.py')
     scratch = Path(os.environ['HALO2_TEST_SCRATCH'])
-    files = {UNIT, TEST, HEADER, Path(__file__).resolve(), Path(binder.__file__).resolve(),
+    files = {UNIT, TEST, HEADER, ROOT / 'src/physics/runtime/native_tu15_world_leaves.hpp',
+             ROOT / 'src/physics/runtime/native_tu15_frame_emitter_basis.hpp',
+             Path(__file__).resolve(), Path(binder.__file__).resolve(),
              Path(specialization.__file__).resolve()}
 
     def source_hashes():

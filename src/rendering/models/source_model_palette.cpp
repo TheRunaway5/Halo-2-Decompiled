@@ -3,18 +3,19 @@
 #include <limits>
 
 namespace halo2 {
+std::array<float,12> source_model_skin_matrix(const Transform& world,const Transform& inverse) {
+    const auto composed=compose_transform(world,inverse);
+    const auto &b=composed.basis;const auto &p=composed.position;
+    return {b[0].x*composed.scale,b[1].x*composed.scale,b[2].x*composed.scale,p.x,
+        b[0].y*composed.scale,b[1].y*composed.scale,b[2].y*composed.scale,p.y,
+        b[0].z*composed.scale,b[1].z*composed.scale,b[2].z*composed.scale,p.z};
+}
 std::vector<std::array<float,12>> source_model_skin_palette(
     std::span<const Transform> world,std::span<const Transform> inverse) {
     if(world.size()!=inverse.size() || world.size()>256)
         throw FormatError("source model WORLD/inverse palette size differs");
     std::vector<std::array<float,12>> out;out.reserve(world.size());
-    for(unsigned i=0;i<world.size();++i) {
-        const auto composed=compose_transform(world[i],inverse[i]);
-        const auto &b=composed.basis;const auto &p=composed.position;
-        out.push_back({b[0].x*composed.scale,b[1].x*composed.scale,b[2].x*composed.scale,p.x,
-            b[0].y*composed.scale,b[1].y*composed.scale,b[2].y*composed.scale,p.y,
-            b[0].z*composed.scale,b[1].z*composed.scale,b[2].z*composed.scale,p.z});
-    }
+    for(unsigned i=0;i<world.size();++i)out.push_back(source_model_skin_matrix(world[i],inverse[i]));
     return out;
 }
 void append_source_model_compounds(std::vector<std::array<float,12>> &palette,

@@ -14,6 +14,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/objects/native_tu15_object_placement_systems.hpp"
+#include "physics/runtime/native_tu15_frame_wake_chain.hpp"
 
 namespace halo2::native_object_placement_detail {
 using native_object_tick_detail::Trace;
@@ -84,7 +85,7 @@ template<class State,class Steps> struct Adapter : Port<State> {
         return gp[eax];
     }
     void refused(Kept &kept){put(0xb968au,this->gp[edi]);step(0xb968bu,0xba570u);depth-=4u;refresh(kept);}
-    void finish(Kept &){this->gp[eax]=this->gp[edi];step(0xb9692u,0xb9390u);}
+    void finish(Kept &){this->gp[eax]=this->gp[edi];if(!native_frame_wake_chain::transfer(*this,0xb9692u,0xb9697u,this->gp[eax]))step(0xb9692u,0xb9390u);}
     void run() {
         auto &gp=this->gp;auto &fl=this->flags;
         up_pointer=gp[edx];

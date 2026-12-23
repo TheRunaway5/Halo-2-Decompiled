@@ -6,6 +6,9 @@
 #include <vector>
 
 namespace halo2 {
+class Cache;
+struct LevelContent;
+void append_mcc_forge_templates(const Cache &, LevelContent &);
 // Reclaimer's 896-byte v13 header and signed compressed chunk table. This
 // produces an owned logical file, retaining original VA/resource offsets.
 std::vector<std::byte> decode_mcc_cache(std::span<const std::byte>);

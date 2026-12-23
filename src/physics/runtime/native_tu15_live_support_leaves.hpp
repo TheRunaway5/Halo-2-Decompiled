@@ -22,6 +22,8 @@
 #include "physics/runtime/native_tu15_live_support_systems.hpp"
 #include "physics/runtime/native_tu15_portal_predicate_leaves.hpp"
 #include "physics/runtime/native_tu15_leaf_children.hpp"
+#include "physics/runtime/native_tu15_frame_resource_query.hpp"
+#include "physics/runtime/native_tu15_frame_effect_update.hpp"
 
 namespace halo2::native_tu15_leaves {
 // A unit whose store events report its canonical (disc-build) PCs while its
@@ -601,6 +603,7 @@ template<class Io,class Flags,class Busy> void kernel_22a790(Io &io,Machine<Flag
         void begin_scan(){push(io,m,0x22a7a4u,m.gp[b::edi]);m.gp[b::edi]=0;}
         std::uint32_t busy(std::uint32_t resource) {
             auto &gp=m.gp;
+            if(native_frame_resource_query::query(io,m,resource)) return gp[b::eax];
             gp[b::eax]=gp[b::ecx]=resource;m.flags.logic(resource,4);
             push(io,m,0x22a7e6u,0x22a7ebu);io.call(m,0x4057f0u,query);
             return gp[b::eax];
@@ -1215,6 +1218,9 @@ void kernel_179cd0(Io &io,Machine<Flags> &m,SlotScan &&slot_scan,Attachments &&a
             push(io,m,0x179cedu,0x179cf2u);io.call(m,0x16ea60u,slot_scan);
             return gp[b::eax];
         }
+        std::uint32_t scan_array() const {return m.gp[b::esi];}
+        std::uint32_t current_handle() const {return m.gp[b::ebx];}
+        std::uint32_t current_array() const {return m.gp[b::ebp];}
         void begin_walk(){push(io,m,0x179d15u,m.gp[b::ebp]);push(io,m,0x179d16u,m.gp[b::edi]);walked=true;}
         // The scratch registers of a search (see Found).
         void place(const Found &f) {
@@ -1230,11 +1236,19 @@ void kernel_179cd0(Io &io,Machine<Flags> &m,SlotScan &&slot_scan,Attachments &&a
         }
         bool attachments(const Found &f) {
             place(f);
-            push(io,m,0x179d17u,f.handle);push(io,m,0x179d18u,0x179d1du);io.call(m,0x17c370u,attachments_route);
+            auto call=[&](auto &&child) {
+                push(io,m,0x179d17u,f.handle);push(io,m,0x179d18u,0x179d1du);io.call(m,0x17c370u,child);
+            };
+            if(!native_frame_effect_update::visit<native_frame_effect_update::Route::follow>(io,m,call))
+                call(attachments_route);
             return m.flags.logic(m.gp[b::eax],1)!=0;  // TEST AL,AL
         }
         bool visibility(std::uint32_t) {
-            push(io,m,0x179d21u,0x179d26u);io.call(m,0x17c5c0u,visibility_route);
+            auto call=[&](auto &&child) {
+                push(io,m,0x179d21u,0x179d26u);io.call(m,0x17c5c0u,child);
+            };
+            if(!native_frame_effect_update::visit<native_frame_effect_update::Route::activity>(io,m,call))
+                call(visibility_route);
             return m.flags.logic(m.gp[b::eax],1)!=0;
         }
         void checked_registers(const Checked &c) {
@@ -1248,9 +1262,13 @@ void kernel_179cd0(Io &io,Machine<Flags> &m,SlotScan &&slot_scan,Attachments &&a
         void advance(std::uint32_t handle,const Checked &c) {
             auto &gp=m.gp;
             checked_registers(c);gp[b::eax]=c.datum&~0xffu;m.flags.logic(0u,1);
-            gp[b::edx]=io.rd(0x179d69u,entry-4u,4);
-            push(io,m,0x179d6du,gp[b::edx]);push(io,m,0x179d6eu,handle);
-            push(io,m,0x179d6fu,0x179d74u);io.call(m,0x17c140u,advance_route);
+            gp[b::edx]=io.rd(0x179d69u,gp[b::esp]+0x10u,4);
+            auto call=[&](auto &&child) {
+                push(io,m,0x179d6du,gp[b::edx]);push(io,m,0x179d6eu,handle);
+                push(io,m,0x179d6fu,0x179d74u);io.call(m,0x17c140u,child);
+            };
+            if(!native_frame_effect_update::visit<native_frame_effect_update::Route::advance>(io,m,call))
+                call(advance_route);
         }
         void end(const Found &f) {
             auto &gp=m.gp;

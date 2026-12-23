@@ -398,6 +398,10 @@ public:
     bool is_vista() const { return vista_; }
     bool is_mcc() const { return mcc_; }
     bool is_custom_mcc() const { return mcc_ && custom_mcc_; }
+    bool inherits_mcc_tag(TagHandle tag) const {
+        return tag.index() < mcc_resource_owners_.size() && mcc_resource_owners_[tag.index()].inherited &&
+               find_tag(tag);
+    }
     bool preserves_mcc_authoring() const { return mcc_ && preserve_mcc_authoring_; }
     // Immutable asset binding admitted by the prepared map's exact provenance.
     // Native memory, publication and voice eligibility have separate owners.
@@ -516,7 +520,8 @@ public:
     std::uint32_t load_multiplayer_hill_shader() const;
     SourceShaderLodDefinition load_source_shader_lod_definition(std::uint32_t shader) const;
     LevelContent load_content(std::size_t index, bool multiplayer = false) const;
-    LevelContent load_content(std::size_t index, bool multiplayer, const SourceGameVariant &) const;
+    LevelContent load_content(std::size_t index, bool multiplayer, const SourceGameVariant &,
+                              bool forge = false) const;
     BspContent load_bsp_content(std::size_t index) const;
     ModelCollision load_model_collision(std::uint32_t model) const;
     TerrainCollision load_raw_terrain_collision(std::size_t index) const;

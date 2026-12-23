@@ -5,6 +5,7 @@
 #include "halo2/source_match_authority.hpp"
 #include "halo2/multiplayer_audio.hpp"
 #include "halo2/renderer.hpp"
+#include "await_lens_queries.hpp"
 #ifdef HALO2_VULKAN_LENS_RETIREMENT_OBSERVER
 #include "vulkan_lens_retirement_observer.hpp"
 #endif
@@ -120,7 +121,7 @@ inline void held_lens_controls(SourcePeerHostTakeover &candidate,SourcePeerHostT
                 "Held native lens actual empty GPU query was not submitted");
         };
         const auto preserve=[&]{
-            const auto results=renderer.take_lens_query_results();
+            const auto results=halo2::test::await_lens_queries(renderer);
             require(results.size()==1&&results[0].id==47&&results[0].generation==generation&&results[0].samples==0,
                 "Rejected/cancelled held lens transaction retired old actual GPU work");++preserved;
         };

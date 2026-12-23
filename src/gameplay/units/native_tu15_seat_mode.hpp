@@ -11,6 +11,7 @@
 // HALO2_REFERENCE_SEAT_MODE=1 restores the translated body.
 // HALO2_VERIFY_SEAT_MODE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_body_query.hpp"
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/units/native_tu15_seat_mode_systems.hpp"
 
@@ -105,7 +106,8 @@ template<class State,class Route,class Name,class Accepts> struct Adapter : Port
     void stored(Access,std::uint32_t,std::uint32_t){}
     std::uint32_t record(Kept &kept) {
         auto &gp=this->gp;
-        this->call_routed(route,0x15834du,0x158352u,0xbcdf0u);pushed-=4u;
+        native_frame_body_query::call<0x15834du>(*this, route, gp[ebx], logic::record_kind);
+        pushed -= 4u;
         gp[edi]=gp[eax];this->test32(gp[edi]);                                                         // MOV EDI,EAX; TEST EDI,EDI
         refresh(kept);
         return gp[eax];

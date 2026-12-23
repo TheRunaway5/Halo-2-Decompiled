@@ -11,6 +11,8 @@
 // HALO2_REFERENCE_OBJECT_FRAME=1 restores the translated body.
 // HALO2_VERIFY_OBJECT_FRAME=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_basis_matrix.hpp"
+#include "physics/runtime/native_tu15_frame_transform_product.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "gameplay/objects/native_tu15_object_frame_systems.hpp"
 
@@ -86,7 +88,8 @@ template<class State,class Own,class Parented> struct ObjectFrame : Port<State> 
         auto &gp=this->gp;
         gp[eax]=kept.object+logic::object::up;gp[ecx]=kept.object+logic::object::forward;
         gp[esi]=kept.object+logic::object::position;gp[edx]=kept.frame;
-        this->call(0xbc1b8u,0xbc1bdu,0x144bf0u,own_child);
+        if(!native_frame_basis_matrix::transfer_port(*this,0xbc1b8u,0xbc1bdu))
+            this->call(0xbc1b8u,0xbc1bdu,0x144bf0u,own_child);
         refresh(kept);
     }
     // IMUL EDX,EDX,34; ADD EDX,EAX; ADD ECX,EDX; PUSH EBX; MOV EDX,EBX; CALL 145560.
@@ -95,7 +98,8 @@ template<class State,class Own,class Parented> struct ObjectFrame : Port<State> 
         gp[edx]=fl.product(gp[edx],logic::node_size);gp[edx]=fl.plus(gp[edx],gp[eax],4);
         fl.plus(node-gp[edx],gp[edx],4);gp[ecx]=node;
         this->push(0xbc1e6u,kept.frame);gp[edx]=kept.frame;
-        this->call(0xbc1e9u,0xbc1eeu,0x145560u,parented_child);
+        if(!native_frame_transform_product::transfer_port(*this,0xbc1e9u,0xbc1eeu))
+            this->call(0xbc1e9u,0xbc1eeu,0x145560u,parented_child);
         refresh(kept);
     }
     void run() {

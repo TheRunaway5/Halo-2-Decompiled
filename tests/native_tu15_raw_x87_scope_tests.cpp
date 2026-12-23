@@ -174,6 +174,63 @@ unsigned outer_scope(){
  return comparisons;
 }
 
+// Exercise transitions at TOP 0 independently of the rotated host in check_cases.
+// Every admitted owner must preserve the same observable environment, including
+// stale masked status, a child that throws, and a child that returns ST(0).
+unsigned empty_transfers(){
+ const auto caller=raw::capture();
+ unsigned comparisons{};
+ Memory memory;SourcePhysicsWorldRuntimeServices services;SourcePhysicsContactRecordObserver observer;
+ for(unsigned cw:{0x027fu,0x037fu,0x077fu,0x0f7fu})for(unsigned mx:{0x1f80u,0xdfa1u})
+ for(unsigned sw:{0u,0x42u,0x4100u,0x473fu})for(bool occupied:{false,true})for(bool throws:{false,true}){
+  State s{memory,observer,services,SourcePhysicsContactImage::TitleUpdate15};
+  auto host=caller;
+  // ExtendedStack owns condition bits while the hardware owns sticky
+  // exceptions. Install the same split input as the outer runtime scope.
+  host.word(0,cw);host.word(4,sw&0x3fu);host.word(8,0xffffu);host.mxcsr=mx;
+  auto source=host;source.word(4,sw);
+  const auto incoming=abi(source,0);s.load(incoming);raw::restore(host);
+  auto after=source;
+  {
+   raw::Scope outer(s);
+   same(raw::capture(),source,"Empty import");
+   outer.io([&]{packet(s,source,incoming);hostile();});
+   same(raw::capture(),source,"Empty provider return");
+   bool caught=false;
+   try{
+    outer.child([&]{
+     packet(s,source,incoming);
+     s.fp.status=sw^0x4501u;
+     physics_contact_runtime_detail::source_load_x87_exception_flags(s.fp.status);
+     _mm_setcsr(mx^0x21u);
+     after.word(4,s.fp.status);after.mxcsr=mx^0x21u;
+     if(occupied){
+      raw::Scope nested(s);
+      same(raw::capture(),after,"Empty nested import");
+      asm volatile("fld1":::"memory","st");
+      after=raw::capture();
+     }
+     if(throws)throw Failure{};
+    });
+   }catch(const Failure&){caught=true;}
+   check(caught==throws,"Empty transfer changed child outcome");
+   same(raw::capture(),after,"Empty child adoption");
+   state_matches(s,after,incoming,"Empty child publication");
+   if(!occupied){
+    asm volatile("fldz; ftst; fstp %%st(0)":::"memory","st");
+    after=raw::capture();
+   }
+  }
+  auto returned=after;
+  returned.word(4,after.word(4)&~0x3800u);returned.word(8,0xffffu);
+  same(raw::capture(),returned,"Empty caller after transfer");
+  state_matches(s,after,incoming,"Empty transfer final state");
+  ++comparisons;
+ }
+ raw::restore(caller);
+ return comparisons;
+}
+
 unsigned refusals(){
  Memory memory;SourcePhysicsWorldRuntimeServices services;SourcePhysicsContactRecordObserver observer;State s{memory,observer,services,SourcePhysicsContactImage::TitleUpdate15};
  SourcePhysicsWorldRuntimeAbi a{};a.floating_point=SourcePhysicsFactoryFloatingPoint{0x37f,0x1f80};s.load(a);unsigned count{};
@@ -206,6 +263,6 @@ unsigned refusals(){
 }
 }
 int main(int argc,char**argv)try{
- const auto caller=raw::capture();check(argc==2,"Supply physical x87 instruction fixture");std::ifstream in(argv[1]);const auto fixture=J::parse(in);const auto comparisons=check_cases(fixture.at("cases"));const auto child_comparisons=children(fixture.at("children"));const auto outer_comparisons=outer_scope();const auto rejected=refusals();raw::restore(caller);
- std::cout<<J{{"comparisons",comparisons},{"genuine_child_comparisons",child_comparisons},{"outer_runtime_comparisons",outer_comparisons},{"refusals",rejected},{"passed",true}}.dump()<<'\n';return 0;
+ const auto caller=raw::capture();check(argc==2,"Supply physical x87 instruction fixture");std::ifstream in(argv[1]);const auto fixture=J::parse(in);const auto comparisons=check_cases(fixture.at("cases"));const auto child_comparisons=children(fixture.at("children"));const auto outer_comparisons=outer_scope();const auto empty=empty_transfers();const auto rejected=refusals();raw::restore(caller);
+ std::cout<<J{{"comparisons",comparisons},{"genuine_child_comparisons",child_comparisons},{"outer_runtime_comparisons",outer_comparisons},{"empty_transfers",empty},{"refusals",rejected},{"passed",true}}.dump()<<'\n';return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

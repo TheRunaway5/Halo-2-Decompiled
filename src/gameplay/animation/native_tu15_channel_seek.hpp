@@ -9,6 +9,9 @@
 // HALO2_REFERENCE_CHANNEL_SEEK=1 restores the translated body.
 // HALO2_VERIFY_CHANNEL_SEEK=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
+#include "physics/runtime/native_tu15_frame_descriptor_nodes.hpp"
+#include "gameplay/animation/native_tu15_frame_channel_seek.hpp"
+#include <type_traits>
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "gameplay/animation/native_tu15_channel_seek_systems.hpp"
 
@@ -61,9 +64,11 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     std::uint32_t tag_index(std::uint32_t tag){auto &fl=this->flags;return this->gp[eax]=fl.shift(fl.logic(tag&0xffffu,4),4u,4);}   // AND; SHL
     std::uint32_t record(std::uint32_t definition,std::uint32_t sub,Kept &kept) {                      // PUSH EAX; CALL 1E3150
         auto &gp=this->gp;
-        gp[edx]=definition;put(0x1cebf0u,sub);
-        auto child=[&](State &v){dispatch(v,0x1e3150u,0x1cebf1u);};
-        this->call(0x1cebf1u,0x1cebf6u,0x1e3150u,child);depth-=4u;
+        if (!native_frame_descriptor_nodes::lookup(*this, definition, sub, 0x1cebf6u)) {
+            gp[edx]=definition;put(0x1cebf0u,sub);
+            auto child=[&](State &v){dispatch(v,0x1e3150u,0x1cebf1u);};
+            this->call(0x1cebf1u,0x1cebf6u,0x1e3150u,child);depth-=4u;
+        }
         refresh(kept);
         return gp[eax];
     }
@@ -75,6 +80,18 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
         x[0]=_mm_move_ss(x[0],lane0(end));x[1]=_mm_move_ss(x[0],lane0(product));
     }
     void compared(std::uint32_t a,std::uint32_t b){this->flags.scalar_compare(lane0(a),lane0(b),false);}   // COMISS
+    bool seek_direct(Kept &kept) {
+        if constexpr (std::is_convertible_v<State *, native_frame_channel_seek::State *>) {
+            const auto *p = native_frame_channel_seek::Provider::current;
+            if (!p || this->trace || depth || !this->cursor ||
+                !p->seek(p->context, this->s, this->cursor, this->gp, this->flags)) return false;
+            this->gp = this->s.gp;
+            this->flags = this->s.flags;
+            refresh(kept);
+            return true;
+        }
+        return false;
+    }
     void pushing(std::uint32_t c){put(0x1cec41u,c);}                                                   // PUSH EDX
     void advance(std::uint32_t b,std::uint32_t a,std::uint32_t frame_value,Kept &kept) {               // PUSH EAX, ECX, EDX, ESI; CALL 1CE950
         put(0x1cec46u,b);put(0x1cec47u,a);put(0x1cec48u,frame_value);put(0x1cec49u,kept.channel);

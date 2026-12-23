@@ -656,6 +656,7 @@ impl Runtime {
     }
     pub fn maintenance(&mut self) -> Result<()> {
         self.voice_maintenance()?;
+        self.theater_maintenance()?;
         let Some(source) = self.queue else {
             return Ok(());
         };

@@ -14,6 +14,8 @@
 // HALO2_VERIFY_BODY_PLACE=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "physics/runtime/native_tu15_frame_body_rotation.hpp"
+#include "physics/runtime/native_tu15_frame_rotation_quaternion.hpp"
 #include "rendering/renderer/native_tu15_body_place_systems.hpp"
 
 namespace halo2::native_body_place_detail {
@@ -108,9 +110,16 @@ template<class State,class Compose,class Place,class Dispatch> struct Adapter : 
     }
     void rotation(Kept &kept) {                                                                          // LEA EAX,[ESP+20]; PUSH; LEA ECX,[ESP+14]; CALL 2E4350
         auto &gp=this->gp;
+        if(!depth && !this->trace && native_frame_body_rotation::convert(this->s,this->cursor,gp,this->flags)) {
+            refresh(kept);
+            return;
+        }
         gp[eax]=local(logic::local::forward);put(0x1d9282u,gp[eax]);gp[ecx]=local(logic::local::quaternion);
-        auto quaternion=[&](State &v){dispatch(v,0x2e4350u,0x1d9287u);};
-        this->call(0x1d9287u,0x1d928cu,0x2e4350u,quaternion);depth-=4u;
+        if(!native_frame_rotation_quaternion::transfer_port(*this,0x1d9287u,0x1d928cu)) {
+            auto quaternion=[&](State &v){dispatch(v,0x2e4350u,0x1d9287u);};
+            this->call(0x1d9287u,0x1d928cu,0x2e4350u,quaternion);
+        }
+        depth-=4u;
         refresh(kept);
     }
     std::uint32_t indexed(std::uint32_t index) {                                                        // LEA ECX,[EDI+EDI*2]; SHL ECX,5

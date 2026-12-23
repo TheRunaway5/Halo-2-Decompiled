@@ -11,7 +11,7 @@
 // (absent, present), the players array and units (NONE or not), the flag
 // (1 or not) and the index output (null or not); one region removed
 // injects a fault.
-// Modes: <cases> [census|verify]. Prints a JSON summary with branch coverage.
+// Modes: <cases> [census|verify|reference]. Prints a JSON summary with branch coverage.
 #include "native_tu15_frame_misc_harness.hpp"
 #include "physics/runtime/native_tu15_player_relation.hpp"
 using namespace frame_misc_harness;
@@ -48,6 +48,21 @@ std::uint32_t selected(std::uint32_t p,SourcePhysicsContactImage){return p;}
 }
 #include "body.inc"
 #include "reference.inc"
+unsigned retained{};
+void record_native_completion() { throw std::logic_error("Unexpected completion in forced reference"); }
+void begin_retained_case(WorldState& state, std::uint32_t expected) {
+    if (expected != 0x1902e0 || !state.instruction_cursor)
+        throw std::logic_error("Wrong forced player relation continuation");
+    ++retained;
+    auto* cursor = state.instruction_cursor->position;
+    auto& services = const_cast<SourcePhysicsContactRuntimeServices&>(state.services);
+    services.instruction = [cursor, expected](std::uint32_t pc) mutable {
+        if (expected && expected != pc) throw std::logic_error("Incorrect forced relation PC");
+        expected = 0;
+        *cursor = pc;
+    };
+}
+#include "candidate.inc"
 }
 namespace {
 Case author(std::mt19937 &rng,unsigned n) {
@@ -78,8 +93,8 @@ Case author(std::mt19937 &rng,unsigned n) {
     return c;
 }
 bool native(WorldState &s) {
-    return relation::bridge(s,[](auto &v){original::native_frame_misc_reference_1902e0(v);},
-        [](auto &v,std::uint32_t target,std::uint32_t site){original::dispatch(v,target,site,false);});
+    return relation::route(s,[](auto &v){original::native_frame_misc_reference_1902e0(v);},
+        [](auto &v,std::uint32_t target,std::uint32_t site){original::dispatch(v,target,site,false);}) == 0;
 }
 void reference(WorldState &s){original::run_1902e0(s);}
 }
@@ -87,10 +102,14 @@ int main(int argc,char **argv)try {
     const unsigned cases=argc>1?unsigned(std::stoul(argv[1])):4000;
     const std::string mode=argc>2?argv[2]:"";
     set_mode(mode,"HALO2_VERIFY_PLAYER_RELATION");
+    if (mode == "reference") setenv("HALO2_REFERENCE_PLAYER_RELATION", "1", 1);
     std::mt19937 rng(0x1902e0u+(census_mode?1u:0u)+(mode=="verify"?2u:0u));
     Totals t;
+    auto candidate = mode == "reference" ? original::run_candidate_1902e0 : native;
     for(unsigned n=0;n<cases;++n)
-        if(!compare(n,author(rng,n),native,reference,t))return 1;
+        if(!compare(n,author(rng,n),candidate,reference,t))return 1;
+    if (original::retained != (mode == "reference" ? cases : 0))
+        throw std::logic_error("Missing forced player relation calls");
     if(!census_mode)check_refusals(author(rng,1),native);
     report(cases,t,relation::coverage().load(),unsigned(relation::branch_count),mode);
     return 0;

@@ -1,7 +1,9 @@
 #include "halo2/native_tu15_draw_units.hpp"
 #include "halo2/native_tu15_sphere_rectangle.hpp"
-#include "halo2/detail/native_tu15_arithmetic_environment.hpp"
+#include "native_tu15_command_arithmetic.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include <bit>
+#include <cstdlib>
 #include <stdexcept>
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
 #include <emmintrin.h>
@@ -9,9 +11,18 @@
 
 namespace halo2 {
 namespace {
-std::uint32_t read(const SourcePhysicsContactMemory& m,std::uint32_t at,unsigned size=4) {
+std::uint32_t provider_read(const SourcePhysicsContactMemory& m,std::uint32_t at,unsigned size=4) {
     std::array<std::byte,4> bytes{};m.read(at,std::span(bytes).first(size));std::uint32_t value{};
     for(unsigned i=0;i<size;++i)value|=std::to_integer<unsigned>(bytes[i])<<(8*i);return value;
+}
+std::uint32_t read(const SourcePhysicsContactMemory& m,std::uint32_t at,unsigned size=4) {
+    // Each operand acquires its own current page. A prior store or service
+    // can change the next operand, including its backing.
+    static const bool reference=[] {
+        const auto* flag=std::getenv("HALO2_REFERENCE_DRAW_FIELD_READS");
+        return flag && *flag;
+    }();
+    return reference?provider_read(m,at,size):physics_step_detail::r(m,at,size);
 }
 void put(SourcePhysicsContactMemory& m,std::uint32_t at,std::uint32_t value,unsigned size=4) {
     std::array<std::byte,4> bytes{};for(unsigned i=0;i<size;++i)bytes[i]=std::byte(value>>(8*i));
@@ -34,15 +45,28 @@ std::int32_t signed_word(std::uint32_t v){return std::bit_cast<std::int32_t>(v);
 std::int32_t signed_half(std::uint32_t v){return std::bit_cast<std::int16_t>(std::uint16_t(v));}
 std::uint32_t selector(std::uint32_t flags){return (flags>>12)&0xffffff01u;}
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+using detail::CommandArithmeticPolicy;
+// These draw scalars use only SSE. Keep the original environment for
+// noncanonical x87 images (FLDENV may normalize them) and FP errors.
+CommandArithmeticPolicy draw_arithmetic(const NativeTu15PhysicsFrameFp& fp) {
+    static const bool reference=[] {
+        const auto* value=std::getenv("HALO2_REFERENCE_DRAW_UNIT_ARITHMETIC");
+        return value && *value;
+    }();
+    if(reference || (fp.control_word!=0x027fu && fp.control_word!=0x037fu) ||
+       (fp.status&0xb8c0u) || (fp.mxcsr&0xffff1f80u)!=0x1f80u)
+        return CommandArithmeticPolicy::Full;
+    return CommandArithmeticPolicy::RetainedSse;
+}
 using Scalar=__m128;
 Scalar scalar(std::uint32_t v){return _mm_castsi128_ps(_mm_cvtsi32_si128(signed_word(v)));}
 Scalar multiply(Scalar a,Scalar b){asm volatile("mulss %1,%0":"+x"(a):"x"(b):"memory");return a;}
 std::int32_t truncate(Scalar v){std::int32_t out;asm volatile("cvttss2si %1,%0":"=r"(out):"x"(v):"memory");return out;}
-std::int32_t floor_word(const SourcePhysicsContactMemory& m,Scalar value) {
+template<class Load> std::int32_t floor_word(Scalar value,Load load_zero) {
     const auto integral=truncate(value);auto rounded=scalar(0);
     asm volatile("cvtsi2ss %1,%0":"+x"(rounded):"r"(integral):"memory");
     asm volatile("cmpneqss %1,%0":"+x"(rounded):"x"(value):"memory");
-    const auto zero=scalar(read(m,0x46a0e8u));
+    const auto zero=scalar(load_zero());
     asm volatile("cmpltss %1,%0":"+x"(value):"x"(zero):"memory");
     unsigned mask;asm volatile("andps %2,%1\n\tmovmskps %1,%0":"=r"(mask),"+x"(value):"x"(rounded):"memory");
     return signed_word(std::bit_cast<std::uint32_t>(integral)-mask);
@@ -51,7 +75,7 @@ std::uint32_t coverage(const SourcePhysicsContactMemory& m,std::uint32_t value,N
     const NativeTu15DrawUnitServices& services) {
     const auto factor=read(m,0x46a130u);std::uint32_t scaled;
     {
-        detail::NativeTu15ArithmeticEnvironment environment(fp);
+        detail::CommandArithmeticScope environment(fp,draw_arithmetic(fp));
         scaled=std::bit_cast<std::uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(multiply(scalar(value),scalar(factor)))));
     }
     if(services.argument_write) {
@@ -64,7 +88,8 @@ std::uint32_t coverage(const SourcePhysicsContactMemory& m,std::uint32_t value,N
 }
 struct Fade {std::uint32_t value;bool negative;};
 Fade fade(const SourcePhysicsContactMemory& m,std::uint32_t value,NativeTu15PhysicsFrameFp& fp) {
-    const auto factor=read(m,0x46a26cu);detail::NativeTu15ArithmeticEnvironment environment(fp);
+    const auto factor=read(m,0x46a26cu);
+    detail::CommandArithmeticScope environment(fp,draw_arithmetic(fp));
     const auto integer=truncate(multiply(scalar(value),scalar(factor)));
     return {integer<0?0u:integer>255?255u:std::uint32_t(integer),integer<0};
 }
@@ -90,7 +115,27 @@ NativeTu15MaskAllocation native_tu15_mask_arena_135dc0(SourcePhysicsContactMemor
 }
 std::int32_t native_tu15_floor_16ac0(const SourcePhysicsContactMemory& m,std::uint32_t value,NativeTu15PhysicsFrameFp& fp) {
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
-    detail::NativeTu15ArithmeticEnvironment environment(fp);return floor_word(m,scalar(value));
+    // Reacquire the comparison operand on each 16AC0. An intervening
+    // argument write can change the bytes, backing or arithmetic state.
+    constexpr auto address=0x46a0e8u;
+    const auto policy=draw_arithmetic(fp);
+    if(policy==CommandArithmeticPolicy::RetainedSse) {
+        const std::byte* bytes=nullptr;
+        if(const auto* page=m.direct_page(address,4))bytes=page->bytes+(address&4095u);
+        else if(const auto view=m.try_read_view(address,4);view && view->size()==4)bytes=view->data();
+        if(bytes) {
+            detail::CommandArithmeticScope environment(fp,policy);
+            return floor_word(scalar(value),[&] {
+                std::uint32_t word;
+                std::memcpy(&word,bytes,4);
+                return word;
+            });
+        }
+    }
+    // Provider reads, including faults, still see the guest x87 file and
+    // the MXCSR effects of the conversion and comparison preceding the read.
+    detail::NativeTu15ArithmeticEnvironment environment(fp);
+    return floor_word(scalar(value),[&] {return provider_read(m,address);});
 #else
     (void)m;(void)value;(void)fp;throw std::runtime_error("Exact native16AC0 arithmetic backend unavailable");
 #endif

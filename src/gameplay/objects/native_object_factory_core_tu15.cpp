@@ -7,6 +7,8 @@
 #include "halo2/native_tu15_object_spatial_packet.hpp"
 #include "campaign/scripting/native_campaign_script_fp_tu15.hpp"
 #include "native_object_factory_tu15_internal.hpp"
+#include <cstdio>
+#include <cstdlib>
 
 namespace halo2::native_object_factory_tu15 {
 using namespace detail;
@@ -74,6 +76,24 @@ constexpr Entry entries[]={
   {12,1,0x40,0x11ade0u},{12,1,0x44,0x11b260u},{12,1,0x80,0x2e4d60u},
 };
 // END 0x474B90
+
+// 10DE40 uses slot 4C. Materialize its three original levels in declaration
+// order so an overlapping entry keeps the same last assignment as the scan.
+constexpr auto function_callbacks=[] {
+  std::array<std::array<std::uint32_t,3>,chain_levels.size()> rows{};
+  for(const auto& entry:entries)if(entry.slot==0x4cu)
+    rows[entry.type][entry.level]=entry.value;
+  return rows;
+}();
+
+struct FunctionRows {
+  unsigned long long indexed{},scanned{};
+  ~FunctionRows() {
+    if(indexed || scanned)std::fprintf(stderr,
+        "Object function rows: calls=%llu indexed=%llu scanned=%llu\n",indexed+scanned,indexed,scanned);
+  }
+};
+
 // The chain's callbacks in order; types outside the table refuse (the
 // original would index past 0x474B90).
 std::array<std::uint32_t,3> callbacks(std::uint32_t type,std::uint32_t slot,const char* owner) {
@@ -83,6 +103,15 @@ std::array<std::uint32_t,3> callbacks(std::uint32_t type,std::uint32_t slot,cons
 }
 
 std::array<std::uint32_t,3> object_type_callbacks(std::uint32_t type,std::uint32_t slot) {
+  if(slot==0x4cu && type<function_callbacks.size()) {
+    static const bool reference=std::getenv("HALO2_REFERENCE_OBJECT_FUNCTION_DISPATCH")!=nullptr;
+    static const bool report=std::getenv("HALO2_NATIVE_FRAME_TICK_STATS")!=nullptr;
+    if(report) {
+      static thread_local FunctionRows stats;
+      ++(reference?stats.scanned:stats.indexed);
+    }
+    if(!reference)return function_callbacks[type];
+  }
   std::array<std::uint32_t,3> out{};
   for(const auto& entry:entries)if(entry.type==type && entry.slot==slot)out[entry.level]=entry.value;
   return out;

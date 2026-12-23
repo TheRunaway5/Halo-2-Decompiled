@@ -1072,7 +1072,8 @@ bool bridge_44e80(State &s, Dispatch dispatch, Translated translated) {
         // Unit row, the context's 512-word mask arena and the complete frame.
         Ranges windows{{frame, esp0 + 12u - frame}, {unit, 32u}, {context + 0x25cu, 0x800u}};
         const auto mask = true;
-        const auto growths = stats().growths, before = s.save();
+        const auto growths = stats().growths;
+        const auto before = s.save();
         const auto memory = capture(s, windows);
         run();
         if (stats().growths != growths) { ++stats().oracle_skipped; return true; }

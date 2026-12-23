@@ -9,6 +9,7 @@ import argparse,hashlib,json,os,platform,struct,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 INPUTS=('src/physics/runtime/native_tu15_raw_x87_scope.hpp','cmake/NativeTu15RawX87Scope.cmake','src/physics/runtime/physics_step_internal.hpp','include/halo2/physics_contact_runtime.hpp','tests/native_tu15_raw_x87_scope_tests.cpp','tests/native_tu15_raw_x87_fault_observer.cpp','tools/validate_native_raw_x87_scope_tu15.py','src/physics/runtime/physics_contact_runtime_internal.hpp','src/physics/runtime/physics_world_runtime_internal.hpp','src/physics/runtime/physics_solver_internal.hpp','src/platform/native_tu15_tick_conversion.hpp')
+INPUTS+=('tools/validate_native_tu15_prt_helpers.py','tools/observe_native_campaign_ai_vector_math_tu15.cpp')
 ASSEMBLY=r'''.code32
 .section .bss
 .balign 16
@@ -173,6 +174,9 @@ def negative_controls(scratch,command,fixture,env):
   ('provider-restores-caller','catch(...) {restore(source);publish(source);throw;}','catch(...) {restore(host_);publish(host_);throw;}'),
   ('drops-source-status','return_host(source);','restore(host_);'),
   ('drops-child-continuation','image=imported(capture());','image=host_;'),
+  ('empty-import-loses-status','source.word(4,next);','source.word(4,host.word(4));'),
+  ('empty-exit-loses-state','publish(empty);\n                return;','return;'),
+  ('empty-child-forgets-status','if(import_empty(image)) {','if(empty_transfer(image)) {'),
   ('truncates-extended-value','image.x87.data()+28+n*10,&state_.fp.lanes[n],10','image.x87.data()+28+n*10,&state_.fp.lanes[n],8'),
  )
  receipts=[]

@@ -15,6 +15,7 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "physics/runtime/native_tu15_point_surface_systems.hpp"
+#include "physics/runtime/native_tu15_frame_resource_resident.hpp"
 
 namespace halo2::native_point_surface_detail {
 using native_object_tick_detail::Trace;
@@ -105,7 +106,13 @@ template<class State,class Dispatch> struct Adapter : Port<State> {
     }
     void test_target(std::uint32_t target){auto &gp=this->gp;gp[ecx]=target;gp[eax]=logic::geometry_kind;}   // LEA ECX,[..+28]; MOV EAX,3
     bool accepted(Kept &kept,bool in_instance) {                                                         // CALL 130980; TEST AL,AL
-        routed(in_instance?0x14d872u:0x14d807u,0x130980u,0u,kept);
+        const std::uint32_t site=in_instance?0x14d872u:0x14d807u;
+        if(native_frame_resource_resident::transfer_port(*this,site,site+5u,this->gp[ecx])) {
+            auto &gp=this->gp;
+            kept.structure=gp[ebx];kept.leaf_address=gp[ebp];kept.node=gp[esi];kept.definition=gp[edi];
+        } else {
+            routed(site,0x130980u,0u,kept);
+        }
         this->test8(this->gp[eax]);
         if(low_byte(this->gp[eax]))this->reached(Branch::accepted);
         return low_byte(this->gp[eax])!=0u;

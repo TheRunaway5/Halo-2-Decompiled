@@ -28,6 +28,12 @@ std::vector<const Material*> emission_passes(const Material& root) {
 std::array<Vec2,4> source_uv(const Material& pass,Vec2 uv) {
     const auto& base=pass.forward_transforms[0];
     uv={uv.x*base[0]+base[2],uv.y*base[1]+base[3]};
+    if(pass.passes.at(pass.forward_pass_index).vertex_shader.ends_with("\\stencil_texture")) {
+        const auto& mask=pass.forward_transforms[1];
+        const auto& detail=pass.forward_transforms[2];
+        return {{uv,{uv.x*mask[0]+mask[2],uv.y*mask[1]+mask[3]},
+            {uv.x*detail[0],uv.y*detail[1]},{uv.x*detail[2],uv.y*detail[3]}}};
+    }
     std::array<Vec2,4> result;
     for(unsigned i=0;i<4;++i) {
         const auto& stage=pass.forward_transforms[i+1];
@@ -54,6 +60,7 @@ std::string family_name(pt::EmissionFamily family) {
     case pt::EmissionFamily::Default:return "default";
     case pt::EmissionFamily::Multichannel:return "multichannel";
     case pt::EmissionFamily::Detail:return "detail";
+    case pt::EmissionFamily::TextureDetail:return "texture_detail";
     default:return "none";
     }
 }

@@ -11,6 +11,9 @@ traces dropped multiplayer requests, tests the host routing fix and lists
 outstanding authored differences in the prepared maps. The [joined audio
 follow-up](TU15_JOINED_AUDIO_20261212.md) covers the protocol update,
 Classic reference repairs, Xbox static voice priority and remaining limits.
+The [December 14 announcer and respawn investigation](TU15_ANNOUNCER_RESPAWN_20261214.md)
+covers the menu callback that skipped match events, the original countdown
+timing, split-screen recipients and duplicate teleporter playback.
 
 ## Completion gates
 

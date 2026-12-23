@@ -9,6 +9,7 @@
 // HALO2_VERIFY_ROLE_CHECK=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "gameplay/units/native_tu15_observed_effect_owner.hpp"
 #include "gameplay/units/native_tu15_role_check_systems.hpp"
 
 namespace halo2::native_role_check_detail {
@@ -41,7 +42,8 @@ template<class State> struct RoleCheck : Port<State> {
     std::uint32_t instruction(Access a,std::uint32_t) {
         using enum Access;
         switch(a){case owner_flags:return 0x17e100u;case role:return 0x17e103u;case players:return 0x17e119u;
-            case local_count:return 0x17e127u;case second_role:return 0x17e132u;}
+            case local_count:return 0x17e127u;
+            case second_role:this->test8(this->gp[eax]);return 0x17e132u;}                         // TEST AL,AL before MOV AX
         return 0;
     }
     void loaded(Access a,std::uint32_t,std::uint32_t v) {
@@ -75,11 +77,8 @@ template<class State> struct RoleCheck : Port<State> {
     }
 };
 template<class State,class Reference> bool bridge(State &s,Reference reference) {
-    if constexpr(requires{s.active_mmx;})if(s.active_mmx)return false;
-    std::uint32_t *cursor;
-    if(!native_object_tick_detail::admitted(s,0x17e100u,0x17e150u,cursor,reference_mode()))return false;
-    native_object_tick_detail::execute(s,cursor,verify_mode(),coverage(),summary().calls,summary(),reference,
+    return native_observed_effect::run(s,true,0x17e100u,0x17e150u,reference_mode(),verify_mode(),
+        coverage(),summary(),reference,
         [&](State &v,std::uint32_t *c,Trace<State> *t){return RoleCheck<State>(v,c,t);});
-    return true;
 }
 } // namespace halo2::native_role_check_detail

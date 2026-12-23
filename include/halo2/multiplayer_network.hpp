@@ -59,6 +59,9 @@ public:
   std::string join_address(const std::string &host_address = "127.0.0.1",unsigned destination_port = 0) const;
   void receive(std::array<Controls, multiplayer_capacity> &);
   void broadcast();
+  // Copy completed per-peer camera samples from this tick without issuing
+  // another camera update or sending any network traffic.
+  void theater_cameras(MultiplayerState &) const;
   void broadcast_pregame(bool roster_admitted);
   // Dense presentation cuts use their own authenticated lane and native ACK.
   // This authority must outlive the host. No recovery/migration owner changes.

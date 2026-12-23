@@ -29,12 +29,13 @@ namespace kind_entry {
 enum class Access {kind_case,count,entries,first_entry};
 enum class Outcome {selected,first,empty};
 struct Result {std::uint32_t entry;Outcome outcome;std::uint32_t index;};
-// Frame: selected(index) after the table, unknown_case() (throws).
+// Frame: case_target(word) resolves the image's dispatch table, selected(index)
+// follows a match, and unknown_case() reports a branch outside this switch.
 template<class Memory,class Frame> Result of(Memory &memory,Frame &frame,std::uint32_t owner_address,std::uint32_t kind) {
     using enum Access;
     std::uint32_t index=0;
     if(kind<table_kinds) {
-        switch(memory.load32(kind_case,globals::kind_table+4u*kind)) {
+        switch(frame.case_target(memory.load32(kind_case,globals::kind_table+4u*kind))) {
         case first_case:index=0;break;
         case second_case:index=1;break;
         default:frame.unknown_case();

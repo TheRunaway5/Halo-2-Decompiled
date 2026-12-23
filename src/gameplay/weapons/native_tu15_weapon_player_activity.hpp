@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/runtime/physics_contact_runtime_internal.hpp"
+#include "physics/runtime/native_tu15_frame_wake_chain.hpp"
 
 namespace halo2::native_tu15_weapon_player_activity {
 
@@ -187,8 +188,10 @@ template<class State, class Dispatch> struct Activity {
         g[0] = read(0xe8e55u, g[7]);
         g[3] = read(0xe8e57u, 0x473d28u + g[0] * 4u);
         at(0xe8e5eu); g[0] = g[6];
-        push(0xe8e60u, 0xe8e65u);
-        dispatch(state, 0xb9390u, 0xe8e60u);
+        if (!native_frame_wake_chain::transfer_live(state, 0xe8e60u, 0xe8e65u, g[0])) {
+            push(0xe8e60u, 0xe8e65u);
+            dispatch(state, 0xb9390u, 0xe8e60u);
+        }
         push(0xe8e65u, g[7]);
         push(0xe8e66u, g[6]);
         const auto handler = read(0xe8e67u, g[3]);

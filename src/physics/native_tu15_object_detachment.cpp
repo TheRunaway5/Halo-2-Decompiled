@@ -1,12 +1,14 @@
 #include "halo2/native_tu15_object_detachment.hpp"
 #include "halo2/native_tu15_datum_delete_kernel.hpp"
+#include "halo2/detail/physics_scalar_memory.hpp"
 #include <bit>
 #include <stdexcept>
 namespace halo2 {
 namespace {
 std::uint32_t word(const SourcePhysicsContactMemory&m,std::uint32_t p,unsigned width=4){
-    std::array<std::byte,4>b{};m.read(p,std::span(b).first(width));std::uint32_t value{};
-    for(unsigned n=0;n<width;++n)value|=std::to_integer<unsigned>(b[n])<<(n*8u);return value;
+    // A deletion or service may replace the chain, a later object, or
+    // its backing. Resolve each scalar anew at the original access.
+    return physics_step_detail::r(m,p,width);
 }
 [[noreturn]] void missing(NativeTu15ObjectDetachmentStats*s,const char* owner){if(s)++s->unbound_services;throw std::runtime_error(owner);}
 void store(SourcePhysicsContactMemory&m,const SourcePhysicsContactRecordObserver&o,

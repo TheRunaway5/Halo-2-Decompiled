@@ -49,9 +49,12 @@ struct level_handles_selection_sort4 {
                     const std::uint32_t ctx = memory.load32(Access::arg_ctx_read, abi.esp_val() + kArgCtxLoopOff);
                     const std::uint32_t best_val = memory.load32(Access::best_val_read, best);
                     const std::uint32_t cand_val = memory.load32(Access::cand_val_read, cur);
-                    abi.push_cmp_args(ctx, best_val, cand_val);
-                    const std::uint32_t cmp_fn = memory.load32(Access::arg_cmp_fn_read, abi.esp_val() + kArgCmpLoopOff);
-                    abi.call_cmp_and_update_best(cmp_fn, cur, best);
+                    if (!abi.try_compare(ctx, best_val, cand_val)) {
+                        abi.push_cmp_args(ctx, best_val, cand_val);
+                        const auto cmp_fn = memory.load32(Access::arg_cmp_fn_read, abi.esp_val() + kArgCmpLoopOff);
+                        abi.call_cmp(cmp_fn);
+                    }
+                    abi.update_best(cur, best);
                     if (!abi.advance_scan(cur, hi, kElementStride)) break;
                 }
             }

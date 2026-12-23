@@ -10,7 +10,7 @@
 //     flags of the mode test; 3E9B0 gets ESI the handle, XMM0 the floored
 //     depth, XMM1 the size, XMM2 the radius and the flags of the depth
 //     floor comparison; 4A7B0 gets the records and count pushed and EAX the
-//     level's table; 4AC20 the table, the records, 4 and 0.0025; every
+//     level's table; 4AC20 the table, the records, 4 and 0.005; every
 //     register a child returns comes back;
 //   - the exit: EBP restored, ADD ESP,20 decides the flags;
 //   - the cursor: each access publishes its original instruction.
@@ -18,6 +18,7 @@
 // HALO2_VERIFY_SHADOW_CASTERS=1 records the native run and replays the
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "physics/runtime/native_tu15_object_tick.hpp"
+#include "physics/runtime/native_tu15_portal_predicate_leaves.hpp"
 #include "rendering/shadows/native_tu15_shadow_casters_systems.hpp"
 #include <emmintrin.h>
 
@@ -59,14 +60,14 @@ inline constexpr Edge caster_edges[]{
     {0x33483u,0x33562u,full},{0x33483u,0x3348eu,room},
     {0x33562u,0x33433u,next_candidate},{0x33562u,0x3356fu,last_candidate},
 };
-template<class State,class Fade,class Classify,class Arrange,class Finish> struct Casters : Port<State> {
+template<class State,class Fade,class Classify,class Arrange,class Finish> struct Casters : IndexedPort<State,caster_edges> {
     using Access=logic::shadow_casters::Access;
     using Local=logic::shadow_casters::Local;
     using Kept=logic::shadow_casters::Kept;
     Fade &fade_child;Classify &classify_child;Arrange &arrange_child;Finish &finish_child;
     std::uint32_t frame{};bool saved{};
     Casters(State &s,std::uint32_t *c,Trace<State> *t,Fade &f,Classify &k,Arrange &a,Finish &n)
-        :Port<State>(s,c,t,caster_edges),fade_child(f),classify_child(k),arrange_child(a),finish_child(n){}
+        :IndexedPort<State,caster_edges>(s,c,t,{}),fade_child(f),classify_child(k),arrange_child(a),finish_child(n){}
     std::uint32_t local(Local l)const {
         switch(l) {
         case Local::records:return frame+4u;
@@ -216,7 +217,7 @@ template<class State,class Fade,class Classify,class Arrange,class Finish> struc
         this->push(0x33583u,gp[ecx]);gp[eax]+=logic::globals::level_tables;this->push(0x3358au,gp[edx]);
         this->call(0x3358bu,0x33590u,0x4a7b0u,arrange_child);returned(kept,0x24u);
     }
-    // PUSH 0.0025, 4, ECX (records), EAX; CALL 4AC20.
+    // PUSH 0.005, 4, ECX (records), EAX; CALL 4AC20.
     void finish(Kept &kept) {
         auto &gp=this->gp;
         this->push(0x33594u,logic::final_constant);this->push(0x33599u,logic::final_count);

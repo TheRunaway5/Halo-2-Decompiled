@@ -16,7 +16,7 @@ struct ModelSkinGeometry;
 class SourceDynamicModelShaders;
 struct SourceModelShaderView;
 // An owned main-view handoff. Secondary queries reuse the source cache and
-// frame arena, so every input below is copied before those queries run.
+// frame arena, so retained inputs must be copied before those queries run.
 struct SourceLiveModelBaseDrawTu15 {
     SourceCullDrawUnit unit;
     unsigned ordinal{},lod{},lighting_class{};
@@ -26,7 +26,7 @@ struct SourceLiveModelBaseDrawTu15 {
     ShadowCasterSphere sphere;
     std::array<std::uint32_t,4> packed_colors{};
     std::uint8_t color_count{};
-    SourceModelCommandGeometry geometry;
+    SourceModelCommandGeometry geometry; // Empty for selected_palette snapshots.
     std::vector<std::array<float,12>> palette_rows;
     // Completed 24020 coefficients must survive subsequent view queries
     // which reuse the native owner cache and geometry arena.
@@ -78,11 +78,18 @@ std::optional<std::vector<Vertex>> source_live_model_base_vertices_tu15(
 class SourceLiveModelBaseSelectionTu15 {
 public:
     // Observe each completed4B5D0 output, including recursively built children.
-    // Neither method changes original admission, ordering or source storage.
+    // Snapshot retention never changes admission, ordering or source storage.
     void remember(const SourceObjectDrawCollector&);
     std::vector<SourceLiveModelBaseDrawTu15> copy(PhysicsLiveWorldTu15&,
         const SourceDrawUnitState&,
         const std::function<bool(const SourceCullDrawUnit&)>& available={})const;
+    // Local multiplayer draws use prepared model sections. Only their c50
+    // rows need to survive from the command geometry for later light matches.
+    // Command consumers and observers always receive the complete snapshot.
+    enum class GeometryRetention { complete, selected_palette };
+    std::vector<SourceLiveModelBaseDrawTu15> copy(PhysicsLiveWorldTu15&,
+        const SourceDrawUnitState&,const std::function<bool(const SourceCullDrawUnit&)>& available,
+        GeometryRetention)const;
 private:
     std::map<std::pair<std::uint32_t,std::uint32_t>,unsigned> lods_;
 };

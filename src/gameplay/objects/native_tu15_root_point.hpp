@@ -13,6 +13,7 @@
 #include "physics/runtime/native_tu15_object_tick.hpp"
 #include "physics/runtime/native_tu15_aim_clusters_systems.hpp"
 #include "gameplay/objects/native_tu15_root_point_systems.hpp"
+#include "physics/runtime/native_tu15_frame_object_position.hpp"
 
 namespace halo2::native_root_point_detail {
 using native_object_tick_detail::Trace;
@@ -121,7 +122,8 @@ template<class State,class Fallback> struct RootPoint : Port<State> {
     // CALL BBE00.
     void fallback(Kept &kept) {
         auto &gp=this->gp;
-        this->call(0xbbfddu,0xbbfe2u,0xbbe00u,fallback_child);
+        if(!native_frame_object_position::transfer_port(*this,0xbbfddu,0xbbfe2u,gp[eax],gp[esi]))
+            this->call(0xbbfddu,0xbbfe2u,0xbbe00u,fallback_child);
         kept.point=gp[esi];
     }
     void run() {

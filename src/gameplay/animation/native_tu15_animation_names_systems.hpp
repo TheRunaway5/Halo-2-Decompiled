@@ -90,9 +90,18 @@ template<class Memory,class Frame> void resolve(Memory &memory,Frame &frame,std:
     const auto instances_address=memory.load32(instances,globals::tag_instances);
     frame.saving(2u);
     kept.second=memory.load32(second_now,kept.out+4u);
-    frame.pushing(third,tag);
-    const auto definition_value=memory.load32(definition,tag_size*(tag&0xffffu)+instances_address+tag_data);
-    const auto entry=frame.lookup(definition_value,definition_names,kept);
+    const auto data=tag_size*(tag&0xffffu)+instances_address+tag_data;
+    std::uint32_t entry{};
+    const auto direct=[&] {
+        if constexpr(requires { frame.lookup_definition(data,third,definition_names,kept,entry); })
+            return frame.lookup_definition(data,third,definition_names,kept,entry);
+        else return false;
+    };
+    if(!direct()) {
+        frame.pushing(third,tag);
+        const auto definition_value=memory.load32(definition,data);
+        entry=frame.lookup(definition_value,definition_names,kept);
+    }
     if(entry) {
         const auto name=memory.load32(found_name,at(entry,found::name));
         frame.compared(name,none);

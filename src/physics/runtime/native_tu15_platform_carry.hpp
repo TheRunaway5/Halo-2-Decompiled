@@ -15,6 +15,8 @@
 // unmodified translated body against it, as in native_tu15_object_tick.hpp.
 #include "gameplay/native_tu15_small_queries_common.hpp"
 #include "physics/runtime/native_tu15_platform_carry_systems.hpp"
+#include "physics/runtime/native_tu15_platform_motion.hpp"
+#include "physics/runtime/native_tu15_platform_support.hpp"
 
 namespace halo2::native_platform_carry_detail {
 using native_object_tick_detail::Trace;
@@ -133,11 +135,22 @@ template<class State,class Children> struct Adapter : Port<State> {
         gp[edx]=local(logic::local::offset);put(0x1f87ceu,gp[edx]);
         put(0x1f87cfu,gp[eax]);
     }
-    bool carried(Kept &kept) {                                                                           // CALL 1FA1A0; TEST AL,AL
-        direct(0x1f87d7u,0x1fa1a0u,12u,kept);
+    bool carry_result() {
         this->test8(this->gp[eax]);
         if(low_byte(this->gp[eax]))this->reached(Branch::carried);
         return low_byte(this->gp[eax])!=0u;
+    }
+    bool try_carried(Kept& kept,bool& answer) {
+        if(depth || !native_platform_support::Provider<State>::try_select(
+           *this,{local(logic::local::character),this->gp[eax],
+                  local(logic::local::offset),local(logic::local::rotation)}))return false;
+        kept.surface_entry=this->gp[ebx];kept.body_address=this->gp[ebp];
+        answer=carry_result();
+        return true;
+    }
+    bool carried(Kept &kept) {                                                                           // CALL 1FA1A0; TEST AL,AL
+        direct(0x1f87d7u,0x1fa1a0u,12u,kept);
+        return carry_result();
     }
     void answered_found(){this->test8(this->gp[eax]);}                                                    // TEST AL,AL
     std::uint32_t flagged(std::uint32_t flags_value){return this->flags.logic(flags_value|logic::body::attached_flag,4);}   // OR dword,8
@@ -166,6 +179,11 @@ template<class State,class Children> struct Adapter : Port<State> {
     void attached_displaced(std::uint32_t ax,std::uint32_t az){auto &x=this->s.xmm;x[3]=lane0(ax);x[0]=lane0(az);}
     void update(Kept &kept,std::uint32_t,std::uint32_t) {                                                // LEA ECX,[ESP+14]; PUSH ECX; PUSH EDX; MOV EDI,EBP; CALL 1F8B30
         auto &gp=this->gp;
+        if(native_platform_motion::Provider<State>::try_update(
+               *this,{gp[esi],gp[ebp],gp[edx],local(logic::local::displacement)})) {
+            kept.surface_entry=gp[ebx];kept.body_address=gp[ebp];
+            return;
+        }
         gp[ecx]=local(logic::local::displacement);put(0x1f892cu,gp[ecx]);put(0x1f892du,gp[edx]);gp[edi]=gp[ebp];
         direct(0x1f8930u,0x1f8b30u,8u,kept);
     }

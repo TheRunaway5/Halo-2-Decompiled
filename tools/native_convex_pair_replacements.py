@@ -61,9 +61,45 @@ HULL_PINS = (
     'e5779c8ed411532bc15334539a7814df2a584d81946b32d413bb5346d166e5c6',
     'cb782506d89e5292b91cf2af63c700e9db63fdb29726f7c9975645104dff802b',
 )
-SIMPLEX_PREFIX = '''
-    // BEGIN native simplex controller 30E930
-    const auto simplex_child = [](auto &state, std::uint32_t target, std::uint32_t site) {
+# The continuation shares the exact selected-image child dispatcher
+# with the ordinary entry. It is linked only for the admitted World file.
+PAIR_WORLD = '9555c06267c7d7c4ededc539dda324ab9fc5f782b2b4d9552e8889016356a29c'
+PAIR_CONTINUATION = '''
+#include "physics/runtime/native_tu15_swept_support_world.hpp"
+#include "physics/runtime/native_tu15_pair_simplex_continuation.hpp"
+#include "physics/runtime/native_tu15_frame_collection_entry.hpp"
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+namespace halo2::native_frame_hull_support {
+bool enter_world(State &parent, Ticket &ticket) {
+    auto route=[](auto &state, Word target, Word pc){dispatch(state,target,pc,false);};
+    return native_swept_support_world_detail::enter<ObservedWorldState>(parent,ticket,route);
+}
+}
+#include "physics/runtime/native_tu15_frame_wheel_member.hpp"
+namespace halo2::native_frame_vehicle_contact {
+void enter_member(physics_world_runtime_detail::WorldState &parent, const FirstMember &input) {
+    resume_member<ObservedWorldState>(parent,input,run_2295f0);
+}
+}
+namespace halo2::native_frame_simplex {
+void continue_pair(State &parent) {
+    resume_pair<ObservedWorldState>(parent, native_pair_simplex_child);
+}
+}
+namespace halo2::native_frame_collection {
+bool enter(State &parent, const Owner &owner, const Registers &gp, const Flags &flags, const Arguments &args) {
+    auto route=[](auto &state, Word target, Word pc){dispatch(state,target,pc,false);};
+    world::ChildShapeChildren children{[](auto &v){run_1f2db0(v);}, [](auto &v){run_1f16f0(v);},
+                                       [](auto &v){run_27f9f0(v);}, route};
+    world::AabbQueryChildren queries{[](auto &v){run_2e5bc0(v);}, [](auto &v){run_1f26b0(v);},
+                                     [](auto &v){run_1f2db0(v);}, route};
+    return run<ObservedWorldState>(parent,owner,gp,flags,args,route,[](auto &v){run_2e5e20(v);},children,queries);
+}
+}
+#endif
+'''
+SIMPLEX_CHILD = '''
+    static constexpr auto native_pair_simplex_child = [](auto &state, std::uint32_t target, std::uint32_t site) {
         switch(site) {
         case 0x30e96du:
         case 0x30e985u:
@@ -90,7 +126,10 @@ SIMPLEX_PREFIX = '''
         // parent adapter publishes the selected TU1.5 label before the call.
         dispatch(state,target,site-0x3af0u,false);
     };
-    if(halo2::native_simplex_source_owner_detail::bridge(s,simplex_child))return;
+'''
+SIMPLEX_PREFIX = '''
+    // BEGIN native simplex controller 30E930
+    if(halo2::native_simplex_source_owner_detail::bridge(s,native_pair_simplex_child))return;
     // END native simplex controller 30E930'''
 HULL_PREFIX = '''
     // BEGIN native simplex hull controller 30DE60
@@ -198,11 +237,16 @@ def reference(found, name):
     return text + '\n\n'
 
 
-def prefix(name):
+def prefix(name, linked=True):
     entry, _, _, _, children, _, bridge = OWNERS[name]
     lanes = ''.join(f',[](auto &v){{run_{child}(v);}}' for child in children)
     dispatch = (',[](auto &v,std::uint32_t target,std::uint32_t site){dispatch(v,target,site,false);}'
                 if OWNERS[name][3] else '')
+    if name == '2e14e0' and linked:
+        # Give the native swept caller the same two service routes as 2F8630.
+        # Its regular run_2f4bd0 route remains intact for every refusal.
+        services = ','.join(f'[](auto &v){{run_{child}(v);}}' for child in OWNERS['2f4bd0'][4])
+        dispatch += f',{DETAIL}::ClosestPointChildren{{{services}}}'
     return (f'\n    // BEGIN native convex pair {entry}\n'
             f'    if({DETAIL}::{bridge}(s,[](auto &v){{{reference_name(name)}(v);}}{lanes}{dispatch}))return;\n'
             f'    // END native convex pair {entry}')
@@ -229,6 +273,10 @@ def install_simplex(canonical, output):
             continue
         opening = current.start() + current[0].index('{') + 1
         output = output[:opening] + prefix + output[opening:]
+        if name == SIMPLEX:
+            output = output[:current.start()] + SIMPLEX_CHILD + output[current.start():]
+            if hashlib.sha256(canonical.encode()).hexdigest() == PAIR_WORLD:
+                output += PAIR_CONTINUATION
         installed.append(entry)
     if installed and SIMPLEX_INCLUDE not in output:
         output = SIMPLEX_INCLUDE + output
@@ -242,7 +290,8 @@ def install(canonical, output):
         if not admitted(canonical, name):
             continue
         current = body(output, name)
-        text = prefix(name)
+        text = prefix(name, linked=name != '2e14e0' or (
+            admitted(canonical, '2f4bd0') and prefix('2f4bd0') in output))
         if not current or text in current[0]:
             continue
         start = current[0].index('{') + 1

@@ -1,4 +1,5 @@
 #include "halo2/native_weapon_projectile_scene.hpp"
+#include "halo2/detail/local_presentation_adapters.hpp"
 #include "halo2/source_tag_metadata.hpp"
 #include "halo2/source_shadow.hpp"
 #include "halo2/source_object_colors.hpp"
@@ -50,7 +51,7 @@ struct NativeWeaponProjectileScene::Impl {
     std::map<std::uint32_t,std::vector<LensAttachment>> lens_banks;
     std::array<std::vector<SourceLightVolumeDraw>,4> light_draws;
     std::map<std::uint32_t,unsigned> light_materials;
-    const std::thread::id executor=std::this_thread::get_id();
+    detail::LocalPresentationAdapters::Owner executor;
     const std::shared_ptr<const int> identity=std::make_shared<const int>(0);
     std::uint64_t revision{};bool busy{};
     void own()const {if(std::this_thread::get_id()!=executor)throw FormatError("Projectile scene crossed its executor");}
@@ -328,6 +329,9 @@ NativeWeaponProjectileScene::NativeWeaponProjectileScene(const Cache &c,std::siz
     const CollisionWorld &world,std::span<const std::uint32_t> definitions,std::size_t capacity)
     :impl_(std::make_unique<Impl>(c,bsp,m,world,definitions,capacity)){}
 NativeWeaponProjectileScene::~NativeWeaponProjectileScene()=default;
+void NativeWeaponProjectileScene::attach_presentation(detail::LocalPresentationAdapters& adapters) {
+    adapters.attach(impl_->executor,impl_->busy);
+}
 bool NativeWeaponProjectileScene::Checkpoint::valid()const noexcept{return data_&&!data_->owner.expired()&&data_->executor==std::this_thread::get_id();}
 NativeWeaponProjectileScene::Checkpoint NativeWeaponProjectileScene::checkpoint()const {
     const auto &s=*impl_;s.own();if(s.busy)throw FormatError("Projectile checkpoint requires completed callbacks/draws");

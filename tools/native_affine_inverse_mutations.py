@@ -12,7 +12,7 @@ def qualify(scratch,output,fixture):
   'missing_position_scale':(core,'d.pz=mul(d.reciprocal,d.pz);','d.pz=d.pz;'),
   'reversed_nan_operand':(core,'mul(d.output_fx,d.px)','mul(d.px,d.output_fx)'),
   'unprotected_provider_fp':(frame,'scope->io(std::forward<Callback>(callback));','std::forward<Callback>(callback)();'),
-  'premature_push_commit':(frame,'Base::store(pc(0x144097u),address,s_.gp[7],[&]{s_.gp[4]=address;});','s_.gp[4]=address;Base::store(pc(0x144097u),address,s_.gp[7],[]{});'),
+  'premature_push_commit':(frame,'publish(pc(0x144097u),address,s_.gp[7],[&]{s_.gp[4]=address;});','s_.gp[4]=address;publish(pc(0x144097u),address,s_.gp[7],[]{});'),
   'lost_saved_destination':(frame,'s_.gp[7]=pop(cleared?0x1441b9u:0x1441aeu);','pop(cleared?0x1441b9u:0x1441aeu);'),
  }
  wrapper=project/'expect_rejection.py';wrapper.write_text('import json,subprocess,sys\nr=subprocess.run(sys.argv[1:],capture_output=True,text=True)\nprint(json.dumps(dict(rejected=r.returncode!=0,exit=r.returncode,diagnostic=(r.stdout+r.stderr)[-2000:])))\nsys.exit(0 if r.returncode else 1)\n')

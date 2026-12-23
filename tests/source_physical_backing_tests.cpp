@@ -1,4 +1,5 @@
 #include "halo2/source_runtime_host_physical_memory.hpp"
+#include "halo2/detail/source_model_writes.hpp"
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -52,6 +53,105 @@ void protection(){
   check(host_writable(native.value) && host_writable(native.value+4096),"Physical unprotection differs");
   std::cout<<"PASS actual physical/native address and page protection identity\n";
 }
+void model_writes_on_physical_pages(){
+  SourceRuntimeMemory bank;
+  SourceRuntimeHostPhysicalMemory first(bank),second(bank);
+  const auto a=first.allocate({0x2000,0x2f31000,0x2f32fff,4096,4});
+  const auto b=second.allocate({0x2000,0x2f35000,0x2f36fff,4096,4});
+  check(a==0x82f31000u && b==0x82f35000u,"Model physical allocation tokens differ");
+  SourceRuntimeWriteSerial serial(bank,SourceRuntimeWriteSerial::Visibility::CallBoundary);
+  const std::array word{std::byte{0x51},std::byte{0x42},std::byte{0x33},std::byte{0x24}};
+  const SourceRuntimeNativeWriteRange record{a+3,0xa5},crossing{b+0xffc,8};
+  // Orientation writes cover private stack residue and a physical pair
+  // of vectors. No part of the transaction may escape on a refused tail.
+  constexpr auto local=0x600e8000u;
+  bank.mount(local,std::vector<std::byte>(0x100),SourceRuntimeMemory::Access::ReadWrite,"scratch");
+  const std::array mixed{SourceRuntimeNativeWriteRange{local,0x44},record,crossing};
+  const auto check_mixed=[&](bool valid) {
+    const auto before=serial.load();
+    {
+      using Window=SourceRuntimeNativeWriteWindow;
+      Window window(bank,mixed,serial,{},Window::PinPhysicalPages{});
+      check(bool(window)==valid,"Mixed stack and physical window policy differs");
+      check(window.store(local,word)==valid && window.store(record.address,word)==valid &&
+            window.store(crossing.address+4,word)==valid,"Mixed permissions were split");
+      check(!window.store(local+0x42,word),"Mixed window crossed a checked extent");
+    }
+    check(serial.load()==before+(valid?3:0),"Mixed window store count differs");
+  };
+  check_mixed(true);
+  {
+    SourceRuntimeNativeWriteWindow ordinary(bank,std::span(&record,1),serial);
+    check(!ordinary,"An ordinary window bypassed physical protection");
+  }
+  const auto permitted=[&](SourceRuntimeNativeWriteRange range){
+    const auto before=serial.load();
+    const auto last=range.address+std::uint32_t(range.bytes)-4;
+    model_writes::Counts counts;
+    {
+      model_writes::Scope scope;
+      scope.borrow(bank,range,serial,nullptr,counts);
+      check(counts.windows==1 && !counts.refusals,"Writable physical model range refused");
+      check(scope.store(range.address,word) && scope.store(last,word),"Physical model write left its window");
+      check(bank.view(range.address,4)[0]==word[0] && bank.view(last,4)[3]==word[3],
+            "Native model writes did not reach live physical bytes");
+    }
+    check(counts.stores==2 && serial.load()==before+2,"Physical model store count differs");
+  };
+  const auto denied=[&](SourceRuntimeNativeWriteRange range){
+    const auto before=serial.load();
+    model_writes::Counts counts;
+    model_writes::Scope scope;
+    scope.borrow(bank,range,serial,nullptr,counts);
+    check(counts.refusals==1 && !counts.windows,"Unsafe physical model range admitted");
+    check(!scope.store(range.address,word) && serial.load()==before,"Refused model range performed a write");
+  };
+  permitted(record);
+  permitted(crossing);
+  denied({a+0x1ffc,8}); // An owned first word cannot authorize an unbacked tail.
+  second.protect(b+0x1000,1,2);
+  check_mixed(false);
+  denied(crossing);
+  denied({b+0x1000,4});
+  permitted(record);
+  second.protect(b+0x1000,1,4);
+  first.protect(a,1,2);
+  check_mixed(false);
+  denied(record);
+  permitted(crossing);
+  first.protect(a,1,4);
+  check_mixed(true);
+  permitted(record);
+
+  // Neither a third-party observer nor an unrelated guard may be bypassed
+  // by physical admission. Only the ordinary fallback should call it.
+  unsigned calls{};
+  const auto callback=[&](std::uint32_t at,std::size_t n){
+    check(at==record.address && n==word.size(),"Physical admission invoked a callback for the whole range");
+    ++calls;
+  };
+  const auto fallback=[&]{
+    const auto before=serial.load();
+    calls=0;
+    denied(record);
+    check(!calls,"Refused model borrow invoked an ordinary callback");
+    bank.write(record.address,word);
+    check(calls==1 && serial.load()==before+1,"Physical fallback lost a callback or write");
+  };
+  source_runtime_register_write_observer(bank,&calls,callback);
+  fallback();
+  source_runtime_unregister_write_observer(bank,&calls);
+  source_runtime_register_write_guard(bank,&calls,callback);
+  fallback();
+  source_runtime_unregister_write_guard(bank,&calls);
+  {
+    SourceRuntimeWriteSerial every_store(bank);
+    check_mixed(false);
+    denied(record);
+  }
+  permitted(record);
+  std::cout<<"PASS checked physical model windows, multiple owners, protection and observer fallback\n";
+}
 }
 int main(int argc,char **argv)try{
   std::cout<<std::unitbuf;
@@ -59,6 +159,10 @@ int main(int argc,char **argv)try{
   return 77;
 #endif
   check(argc==2,"Select large or protection physical backing case");
-  if(std::string_view(argv[1])=="large")large();else{check(std::string_view(argv[1])=="protection","Unknown physical backing case");protection();}
+  if(std::string_view(argv[1])=="large")large();else{
+    check(std::string_view(argv[1])=="protection","Unknown physical backing case");
+    protection();
+    model_writes_on_physical_pages();
+  }
   return 0;
 }catch(const std::exception &error){std::cerr<<error.what()<<'\n';return 1;}

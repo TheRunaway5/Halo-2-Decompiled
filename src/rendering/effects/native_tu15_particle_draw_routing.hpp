@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/native_tu15_small_queries_common.hpp"
+#include "gameplay/objects/native_tu15_indexed_gate_transfer.hpp"
 
 namespace halo2::native_particle_draw_routing_detail {
 using native_object_tick_detail::Trace;
@@ -34,18 +35,22 @@ struct Frame : Port<State> {
         auto &gp = this->gp;
         auto &flags = this->flags;
         const auto cluster = this->read(0x17756au, gp[ebp] + 0x20u, 2);
-        gp[edx] = static_cast<std::uint32_t>(static_cast<std::int16_t>(cluster));
-        this->call(0x17756eu, 0x177573u, 0x3eb10u, [&](State &state) {
-            try {
-                query(state);
-            } catch (...) {
-                gp = state.gp;
-                flags = state.flags;
-                throw;
-            }
-        });
+        const auto datum = static_cast<std::uint32_t>(static_cast<std::int16_t>(cluster));
+        const auto direct = native_indexed_gate_transfer::attempt<0x17756eu>(*this, datum);
+        if (!direct.admitted) {
+            gp[edx] = datum;
+            this->call(0x17756eu, 0x177573u, 0x3eb10u, [&](State &state) {
+                try {
+                    query(state);
+                } catch (...) {
+                    gp = state.gp;
+                    flags = state.flags;
+                    throw;
+                }
+            });
+        }
         this->test8(gp[eax]);
-        const bool query_visible = !flags.zf;
+        const bool query_visible = direct.admitted ? direct.matched : !flags.zf;
         if (!query_visible) {
             gp[ecx] = flags.logic(0, 4);
             gp[ecx] = this->read(0x177579u, gp[ebp] + 0xcu, 2);

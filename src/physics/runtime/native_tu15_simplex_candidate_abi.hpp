@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <cstdlib>
+#include <type_traits>
 #include "halo2/native_tu15_simplex_candidate_kernel.hpp"
 #include "physics/runtime/native_tu15_host_fp_io.hpp"
 #include "physics/runtime/native_tu15_simplex_direction_abi.hpp"
@@ -29,16 +30,21 @@ template<class State>std::uint32_t shift4(State&s,std::uint32_t value){
 }
 // Private/unbound continuation. This does not own or fabricate a shape virtual
 // support call. State is the true input resumed by that actual child.
-template<class State,class Before=Noop,bool Retained=false>struct Access {
+template<class State,class Before=Noop,bool Retained=false,class Resident=void>struct Access {
     State&s;native_raw_x87_detail::Scope<State>* fp;Before before{};
     std::uint32_t last_branch{};
     const bool direct_reads=Retained && !reference_candidate_read_scope();
+    // Only the frame owner can provide a complete checked candidate span
+    // and callback-free output window. Ordinary and traced access retain
+    // the original instruction, score reload and interruption boundaries.
+    Resident *resident{};
     template<class Callback>void io(Callback&& callback){
         if constexpr(Retained)native_host_fp_io_detail::preserve(std::forward<Callback>(callback));
         else fp->io(std::forward<Callback>(callback));
     }
     template<class Value,class Fallback>
     Value read_operand(std::uint32_t address,Fallback&& fallback) {
+        if constexpr(!std::is_void_v<Resident>)return resident->template get<Value>(address);
         Value value;
         if constexpr(Retained) {
             // Same ordinary page authority used by physics_step_detail::r/v.
@@ -73,6 +79,7 @@ template<class State,class Before=Noop,bool Retained=false>struct Access {
         }
     }
     void at(std::uint32_t pc){
+        if constexpr(!std::is_void_v<Resident>)return;
         if(s.instruction_cursor&&s.instruction_cursor->position)*s.instruction_cursor->position=pc;
         if constexpr(Retained && native_raw_x87_detail::silent_hook<Before>) {
             if(direct_reads)return;
@@ -112,6 +119,7 @@ template<class State,class Before=Noop,bool Retained=false>struct Access {
         last_branch=second(d)?0x30f37bu:first_pc(d,0x30ef0fu);
     }
     void bytes(std::uint32_t pc,std::uint32_t address,std::uint32_t value){
+        if constexpr(!std::is_void_v<Resident>)return resident->put(address,value);
         if constexpr(Retained)io([&]{physics_step_detail::w(s.memory,s.observe,pc,address,4u,value);});
         else{
             std::array<std::byte,4>written{};std::memcpy(written.data(),&value,4);
@@ -151,14 +159,18 @@ template<class State,class Before=Noop,bool Retained=false>struct Access {
             at(site);
             return read_operand<std::uint32_t>(address,[&]{return physics_step_detail::r(s.memory,address,4);});
         };
+        const auto score=[&](const auto &a,const auto &b){
+            if constexpr(!std::is_void_v<Resident>)return native_tu15_simplex_scalar_bits(d.sum);
+            else return read(pc(a,b),score_address(d));
+        };
         if constexpr(Retained)s.require_x87();
-        auto bits=read(pc(first_load,second_load),score_address(d));
+        auto bits=score(first_load,second_load);
         if constexpr(Retained){
             s.fp.push(physics_step_detail::ext(physics_step_detail::f(bits)));s.fp.st(0)=std::fabs(s.fp.st(0));
         }else{
             fp->require_capacity(1u);asm volatile("flds %0;fabs"::"m"(bits):"memory","st");
         }
-        bits=read(pc(first_multiply,second_multiply),score_address(d));
+        bits=score(first_multiply,second_multiply);
         if constexpr(Retained)s.fp.st(0)=physics_step_detail::mul(s.fp.st(0),physics_step_detail::ext(physics_step_detail::f(bits)));
         else asm volatile("fmuls %0"::"m"(bits):"memory","st");
         bits=read(pc(first_compare,second_compare),s.gp[4]+0x10u);

@@ -7,7 +7,10 @@ namespace halo2::path_tracing {
 enum class SurfaceFamily : std::uint32_t {None=0,TerrainBlend=1,LeafDetail=2,LeafDetailPerVertex=3,
     BumpLeafCoverage=4,BumpLeafCoveragePerVertex=5,OpaqueDetail=6,TerrainBlendThreeStage=7,
     TextureDetail=8,TextureTwoChangeColor=9,TextureFourChangeColor=10,DynamicDetail=11,
-    DynamicOneChangeColor=12,TextureHonorGuard=13,TextureAlphaTest=14};
+    DynamicOneChangeColor=12,TextureHonorGuard=13,TextureAlphaTest=14,DynamicBumpCutout=15,DefaultBumpCutout=16};
+inline constexpr bool bump_gloss_cutout(SurfaceFamily family) {
+    return family==SurfaceFamily::DynamicBumpCutout || family==SurfaceFamily::DefaultBumpCutout;
+}
 inline constexpr std::uint32_t surface_flag=64u,surface_magic=0x53525448u,surface_record_words=52u;
 // The complete texture program's output alpha masks the environment pass.
 inline constexpr std::uint32_t destination_alpha_flag=2048u;
@@ -106,6 +109,24 @@ inline constexpr std::array<std::uint32_t,60> dynamic_detail{
 inline constexpr auto dynamic_detail_vertex_alpha=[] {
     auto words=dynamic_detail;words[5]=0x14200000;return words;
 }();
+// Cairo's medals and pins. Both lighting bodies keep T2.a in r0.a
+// until the final mux selects the hole constant or the scaled T0 gloss.
+// The default body's stage 3 first multiplies T0.a by T1.a.
+inline constexpr auto dynamic_bump_cutout=[] {
+    auto w=dynamic_detail;
+    w[0]=0x1a201120;w[1]=0x0c204a20;w[6]=0x1d185920;w[7]=0x11201812;w[9]=0x1a80;
+    w[26]=0xcb;w[27]=0x4a;w[32]=0x100d9;w[33]=0x4a00;w[37]=0x14013402;
+    return w;
+}();
+inline constexpr auto dynamic_bump_cutout_vertex_alpha=[] {
+    auto w=dynamic_bump_cutout;w[5]=0x14200000;return w;
+}();
+inline constexpr std::array<std::uint32_t,60> default_bump_cutout{
+    0,0x1a200000,0,0x18190000,0x11201812,0,0,0,0xc,0x1a80,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0xc0,0,0x80,0x4a00,0,0,0,
+    0x4a4b4a45,0x0c010d02,0x0c120809,0,0x0c080108,0,0,0,0,0,0,
+    0x30cd,0xc00,0x120d8,0,0x10c00,0,0,0,0x11105,0x18421,0,0,0,0,0};
 // Implementation 3 uses the same UV vertex body with fixed default lighting.
 // It adds twice C0.rgb (word 14) to the lighting multiplier after the
 // clamped 2*T0*T1 albedo stage. Its alpha still depends on the removed light.
@@ -222,6 +243,10 @@ inline std::array<std::uint32_t,4> surface_constants(const std::array<std::uint3
     if(family==SurfaceFamily::TextureFourChangeColor)return {w[11],w[12],w[13],w[14]};
     if(family==SurfaceFamily::TextureHonorGuard)return {w[11]&0xff000000u,0,0,0};
     if(family==SurfaceFamily::TextureAlphaTest)return {w[10]&0xff000000u,w[11]&0xff000000u,0,0};
+    if(bump_gloss_cutout(family)) {
+        const unsigned last=family==SurfaceFamily::DefaultBumpCutout?4u:7u;
+        return {w[18+last]&0xff000000u,w[10+last]&0xff000000u,0,0};
+    }
     if(family==SurfaceFamily::BumpLeafCoverage)return {w[13],w[22],w[43],w[44]};
     if(family==SurfaceFamily::BumpLeafCoveragePerVertex)return {w[15],w[17],w[43],w[44]};
     return {w[13],w[21],w[43],w[44]};
@@ -252,10 +277,10 @@ inline std::optional<SurfaceSource> qualified_surface(const Material& material) 
             (stages==1 || ((material.forward_program.words[10]&0xffffffu)==0xff0000u &&
                           (material.forward_program.words[18]&0xffffffu)==0x00ff00u));
     };
-    // Dervish's clamped texture pass has the same complete RGBA combiner
+    // The clamped texture passes use the same complete RGBA combiner
     // and c18/c19 coordinates. Keep its per-stage sampler addressing intact.
     if(texture_family("default_texture",1) ||
-       (texture_family("default_texture_clamped",1) && arbiter_finish(character_finish(material.name)) &&
+       (texture_family("default_texture_clamped",1) && cinematic_clamped_texture(material.name) &&
         !material.forward_raster.alpha_test && material.texture_states[0].address_u==3 &&
         material.texture_states[0].address_v==3)) {
         out.family=SurfaceFamily::TextureDetail;out.stages=3;
@@ -265,7 +290,7 @@ inline std::optional<SurfaceSource> qualified_surface(const Material& material) 
         out.family=SurfaceFamily::TextureFourChangeColor;out.stages=11;
     } else if(uv->family==UnlitUvFamily::Texture && material.forward_raster.alpha_test &&
               pass.name=="shaders\\shader_passes\\texture_mapping\\default_texture_zwrite_alphatest" &&
-              material.name=="objects\\characters\\dervish\\shaders\\dervish_teeth" && character_pbr_enabled() &&
+              cinematic_cutout(material.name) &&
               surface_detail::controls(material.forward_program,surface_detail::texture_alpha_test)) {
         out.family=SurfaceFamily::TextureAlphaTest;out.stages=15;
     } else if(uv->family==UnlitUvFamily::Texture && !material.forward_raster.alpha_test &&
@@ -277,6 +302,28 @@ inline std::optional<SurfaceSource> qualified_surface(const Material& material) 
             if(binding.stage!=stage || binding.parameter!=stage || binding.external)return {};
         }
         out.family=SurfaceFamily::TextureHonorGuard;out.stages=15;
+    } else if(uv->family==UnlitUvFamily::DynamicDetail && material.forward_raster.alpha_test &&
+              material.forward_raster.alpha_function==0x201 && material.forward_raster.alpha_reference==255 &&
+              material.template_name=="shaders\\shader_templates\\opaque\\tex_bump_alpha_test_single_pass" &&
+              pass.name=="shaders\\shader_passes\\lightmap\\lightmap_tex_detail_alpha_test" &&
+              !material.accumulation_texture && !surface_detail::uses_destination_alpha(material) &&
+              (material.name=="objects\\characters\\lord_hood\\shaders\\medals_lord_hood" ||
+               material.name=="objects\\characters\\marine\\shaders\\marine_medals" ||
+               material.name=="objects\\characters\\miranda\\shaders\\medals_miranda" ||
+               material.name=="objects\\characters\\miranda\\shaders\\pins_miranda")) {
+        if(pass.textures.size()!=4)return {};
+        constexpr unsigned parameters[]{1,2,0,255};
+        for(unsigned i=0;i<4;++i) {
+            const auto& t=pass.textures[i];
+            if(t.stage!=i || t.parameter!=parameters[i] || t.external!=(i==3) || t.flags)return {};
+        }
+        if(pass.implementation==3 && surface_detail::controls(material.forward_program,surface_detail::default_bump_cutout))
+            out.default_object_ambient=true;
+        else if(pass.implementation!=2 ||
+                !(surface_detail::controls(material.forward_program,surface_detail::dynamic_bump_cutout) ||
+                  surface_detail::controls(material.forward_program,surface_detail::dynamic_bump_cutout_vertex_alpha)))return {};
+        out.family=out.default_object_ambient?SurfaceFamily::DefaultBumpCutout:SurfaceFamily::DynamicBumpCutout;
+        out.stages=7;
     } else if(qualified_opaque_detail(material)) {
         out.family=SurfaceFamily::OpaqueDetail;out.stages=3;
     } else if(uv->family==UnlitUvFamily::DynamicDetail &&
@@ -379,6 +426,11 @@ inline ShaderVector surface_color(SurfaceFamily family,const std::array<std::uin
             result[c]=sat(base*tint);
         }
         result[3]=sat(std::max(samples[0][3],0.f)*std::max(samples[1][3],0.f));
+    } else if(bump_gloss_cutout(family)) {
+        for(unsigned c=0;c<3;++c)result[c]=sat(2.f*std::max(samples[0][c],0.f)*std::max(samples[1][c],0.f));
+        float gloss=std::max(samples[0][3],0.f);
+        if(family==SurfaceFamily::DefaultBumpCutout)gloss=sat(gloss*std::max(samples[1][3],0.f));
+        result[3]=samples[2][3]>=.5f?sat(gloss*surface_detail::argb(colors[0])[3]):surface_detail::argb(colors[1])[3];
     } else if(family==SurfaceFamily::TextureAlphaTest) {
         for(unsigned c=0;c<3;++c)result[c]=sat(2.f*std::max(samples[0][c],0.f)*std::max(samples[1][c],0.f));
         const auto alpha=[&](unsigned stage){return std::max(samples[stage][3],0.f);};

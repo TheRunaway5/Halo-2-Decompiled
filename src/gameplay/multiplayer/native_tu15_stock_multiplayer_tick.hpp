@@ -1,5 +1,8 @@
 #pragma once
 
+#include "physics/runtime/native_tu15_frame_player_walk.hpp"
+#include "physics/runtime/native_tu15_frame_noop_ret0.hpp"
+#include "physics/runtime/native_tu15_frame_noop_ret4.hpp"
 #include "halo2/source_gameplay_fade_phase_tu15.hpp"
 #include "halo2/source_player_status_phase_tu15.hpp"
 #include "physics/runtime/native_tu15_object_tick.hpp"
@@ -49,6 +52,27 @@ class Tick {
         state_.push(site, value);
     }
     void call(std::uint32_t site, std::uint32_t continuation, std::uint32_t target) {
+        if (target == 0x2e4d60u) {
+            if constexpr (std::is_convertible_v<decltype(&state_), native_frame_noop_ret4::State *>) {
+                if (const auto *provider = native_frame_noop_ret4::Provider::current; provider && cursor_) {
+                    const native_frame_noop_ret4::Flags fl{
+                        flags_.cf, flags_.pf, flags_.af, flags_.zf, flags_.sf, flags_.of};
+                    if (provider->invoke(provider->context, state_,
+                            {gp_, fl, const_cast<std::uint32_t *>(cursor_), site, continuation}))
+                        return;
+                }
+            }
+        } else if (target == 0x31d400u) {
+            if constexpr (std::is_convertible_v<decltype(&state_), native_frame_noop_ret0::State *>) {
+                if (const auto *provider = native_frame_noop_ret0::Provider::current; provider && cursor_) {
+                    const native_frame_noop_ret0::Flags fl{
+                        flags_.cf, flags_.pf, flags_.af, flags_.zf, flags_.sf, flags_.of};
+                    if (provider->invoke(provider->context, state_,
+                            {gp_, fl, const_cast<std::uint32_t *>(cursor_), site, continuation}))
+                        return;
+                }
+            }
+        }
         push(site, continuation);
         child_(state_, target, site);
     }
@@ -62,7 +86,8 @@ class Tick {
     }
     bool next_player(std::uint32_t site, std::uint32_t continuation) {
         gp_[esi] = gp_[esp] + player_iterator;
-        call(site, continuation, 0x1a8e50u);
+        if (!native_frame_player_walk::advance(state_, gp_, flags_, cursor_, site, 0x1a8e50u))
+            call(site, continuation, 0x1a8e50u);
         return flags_.logic(low_byte(gp_[eax]), 1) != 0;
     }
 

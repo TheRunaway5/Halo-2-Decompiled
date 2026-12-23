@@ -119,7 +119,8 @@ template<class Memory,class Frame> Exit update(Memory &memory,Frame &frame,Kept 
         memory.store16(cluster_store,at(kept.effect_address,effect::cluster),cluster);
     }
     // The markers and the node.
-    const auto flags=frame.flags_word(memory.load16(flags_load,at(kept.effect_address,effect::flags)));
+    frame.clear_flags_word();
+    const auto flags=memory.load16(flags_load,at(kept.effect_address,effect::flags));
     if(frame.following(flags)) {
         memory.load32(marker_owner,at(kept.effect_address,effect::owner));
         bool restart_or_retire=true;
@@ -127,14 +128,16 @@ template<class Memory,class Frame> Exit update(Memory &memory,Frame &frame,Kept 
             const auto first=memory.load32(first_marker_load,at(kept.effect_address,effect::first_marker));
             bool placed=true;
             if(frame.named(first)) {
-                frame.first_output(kept.effect_address);
-                memory.load32(first_marker_owner,at(kept.effect_address,effect::owner));
-                placed=frame.marked(kept,true);
+                if(!frame.direct_first(kept,first,placed)) {
+                    frame.first_output(kept.effect_address);
+                    memory.load32(first_marker_owner,at(kept.effect_address,effect::owner));
+                    placed=frame.marked(kept,true);
+                }
             }
             kept.placed=frame.placing(placed);
-            memory.load32(second_marker_load,at(kept.effect_address,effect::second_marker));
-            memory.load32(second_marker_owner,at(kept.effect_address,effect::owner));
-            frame.second_output(kept);
+            const auto second=memory.load32(second_marker_load,at(kept.effect_address,effect::second_marker));
+            const auto target=memory.load32(second_marker_owner,at(kept.effect_address,effect::owner));
+            frame.second_output(kept,second,target);
             const auto node=memory.load16(node_load,at(kept.effect_address,effect::node));
             if(frame.noded(node)) {
                 frame.node_index(node);

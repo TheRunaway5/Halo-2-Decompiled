@@ -1,5 +1,6 @@
 #include "halo2/physics_live_world_tu15.hpp"
 #include "halo2/menu_world_source_geometry.hpp"
+#include "halo2/render_program.hpp"
 #include "halo2/source_tag_metadata.hpp"
 #include "halo2/source_game_variant.hpp"
 #include "halo2/source_object_draw_collector.hpp"
@@ -100,7 +101,11 @@ int main(int argc,char**argv)try {
         const auto position=cache.spawns().at(0).position;
         const auto warmup=world.create_biped(biped->datum,position,{1,0,0});
         world.begin_model_frame();
+        if(world.has_rendered_world_nodes(warmup))throw FormatError("Unbuilt WORLD pose was admitted");
         (void)world.build_world_model(warmup,0,1,false,10.f,1.f);
+        if(!world.rendered_world_nodes(warmup) || !world.has_rendered_world_nodes(warmup) ||
+           world.has_rendered_world_nodes(warmup^0x10000u))
+            throw FormatError("Warmup WORLD pose lost its current full-datum publication");
         // The first real builder loads the location's lightmap resources using
         // native cache-sector I/O. Compare a different freshly born owner with
         // these actually resident resources; no completion or sample is given.
@@ -118,6 +123,8 @@ int main(int argc,char**argv)try {
         if(!admitted.object(object) || !admitted.object(warmup))
             throw FormatError("live receiver query lost a genuinely registered biped");
         world.begin_model_frame();
+        if(world.rendered_world_nodes(warmup) || world.has_rendered_world_nodes(warmup))
+            throw FormatError("Previous-frame WORLD pose remained published");
         for(unsigned view=0;view<4;++view) {
             const auto players=view+1;
             const auto metric=std::array{10.f,0.f,30.f,1.f}[view];
@@ -196,6 +203,8 @@ int main(int argc,char**argv)try {
         rejected=false;try{world.build_world_model(object^0x10000u,0,1,false,10.f,1.f);}catch(const FormatError&){rejected=true;}
         if(!rejected)throw FormatError("model builder accepted a stale full object handle");
         world.begin_model_frame();
+        if(world.rendered_world_nodes(object) || world.rendered_world_nodes(warmup))
+            throw FormatError("Retained WORLD storage leaked a stale pose or retired owner");
         auto receivers=admitted;
         SourceLiveModelDrawContextTu15 view;view.entry.mode=view.draw.draw.mode=1;
         view.entry.eye={position.x-4.f,position.y,position.z};view.forward={1,0,0};
@@ -361,7 +370,7 @@ int main(int argc,char**argv)try {
         main_visible.groups.push_back(camera);main_visible.frustums.push_back(camera.full_frustum);
         for(auto& cluster:main_visible.clusters)cluster.counts[0]=1;
         SourceLiveModelBaseSelectionTu15 base_selection;
-        std::vector<SourceLiveModelBaseDrawTu15> base_draws;
+        std::vector<SourceLiveModelBaseDrawTu15> base_draws,compact_draws;
         std::map<std::uint32_t,std::vector<Transform>> main_render_nodes;
         unsigned main_copies=0;
         auto main_context=view;
@@ -377,6 +386,43 @@ int main(int argc,char**argv)try {
         SourceEffectLightModelViewTu15 objects{world,world.admit_render_objects(main_visible,main_input),main_context,fog};
         objects.main_draws=[&](const auto& state){
             ++main_copies;base_draws=base_selection.copy(world,state);
+            using Retention=SourceLiveModelBaseSelectionTu15::GeometryRetention;
+            compact_draws=base_selection.copy(world,state,{},Retention::selected_palette);
+            if(compact_draws.size()!=base_draws.size())
+                throw FormatError("Compact main snapshot changed draw count");
+            const auto same_bytes=[](const auto& a,const auto& b) {
+                return std::ranges::equal(std::as_bytes(std::span(a)),std::as_bytes(std::span(b)));
+            };
+            for(std::size_t n=0;n<base_draws.size();++n) {
+                const auto& a=base_draws[n];const auto& b=compact_draws[n];
+                if(a.unit.words!=b.unit.words || a.ordinal!=b.ordinal || a.lod!=b.lod ||
+                   a.lighting_class!=b.lighting_class || a.coverage!=b.coverage ||
+                   a.override_slot!=b.override_slot || a.shader_override!=b.shader_override ||
+                   a.object!=b.object || a.definition!=b.definition || a.object_flags!=b.object_flags ||
+                   a.lighting_metadata!=b.lighting_metadata || a.color_count!=b.color_count ||
+                   a.packed_colors!=b.packed_colors || std::memcmp(&a.lighting,&b.lighting,sizeof(a.lighting)) ||
+                   std::memcmp(&a.sphere,&b.sphere,sizeof(a.sphere)) || !same_bytes(a.palette_rows,b.palette_rows))
+                    throw FormatError("Compact main snapshot changed draw order, inputs or c50 bytes");
+                if(bool(a.prt_bank)!=bool(b.prt_bank) || (a.prt_bank &&
+                   (a.prt_bank->first_constant!=b.prt_bank->first_constant ||
+                    a.prt_bank->prt_inputs!=b.prt_bank->prt_inputs || a.prt_bank->camera_inputs!=b.prt_bank->camera_inputs ||
+                    !same_bytes(a.prt_bank->constants,b.prt_bank->constants))))
+                    throw FormatError("Compact main snapshot changed PRT constants");
+                if(b.geometry.geometry.resident || !b.geometry.geometry.parts.empty() || !b.geometry.materials.empty() ||
+                   !b.geometry.palette.regions.empty() || !b.geometry.palette.matrices.empty())
+                    throw FormatError("Compact main snapshot retained unused command geometry");
+            }
+            if(main_copies==1 && !base_draws.empty()) {
+                auto stale=state;
+                stale.units.at(base_draws.front().ordinal).words[2]=0xffffffffu;
+                const auto failure=[&](Retention retention) {
+                    try{(void)base_selection.copy(world,stale,{},retention);}
+                    catch(const FormatError& error){return std::string(error.what());}
+                    throw FormatError("Main snapshot accepted a missing palette token");
+                };
+                if(failure(Retention::selected_palette)!=failure(Retention::complete))
+                    throw FormatError("Compact main snapshot changed the resource failure");
+            }
         };
         world.begin_model_frame();
         world.begin_model_view();
@@ -414,6 +460,13 @@ int main(int argc,char**argv)try {
             auto vertices=source_live_model_base_vertices_tu15(owner,biped->datum,model->datum,selection,
                 base_lods,base_shaders,main_render_nodes.at(owner),shader_view);
             if(!vertices || vertices->empty())throw FormatError("actual original biped main selection produced no owned CPU base");
+            std::vector<SourceLiveModelBaseDrawTu15> compact_owner;
+            for(const auto& draw:compact_draws)if(draw.object==owner)compact_owner.push_back(draw);
+            const auto compact_vertices=source_live_model_base_vertices_tu15(owner,biped->datum,model->datum,compact_owner,
+                base_lods,base_shaders,main_render_nodes.at(owner),shader_view);
+            if(!compact_vertices || vertices->size()!=compact_vertices->size() ||
+               std::memcmp(vertices->data(),compact_vertices->data(),vertices->size()*sizeof(Vertex)))
+                throw FormatError("Compact main snapshot changed the ordered selected vertex bank");
             owned_bases.emplace(owner,std::move(*vertices));
             auto overridden=selection;overridden.back().override_slot=0;
             if(source_live_model_base_vertices_tu15(owner,biped->datum,model->datum,overridden,
@@ -459,7 +512,10 @@ int main(int argc,char**argv)try {
         // A frame with no receivers still completes the same base handoff.
         // It cannot rely on an explosion to select ordinary model geometry.
         const auto lit_base=base_draws;
-        for(const auto& draw:lit_base) {
+        for(std::size_t n=0;n<lit_base.size();++n) {
+            const auto& draw=lit_base[n];
+            if(!source_live_model_base_matches_tu15(compact_draws.at(n),world,draw.unit))
+                throw FormatError("Compact palette lost the main selection after a secondary light query");
             auto parts=draw.geometry.geometry.parts;
             const auto rows=source_live_shadow_model_palette_tu15(world.memory(),draw.unit,parts);
             if(rows.size()!=draw.palette_rows.size() || rows.empty() ||

@@ -1,5 +1,6 @@
 #include "rendering/models/native_tu15_prt_helpers.hpp"
 #include "rendering/models/native_tu15_prt_projection.hpp"
+#include "rendering/models/native_tu15_prt_projection_reuse.hpp"
 #include "rendering/models/native_tu15_prt_matrix_inverse.hpp"
 #include "rendering/models/native_tu15_prt_matrix_vector.hpp"
 #include "rendering/models/native_tu15_prt_basis.hpp"
@@ -50,7 +51,111 @@ public:
     void write(std::uint32_t address, std::span<const std::byte> bytes) override {
         std::ranges::copy(bytes, view(address, bytes.size()).begin());
     }
+    std::optional<std::span<const std::byte>> try_read_view(std::uint32_t at,std::size_t n)const noexcept override {
+        for(unsigned i=0;i<banks.size();++i)if(at>=bases[i] && at-bases[i]<sizes[i] && n<=sizes[i]-(at-bases[i]))
+            return std::span(banks[i]).subspan(at-bases[i],n);
+        return std::nullopt;
+    }
+    std::optional<std::span<const std::byte>> try_write_extent(std::uint32_t at,std::size_t n)const noexcept override {
+        return try_read_view(at,n);
+    }
 };
+void check_projection_reuse() {
+    using namespace prt_projection_detail;
+    Memory control,live;
+    control.publish_pages();live.publish_pages();
+    auto cache=std::make_unique<ProjectionCache>();
+    auto caller=Caller{0x46a084u,0x61000f81u,0x62000810u,7,6,5,4};
+    constexpr std::array<std::uint16_t,3> shape{3,10,4};
+    live.write(caller.descriptor,std::as_bytes(std::span(shape)));
+    constexpr std::array<std::uint32_t,4> args{0x62000900u,0x62000940u,0x62000980u,0x449010u};
+    live.write(caller.stack+4,std::as_bytes(std::span(args)));
+    unsigned seed=34719;
+    const auto fill=[&](std::uint32_t at,unsigned count) {
+        for(unsigned i=0;i<count;++i) {
+            seed=1664525u*seed+1013904223u;
+            store(live,at+4*i,(seed&0x807fffffu)|0x3f000000u,4,0,{});
+        }
+    };
+    fill(caller.source,1350);
+    for(unsigned i=0;i<3;++i)fill(args[i],9);
+    fill(args[3],160); // The fourth lane of each main row is retained.
+    fill(caller.stack-0x54,21);
+    struct Window {
+        Memory& memory;
+        std::vector<std::pair<std::uint32_t,std::uint32_t>> events;
+        bool available=true;
+        bool covers(std::uint32_t,std::size_t) const {return available;}
+        void put(std::uint32_t at,std::uint32_t value) {
+            events.emplace_back(at,value);
+            store(memory,at,value,4,0,{});
+        }
+    } window{live,{}};
+    const auto saved=_mm_getcsr();
+    _mm_setcsr(0x1f80);
+    const auto compare=[&](bool hit) {
+        for(unsigned i=0;i<live.banks.size();++i)std::ranges::copy(live.banks[i],control.banks[i].begin());
+        const auto before=_mm_getcsr();
+        decltype(window.events) expected;
+        const auto reference=project(control,caller,[&](const auto& event){
+            std::uint32_t value;
+            std::memcpy(&value,event.written.data(),4);
+            expected.emplace_back(event.address,value);
+        });
+        const auto after=_mm_getcsr();
+        _mm_setcsr(before);
+        window.events.clear();
+        const auto hits=cache->hits;
+        Projection result;
+        if(!cache->try_project(live,caller,window,result) || _mm_getcsr()!=after ||
+            cache->hits!=hits+hit || control.banks!=live.banks || expected!=window.events ||
+            reference.last_scalar!=result.last_scalar || reference.last_rows!=result.last_rows ||
+            reference.last_source!=result.last_source || !result.projected ||
+            std::memcmp(&reference.last_dot,&result.last_dot,sizeof(Dot9)))
+            throw std::runtime_error("Retained PRT projection differs from native 23C80");
+    };
+    compare(false);
+    caller.saved_di^=0x80000001u;
+    fill(args[3],160);
+    compare(true);
+    live.view(caller.source+5399,1)[0]^=std::byte{1};
+    compare(false);
+    for(unsigned i=0;i<3;++i) {
+        live.view(args[i]+35,1)[0]^=std::byte{1};
+        compare(false);
+    }
+    compare(true);
+    _mm_setcsr(0x1f80u); // Cannot attribute an inherited precision flag.
+    compare(false);
+    _mm_setcsr(0x1f80u);
+    compare(true);
+    if(!cache->flag_replays)throw std::runtime_error("PRT did not replay proven arithmetic flags");
+    // The same section and first channel can serve alternating transforms.
+    live.view(args[1]+24,1)[0]^=std::byte{1};
+    compare(false);
+    live.view(args[1]+24,1)[0]^=std::byte{1};
+    compare(true);
+    _mm_setcsr(0x3fbfu);
+    compare(false);
+    compare(true);
+    const auto reject=[&]{
+        const auto before=live.banks;
+        window.events.clear();
+        Projection ignored;
+        if(cache->try_project(live,caller,window,ignored) || live.banks!=before || !window.events.empty())
+            throw std::runtime_error("PRT cache failed to decline before first write");
+    };
+    window.available=false;reject();window.available=true;
+    _mm_setcsr(0x1f00u);reject();_mm_setcsr(0x1f80u);
+    for(auto output:{caller.source,caller.descriptor,args[0],caller.stack-4u,0x449fffu}) {
+        store(live,caller.stack+16,output,4,0,{});
+        reject();
+    }
+    store(live,caller.stack+16,args[3],4,0,{});
+    store(live,caller.descriptor,2,2,0,{});
+    reject();
+    _mm_setcsr(saved);
+}
 void check_projection_reads() {
     Memory memory;
     constexpr auto left = 0x61000003u, right = 0x62000fdcu, split = 0x61000fe0u;
@@ -106,6 +211,7 @@ void emit(const std::vector<std::byte>& bytes) {
 }
 int main() try {
     check_projection_reads();
+    check_projection_reuse();
     while (std::cin.peek() != std::char_traits<char>::eof()) {
         const auto entry = word();
         SourcePhysicsWorldRuntimeAbi abi{};

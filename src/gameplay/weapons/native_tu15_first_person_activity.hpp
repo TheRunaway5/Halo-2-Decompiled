@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/weapons/native_tu15_weapon_reload.hpp"
+#include "physics/runtime/native_tu15_first_person_transfer.hpp"
 
 namespace halo2::native_tu15_first_person_activity {
 using native_tu15_weapon_reload::Frame;
@@ -12,6 +13,18 @@ using physics_step_detail::si;
 using physics_step_detail::u;
 
 constexpr std::uint32_t none = 0xffffffffu;
+
+template<class State,class Animate>
+void enter_state(Frame<State>& frame,Animate&& animate) {
+    auto& state=frame.state;
+    if (native_first_person_transfer::state(state,state.services.instruction_cursor.position,
+                                            native_first_person_transfer::Caller::activity)) return;
+    const auto& base=frame.gp[ebp];
+    frame.push(0x16b7ecu,physics_step_detail::r(state.memory,base + 0xcu,4));
+    frame.push(0x16b7efu,physics_step_detail::r(state.memory,base + 0x10u,4));
+    frame.push(0x16b7f2u,physics_step_detail::r(state.memory,base + 8u,4));
+    frame.child(0x16b7f5u,0x16b7fau,animate);
+}
 
 // Request the mapped animation for a rendered hand, or update the weapon's
 // fallback animation when no local view is assigned.
@@ -106,10 +119,7 @@ void request(State& state,Symbol&& symbol,Rebuild&& rebuild,Animate&& animate,Fa
         frame.at(0x16b7e7u); flags.minus(value,none,4);
         frame.at(0x16b7eau);
         if (value != none) {
-            frame.push(0x16b7ecu,physics_step_detail::r(state.memory,base + 0xcu,4));
-            frame.push(0x16b7efu,physics_step_detail::r(state.memory,base + 0x10u,4));
-            frame.push(0x16b7f2u,physics_step_detail::r(state.memory,base + 8u,4));
-            frame.child(0x16b7f5u,0x16b7fau,animate);
+            enter_state(frame,animate);
             frame.at(0x16b7fau);
         }
     }

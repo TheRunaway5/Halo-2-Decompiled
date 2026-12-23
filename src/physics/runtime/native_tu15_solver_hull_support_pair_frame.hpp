@@ -1,5 +1,6 @@
 #pragma once
 #if (defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER)
+#include "physics/runtime/native_tu15_frame_hull_support.hpp"
 #include "halo2/native_tu15_solver_hull_support_pair_kernel.hpp"
 #include "physics/runtime/native_tu15_mopp_ray_scale_frame.hpp"
 namespace halo2::native_solver_hull_support_pair_detail {
@@ -14,6 +15,7 @@ private:
     using Base=native_mopp_ray_caller_detail::IntegerFrame<State,Before,native_mopp_ray_caller_detail::ScopeIo<State>>;
     using Base::s_;using Base::at;using Base::word;using Base::pop;
     native_raw_x87_detail::Scope<State>&fp_;Call&call_;Checkpoint&checkpoint_;
+    native_frame_hull_support::Ticket ticket_;
     void retired(std::uint32_t pc){
         if constexpr(Mode==Publication::retained){
             switch(pc){
@@ -62,7 +64,18 @@ public:
     void begin(Data&d){auto&g=s_.gp;push_owned(0x313390u,g[5]);g[5]=g[4];g[4]=s_.flags.logic(g[4]&0xfffffff0u,4);g[4]=s_.flags.minus(g[4],0x14u,4);push_owned(0x313399u,g[3]);at(0x31339au);g[3]=word(g[5]+8u);retired(0x31339au);push_owned(0x31339du,g[6]);push_owned(0x31339eu,g[7]);at(0x31339fu);g[7]=word(g[5]+12u);retired(0x31339fu);g[6]=g[1];adopt(d);}
     std::uint32_t first_shape(const Data&d){at(0x3133a4u);const auto value=s_.gp[1]=word(d.context+0x40u);retired(0x3133a4u);return value;}
     std::uint32_t first_table(const Data&){at(0x3133a7u);const auto value=s_.gp[0]=word(s_.gp[1]);retired(0x3133a7u);return value;}
-    void support_first(Data&d){auto&g=s_.gp;push_owned(0x3133a9u,g[7]);push_owned(0x3133aau,g[3]);at(0x3133abu);const auto target=d.first_owner=word(g[0]+0x30u);call_return(0x3133abu,0x3133aeu);fp_.child([&]{call_(s_,target,0x3133abu);retired(0x3133abu);});adopt(d);}
+    void support_first(Data&d){
+        auto &g=s_.gp;
+        if constexpr(Mode==Publication::retained) ticket_.begin(s_,{0x3133abu,g[4],g[3],g[7]});
+        push_owned(0x3133a9u,g[7]);push_owned(0x3133aau,g[3]);at(0x3133abu);
+        const auto target=d.first_owner=word(g[0]+0x30u);
+        call_return(0x3133abu,0x3133aeu);
+        fp_.child([&]{
+            if(ticket_.consume(s_,target,0x3133abu)){retired(0x3133abu);return;}
+            call_(s_,target,0x3133abu);retired(0x3133abu);
+        });
+        adopt(d);
+    }
     std::uint32_t second_shape(Data&d){at(0x3133c3u);const auto value=s_.gp[1]=word(s_.gp[6]+0x44u);
         if constexpr(Mode==Publication::retained){d.z=s_.xmm[3];d.sign=s_.xmm[1];d.input=s_.xmm[0];d.x=s_.xmm[2];d.y=s_.xmm[5];}
         retired(0x3133c3u);return value;
@@ -100,12 +113,24 @@ public:
     void prepare_second(Data&d){auto&g=s_.gp;
         s_.xmm[0]=d.negative;s_.xmm[1]=d.transformed;s_.xmm[2]=d.z_term;s_.xmm[3]=d.negative_x;
         s_.xmm[4]=d.z_low;s_.xmm[5]=d.y_term;s_.xmm[6]=d.negative_z;s_.xmm[7]=d.z_high;
-        g[3]=g[7]+0x10u;d.second_output=g[3];push_owned(0x313418u,g[3]);g[0]=g[4]+0x14u;d.transformed_direction=g[0];
+        g[3]=g[7]+0x10u;d.second_output=g[3];
+        if constexpr(Mode==Publication::retained) ticket_.begin(s_,{0x313425u,g[4],g[4]+0x10u,g[3]});
+        push_owned(0x313418u,g[3]);g[0]=g[4]+0x14u;d.transformed_direction=g[0];
         if constexpr(Mode==Publication::retained)store_vector(0x31341du,g[4]+0x14u,s_.xmm[1]);
         else store_vector(0x31341du,g[4]+0x14u,d.transformed);
     }
     std::uint32_t second_table(const Data&){at(0x313422u);const auto value=s_.gp[2]=word(s_.gp[1]);retired(0x313422u);return value;}
-    void support_second(Data&d){auto&g=s_.gp;push_owned(0x313424u,g[0]);at(0x313425u);const auto target=d.second_owner=word(g[2]+0x30u);call_return(0x313425u,0x313428u);fp_.child([&]{call_(s_,target,0x313425u);retired(0x313425u);});adopt(d);}
+    void support_second(Data&d){
+        auto &g=s_.gp;
+        push_owned(0x313424u,g[0]);at(0x313425u);
+        const auto target=d.second_owner=word(g[2]+0x30u);
+        call_return(0x313425u,0x313428u);
+        fp_.child([&]{
+            if(ticket_.consume(s_,target,0x313425u)){retired(0x313425u);return;}
+            call_(s_,target,0x313425u);retired(0x313425u);
+        });
+        adopt(d);
+    }
     void store_result(const Data&d){s_.xmm[0]=d.result;s_.xmm[1]=d.local_x;s_.xmm[2]=d.final_y_term;s_.xmm[3]=d.translated;store_vector(0x313461u,s_.gp[7]+0x20u,d.result);}
     void finish(const Data&){auto&g=s_.gp;g[7]=pop(0x313465u);retired(0x313465u);g[6]=pop(0x313466u);retired(0x313466u);g[3]=pop(0x313467u);retired(0x313467u);g[4]=g[5];g[5]=pop(0x31346au);retired(0x31346au);pop(0x31346bu);g[4]+=8u;}
 };

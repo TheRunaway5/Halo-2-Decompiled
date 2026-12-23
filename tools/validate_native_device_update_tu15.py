@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Prove the native TU1.5 device update callbacks (1179C0 machine update, 10B840 device update).
+"""Prove the native TU1.5 machine, device and pending component updates.
 
-Run through tools/run_test.py. Extracts the two unmodified translated bodies
+Run through tools/run_test.py. Extracts the three unmodified translated bodies
 from the checked-in scene device constructor unit (pinned), the unit's own
 operand resolver, sign extension and single spill, and the verification
 references the production binder generates; compiles
@@ -31,16 +31,22 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 UNIT = ROOT / 'src/rendering/renderer/source_scene_device_constructor_tu15_generated.cpp'
 HEADER = ROOT / 'src/physics/runtime/native_tu15_device_update.hpp'
+TYPE_INPUT = ROOT / 'src/physics/runtime/native_tu15_type_update.hpp'
 SYSTEMS = ROOT / 'src/physics/runtime/native_tu15_device_update_systems.hpp'
 FRAMEWORK = ROOT / 'src/physics/runtime/native_tu15_object_tick.hpp'
 FRAMEWORK_SYSTEMS = ROOT / 'src/physics/runtime/native_tu15_object_tick_systems.hpp'
 TEST = ROOT / 'tests/native_tu15_device_update_tests.cpp'
 HELPER = ROOT / 'tools/native_device_update_replacements.py'
-OWNERS = ('1179c0', '10b840')
+OWNERS = ('118350', '1179c0', '10b840')
 UNREACHABLE = set()
 # (name, file, anchor, replacement). The logic lives in SYSTEMS and the ABI
 # in the HEADER adapter; each mutant is an out-of-tree copy of its file.
 MUTANTS = [
+    ('component-body-stride', HEADER, 'f.plus(gp[ebx],0x60,4)', 'f.plus(gp[ebx],0x64,4)'),
+    ('component-stale-count', HEADER, 'word(0x1183cf,gp[esi]+0x74)', '1u'),
+    ('component-wrong-type', HEADER, 'f.minus(gp[eax],6,4)', 'f.minus(gp[eax],7,4)'),
+    ('component-wrong-vtable', HEADER, 'word(0x1183ac,gp[eax]+0x18)', 'word(0x1183ac,gp[eax]+0x14)'),
+    ('component-clear', HEADER, 'word(0x1183db,gp[ebp]+0x1cc)&~0x40u', 'word(0x1183db,gp[ebp]+0x1cc)&~0x20u'),
     # 1179C0 logic
     ('machine-floor', SYSTEMS, 'const auto floor=flags&object_flags::powered_floor?one:0u;',
      'const auto floor=flags&object_flags::powered_floor?one:0x80000000u;'),
@@ -191,7 +197,7 @@ MUTANTS = [
     ('adapter-machine-exit-flags', HEADER, 'gp[esp]=this->flags.plus(gp[esp],0xc8u,4);', 'gp[esp]+=0xc8u;'),
     ('adapter-machine-ret', HEADER, 'gp[esp]=this->flags.plus(gp[esp],0xc8u,4);\n        this->ret(last,4);',
      'gp[esp]=this->flags.plus(gp[esp],0xc8u,4);\n        this->ret(last,0);'),
-    ('adapter-handle-slot', HEADER, 'const auto value=this->read(0x1179c6u,gp[esp]+0xccu,4);', 'const auto value=this->read(0x1179c6u,gp[esp]+0xc8u,4);'),
+    ('adapter-handle-slot', HEADER, 'else value=this->read(0x1179c6u,gp[esp]+0xccu,4);', 'else value=this->read(0x1179c6u,gp[esp]+0xc8u,4);'),
     ('adapter-cluster-args', HEADER, 'gp[ecx]=record;this->push(0x117a8au,gp[eax]);this->push(0x117a8bu,gp[ecx]);',
      'gp[ecx]=record;this->push(0x117a8au,gp[ecx]);this->push(0x117a8bu,gp[eax]);'),
     ('adapter-floor-xorps', HEADER, 'else {x[0]=_mm_setzero_ps();this->mark(a_floor_zero);}', 'else {this->mark(a_floor_zero);}'),
@@ -321,6 +327,10 @@ def check_binding(module, text):
             output.index(module.REFERENCES_BEGIN) > output.index('static void run_1179c0(WorldState &s) {'):
         raise ValueError('Device update references are not in the unit prefix')
     original = module.body(text, '10b840')[0]
+    component = module.body(text, '118350')[0]
+    redirected = text.replace(component, component.replace('0x1183acu,false', '0x1183adu,false'), 1)
+    if redirected == text or '118350' in module.install(redirected, redirected)[1]:
+        raise ValueError('Changed indirect machine component dispatch was accepted')
     changed = text.replace(original, original.replace('selected(0x148u,s.image)', 'selected(0x14au,s.image)', 1), 1)
     if changed == text or '10b840' in module.install(changed, changed)[1]:
         raise ValueError('Device update binding accepted a changed 10B840 body')
@@ -355,7 +365,7 @@ def main():
     if not os.environ.get('HALO2_TEST_SCRATCH'):
         parser.error('Run through tools/run_test.py')
     scratch = Path(os.environ['HALO2_TEST_SCRATCH'])
-    sources = [UNIT, HEADER, SYSTEMS, FRAMEWORK, FRAMEWORK_SYSTEMS, TEST, HELPER, Path(__file__).resolve()]
+    sources = [UNIT, HEADER, TYPE_INPUT, SYSTEMS, FRAMEWORK, FRAMEWORK_SYSTEMS, TEST, HELPER, Path(__file__).resolve()]
     before = {str(path.relative_to(ROOT)): digest(path) for path in sources}
     text = UNIT.read_text()
     module = helper()
@@ -374,6 +384,12 @@ def main():
     verify = run(release, max(args.cases // 4, 1000), 'verify')
     header_text = HEADER.read_text()
     names, hit = [], set()
+    component = branch_names(header_text, 'ComponentBranch')
+    names += component
+    words = result['component_coverage'] | verify['component_coverage']
+    hit |= {name for index, name in enumerate(component) if words >> index & 1}
+    if not all(r['component_coverage'] and r['per_owner'][2] for r in (result, census, verify)):
+        raise ValueError('Machine component update was not exercised in each mode')
     for group, key in (('MachineBranch', 'machine_coverage'), ('DeviceBranch', 'device_coverage')):
         group_names = branch_names(header_text, group)
         words = [result[key][i] | verify[key][i] for i in range(2)]
